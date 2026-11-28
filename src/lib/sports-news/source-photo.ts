@@ -1,14 +1,14 @@
 import "server-only";
 
 import type { SportsNewsItem } from "./feeds";
-import { acquireSourceImage } from "./image-acquisition";
+import { acquireSourceImage, type AcquisitionDeps } from "./image-acquisition";
 import type { ImageBudget } from "./image-budget";
 import { validateImageRelevance, type ValidateDeps } from "./image-relevance";
 import { findSportsPostPhoto } from "./licensed-photo";
 
 /** Source-article image (FN11-A1) that already passed the local relevance validation (FN11-A2). */
-export async function findSourceSportsPhoto(item: SportsNewsItem, budget?: ImageBudget) {
-  return acquireSourceImage(item, { budget });
+export async function findSourceSportsPhoto(item: SportsNewsItem, budget?: ImageBudget, onOutcome?: AcquisitionDeps["onOutcome"]) {
+  return acquireSourceImage(item, { budget, onOutcome });
 }
 
 type FallbackPhoto = NonNullable<Awaited<ReturnType<typeof findSportsPostPhoto>>>;

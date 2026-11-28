@@ -26,7 +26,7 @@ import { squareSportsPhoto } from "./square-photo";
 
 export const IMAGE_MODEL_ID = "Xenova/siglip-base-patch16-224"; // ONNX export of google/siglip-base-patch16-224 (Apache-2.0)
 export const IMAGE_MODEL_REVISION = "4649052661e53c7000355844105f8a1792088239";
-export const IMAGE_POLICY_VERSION = "fn11-a3d.1";
+export const IMAGE_POLICY_VERSION = "fn11-a3e.1";
 
 /**
  * Score semantics (verified in transformers.js pipelines.js): for SigLIP the pipeline returns an INDEPENDENT sigmoid
@@ -90,6 +90,21 @@ export type RelevanceVerdict =
 export type RelevanceRejection =
   | "model_unavailable" | "model_timeout" | "model_error" | "decode_failed" | "crop_failed"
   | "age_group_conflict" | "entity_conflict" | "not_corroborated" | "invalid_scores" | "model_busy" | "low_football_score" | "negative_class" | "ambiguous";
+
+/**
+ * FN11-A3e source-first decision policy. Every non-pass outcome is either:
+ *  - "reject": hard evidence against the candidate (wrong subject/team/age, non-football/negative class, corrupt image).
+ *  - "review_required": evidence is insufficient or uncertain (ambiguous scores, external image without typed
+ *    corroboration, model unavailable/timeout/error). NOT deliverable: image-less posts are blocked by the B1 gate.
+ *    A human image-approval flow bound to image hash + post version does NOT exist yet (B2 follow-up), so
+ *    review_required currently behaves as "blocked, with a visible structured reason" and never enters Auto,
+ *    temporary Auto, Semi/approved delivery or retries.
+ */
+export type RelevanceDecision = "pass" | "reject" | "review_required";
+const HARD_REJECTIONS: readonly RelevanceRejection[] = ["age_group_conflict", "entity_conflict", "decode_failed", "crop_failed", "negative_class"];
+export function decisionForReason(reason: RelevanceRejection): Exclude<RelevanceDecision, "pass"> {
+  return HARD_REJECTIONS.includes(reason) ? "reject" : "review_required";
+}
 
 const ARTICLE_METHODS = ["rss_media", "og_image", "twitter_image", "json_ld", "lead_image"];
 export const DEFAULT_THRESHOLDS = { football: 0.02, margin: 3, timeoutMs: 25_000 } as const;

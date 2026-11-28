@@ -22,6 +22,7 @@ import { requireRssImage } from "./image-gate";
 import { readSportsPhoto } from "./photo-snapshot";
 import { createImageBudget } from "./image-budget";
 import { findSportsPostPhoto } from "./licensed-photo";
+import type { ImageQcOutcome } from "./image-acquisition";
 import { findSourceSportsPhoto, validateFallbackPhoto } from "./source-photo";
 import { readReviewNoticeConfig, sendReviewNotices } from "./review-notices";
 import { inspectTelegramSetup } from "./telegram-setup";
@@ -388,7 +389,8 @@ export async function runSportsNews(config: Config, testDate?: string) {
       await assertAutomationNotOff(client, config.workspaceId, config.projectId);
     }
     const imageBudget = createImageBudget();
-    const photo = draft ? await findSourceSportsPhoto(item, imageBudget)
+    const imageQc: ImageQcOutcome[] = [];
+    const photo = draft ? await findSourceSportsPhoto(item, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); })
       ?? (draft.photoSubject && !imageBudget.exhausted
         ? await validateFallbackPhoto(await findSportsPostPhoto(draft.photoSubject, draft.matchPhoto ?? undefined, draft.photoNeedsAction), item, { budget: imageBudget })
         : null) : null;
@@ -413,7 +415,9 @@ export async function runSportsNews(config: Config, testDate?: string) {
           engagement: assessment.engagement,
           reach, freshness,
         },
-        title: item.title, photo: photo?.metadata ?? null, publishedAt: new Date(item.publishedAt).toISOString(),
+        title: item.title, photo: photo?.metadata ?? null,
+        // FN11-A3e: structured non-pass image outcomes (reject / review_required). Blocked until B2 approval flow exists.
+        imageQc: photo ? [] : imageQc.map((o) => ({ ...o, url: o.url.slice(0, 300) })), publishedAt: new Date(item.publishedAt).toISOString(),
       },
       p_destinations: destinations,
       p_event: buildEventPayload(identity, verdict, manual) as unknown as Json,

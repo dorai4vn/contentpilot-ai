@@ -7,7 +7,7 @@ import sharp from "sharp";
 
 import type { SportsNewsItem } from "./feeds";
 import { createImageBudget, type ImageBudget } from "./image-budget";
-import { validateImageRelevance, type RelevanceVerdict } from "./image-relevance";
+import { decisionForReason, validateImageRelevance, type RelevanceDecision, type RelevanceRejection, type RelevanceVerdict } from "./image-relevance";
 
 /**
  * FN11-A1 image ACQUISITION + A2 validation hook. Candidates are found and safely downloaded here, then EACH one is
@@ -45,6 +45,10 @@ export type ImageSearchProvider = {
   search(query: string, signal: AbortSignal): Promise<ImageCandidate[]>;
 };
 
+export type ImageQcOutcome = {
+  url: string; method: string; decision: Exclude<RelevanceDecision, "pass">; reason: RelevanceRejection | "download_or_technical_invalid";
+};
+
 export type AcquisitionDeps = {
   fetchImpl?: typeof fetch;
   resolveHost?: (hostname: string) => Promise<string[]>;
@@ -53,6 +57,8 @@ export type AcquisitionDeps = {
   /** Shared per-article candidate budget (also consumed by the Wikimedia fallback). */
   budget?: ImageBudget;
   /** Relevance validator. Defaults to the real local model; tests inject a MOCK. */
+  /** Receives every non-pass candidate outcome (structured QC log; never contains image bytes). */
+  onOutcome?: (outcome: ImageQcOutcome) => void;
   validate?: (bytes: Uint8Array, ctx: { title: string; method: string; hint?: string; sourceUrl: string }) => Promise<RelevanceVerdict>;
 };
 
@@ -285,7 +291,7 @@ export function discoverCandidates(html: string, articleUrl: URL, rssMedia?: str
 async function downloadCandidate(
   candidate: ImageCandidate, articleUrl: URL, title: string,
   deps: Required<Pick<AcquisitionDeps, "fetchImpl" | "resolveHost">>, extra: readonly string[],
-  validate: NonNullable<AcquisitionDeps["validate"]>,
+  validate: NonNullable<AcquisitionDeps["validate"]>, onOutcome?: AcquisitionDeps["onOutcome"],
 ): Promise<AcquiredImage | null> {
   if (rejectCandidateReason(candidate)) return null;
   const url = new URL(candidate.url);
@@ -300,7 +306,10 @@ async function downloadCandidate(
   if (!info?.width || !info.height || info.format !== format) return null;
   if (info.width < MIN_SIDE || info.height < MIN_SIDE || info.width > MAX_SIDE || info.height > MAX_SIDE) return null;
   const verdict = await validate(bytes, { title, method: candidate.method, hint: candidate.hint, sourceUrl: url.href });
-  if (!verdict.ok) return null;
+  if (!verdict.ok) {
+    onOutcome?.({ url: url.href, method: candidate.method, decision: decisionForReason(verdict.reason), reason: verdict.reason });
+    return null;
+  }
   return {
     image: Buffer.from(bytes).toString("base64"),
     metadata: {
@@ -334,7 +343,7 @@ export async function acquireSourceImage(item: SportsNewsItem & { imageUrl?: str
     for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
       if (!budget.take()) return null;
       try {
-        const acquired = await downloadCandidate(candidate, articleUrl, item.title, resolved, extra, validate);
+        const acquired = await downloadCandidate(candidate, articleUrl, item.title, resolved, extra, validate, deps.onOutcome);
         if (acquired) return acquired;
       } catch {
         // Bounded substitution: try the next candidate.
@@ -346,7 +355,7 @@ export async function acquireSourceImage(item: SportsNewsItem & { imageUrl?: str
       for (const candidate of found.slice(0, MAX_CANDIDATES)) {
         if (!budget.take()) return null;
         try {
-          const acquired = await downloadCandidate({ ...candidate, method: "search_provider" }, articleUrl, item.title, resolved, extra, validate);
+          const acquired = await downloadCandidate({ ...candidate, method: "search_provider" }, articleUrl, item.title, resolved, extra, validate, deps.onOutcome);
           if (acquired) return acquired;
         } catch {
           // next

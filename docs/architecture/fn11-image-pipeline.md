@@ -88,3 +88,13 @@ DB claim guard (RPC refuses to claim/send an RSS sports post with no image) and 
 - **Missing/under-represented classes**: `pos_youth`/`pos_press` unavailable in holdout2 and calibration youth (Commons returned no matching files / HTTP 429 rate limits on several downloads); wrong-age only in holdout1; holdout2 stadium class 0/3 collected. Wrong-team n=2 only.
 - **Resources**: cold model load ≈1.1 s (cached weights), warm inference p50 ≈0.5 s, max ≈1.1–1.8 s per image, peak RSS ≈1.0 GB (Node + onnxruntime), zero API cost.
 - **Conclusion**: false-accept safety held on all fresh data; recall target NOT met/proven → status **FAIL/PENDING**. The policy stays fail-closed (more false rejects, never relaxed). Next: larger fresh holdout with youth/press/wrong-age classes, human visual review of labels, and consider relaxing the "extra team in caption" rule only through a new calibration round.
+
+## FN11-A3e — source-first decision policy (policy `fn11-a3e.1`)
+
+Outcomes per candidate: **pass**, **reject** (hard: `age_group_conflict`, `entity_conflict`, `negative_class`, `crop_failed`, `decode_failed`) or **review_required** (`not_corroborated`, `ambiguous`, `low_football_score`, `invalid_scores`, `model_unavailable|timeout|error|busy`).
+
+- Article-associated images (RSS media/OG/Twitter/JSON-LD/lead) are corroborated only by: allowlisted article host + no team/person/age conflict in the alt/caption/filename + a football scene that clears the local SigLIP check. SigLIP is scene evidence, never sole proof; OG is not trusted unconditionally.
+- External images (search provider, Wikimedia) additionally need a typed entity match (`compareEntities === "match"`); a bare single token is `review_required`.
+- Only `pass` is ever stored/delivered. `review_required` is **blocked**: no image => the B1 No-Image-No-Publish gate stops Auto, temporary Auto, Semi/approved and retries. The structured outcomes are saved in `assessment.imageQc` (no bytes).
+- **NOT implemented (B2 follow-up):** a human image-approval step bound to image hash + post version, DB claim guard, structured skip log. Review is therefore *not* supported yet; do not treat `review_required` as reviewable.
+- Benchmarks from A3c/A3d are regression evidence only. The 80% positive-recall target remains unmet (holdout2 recall 4/9) and Vercel runtime smoke has not been run: both are release gates; no final QC PASS is claimed.
