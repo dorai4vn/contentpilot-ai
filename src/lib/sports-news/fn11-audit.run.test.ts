@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -19,8 +20,11 @@ describe.skipIf(!out)("FN11-D real-output audit (isolated dry run)", () => {
     const { articles } = provider ? await collectSportsNews() : { articles: [] };
     const report = await runAudit(articles, provider);
     mkdirSync(out!, { recursive: true });
-    writeFileSync(join(out!, "fn11-d-report.json"), JSON.stringify({ generatedAt: new Date().toISOString(), commit: process.env.GITHUB_SHA ?? null, ...report }, null, 2));
-    expect(report.status, "BLOCKED: provider credentials missing").toBe("COMPLETE");
-    expect(report.providerAttempts ?? report.attempts?.length).toBeLessThanOrEqual(20);
+    // GITHUB_SHA is the WORKFLOW commit, which can differ from the checked-out ref: record the real checked-out HEAD too.
+    let checkedOut: string | null = null;
+    try { checkedOut = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(); } catch { checkedOut = null; }
+    writeFileSync(join(out!, "fn11-d-report.json"), JSON.stringify({ generatedAt: new Date().toISOString(), checkedOutCommit: checkedOut, workflowCommit: process.env.GITHUB_SHA ?? null, ...report }, null, 2));
+    expect(report.status, "BLOCKED/INCOMPLETE: see report").toBe("COMPLETE");
+    expect(("providerAttempts" in report ? report.providerAttempts : report.attempts.length)).toBeLessThanOrEqual(20);
   }, 20 * 60_000);
 });

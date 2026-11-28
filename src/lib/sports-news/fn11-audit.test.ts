@@ -10,7 +10,9 @@ import type { SportsNewsItem } from "./feeds";
 const item = (n: number, title: string, summary = "Arsenal thắng Man City 2-1 trong trận đấu ở Premier League tối qua"): SportsNewsItem =>
   ({ source: "mock", url: `https://example.test/${n}`, title, summary, publishedAt: 1_000_000 - n });
 const mockInner = (fail = false) => {
-  const create = vi.fn(async () => { if (fail) throw Object.assign(new Error("secret sk-leak"), { name: "APIError" }); return { usage: { prompt_tokens: 10, completion_tokens: 5 }, choices: [] }; });
+  let n = 0;
+  const create = vi.fn(async () => { if (fail) throw Object.assign(new Error("secret sk-leak"), { name: "APIError", status: 500 + (n++ % 3) }); // rotating status => not a repeated systemic signature
+    return { usage: { prompt_tokens: 10, completion_tokens: 5 }, choices: [] }; });
   return { create, provider: { client: { chat: { completions: { create } } } as never, model: "mock-model" } };
 };
 
@@ -22,7 +24,7 @@ describe("counted provider (MOCK)", () => {
     await expect((c.provider.client.chat.completions.create as (b: unknown) => Promise<unknown>)({})).rejects.toBeInstanceOf(AuditCapReached);
     expect(m.create).toHaveBeenCalledTimes(20);
     expect(c.attempts).toHaveLength(20);
-    expect(c.attempts.every((a) => !a.ok && a.error === "APIError")).toBe(true); // name only, message (could hold secrets) dropped
+    expect(c.attempts.every((a) => !a.ok && a.error === "UnknownError" && a.errorInfo?.category === "server")).toBe(true); // name only, message (could hold secrets) dropped
     expect(JSON.stringify(c.attempts)).not.toContain("sk-leak");
     expect((m.create.mock.calls[0] as unknown[])[1]).toMatchObject({ maxRetries: 0 });
   });

@@ -26,32 +26,79 @@ export const AUDIT_MAX_ARTICLES = 20;
 export const TELEGRAM_CAPTION_LIMIT = 1024;
 
 export class AuditCapReached extends Error { constructor() { super("fn11_audit_provider_cap_reached"); } }
+/** Thrown (before any further request is sent) once a systemic auth/config/quota failure was observed. */
+export class AuditHalted extends Error { constructor(readonly signature: string) { super("fn11_audit_halted_systemic_provider_failure"); } }
 
-export type ProviderAttempt = { n: number; ok: boolean; ms: number; promptTokens: number | null; completionTokens: number | null; error?: string };
+export type ErrorStage = "provider_http" | "provider_connection" | "provider_timeout" | "provider_abort" | "provider_unknown";
+export type ErrorCategory = "auth" | "permission" | "not_found" | "quota" | "rate_limit" | "bad_request" | "server" | "connection" | "timeout" | "abort" | "other";
+export type ProviderErrorInfo = { stage: ErrorStage; errorClass: string; status: number | null; code: string | null; category: ErrorCategory; systemic: boolean };
+export type ProviderAttempt = { n: number; ok: boolean; ms: number; promptTokens: number | null; completionTokens: number | null; error?: string; errorInfo?: ProviderErrorInfo };
+
+// NOTE: OpenAI SDK errors do NOT set `error.name` (it is always "Error"), so the class is read from the constructor and
+// only reported when allowlisted. Provider `code` values are reported only when allowlisted. Never message/headers/body.
+const SDK_ERROR_CLASSES = new Set(["APIError", "AuthenticationError", "PermissionDeniedError", "NotFoundError", "BadRequestError", "UnprocessableEntityError", "ConflictError", "RateLimitError", "InternalServerError", "APIConnectionError", "APIConnectionTimeoutError", "APIUserAbortError"]);
+const KNOWN_CODES = new Set(["invalid_api_key", "insufficient_quota", "rate_limit_exceeded", "model_not_found", "unsupported_parameter", "unsupported_value", "invalid_value", "context_length_exceeded", "invalid_request_error", "billing_not_active", "access_terminated", "unsupported_country_region_territory"]);
+
+/** Safe, allowlisted classification of an error thrown by the provider call (never leaks message/headers/body/secrets). */
+export function classifyProviderError(error: unknown): ProviderErrorInfo {
+  const rawClass = typeof error === "object" && error !== null ? (error as { constructor?: { name?: unknown } }).constructor?.name : undefined;
+  const errorClass = typeof rawClass === "string" && SDK_ERROR_CLASSES.has(rawClass) ? rawClass : "UnknownError";
+  const e = (typeof error === "object" && error !== null ? error : {}) as { status?: unknown; code?: unknown; type?: unknown };
+  const status = typeof e.status === "number" && Number.isInteger(e.status) && e.status >= 100 && e.status <= 599 ? e.status : null;
+  const rawCode = typeof e.code === "string" ? e.code : typeof e.type === "string" ? e.type : null;
+  const code = rawCode && KNOWN_CODES.has(rawCode) ? rawCode : null;
+  if (errorClass === "APIConnectionTimeoutError") return { stage: "provider_timeout", errorClass, status, code, category: "timeout", systemic: false };
+  if (errorClass === "APIUserAbortError") return { stage: "provider_abort", errorClass, status, code, category: "abort", systemic: false };
+  if (errorClass === "APIConnectionError") return { stage: "provider_connection", errorClass, status, code, category: "connection", systemic: false };
+  if (status === null) return { stage: "provider_unknown", errorClass, status, code, category: "other", systemic: false };
+  const quota = code === "insufficient_quota" || code === "billing_not_active";
+  const category: ErrorCategory = status === 401 ? "auth" : status === 403 ? "permission" : status === 404 ? "not_found" : status === 429 ? (quota ? "quota" : "rate_limit")
+    : status === 400 || status === 422 ? "bad_request" : status >= 500 ? "server" : "other";
+  // Systemic = retrying other articles cannot succeed: bad key, no permission, unknown model/endpoint, exhausted quota.
+  const systemic = category === "auth" || category === "permission" || category === "not_found" || category === "quota";
+  return { stage: "provider_http", errorClass, status, code, category, systemic };
+}
+
+/** Links an error thrown by the provider call to its safe classification so auditStory can tell provider vs local failures. */
+const errorOf = new WeakMap<object, ProviderErrorInfo>();
+const infoFor = (e: unknown) => (typeof e === "object" && e !== null ? errorOf.get(e) : undefined);
+const signatureOf = (i: ProviderErrorInfo) => `${i.stage}:${i.errorClass}:${i.status ?? "-"}:${i.code ?? "-"}`;
+export const AUDIT_REPEAT_HALT = 3; // N consecutive identical failures => treat as systemic and stop spending attempts
 
 /** Counts every attempt against the cap before sending; never retries; records usage. `inner` is injectable for tests (labelled MOCK there). */
 export function createCountedProvider(inner: EditorProvider, cap: number = AUDIT_PROVIDER_CAP) {
   const hard = Math.min(cap, AUDIT_PROVIDER_CAP);
   const attempts: ProviderAttempt[] = [];
+  let halted: string | null = null;
+  const state = { get halted() { return halted; } };
+  // `this` is preserved by calling through the original object path (no detached method reference).
   const wrapped = {
     chat: { completions: { create: async (body: never, options?: never) => {
+      if (halted) throw new AuditHalted(halted);
       if (attempts.length >= hard) throw new AuditCapReached();
       const entry: ProviderAttempt = { n: attempts.length + 1, ok: false, ms: 0, promptTokens: null, completionTokens: null };
       attempts.push(entry);
       const started = performance.now();
       try {
-        const response = await (inner.client.chat.completions.create as (b: unknown, o?: unknown) => Promise<{ usage?: { prompt_tokens?: number; completion_tokens?: number } }>)(body, { ...((options as unknown as object | undefined) ?? {}), maxRetries: 0 });
+        const completions = inner.client.chat.completions as unknown as { create: (b: unknown, o?: unknown) => Promise<{ usage?: { prompt_tokens?: number; completion_tokens?: number } }> };
+        const response = await completions.create(body, { ...((options as unknown as object | undefined) ?? {}), maxRetries: 0 });
         entry.ok = true;
         entry.promptTokens = response.usage?.prompt_tokens ?? null;
         entry.completionTokens = response.usage?.completion_tokens ?? null;
         return response;
       } catch (error) {
-        entry.error = error instanceof Error ? error.name : "error"; // never message/headers (could echo request data)
+        const info = classifyProviderError(error);
+        entry.errorInfo = info;
+        if (typeof error === "object" && error !== null) errorOf.set(error, info);
+        entry.error = info.errorClass; // never message/headers (could echo request data)
+        const sig = signatureOf(info);
+        const tail = attempts.slice(-AUDIT_REPEAT_HALT);
+        if (info.systemic || (tail.length === AUDIT_REPEAT_HALT && tail.every((a) => a.errorInfo && signatureOf(a.errorInfo) === sig))) halted = sig;
         throw error;
       } finally { entry.ms = Math.round(performance.now() - started); }
     } } },
   } as unknown as EditorProvider["client"];
-  return { provider: { client: wrapped, model: inner.model } satisfies EditorProvider, attempts, get remaining() { return hard - attempts.length; } };
+  return { provider: { client: wrapped, model: inner.model } satisfies EditorProvider, attempts, state, get remaining() { return hard - attempts.length; } };
 }
 
 /** Real provider from the runner env. null => BLOCKED (fail closed; nothing is mocked). maxRetries is 0. */
@@ -111,7 +158,7 @@ export function captionHeuristics(draft: { title: string; body: string }) {
 
 export type StoryResult = {
   index: number; kind: StoryKind; source: string; url: string; title: string; summaryExcerpt: string;
-  caption: { status: "generated" | "guard_rejected" | "provider_error" | "cap_reached"; guardReason?: string; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
+  caption: { status: "generated" | "guard_rejected" | "provider_error" | "local_error" | "cap_reached" | "halted"; guardReason?: string; stage?: string; errorInfo?: ProviderErrorInfo; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
   image: { decision: "accept" | "reject" | "not_attempted"; method?: string; imageUrl?: string; sha256?: string; width?: number; height?: number; cropped1080?: boolean; qc?: unknown; candidates: ImageQcOutcome[]; budgetUsed: number; ms: number; visualReview: "pending_human" };
   wouldPublish: boolean; // dry-run verdict only; nothing is ever sent or stored
 };
@@ -133,8 +180,13 @@ export async function auditStory(index: number, item: SportsNewsItem & { kind: S
     draft = await writer(item, provider);
     result.caption = { status: "generated", title: draft.title, body: draft.body, heuristics: captionHeuristics(draft), ms: 0 };
   } catch (error) {
-    result.caption = error instanceof CaptionQualityError ? { status: "guard_rejected", guardReason: error.reason, ms: 0 }
-      : error instanceof AuditCapReached ? { status: "cap_reached", ms: 0 } : { status: "provider_error", guardReason: error instanceof Error ? error.name : "error", ms: 0 };
+    const providerInfo = infoFor(error);
+    result.caption = error instanceof CaptionQualityError ? { status: "guard_rejected", guardReason: error.reason, stage: "local_guard", ms: 0 }
+      : error instanceof AuditCapReached ? { status: "cap_reached", ms: 0 }
+      : error instanceof AuditHalted ? { status: "halted", guardReason: error.signature, ms: 0 }
+      : providerInfo ? { status: "provider_error", stage: providerInfo.stage, errorInfo: providerInfo, ms: 0 }
+      // Provider call succeeded (or never ran) but parsing/validation of its response threw locally: NOT a provider error.
+      : { status: "local_error", stage: "local_parse_or_validation", guardReason: error instanceof Error ? (error.constructor.name === "ZodError" || error.name === "ZodError" ? "ZodError" : error.name) : "error", ms: 0 };
   }
   result.caption.ms = Math.round(performance.now() - t0);
   // The image path is audited for EVERY story (incl. caption-rejected ones) so coverage is not cherry-picked; it costs no provider calls.
@@ -167,7 +219,8 @@ export function summarize(results: StoryResult[], attempts: ProviderAttempt[], m
     promptTokens: attempts.some((a) => a.promptTokens !== null) ? attempts.reduce((s, a) => s + (a.promptTokens ?? 0), 0) : null,
     completionTokens: attempts.some((a) => a.completionTokens !== null) ? attempts.reduce((s, a) => s + (a.completionTokens ?? 0), 0) : null,
     costUsd: null as null, costNote: "unknown: price not read from provider; compute from tokens + the owner's current price list",
-    captionsGenerated: count((r) => r.caption.status === "generated"), captionsGuardRejected: count((r) => r.caption.status === "guard_rejected"), captionErrors: count((r) => r.caption.status === "provider_error" || r.caption.status === "cap_reached"),
+    captionsGenerated: count((r) => r.caption.status === "generated"), captionsGuardRejected: count((r) => r.caption.status === "guard_rejected"), captionErrors: count((r) => r.caption.status === "provider_error" || r.caption.status === "cap_reached" || r.caption.status === "halted"), captionLocalErrors: count((r) => r.caption.status === "local_error"),
+    errorBreakdown: Object.entries(attempts.filter((a) => a.errorInfo).reduce<Record<string, number>>((m, a) => { const k = `${a.errorInfo!.stage}/${a.errorInfo!.errorClass}/${a.errorInfo!.status ?? "-"}/${a.errorInfo!.code ?? "-"}/${a.errorInfo!.category}`; m[k] = (m[k] ?? 0) + 1; return m; }, {})).map(([signature, count]) => ({ signature, count })),
     imageAccepted: count((r) => r.image.decision === "accept"), imageRejected: count((r) => r.image.decision === "reject"),
     wouldPublish: count((r) => r.wouldPublish),
     imageCoverageNote: "coverage = accepted/audited; accepted-image RELEVANCE is pending human visual review (not measured here)",
@@ -176,12 +229,22 @@ export function summarize(results: StoryResult[], attempts: ProviderAttempt[], m
   };
 }
 
-/** Whole dry run. Caller supplies articles (production feed collection in the owner-run workflow) and provider. */
+/** Whole dry run. Caller supplies articles (production feed collection in the owner-run workflow) and provider.
+ * COMPLETE only when >=1 article was audited AND >=1 provider call succeeded; otherwise INCOMPLETE (never a success claim).
+ * Results gathered so far are always returned (callers persist them, even on partial runs). */
 export async function runAudit(articles: SportsNewsItem[], real: EditorProvider | null, deps: StoryDeps = {}, cap: number = AUDIT_PROVIDER_CAP) {
   if (!real) return { status: "BLOCKED" as const, reason: "provider credentials unavailable; nothing mocked, nothing attempted", providerAttempts: 0 };
   const counted = createCountedProvider(real, cap);
   const selected = selectAuditArticles(articles);
   const results: StoryResult[] = [];
-  for (const [i, item] of selected.entries()) results.push(await auditStory(i + 1, item, counted.provider, deps));
-  return { status: "COMPLETE" as const, summary: summarize(results, counted.attempts, real.model), attempts: counted.attempts, results };
+  let unexpected: string | null = null;
+  try { for (const [i, item] of selected.entries()) results.push(await auditStory(i + 1, item, counted.provider, deps)); }
+  catch (error) { unexpected = error instanceof Error ? error.constructor.name : "error"; }
+  const summary = summarize(results, counted.attempts, real.model);
+  const reasons: string[] = [];
+  if (results.length === 0) reasons.push("zero_articles_audited");
+  if (summary.providerSucceeded === 0) reasons.push("zero_provider_successes");
+  if (counted.state.halted) reasons.push(`halted_systemic_failure:${counted.state.halted}`);
+  if (unexpected) reasons.push(`unexpected_error:${unexpected}`);
+  return { status: reasons.length === 0 ? ("COMPLETE" as const) : ("INCOMPLETE" as const), incompleteReasons: reasons, summary, attempts: counted.attempts, results };
 }
