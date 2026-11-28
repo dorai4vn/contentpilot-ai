@@ -1,0 +1,533 @@
+{
+ "calibration": {
+  "split": "calibration",
+  "positives": 0,
+  "truePass": 0,
+  "falseReject": 0,
+  "negatives": 0,
+  "falseAccept": 0,
+  "trueReject": 0,
+  "byClass": {}
+ },
+ "holdout": {
+  "split": "holdout",
+  "positives": 15,
+  "truePass": 8,
+  "falseReject": 7,
+  "negatives": 18,
+  "falseAccept": 0,
+  "trueReject": 18,
+  "byClass": {
+   "pos_match": "5/6 passed",
+   "pos_portrait": "1/3 passed",
+   "pos_transfer": "2/3 passed",
+   "pos_youth": "0/3 passed",
+   "neg_wrong_team": "0/3 passed",
+   "neg_wrong_person": "0/3 passed",
+   "neg_wrong_age": "0/2 passed",
+   "neg_homonym": "0/4 passed",
+   "neg_stadium": "0/3 passed",
+   "neg_logo": "0/1 passed",
+   "neg_nonfootball": "0/2 passed"
+  }
+ },
+ "latencyMs": {
+  "p50": 478,
+  "max": 1162
+ },
+ "peakRssMB": 1008,
+ "rows": [
+  {
+   "file": "hol001.jpg",
+   "cls": "pos_match",
+   "title": "Dortmund thắng trận Bundesliga",
+   "split": "holdout",
+   "ms": 1162,
+   "scores": {
+    "football": 0.03645086660981178,
+    "negative": 0.00014609558274969459,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.03645086660981178,
+    "negative": 0.00014609558274969459,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol002.jpg",
+   "cls": "pos_match",
+   "title": "Dortmund thắng trận Bundesliga",
+   "split": "holdout",
+   "ms": 598,
+   "scores": {
+    "football": 0.04858342930674553,
+    "negative": 0.00017350740381516516,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.04858342930674553,
+    "negative": 0.00017350740381516516,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol003.jpg",
+   "cls": "pos_match",
+   "title": "Dortmund thắng trận Bundesliga",
+   "split": "holdout",
+   "ms": 598,
+   "scores": {
+    "football": 0.060009244829416275,
+    "negative": 0.0000985673104878515,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.060009244829416275,
+    "negative": 0.0000985673104878515,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol004.jpg",
+   "cls": "pos_match",
+   "title": "Juventus ghi bàn ở trận Serie A",
+   "split": "holdout",
+   "ms": 546,
+   "scores": {
+    "football": 0.006550019606947899,
+    "negative": 0.00008869094017427415,
+    "topNegative": "a club logo or badge"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol005.jpg",
+   "cls": "pos_match",
+   "title": "Juventus ghi bàn ở trận Serie A",
+   "split": "holdout",
+   "ms": 522,
+   "scores": {
+    "football": 0.09944860637187958,
+    "negative": 0.00045252867857925594,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.09944860637187958,
+    "negative": 0.00045252867857925594,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol006.jpg",
+   "cls": "pos_match",
+   "title": "Juventus ghi bàn ở trận Serie A",
+   "split": "holdout",
+   "ms": 497,
+   "scores": {
+    "football": 0.03602199628949165,
+    "negative": 0.00020166838658042252,
+    "topNegative": "a club logo or badge"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.03602199628949165,
+    "negative": 0.00020166838658042252,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol007.jpg",
+   "cls": "pos_portrait",
+   "title": "Zinedine Zidane nói về trận đấu sắp tới",
+   "split": "holdout",
+   "ms": 517,
+   "scores": {
+    "football": 0.5765731930732727,
+    "negative": 0.004416969139128923,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.5765731930732727,
+    "negative": 0.004416969139128923,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol008.jpg",
+   "cls": "pos_portrait",
+   "title": "Zinedine Zidane nói về trận đấu sắp tới",
+   "split": "holdout",
+   "ms": 513,
+   "scores": {
+    "football": 0.003906554076820612,
+    "negative": 0.00014301242481451482,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol009.jpg",
+   "cls": "pos_portrait",
+   "title": "Zinedine Zidane nói về trận đấu sắp tới",
+   "split": "holdout",
+   "ms": 505,
+   "scores": {
+    "football": 0.00234222412109375,
+    "negative": 0.0000951385372900404,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol010.jpg",
+   "cls": "pos_transfer",
+   "title": "Lionel Messi ký hợp đồng mới",
+   "split": "holdout",
+   "ms": 2,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol011.jpg",
+   "cls": "pos_transfer",
+   "title": "Lionel Messi ký hợp đồng mới",
+   "split": "holdout",
+   "ms": 475,
+   "scores": {
+    "football": 0.21405795216560364,
+    "negative": 0.0000585485904593952,
+    "topNegative": "basketball or another sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.21405795216560364,
+    "negative": 0.0000585485904593952,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol012.jpg",
+   "cls": "pos_transfer",
+   "title": "Lionel Messi ký hợp đồng mới",
+   "split": "holdout",
+   "ms": 511,
+   "scores": {
+    "football": 0.06306803226470947,
+    "negative": 0.00003253981776651926,
+    "topNegative": "a club logo or badge"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.06306803226470947,
+    "negative": 0.00003253981776651926,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol013.jpg",
+   "cls": "pos_youth",
+   "title": "Honduras U20 thắng trận vòng loại",
+   "split": "holdout",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol014.jpg",
+   "cls": "pos_youth",
+   "title": "Honduras U20 thắng trận vòng loại",
+   "split": "holdout",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol015.jpg",
+   "cls": "pos_youth",
+   "title": "Honduras U20 thắng trận vòng loại",
+   "split": "holdout",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol016.jpg",
+   "cls": "neg_wrong_team",
+   "title": "Dortmund thắng trận Bundesliga",
+   "split": "holdout",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "age_group_conflict"
+   }
+  },
+  {
+   "file": "hol017.jpg",
+   "cls": "neg_wrong_team",
+   "title": "Dortmund thắng trận Bundesliga",
+   "split": "holdout",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol018.jpg",
+   "cls": "neg_wrong_team",
+   "title": "Dortmund thắng trận Bundesliga",
+   "split": "holdout",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol019.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Zinedine Zidane nói về trận đấu sắp tới",
+   "split": "holdout",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol020.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Zinedine Zidane nói về trận đấu sắp tới",
+   "split": "holdout",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol021.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Zinedine Zidane nói về trận đấu sắp tới",
+   "split": "holdout",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol022.jpg",
+   "cls": "neg_wrong_age",
+   "title": "Juventus thắng trận Serie A",
+   "split": "holdout",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "hol023.jpg",
+   "cls": "neg_wrong_age",
+   "title": "Juventus thắng trận Serie A",
+   "split": "holdout",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "age_group_conflict"
+   }
+  },
+  {
+   "file": "hol024.jpg",
+   "cls": "neg_homonym",
+   "title": "Tottenham thắng trận derby Bắc London",
+   "split": "holdout",
+   "ms": 498,
+   "scores": {
+    "football": 1.216517944158113e-7,
+    "negative": 0.007690980564802885,
+    "topNegative": "a city street or seafront"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol025.jpg",
+   "cls": "neg_homonym",
+   "title": "Tottenham thắng trận derby Bắc London",
+   "split": "holdout",
+   "ms": 510,
+   "scores": {
+    "football": 1.0064198363579635e-7,
+    "negative": 0.006223893258720636,
+    "topNegative": "a building exterior"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol026.jpg",
+   "cls": "neg_homonym",
+   "title": "Chelsea hòa Nottingham Forest 2-2",
+   "split": "holdout",
+   "ms": 536,
+   "scores": {
+    "football": 3.6286968452259316e-7,
+    "negative": 0.000830400618724525,
+    "topNegative": "a building exterior"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol027.jpg",
+   "cls": "neg_homonym",
+   "title": "Chelsea hòa Nottingham Forest 2-2",
+   "split": "holdout",
+   "ms": 500,
+   "scores": {
+    "football": 4.5374022761279775e-7,
+    "negative": 0.00025301449932157993,
+    "topNegative": "a city street or seafront"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol028.jpg",
+   "cls": "neg_stadium",
+   "title": "Juventus đấu Dortmund tại Allianz",
+   "split": "holdout",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "hol029.jpg",
+   "cls": "neg_stadium",
+   "title": "Juventus đấu Dortmund tại Allianz",
+   "split": "holdout",
+   "ms": 511,
+   "scores": {
+    "football": 0.000014382380868482869,
+    "negative": 0.0007274282979778945,
+    "topNegative": "an empty stadium with no players"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol030.jpg",
+   "cls": "neg_stadium",
+   "title": "Juventus đấu Dortmund tại Allianz",
+   "split": "holdout",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "hol031.jpg",
+   "cls": "neg_logo",
+   "title": "Liên đoàn bóng đá công bố lịch thi đấu",
+   "split": "holdout",
+   "ms": 478,
+   "scores": {
+    "football": 0.0009580740588717163,
+    "negative": 0.0012027090415358543,
+    "topNegative": "a club logo or badge"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol032.jpg",
+   "cls": "neg_nonfootball",
+   "title": "Tin chuyển nhượng bóng đá nóng",
+   "split": "holdout",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "hol033.jpg",
+   "cls": "neg_nonfootball",
+   "title": "Tin chuyển nhượng bóng đá nóng",
+   "split": "holdout",
+   "ms": 520,
+   "scores": {
+    "football": 2.1874939193367027e-8,
+    "negative": 0.34494298696517944,
+    "topNegative": "a cathedral interior"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "negative_class"
+   }
+  }
+ ]
+}

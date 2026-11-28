@@ -81,6 +81,7 @@ describe("A3d wrong-person provenance (no model needed)", () => {
   const c = { title: "Mikel Arteta nói về trận đấu sắp tới", method: "og_image", sourceUrl: "https://x.example/a.jpg" };
   it("rejects a caption naming a different person, accepts the same person and generic captions", () => {
     expect(provenanceRejection({ ...c, hint: "Arsène Wenger 2016 (cropped)" })).toBe("entity_conflict");
+    expect(provenanceRejection({ ...c, hint: "Pep Guardiola Training FC Bayern München-5. Pep Guardiola, Trainer, beim Training" })).toBe("entity_conflict");
     expect(provenanceRejection({ ...c, hint: "Mikel Arteta 2019" })).toBeNull();
     expect(provenanceRejection({ ...c, hint: "Emirates Stadium matchday" })).toBeNull();
   });

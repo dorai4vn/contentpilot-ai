@@ -28,6 +28,21 @@ const SETS = {
     ["neg_logo", "football club crest emblem", "Bayern Munich chốt hợp đồng mới", null, 3],
     ["neg_nonfootball", "basketball game", "Tin bóng đá: đội bóng thắng trận cuối tuần", null, 2],
   ],
+  holdout2: [
+    ["pos_match", "Atlético Madrid match action", "Atlético Madrid thắng trận La Liga", /atl[eé]tico/i, 3],
+    ["pos_match", "AC Milan match action", "AC Milan ghi bàn ở trận Serie A", /milan/i, 3],
+    ["pos_portrait", "Thomas Tuchel", "Thomas Tuchel nói về trận đấu sắp tới", /tuchel/i, 3],
+    ["pos_press", "José Mourinho press conference", "José Mourinho họp báo trước trận đấu", /mourinho/i, 3],
+    ["pos_transfer", "Erling Haaland", "Erling Haaland ký hợp đồng mới", /haaland/i, 3],
+    ["neg_wrong_team", "Napoli match action", "Atlético Madrid thắng trận La Liga", /napoli/i, 3],
+    ["neg_wrong_person", "Antonio Conte", "Thomas Tuchel nói về trận đấu sắp tới", /conte/i, 3],
+    ["neg_wrong_person", "Diego Simeone", "José Mourinho họp báo trước trận đấu", /simeone/i, 3],
+    ["neg_homonym", "Milan cathedral Duomo", "AC Milan ghi bàn ở trận Serie A", null, 2],
+    ["neg_homonym", "Newcastle quayside bridge", "Newcastle thắng trận Premier League", null, 2],
+    ["neg_stadium", "football stadium empty exterior", "Atlético Madrid đấu Milan tại Metropolitano", null, 3],
+    ["neg_logo", "football club badge crest", "Atlético Madrid chốt hợp đồng mới", null, 3],
+    ["neg_nonfootball", "tennis match", "Tin bóng đá: đội bóng thắng trận cuối tuần", null, 2],
+  ],
   holdout: [
     ["pos_match", "Borussia Dortmund match action", "Dortmund thắng trận Bundesliga", /dortmund/i, 3],
     ["pos_match", "Juventus match action", "Juventus ghi bàn ở trận Serie A", /juventus/i, 3],
@@ -68,7 +83,7 @@ for (const [cls, q, title, expect, per] of SETS) {
       try {
         const r = await fetch(ii.thumburl, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
         if (!r.ok) { blocked.push(`${r.status} ${pg.title}`); if (r.status === 429) await sleep(3000); continue; }
-        const buf = Buffer.from(await r.arrayBuffer()); const file = `${split.slice(0, 3)}${String(++n).padStart(3, "0")}.${ii.thumbmime === "image/png" ? "png" : "jpg"}`;
+        const buf = Buffer.from(await r.arrayBuffer()); const file = `${split.slice(0, 3)+(split.endsWith("2") ? "2" : "")}${String(++n).padStart(3, "0")}.${ii.thumbmime === "image/png" ? "png" : "jpg"}`;
         writeFileSync(join(out, file), buf); seen.add(pg.title); got++;
         // alternate provenance method: article-embedded (og_image, hint = article alt/caption) vs external image search.
         meta.push({ file, cls, title, split, method: n % 2 ? "og_image" : "image_search", hint: caption });

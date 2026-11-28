@@ -87,6 +87,20 @@ export function personLikeNames(title: string): string[] {
   return matches.filter((name) => ![...known].some((k) => norm(name).includes(k))).map(norm);
 }
 
+/** Runs (>=2) of capitalised tokens in a hint, split at generic words / clubs so "Pep Guardiola Training FC Bayern" -> [pep, guardiola]. */
+function hintPersonRuns(hint: string): string[][] {
+  const runs: string[][] = [];
+  let current: string[] = [];
+  const flush = () => { if (current.length >= 2) runs.push(current); current = []; };
+  for (const raw of hint.split(/[\s.,;:()\[\]_\-–/]+/)) {
+    const token = norm(raw);
+    if (/^\p{Lu}[\p{Ll}'’]{2,}$/u.test(raw) && !HINT_GENERIC.has(token) && teamsIn(token).size === 0 && competitionsIn(token).size === 0) current.push(token);
+    else flush();
+  }
+  flush();
+  return runs;
+}
+
 const HINT_GENERIC = new Set(["stadium", "football", "soccer", "club", "match", "press", "conference", "training", "session", "players", "player", "team", "supporters", "fans", "league", "cup", "final", "semi", "road", "street", "park", "ground", "arena", "national", "premier", "champions", "world", "women", "men", "cropped", "file", "wikimedia", "commons", "action", "game", "manager", "coach", "head", "trophy", "celebration"]);
 
 export type EntityVerdict = "match" | "conflict" | "none";
@@ -116,12 +130,9 @@ export function compareEntities(title: string, hint: string): EntityVerdict {
   }
   if ([...hintTeams].some((team) => titleTeams.has(team))) return "match";
   // A3d: the hint names a DIFFERENT person (typed full name) and none of the title's people => wrong person, not "none".
-  if (titleNames.length > 0 && hintTeams.size === 0) {
+  if (titleNames.length > 0) {
     const titleParts = new Set(titleNames.flatMap((name) => name.split(/\s+/)));
-    const otherPeople = personLikeNames(hint).filter((name) => {
-      const parts = name.split(/\s+/);
-      return !parts.some((part) => HINT_GENERIC.has(part) || titleParts.has(part)) && teamsIn(name).size === 0 && competitionsIn(name).size === 0;
-    });
+    const otherPeople = hintPersonRuns(hint).filter((parts) => !parts.some((part) => titleParts.has(part)));
     if (otherPeople.length > 0) return "conflict";
   }
   const shared = new Set<string>();
