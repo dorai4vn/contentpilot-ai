@@ -1,0 +1,52 @@
+name: FN11-D1 isolated audit (one run)
+on:
+  push:
+    branches: [audit/fn11-d1-once]
+    paths: ['.github/workflows/fn11-d-audit.yml']
+permissions:
+  contents: read
+concurrency:
+  group: fn11-d1-once
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: >-
+      github.repository == 'dorai4vn/contentpilot-ai' &&
+      github.ref == 'refs/heads/audit/fn11-d1-once' &&
+      github.actor == 'dorai4vn' &&
+      github.triggering_actor == 'dorai4vn' &&
+      github.run_attempt == 1 &&
+      github.event.before == 'bc17167db1a3474c53900eacc6bd117896185231' &&
+      github.event.forced == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout fixed audit revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '70247872976d89e2ab5408d735c4c44fb273f833'
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify revision
+        run: test "$(git rev-parse HEAD)" = '70247872976d89e2ab5408d735c4c44fb273f833'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Verify cap and isolation
+        run: ./node_modules/.bin/vitest run src/lib/sports-news/fn11-audit.test.ts
+      - name: Run real audit (20 total caption attempts)
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+          FN11_D_AUDIT_OUT: ${{ runner.temp }}/fn11-d
+          GITHUB_SHA: '70247872976d89e2ab5408d735c4c44fb273f833'
+        run: ./node_modules/.bin/vitest run src/lib/sports-news/fn11-audit.run.test.ts
+      - name: Upload sanitized report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fn11-d-report
+          path: ${{ runner.temp }}/fn11-d/fn11-d-report.json
+          retention-days: 14
+          if-no-files-found: warn
