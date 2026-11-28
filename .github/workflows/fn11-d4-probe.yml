@@ -1,0 +1,75 @@
+name: FN11-D4d live caption validation
+on:
+  push:
+    branches: [audit/fn11-d4d-once]
+    paths: ['.github/workflows/fn11-d4-probe.yml']
+permissions:
+  contents: read
+concurrency:
+  group: fn11-d4-once
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: >-
+      github.repository == 'dorai4vn/contentpilot-ai' &&
+      github.ref == 'refs/heads/audit/fn11-d4d-once' &&
+      github.actor == 'dorai4vn' &&
+      github.triggering_actor == 'dorai4vn' &&
+      github.run_attempt == 1 &&
+      github.event.before == 'bc17167db1a3474c53900eacc6bd117896185231' &&
+      github.event.forced == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 'f22f6257069087beccf5f5650bd8a4ed8bb95d2a'
+          persist-credentials: false
+          fetch-depth: 1
+      - run: test "$(git rev-parse HEAD)" = 'f22f6257069087beccf5f5650bd8a4ed8bb95d2a'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Offline SDK regression
+        run: ./node_modules/.bin/vitest run src/lib/sports-news/fn11-audit.sdk.test.ts src/lib/sports-news/fn11-audit.test.ts src/lib/sports-news/editor.test.ts
+      - name: Prepare fixed one-request probe
+        run: |
+          cat > src/lib/sports-news/fn11-d4-probe.test.ts <<'EOF'
+          import { it, expect, vi } from "vitest";
+          import { mkdirSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          vi.mock("server-only", () => ({}));
+          import { createRealProvider, createCountedProvider, auditStory, probeVerdict } from "./fn11-audit";
+          it("one real caption request on explicitly synthetic source", async () => {
+            const real = createRealProvider();
+            const dir = process.env.FN11_D4_OUT!;
+            mkdirSync(dir, { recursive: true });
+            const save = (report: unknown) => writeFileSync(join(dir, "fn11-d4-report.json"), JSON.stringify(report, null, 2));
+            if (!real) {
+              save({ status: "BLOCKED", attempts: [], reason: "missing_or_invalid_configuration" });
+              expect(false, "Missing or invalid provider configuration").toBe(true);
+              return;
+            }
+            const counted = createCountedProvider(real, 1);
+            const item = { source: "synthetic diagnostic fixture", url: "https://example.test/a", title: "Arsenal thắng Man City 2-1", summary: "Arsenal thắng Man City 2-1 tại Premier League với hai bàn của Saka.", publishedAt: 1, kind: "match" as const };
+            const result = await auditStory(1, item, counted.provider, { findSource: vi.fn(async () => null) as never, findFallback: vi.fn(async () => null) as never, validateFallback: vi.fn(async () => null) as never, square: vi.fn(async () => { throw new Error('unexpected image crop'); }) as never });
+            const verdict = probeVerdict(counted.attempts, result.caption);
+            save({ status: verdict, checkedOutCommit: "f22f6257069087beccf5f5650bd8a4ed8bb95d2a", sourceType: "synthetic fixture, real provider response", cap: 1, model: real.model, attempts: counted.attempts, caption: { status: result.caption.status, stage: result.caption.stage, errorInfo: result.caption.errorInfo, guardReason: result.caption.guardReason, schemaIssues: result.caption.schemaIssues, finishReason: result.caption.finishReason, title: result.caption.title, body: result.caption.body }, imageAudit: false });
+            expect(counted.attempts.length).toBe(1);
+            expect(verdict, "See sanitized report").toBe("CAPTION_VALID");
+          }, 60000);
+          EOF
+      - name: Execute single provider request
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+          FN11_D4_OUT: ${{ runner.temp }}/fn11-d4
+        run: ./node_modules/.bin/vitest run src/lib/sports-news/fn11-d4-probe.test.ts --retry=0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: fn11-d4-report
+          path: ${{ runner.temp }}/fn11-d4/fn11-d4-report.json
+          retention-days: 14
+          if-no-files-found: warn
