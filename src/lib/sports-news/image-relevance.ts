@@ -48,7 +48,7 @@ const PERSON_PROMPTS = [
   "a footballer holding a club shirt at a signing",
   "an injured footballer receiving treatment",
 ] as const;
-export function positivePrompts(_topic: Topic): readonly string[] {
+export function positivePrompts(): readonly string[] {
   // Calibration (A3d) showed topic-specific subsets lose recall (a "match" title may legitimately carry a coach or
   // player image and vice versa), so every topic uses the union. Provenance/entity matching carries the topic logic.
   return [...FOOTBALL_PROMPTS, ...PERSON_PROMPTS];
@@ -145,7 +145,7 @@ export function decideFromScores(scores: RelevanceScores, football: number = DEF
   return scores.football >= scores.negative * margin ? null : "ambiguous";
 }
 
-type SigLipPipeline = (image: unknown, labels: string[]) => Promise<{ label: string; score: number }[]>;
+type SigLipPipeline = (image: unknown, labels: string[], options?: { hypothesis_template?: string }) => Promise<{ label: string; score: number }[]>;
 let pipelinePromise: Promise<SigLipPipeline> | null = null;
 
 /** Lazy singleton for the real local model. Any failure resolves to a rejected promise => fail closed (no retry storm). */
@@ -166,7 +166,7 @@ function loadPipeline(): Promise<SigLipPipeline> {
 
 export const localSigLipScorer: ImageScorer = async (jpeg, topic = "match") => {
   const classify = await loadPipeline();
-  const positives = positivePrompts(topic);
+  const positives = positivePrompts();
   const negatives = negativePrompts(topic);
   const labels = [...positives, ...negatives];
   const { RawImage } = await import("@huggingface/transformers");

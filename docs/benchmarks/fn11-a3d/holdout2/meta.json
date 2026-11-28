@@ -1,0 +1,202 @@
+[
+ {
+  "file": "hol2001.jpg",
+  "cls": "pos_match",
+  "title": "AC Milan ghi bàn ở trận Serie A",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "1974–75 Serie A - AC Milan v Inter Milan - Benetti's goal. Milan (Italy), San Siro, March 9, 1975. AC Milan – Inter Milan 3-0, Matchday 21 of 1974–75 Serie A: Milan midfielder Romeo Benetti (centre) beats Inter goalkeeper Ivano Bordon (no. 1) and scores at 39' the partial 2-0 for his team; Milan forward Egidio Calloni (left) observes the action."
+ },
+ {
+  "file": "hol2002.jpg",
+  "cls": "pos_match",
+  "title": "AC Milan ghi bàn ở trận Serie A",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "1932–33 Serie A - Milan FC v SS Lazio - Mario Magnozzi. Milan (Italy), San Siro, January 25, 1933. Milan FC – SS Lazio 0-0, Matchday 14 of the Italian League 1932–33 Serie A: Milan's forward Mario Magnozzi in action versus Lazio's defensive line."
+ },
+ {
+  "file": "hol2003.jpg",
+  "cls": "pos_match",
+  "title": "AC Milan ghi bàn ở trận Serie A",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "1966–67 Serie A - Inter Milan v AC Brescia - Angelo Domenghini and Fabio Cudicini. Milan (Italy), San Siro, October 23, 1966. Inter Milan – AC Brescia 1-0, Matchday 6 of 1966–67 Serie A: Inter's forward Angelo Domenghini (left) in action versus Brescia's goalkeeper Fabio Cudicini (no. 1)."
+ },
+ {
+  "file": "hol2004.jpg",
+  "cls": "pos_portrait",
+  "title": "Thomas Tuchel nói về trận đấu sắp tới",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "2019-07-17 SG Dynamo Dresden vs. Paris Saint-Germain by Sandro Halank–175. Test game, 17th July 2019: SG Dynamo Dresden vs. Paris Saint-Germain 1:6 (0:3)"
+ },
+ {
+  "file": "hol2005.jpg",
+  "cls": "pos_portrait",
+  "title": "Thomas Tuchel nói về trận đấu sắp tới",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Thomas Tuchel Chelsea. 14.09.2021.Великобритания, Лондон, «Стэмфорд Бридж». Лига Чемпионов УЕФА 2021/22, группа H, «Челси» — «Зенит»."
+ },
+ {
+  "file": "hol2006.jpg",
+  "cls": "pos_portrait",
+  "title": "Thomas Tuchel nói về trận đấu sắp tới",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "Thomas Tuchel. Coach of Borussia Dortmund Thomas Tuchel"
+ },
+ {
+  "file": "hol2007.jpg",
+  "cls": "pos_transfer",
+  "title": "Erling Haaland ký hợp đồng mới",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Erling Haaland 2023. Erling Haaland playing for Manchester City against RB Leipzig in a UEFA Champions League match at the Red Bull Arena, Leipzig on 22 February 2023"
+ },
+ {
+  "file": "hol2008.jpg",
+  "cls": "pos_transfer",
+  "title": "Erling Haaland ký hợp đồng mới",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "Erling Braut Haaland Norway. Erling Braut Haaland playing for Norway during nations league 2026/2027."
+ },
+ {
+  "file": "hol2009.jpg",
+  "cls": "pos_transfer",
+  "title": "Erling Haaland ký hợp đồng mới",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "ManCity20240722-031 (cropped). Manchester City open practice for the FC Series in Cary, North Carolina"
+ },
+ {
+  "file": "hol2010.jpg",
+  "cls": "neg_wrong_team",
+  "title": "Atlético Madrid thắng trận La Liga",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "Napoli Femminile 2021-22. Squad of SSD Napoli Femminile on 6 February 2022 for the match Fiorentina-Napoli, 14th round of 2021-22 Serie A"
+ },
+ {
+  "file": "hol2011.jpg",
+  "cls": "neg_wrong_team",
+  "title": "Atlético Madrid thắng trận La Liga",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Serie B Femminile Napoli vs Trento 2022-23. Squads of SSD Napoli Femminile and Trento CF on 5 February 2023 preparing for the 16th round of 2022-23 Serie B Women"
+ },
+ {
+  "file": "hol2012.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Thomas Tuchel nói về trận đấu sắp tới",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "20150616 Antonio Conte. 20150616 - Portugal - Italie - Genève - Antonio Conte"
+ },
+ {
+  "file": "hol2013.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Thomas Tuchel nói về trận đấu sắp tới",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Antonio Conte December 2016. Chelsea manager Antonio Conte celebrates a victory over W.B.A. at Stamford Bridge, December 2016"
+ },
+ {
+  "file": "hol2014.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Thomas Tuchel nói về trận đấu sắp tới",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "Antonio Conte 20160810. Antonio Conte, Chelsea Open Training Day 2016/17"
+ },
+ {
+  "file": "hol2015.jpg",
+  "cls": "neg_wrong_person",
+  "title": "José Mourinho họp báo trước trận đấu",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Diego Simeone - 01. Diego Simeone during a news conference after a football game as coach of Atlético de Madrid."
+ },
+ {
+  "file": "hol2016.jpg",
+  "cls": "neg_wrong_person",
+  "title": "José Mourinho họp báo trước trận đấu",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "Diego Simeone. Diego Simeone nel 2019 durante una conferenza stampa"
+ },
+ {
+  "file": "hol2017.jpg",
+  "cls": "neg_wrong_person",
+  "title": "José Mourinho họp báo trước trận đấu",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "25th Laureus World Sports Awards - Red Carpet - Cholo Simeone - 240422 192608. Diego ‘Cholo’ Simeone, the iconic Argentine football manager, poses with his wife, Carla Pereyra, at the 25th Laureus World Sports Awards. Known for his passionate leadership of Atlético Madrid, Simeone has become a celebrated figure in world football."
+ },
+ {
+  "file": "hol2018.jpg",
+  "cls": "neg_homonym",
+  "title": "AC Milan ghi bàn ở trận Serie A",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "View west along Duomo roof, Milan. Looking west along the roof of the Duomo , Milan"
+ },
+ {
+  "file": "hol2019.jpg",
+  "cls": "neg_homonym",
+  "title": "AC Milan ghi bàn ở trận Serie A",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Milano - Duomo di Milano - Guglie, composizione - 2026-09-08 20-59-21 001. The three spires depicted in the picture were photographed from Piazza del Duomo, at approximately 45°27'49.4\"N 9°11'24.6\"E . From left to right, they are the spire of Saint Vitalis, no. 18; the spire of Saint Agricola, no. 1; and the spire of Saint Genesius, no. 2. Shooting from below makes the towers look tall and grand a"
+ },
+ {
+  "file": "hol2020.jpg",
+  "cls": "neg_homonym",
+  "title": "Newcastle thắng trận Premier League",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "Newcastle Quayside with bridges. Gateshead"
+ },
+ {
+  "file": "hol2021.jpg",
+  "cls": "neg_homonym",
+  "title": "Newcastle thắng trận Premier League",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Newcastle Quayside at The Millennium Bridge - geograph.org.uk - 4110963. Newcastle Quayside at The Millennium Bridge"
+ },
+ {
+  "file": "hol2022.jpg",
+  "cls": "neg_logo",
+  "title": "Atlético Madrid chốt hợp đồng mới",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "Luca Soccer Club Badge. Luca Soccer Club crest"
+ },
+ {
+  "file": "hol2023.jpg",
+  "cls": "neg_logo",
+  "title": "Atlético Madrid chốt hợp đồng mới",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Çaykur Rizespor Logo. Caykur Rizespor, Rizespor Logo, Rizespor Emblem, Rizespor Crest, Rizespor Badge, Turkish Football, Turkish Super Lig, Super Lig, Turkish Soccer, Football Club Logo, Football Crest, Football Badge, Black Sea Football, Atmaca"
+ },
+ {
+  "file": "hol2024.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Tin bóng đá: đội bóng thắng trận cuối tuần",
+  "split": "holdout2",
+  "method": "image_search",
+  "hint": "Tennis Match at EuroGames 2024. Tennis Match at EuroGames 2024, held on July 18, 2024"
+ },
+ {
+  "file": "hol2025.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Tin bóng đá: đội bóng thắng trận cuối tuần",
+  "split": "holdout2",
+  "method": "og_image",
+  "hint": "Tennis Match at EuroGames 2024 3. Tennis Match at EuroGames 2024, held on July 18, 2024"
+ }
+]
