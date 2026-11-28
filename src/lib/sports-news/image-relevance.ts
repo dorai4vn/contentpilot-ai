@@ -26,22 +26,32 @@ import { squareSportsPhoto } from "./square-photo";
 
 export const IMAGE_MODEL_ID = "Xenova/siglip-base-patch16-224"; // ONNX export of google/siglip-base-patch16-224 (Apache-2.0)
 export const IMAGE_MODEL_REVISION = "4649052661e53c7000355844105f8a1792088239";
-export const IMAGE_POLICY_VERSION = "fn11-a3b.1";
+export const IMAGE_POLICY_VERSION = "fn11-a3d.1";
 
+/**
+ * Score semantics (verified in transformers.js pipelines.js): for SigLIP the pipeline returns an INDEPENDENT sigmoid
+ * probability per prompt (not softmax), after wrapping each label in hypothesis_template. Absolute values are tiny
+ * (a clear football match scores ~0.2-0.9, a portrait ~0.05-0.6, non-football ~0.00x), so the A3b threshold of 0.15
+ * rejected most legitimate images. A3d calibrates the decision on the football-vs-negative ratio plus a low floor.
+ */
+export const HYPOTHESIS_TEMPLATE = "This is a photo of {}.";
 export const FOOTBALL_PROMPTS = [
-  "a photo of football players playing a soccer match on a pitch",
-  "a photo of a footballer in action during a soccer game",
-  "a photo of football players celebrating a goal",
+  "football players playing a soccer match on a pitch",
+  "a footballer in action during a soccer game",
+  "football players celebrating a goal",
 ] as const;
 /** Topic-aware positives: portraits, press conferences, transfers and injuries are legitimate football news images. */
-export const TOPIC_PROMPTS: Record<Exclude<Topic, "match">, readonly string[]> = {
-  portrait: ["a photo of a professional footballer in a football kit", "a photo of a football coach or manager at a match"],
-  press_conference: ["a photo of a football coach or player at a press conference with club backdrop", "a photo of a football manager speaking to the media"],
-  transfer: ["a photo of a footballer holding a club shirt at a signing", "a photo of a professional footballer in a football kit"],
-  injury: ["a photo of an injured footballer on the pitch receiving treatment", "a photo of a professional footballer in a football kit"],
-};
-export function positivePrompts(topic: Topic): readonly string[] {
-  return topic === "match" ? FOOTBALL_PROMPTS : [...TOPIC_PROMPTS[topic], ...FOOTBALL_PROMPTS.slice(0, 1)];
+const PERSON_PROMPTS = [
+  "a professional footballer in a football kit",
+  "a football coach or manager",
+  "a football coach speaking at a press conference",
+  "a footballer holding a club shirt at a signing",
+  "an injured footballer receiving treatment",
+] as const;
+export function positivePrompts(_topic: Topic): readonly string[] {
+  // Calibration (A3d) showed topic-specific subsets lose recall (a "match" title may legitimately carry a coach or
+  // player image and vice versa), so every topic uses the union. Provenance/entity matching carries the topic logic.
+  return [...FOOTBALL_PROMPTS, ...PERSON_PROMPTS];
 }
 /** For person-centred topics a close-up person is expected, so that negative class is dropped. */
 export function negativePrompts(topic: Topic): readonly string[] {
@@ -49,13 +59,15 @@ export function negativePrompts(topic: Topic): readonly string[] {
 }
 export const NEGATIVE_PROMPTS = [
   "a painting or artwork",
-  "a photo of a building exterior",
-  "a photo of a city street or seafront",
+  "a building exterior",
+  "a city street or seafront",
   "a club logo or badge",
   "an empty stadium with no players",
-  "a photo of a landscape or nature",
+  "a landscape or nature",
   "a portrait of a person not playing sport",
-  "a photo of basketball or another sport",
+  "basketball or another sport",
+  "a cathedral interior",
+  "a map or diagram",
 ] as const;
 
 export type RelevanceScores = { football: number; negative: number; topNegative: string };
@@ -80,7 +92,7 @@ export type RelevanceRejection =
   | "age_group_conflict" | "entity_conflict" | "not_corroborated" | "invalid_scores" | "model_busy" | "low_football_score" | "negative_class" | "ambiguous";
 
 const ARTICLE_METHODS = ["rss_media", "og_image", "twitter_image", "json_ld", "lead_image"];
-export const DEFAULT_THRESHOLDS = { football: 0.15, margin: 3, timeoutMs: 25_000 } as const;
+export const DEFAULT_THRESHOLDS = { football: 0.02, margin: 3, timeoutMs: 25_000 } as const;
 
 function envNumber(name: string, fallback: number) {
   const value = Number(process.env[name]);
@@ -158,7 +170,7 @@ export const localSigLipScorer: ImageScorer = async (jpeg, topic = "match") => {
   const negatives = negativePrompts(topic);
   const labels = [...positives, ...negatives];
   const { RawImage } = await import("@huggingface/transformers");
-  const results = await classify(await RawImage.fromBlob(new Blob([Buffer.from(jpeg)], { type: "image/jpeg" })), labels);
+  const results = await classify(await RawImage.fromBlob(new Blob([Buffer.from(jpeg)], { type: "image/jpeg" })), labels, { hypothesis_template: HYPOTHESIS_TEMPLATE });
   const byLabel = new Map(results.map((result) => [result.label, result.score]));
   const football = Math.max(...positives.map((label) => byLabel.get(label) ?? Number.NaN));
   let negative = 0;

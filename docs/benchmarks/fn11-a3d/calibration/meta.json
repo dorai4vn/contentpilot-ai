@@ -1,0 +1,258 @@
+[
+ {
+  "file": "cal001.jpg",
+  "cls": "pos_match",
+  "title": "Man City thắng trận Premier League",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Dynamo Kyiv - Manchester City (2016-02-24). Duel between Lukasz Teodorczyk (Kyiv, 91, white) and Nicolás Otamendi (Manchester, 30, yellow) during UEFA Champion's League match (Dynamo Kyiv - Manchester City, last 16 1st leg)."
+ },
+ {
+  "file": "cal002.jpg",
+  "cls": "pos_match",
+  "title": "Man City thắng trận Premier League",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "2021-12-07 Fußball, Männer, UEFA Champions League, RB Leipzig - Manchester City FC 1DX 2713 by Stepro. Fußball, Männer, UEFA Champions League, RB Leipzig - Manchester City FC: Fernandinho (Manchester City, 25); Freisteller, Einzelbild, Aktion, action"
+ },
+ {
+  "file": "cal003.jpg",
+  "cls": "pos_match",
+  "title": "Man City thắng trận Premier League",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Dynamo Kyiv - Manchester City (2016-02-24) 2. Lukasz Teodorczyk (Kyiv, 91, white) shooting, among three Manchester players during UEFA Champion's League match (Dynamo Kyiv - Manchester City, last 16 1st leg)."
+ },
+ {
+  "file": "cal004.jpg",
+  "cls": "pos_match",
+  "title": "Bayern Munich ghi bàn ở trận Bundesliga",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Bayern Munchen players. Alcuni giocatori del Bayern Monaco durante la partita di Champions League contro la Lokomotiv Mosca"
+ },
+ {
+  "file": "cal005.jpg",
+  "cls": "pos_match",
+  "title": "Bayern Munich ghi bàn ở trận Bundesliga",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Flickr - tpower1978 - Oli, Oli, Oli Kahn. SEPTEMBER 2, 2008 - Football : Oliver Kahn of Munich in action during the his farewell match between FC Bayern Muenchen and Germany at the Allianz Arena on September 2, 2008 in Munich, Germany. (Photo by Tsutomu Takasu)"
+ },
+ {
+  "file": "cal006.jpg",
+  "cls": "pos_match",
+  "title": "Bayern Munich ghi bàn ở trận Bundesliga",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "D-AIHH 2 A340-642 Lufthansa MAN 02APR14 (13583210944). Quite possibly the only Lufthansa mainline aircraft in service today, due to the pilots strike. I understand this was flown by Management Pilots and operated a charter flight to get the Bayern Munich soccer team back home after their match with Manchester United last night (01-Apr-14)."
+ },
+ {
+  "file": "cal007.jpg",
+  "cls": "pos_portrait",
+  "title": "Mikel Arteta nói về trận đấu sắp tới",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Mikel Arteta 2021 (cropped). Mikel Arteta managing Arsenal F.C. in 2021"
+ },
+ {
+  "file": "cal008.jpg",
+  "cls": "pos_portrait",
+  "title": "Mikel Arteta nói về trận đấu sắp tới",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Mikel Arteta 20111017. Mikel Arteta during a match between Arsenal and Sunderland"
+ },
+ {
+  "file": "cal009.jpg",
+  "cls": "pos_portrait",
+  "title": "Mikel Arteta nói về trận đấu sắp tới",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Mikel Arteta (cropped). Mikel Arteta"
+ },
+ {
+  "file": "cal010.jpg",
+  "cls": "pos_press",
+  "title": "Carlo Ancelotti họp báo trước trận đấu",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Carlo Ancelotti 2012 (cropped). Paris St. Germain coach Carlo Ancelotti attends a Press conference in Doha."
+ },
+ {
+  "file": "cal011.jpg",
+  "cls": "pos_press",
+  "title": "Carlo Ancelotti họp báo trước trận đấu",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Carlo Ancelotti 2016. Carlo Ancelotti at a post-game press-conference after a Champions League game between FC Bayern Munich and FC Rostov."
+ },
+ {
+  "file": "cal012.jpg",
+  "cls": "pos_press",
+  "title": "Carlo Ancelotti họp báo trước trận đấu",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Carlo Ancelotti 2012-12-29. Paris Saint-Germain coach Carlo Ancelotti attends a Press conference in Doha."
+ },
+ {
+  "file": "cal013.jpg",
+  "cls": "pos_transfer",
+  "title": "Kylian Mbappé gia nhập Real Madrid",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Kylian Mbappé 2018. Kylian Mbappé with France receiving his Best Young Player Award in the 2018 FIFA World Cup"
+ },
+ {
+  "file": "cal014.jpg",
+  "cls": "pos_transfer",
+  "title": "Kylian Mbappé gia nhập Real Madrid",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Kylian Mbappé (46369981091). Kylian Mbappé"
+ },
+ {
+  "file": "cal015.jpg",
+  "cls": "pos_transfer",
+  "title": "Kylian Mbappé gia nhập Real Madrid",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Kylian Mbappé (cropped). Kylian Mbappé with Paris Saint-Germain in 2018"
+ },
+ {
+  "file": "cal016.jpg",
+  "cls": "neg_wrong_team",
+  "title": "Man City thắng trận Premier League",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "2022-07-21 Fußball, Männer,Freundschaftsspiel, RB Leipzig - FC Liverpool 1DX 2109 by Stepro. Fußball, Männer,Freundschaftsspiel, RB Leipzig - FC Liverpool: Marcel Halstenberg (RB Leipzig, 23); Freisteller, Einzelbild, Aktion, action"
+ },
+ {
+  "file": "cal017.jpg",
+  "cls": "neg_wrong_team",
+  "title": "Man City thắng trận Premier League",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "2022-07-21 Fußball, Männer,Freundschaftsspiel, RB Leipzig - FC Liverpool 1DX 2212 by Stepro. Fußball, Männer,Freundschaftsspiel, RB Leipzig - FC Liverpool: Fabio Carvalho (FC Liverpool, 28); Freisteller, Einzelbild, Aktion, action"
+ },
+ {
+  "file": "cal018.jpg",
+  "cls": "neg_wrong_team",
+  "title": "Man City thắng trận Premier League",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "2022-07-21 Fußball, Männer,Freundschaftsspiel, RB Leipzig - FC Liverpool 1DX 2096 by Stepro. Fußball, Männer,Freundschaftsspiel, RB Leipzig - FC Liverpool: Marcel Halstenberg (RB Leipzig, 23); Freisteller, Einzelbild, Aktion, action"
+ },
+ {
+  "file": "cal019.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Mikel Arteta nói về trận đấu sắp tới",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "25th Laureus World Sports Awards - Red Carpet - Arsène Wenger - 240422 192850 (cropped). Arsène Wenger, the renowned French football manager and former Arsenal head coach, graced the red carpet at the 25th Laureus World Sports Awards held in Madrid."
+ },
+ {
+  "file": "cal020.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Mikel Arteta nói về trận đấu sắp tới",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Arsène Wenger apportant la Coupe de la Ligue (2019). Arsène Wenger with the French League Cup (2019)"
+ },
+ {
+  "file": "cal021.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Mikel Arteta nói về trận đấu sắp tới",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Arsene Wenger JHayes (cropped). Arsenal manager Arsène Wenger delivers lecture to student sports journalists at London College of Communication, 26th November 2012. Cropped from File:Arsene Wenger JHayes.jpg"
+ },
+ {
+  "file": "cal022.jpg",
+  "cls": "neg_homonym",
+  "title": "Arsenal đối đầu Man City ở Premier League",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Canaletto - The Piazza San Marco in Venice - Google Art Project. The paving of the Piazza San Marco in Venice was replaced between 1723 and 1734 as designed by Andrea Tirali . In the present canvas the areas of paving nearest to the Procuratie are completed but the central element is unfinished. This central area would have a geometrical design, as can be seen in the canvas by Canaletto in the col"
+ },
+ {
+  "file": "cal023.jpg",
+  "cls": "neg_homonym",
+  "title": "Arsenal đối đầu Man City ở Premier League",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Ca' Rezzonico - Il rio dei Mendicanti - Canaletto. Il rio dei Mendicanti (View of Venice: Rio dei Mendicanti), by Canaletto. Portego paintings, Ca' Rezzonico, Venice"
+ },
+ {
+  "file": "cal024.jpg",
+  "cls": "neg_homonym",
+  "title": "Brighton thắng Everton ở Premier League",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Brighton beach and seafront - geograph.org.uk - 3287292. Brighton beach and seafront"
+ },
+ {
+  "file": "cal025.jpg",
+  "cls": "neg_homonym",
+  "title": "Brighton thắng Everton ở Premier League",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Brighton Beach and seafront - geograph.org.uk - 3287804. Brighton Beach and seafront"
+ },
+ {
+  "file": "cal026.jpg",
+  "cls": "neg_stadium",
+  "title": "Man City đấu Arsenal tại Etihad",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Washington Football Team entering empty MetLife Stadium. Washington Football Team vs. New York Giants at MetLife Stadium in East Rutherford, NJ. October 18, 2020 (All-Pro Reels Photography)"
+ },
+ {
+  "file": "cal027.jpg",
+  "cls": "neg_stadium",
+  "title": "Man City đấu Arsenal tại Etihad",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Emirates stadium. Empty Emirates Stadium in London, ready for the next game"
+ },
+ {
+  "file": "cal028.jpg",
+  "cls": "neg_stadium",
+  "title": "Man City đấu Arsenal tại Etihad",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Social distancing seat markings at the Dripping Pan Lewes FC Women v London Bees 30 08 2020 pre season-38 (50288917453). Lewes FC Women v London Bees 30 08 2020 pre season-38.jpg"
+ },
+ {
+  "file": "cal029.jpg",
+  "cls": "neg_logo",
+  "title": "Bayern Munich chốt hợp đồng mới",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Çaykur Rizespor Logo. Caykur Rizespor, Rizespor Logo, Rizespor Emblem, Rizespor Crest, Rizespor Badge, Turkish Football, Turkish Super Lig, Super Lig, Turkish Soccer, Football Club Logo, Football Crest, Football Badge, Black Sea Football, Atmaca"
+ },
+ {
+  "file": "cal030.jpg",
+  "cls": "neg_logo",
+  "title": "Bayern Munich chốt hợp đồng mới",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "SKV-Wappen. club crest of SKV Rutesheim"
+ },
+ {
+  "file": "cal031.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Tin bóng đá: đội bóng thắng trận cuối tuần",
+  "split": "calibration",
+  "method": "og_image",
+  "hint": "Maccabi Tel Aviv basketball team playing against the Phoenix Suns (FL63617771). Maccabi Tel Aviv basketball team playing against the Phoenix Suns."
+ },
+ {
+  "file": "cal032.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Tin bóng đá: đội bóng thắng trận cuối tuần",
+  "split": "calibration",
+  "method": "image_search",
+  "hint": "Maccabi Tel Aviv basketball team playing against the Phoenix Suns (FL63618101). Maccabi Tel Aviv basketball team playing against the Phoenix Suns."
+ }
+]

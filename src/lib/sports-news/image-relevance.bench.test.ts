@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { validateImageRelevance } from "./image-relevance";
+import { localSigLipScorer, validateImageRelevance, type RelevanceScores } from "./image-relevance";
 
 vi.mock("server-only", () => ({}));
 
@@ -15,20 +15,22 @@ const dir = process.env.FN11_BENCH_DIR;
 describe.skipIf(!dir || !existsSync(join(dir, "meta.json")))("FN11-A2 real-model benchmark", () => {
   it("classifies the disposable benchmark set", async () => {
     const meta: { file: string; cls: string; title: string; split?: string; hint?: string; method?: string }[] = JSON.parse(readFileSync(join(dir!, "meta.json"), "utf8"));
-    const rows: { cls: string; title: string; split: string; ms: number; verdict: Awaited<ReturnType<typeof validateImageRelevance>> }[] = [];
+    const rows: { file: string; scores: RelevanceScores | null; cls: string; title: string; split: string; ms: number; verdict: Awaited<ReturnType<typeof validateImageRelevance>> }[] = [];
     let peak = process.memoryUsage().rss;
     for (const m of meta) {
       const started = performance.now();
-      const verdict = await validateImageRelevance(readFileSync(join(dir!, m.file)), { title: m.title, method: m.method ?? "og_image", hint: m.hint, sourceUrl: "https://x.example/a.jpg" });
+      let scores: RelevanceScores | null = null; // raw finite scores recorded per row (A3d)
+      const recording = async (jpeg: Uint8Array, topic?: Parameters<typeof localSigLipScorer>[1]) => (scores = await localSigLipScorer(jpeg, topic));
+      const verdict = await validateImageRelevance(readFileSync(join(dir!, m.file)), { title: m.title, method: m.method ?? "og_image", hint: m.hint, sourceUrl: `https://x.example/${m.file}` }, { scorer: recording });
       const ms = Math.round(performance.now() - started);
       peak = Math.max(peak, process.memoryUsage().rss);
-      rows.push({ cls: m.cls, title: m.title, split: m.split ?? "calibration", ms, verdict });
+      rows.push({ file: m.file, cls: m.cls, title: m.title, split: m.split ?? "calibration", ms, scores, verdict });
     }
     // Confusion counts per split. Thresholds must be tuned on "calibration" only; "holdout" is reported, never tuned on.
     const confusion = (split: string) => {
       const part = rows.filter((r) => r.split === split);
       const pos = part.filter((r) => r.cls.startsWith("pos"));
-      const neg = part.filter((r) => r.cls.startsWith("neg"));
+      const neg = part.filter((r) => r.cls.startsWith("neg") || r.cls.startsWith("info"));
       return {
         split, positives: pos.length, truePass: pos.filter((r) => r.verdict.ok).length, falseReject: pos.filter((r) => !r.verdict.ok).length,
         negatives: neg.length, falseAccept: neg.filter((r) => r.verdict.ok).length, trueReject: neg.filter((r) => !r.verdict.ok).length,
@@ -42,6 +44,6 @@ describe.skipIf(!dir || !existsSync(join(dir, "meta.json")))("FN11-A2 real-model
     };
     writeFileSync(join(dir!, "bench-result.json"), JSON.stringify(summary, null, 1));
     console.log(JSON.stringify({ ...summary, rows: undefined }));
-    expect(summary.holdout.falseAccept).toBe(0);
+    expect(summary.holdout.falseAccept + summary.calibration.falseAccept).toBe(0);
   }, 600_000);
 });

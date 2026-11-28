@@ -87,6 +87,8 @@ export function personLikeNames(title: string): string[] {
   return matches.filter((name) => ![...known].some((k) => norm(name).includes(k))).map(norm);
 }
 
+const HINT_GENERIC = new Set(["stadium", "football", "soccer", "club", "match", "press", "conference", "training", "session", "players", "player", "team", "supporters", "fans", "league", "cup", "final", "semi", "road", "street", "park", "ground", "arena", "national", "premier", "champions", "world", "women", "men", "cropped", "file", "wikimedia", "commons", "action", "game", "manager", "coach", "head", "trophy", "celebration"]);
+
 export type EntityVerdict = "match" | "conflict" | "none";
 
 /**
@@ -100,14 +102,28 @@ export type EntityVerdict = "match" | "conflict" | "none";
 export function compareEntities(title: string, hint: string): EntityVerdict {
   const titleTeams = teamsIn(title);
   const hintTeams = teamsIn(hint);
-  const extra = [...hintTeams].filter((team) => !titleTeams.has(team));
+  const hintNorm = norm(hint);
+  const titleNames = personLikeNames(title);
+  // A3d: a full person name from the title found in the hint is stronger than a team mismatch (players change clubs
+  // and play for national teams), so it is checked first.
+  for (const name of titleNames) if (name.split(/\s+/).every((part) => hintNorm.includes(part))) return "match";
   if (hintTeams.size > 0 && titleTeams.size > 0) {
-    if (extra.length > 0 && ![...hintTeams].some((team) => titleTeams.has(team))) return "conflict";
-    if (extra.length > 0) return "conflict"; // hint adds a team that is not part of the story (e.g. title Arsenal-City, hint Chelsea)
+    const shared = [...hintTeams].filter((team) => titleTeams.has(team));
+    const extra = [...hintTeams].filter((team) => !titleTeams.has(team));
+    if (shared.length === 0) return "conflict"; // hint names only OTHER clubs (wrong team)
+    // Hint adds a team that is not part of the story (title Arsenal-City, hint Arsenal v Chelsea): stay strict.
+    return extra.length > 0 ? "conflict" : "match";
   }
   if ([...hintTeams].some((team) => titleTeams.has(team))) return "match";
-  const hintNorm = norm(hint);
-  for (const name of personLikeNames(title)) if (name.split(/\s+/).every((part) => hintNorm.includes(part))) return "match";
+  // A3d: the hint names a DIFFERENT person (typed full name) and none of the title's people => wrong person, not "none".
+  if (titleNames.length > 0 && hintTeams.size === 0) {
+    const titleParts = new Set(titleNames.flatMap((name) => name.split(/\s+/)));
+    const otherPeople = personLikeNames(hint).filter((name) => {
+      const parts = name.split(/\s+/);
+      return !parts.some((part) => HINT_GENERIC.has(part) || titleParts.has(part)) && teamsIn(name).size === 0 && competitionsIn(name).size === 0;
+    });
+    if (otherPeople.length > 0) return "conflict";
+  }
   const shared = new Set<string>();
   const titleTokens = norm(title).match(/[a-z0-9]{4,}/g) ?? [];
   const hintTokens = new Set(hintNorm.match(/[a-z0-9]{4,}/g) ?? []);

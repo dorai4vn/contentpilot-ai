@@ -11,8 +11,8 @@ const ctx = { title: "Arsenal vs Man City", method: "og_image", sourceUrl: "http
 describe("decideFromScores", () => {
   it("passes a clear football image and rejects negatives/ambiguity", () => {
     expect(decideFromScores({ football: 0.6, negative: 0.1, topNegative: "" })).toBeNull();
-    expect(decideFromScores({ football: 0.05, negative: 0.4, topNegative: "art" })).toBe("negative_class");
-    expect(decideFromScores({ football: 0.05, negative: 0.01, topNegative: "" })).toBe("low_football_score");
+    expect(decideFromScores({ football: 0.01, negative: 0.4, topNegative: "art" })).toBe("negative_class");
+    expect(decideFromScores({ football: 0.01, negative: 0.001, topNegative: "" })).toBe("low_football_score");
     expect(decideFromScores({ football: 0.3, negative: 0.2, topNegative: "street" })).toBe("ambiguous");
   });
 });
@@ -66,11 +66,22 @@ describe("A3b hardening (MOCK scorer; not real visual QC)", () => {
     expect(seen).toEqual(["press_conference"]);
     resetRelevanceStateForTests();
     let running = 0; let maxRunning = 0;
-    const slow = async () => { running++; maxRunning = Math.max(maxRunning, running); await new Promise((r) => setTimeout(r, 80)); running--; return { football: 0.7, negative: 0.01, topNegative: "" }; };
+    let started!: () => void; const firstStarted = new Promise<void>((resolve) => { started = resolve; });
+    const slow = async () => { started(); running++; maxRunning = Math.max(maxRunning, running); await new Promise((r) => setTimeout(r, 600)); running--; return { football: 0.7, negative: 0.01, topNegative: "" }; };
     const first = validateImageRelevance(bytes, { ...ctx, hint: "a" }, { scorer: slow, timeoutMs: 20 });
-    const second = validateImageRelevance(bytes, { ...ctx, hint: "b" }, { scorer: slow, timeoutMs: 500 });
+    await firstStarted; // deterministic order: the second call is issued only once the first inference is really running
+    const second = validateImageRelevance(bytes, { ...ctx, hint: "b" }, { scorer: slow, timeoutMs: 3000 });
     expect(await first).toEqual({ ok: false, reason: "model_timeout" });
     expect(await second).toEqual({ ok: false, reason: "model_busy" });
     expect(maxRunning).toBe(1);
+  });
+});
+
+describe("A3d wrong-person provenance (no model needed)", () => {
+  const c = { title: "Mikel Arteta nói về trận đấu sắp tới", method: "og_image", sourceUrl: "https://x.example/a.jpg" };
+  it("rejects a caption naming a different person, accepts the same person and generic captions", () => {
+    expect(provenanceRejection({ ...c, hint: "Arsène Wenger 2016 (cropped)" })).toBe("entity_conflict");
+    expect(provenanceRejection({ ...c, hint: "Mikel Arteta 2019" })).toBeNull();
+    expect(provenanceRejection({ ...c, hint: "Emirates Stadium matchday" })).toBeNull();
   });
 });
