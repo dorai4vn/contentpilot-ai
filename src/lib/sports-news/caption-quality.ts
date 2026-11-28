@@ -5,7 +5,11 @@
  * padded or invented). It checks grounding heuristically; it is NOT a semantic fact check.
  */
 export class CaptionQualityError extends Error {
-  constructor(readonly reason: CaptionRejectReason) { super(`sports_caption_${reason}`); }
+  /**
+   * `detail` is set only for ungrounded_number and holds bounded NUMERIC tokens (digits plus one "." decimal mark, max 12 chars,
+   * max 8 each): the offending caption tokens and the source tokens. Never free text, so it cannot leak model output.
+   */
+  constructor(readonly reason: CaptionRejectReason, readonly detail?: { offending: string[]; source: string[] }) { super(`sports_caption_${reason}`); }
 }
 export type CaptionRejectReason =
   | "low_information_source" | "ungrounded_number" | "invented_quote" | "meta_language" | "generic_filler" | "repeated_phrasing";
@@ -18,9 +22,27 @@ const META = /(bài viết|bài báo|nội dung rss|tóm tắt|nguồn tin cho b
 const FILLER = /(thật sự đáng chú ý|điều này cho thấy rằng|không thể phủ nhận|chắc chắn sẽ còn|hãy cùng chờ đợi|cuộc chơi còn dài|thời gian sẽ trả lời|sự kiện đáng chú ý)/u;
 const QUOTE = /["“«„]([^"”»“]{4,})["”»]/gu;
 
-function numbers(text: string): string[] {
-  return (text.match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => n.replace(/[.,]/g, ""));
+const GROUPED = /^\d{1,3}(?:[.,]\d{3})+$/;
+/**
+ * Canonical numeric tokens. Thousands grouping ("1,000" / "1.000") is stripped, but a decimal ("1.5", "2,5") stays "1.5" / "2.5",
+ * so 1.5 and 15 are different facts. A trailing/leading separator is punctuation, not part of the number.
+ */
+export function numbers(text: string): string[] {
+  return (text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => (GROUPED.test(n) ? n.replace(/[.,]/g, "") : n.replace(",", ".")));
 }
+
+// Small number words (en + vi). Only 2..12: "one"/"một" are ordinary articles/pronouns and would ground a fabricated "1".
+const WORDS: Record<string, string> = {
+  two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12",
+  hai: "2", bốn: "4", sáu: "6", bảy: "7", tám: "8", chín: "9", mười: "10",
+};
+const WORD = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.keys(WORDS).join("|")})(?![\\p{L}\\p{N}])`, "gu");
+function sourceNumbers(text: string): Set<string> {
+  const set = new Set(numbers(text));
+  for (const m of text.matchAll(WORD)) set.add(WORDS[m[1]]);
+  return set;
+}
+const safeToken = (n: string) => (/^\d{1,12}(?:\.\d{1,12})?$/.test(n) ? n : "?");
 
 function sentences(text: string): string[] {
   return text.split(/(?<=[.!?…])\s+|\n+/u).map((s) => fold(s).replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim()).filter((s) => s.split(" ").length >= 4);
@@ -30,8 +52,9 @@ export function validateSportsCaption(caption: { title: string; body: string }, 
   const src = fold(`${source.title} ${source.summary}`);
   const text = fold(`${caption.title}\n${caption.body}`);
   if (src.replace(/\s+/g, " ").trim().length < MIN_SOURCE_CHARS) throw new CaptionQualityError("low_information_source");
-  const known = new Set(numbers(src));
-  if (numbers(text).some((n) => !known.has(n))) throw new CaptionQualityError("ungrounded_number");
+  const known = sourceNumbers(src);
+  const offending = numbers(text).filter((n) => !known.has(n));
+  if (offending.length) throw new CaptionQualityError("ungrounded_number", { offending: [...new Set(offending)].slice(0, 8).map(safeToken), source: [...known].slice(0, 8).map(safeToken) });
   for (const match of text.matchAll(QUOTE)) {
     if (!src.includes(match[1].trim())) throw new CaptionQualityError("invented_quote");
   }

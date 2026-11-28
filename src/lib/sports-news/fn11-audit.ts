@@ -158,7 +158,7 @@ export function captionHeuristics(draft: { title: string; body: string }) {
 
 export type StoryResult = {
   index: number; kind: StoryKind; source: string; url: string; title: string; summaryExcerpt: string;
-  caption: { status: "generated" | "guard_rejected" | "provider_error" | "local_error" | "cap_reached" | "halted"; guardReason?: string; stage?: string; errorInfo?: ProviderErrorInfo; schemaIssues?: CaptionIssue[]; finishReason?: string | null; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
+  caption: { status: "generated" | "guard_rejected" | "provider_error" | "local_error" | "cap_reached" | "halted"; guardReason?: string; guardDetail?: { offending: string[]; source: string[] }; stage?: string; errorInfo?: ProviderErrorInfo; schemaIssues?: CaptionIssue[]; finishReason?: string | null; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
   image: { decision: "accept" | "reject" | "not_attempted"; method?: string; imageUrl?: string; sha256?: string; width?: number; height?: number; cropped1080?: boolean; qc?: unknown; candidates: ImageQcOutcome[]; budgetUsed: number; ms: number; visualReview: "pending_human" };
   wouldPublish: boolean; // dry-run verdict only; nothing is ever sent or stored
 };
@@ -181,7 +181,7 @@ export async function auditStory(index: number, item: SportsNewsItem & { kind: S
     result.caption = { status: "generated", title: draft.title, body: draft.body, heuristics: captionHeuristics(draft), ms: 0 };
   } catch (error) {
     const providerInfo = infoFor(error);
-    result.caption = error instanceof CaptionQualityError ? { status: "guard_rejected", guardReason: error.reason, stage: "local_guard", ms: 0 }
+    result.caption = error instanceof CaptionQualityError ? { status: "guard_rejected", guardReason: error.reason, ...(error.detail ? { guardDetail: error.detail } : {}), stage: "local_guard", ms: 0 }
       : error instanceof AuditCapReached ? { status: "cap_reached", ms: 0 }
       : error instanceof AuditHalted ? { status: "halted", guardReason: error.signature, ms: 0 }
       : providerInfo ? { status: "provider_error", stage: providerInfo.stage, errorInfo: providerInfo, ms: 0 }

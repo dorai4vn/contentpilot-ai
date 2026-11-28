@@ -213,3 +213,25 @@ describe("D4c: caption schema validation (synthetic SDK responses; NOT real mode
     expect(probeVerdict(counted.attempts, r.caption)).toBe("PROVIDER_FAILED");
   });
 });
+
+describe("D4e: guard rejection is surfaced with bounded numeric detail through the real SDK synthetic path", () => {
+  it("a schema-valid draft with an invented number => guard_rejected/ungrounded_number + numeric-only guardDetail, one request, no retry", async () => {
+    const draft = { title: "Arsenal hạ Man City", body: "Arsenal thắng Man City 2-1 và có thêm 3 điểm quý giá.", photoSubject: null, matchPhoto: null };
+    const { fetchMock, counted } = setup(async () => json(200, { id: "x", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(draft) } }], usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 } }));
+    const r = await auditStory(1, story, counted.provider, noImage);
+    expect(r.caption.status).toBe("guard_rejected");
+    expect(r.caption.guardReason).toBe("ungrounded_number");
+    expect(r.caption.guardDetail?.offending).toEqual(["3"]);
+    expect([...r.caption.guardDetail!.offending, ...r.caption.guardDetail!.source].join("")).not.toMatch(/[^0-9.]/);
+    expect(r.caption.title).toBeUndefined(); // rejected output is never persisted
+    expect(r.caption.body).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it("the request body sent to the provider carries NO publishedAt/timestamp (metadata cannot induce dates)", async () => {
+    const { fetchMock, counted } = setup(async () => ok());
+    await auditStory(1, story, counted.provider, noImage);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
+    const user = (JSON.parse(init.body) as { messages: { role: string; content: string }[] }).messages.find((m) => m.role === "user")!.content;
+    expect(Object.keys(JSON.parse(user)).sort()).toEqual(["source", "summary", "title"]);
+  });
+});
