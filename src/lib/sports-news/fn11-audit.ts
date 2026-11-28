@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import OpenAI from "openai";
 
 import { readOpenAIConfig } from "@/lib/agent/config";
-import { writeSportsDraft, type EditorProvider } from "./editor";
+import { CaptionResponseError, writeSportsDraft, type CaptionIssue, type EditorProvider } from "./editor";
 import type { SportsNewsItem } from "./feeds";
 import { createImageBudget } from "./image-budget";
 import { topicOf } from "./image-entities";
@@ -158,7 +158,7 @@ export function captionHeuristics(draft: { title: string; body: string }) {
 
 export type StoryResult = {
   index: number; kind: StoryKind; source: string; url: string; title: string; summaryExcerpt: string;
-  caption: { status: "generated" | "guard_rejected" | "provider_error" | "local_error" | "cap_reached" | "halted"; guardReason?: string; stage?: string; errorInfo?: ProviderErrorInfo; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
+  caption: { status: "generated" | "guard_rejected" | "provider_error" | "local_error" | "cap_reached" | "halted"; guardReason?: string; stage?: string; errorInfo?: ProviderErrorInfo; schemaIssues?: CaptionIssue[]; finishReason?: string | null; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
   image: { decision: "accept" | "reject" | "not_attempted"; method?: string; imageUrl?: string; sha256?: string; width?: number; height?: number; cropped1080?: boolean; qc?: unknown; candidates: ImageQcOutcome[]; budgetUsed: number; ms: number; visualReview: "pending_human" };
   wouldPublish: boolean; // dry-run verdict only; nothing is ever sent or stored
 };
@@ -185,6 +185,7 @@ export async function auditStory(index: number, item: SportsNewsItem & { kind: S
       : error instanceof AuditCapReached ? { status: "cap_reached", ms: 0 }
       : error instanceof AuditHalted ? { status: "halted", guardReason: error.signature, ms: 0 }
       : providerInfo ? { status: "provider_error", stage: providerInfo.stage, errorInfo: providerInfo, ms: 0 }
+      : error instanceof CaptionResponseError ? { status: "local_error", stage: "local_parse_or_validation", guardReason: error.reason, schemaIssues: error.issues, finishReason: error.finishReason, ms: 0 }
       // Provider call succeeded (or never ran) but parsing/validation of its response threw locally: NOT a provider error.
       : { status: "local_error", stage: "local_parse_or_validation", guardReason: error instanceof Error ? (error.constructor.name === "ZodError" || error.name === "ZodError" ? "ZodError" : error.name) : "error", ms: 0 };
   }
@@ -247,4 +248,10 @@ export async function runAudit(articles: SportsNewsItem[], real: EditorProvider 
   if (counted.state.halted) reasons.push(`halted_systemic_failure:${counted.state.halted}`);
   if (unexpected) reasons.push(`unexpected_error:${unexpected}`);
   return { status: reasons.length === 0 ? ("COMPLETE" as const) : ("INCOMPLETE" as const), incompleteReasons: reasons, summary, attempts: counted.attempts, results };
+}
+
+/** D4c: a successful provider call is NOT a valid caption. Probes must report this verdict, not just `attempts[].ok`. */
+export function probeVerdict(attempts: ProviderAttempt[], caption: StoryResult["caption"]): "CAPTION_VALID" | "PROVIDER_OK_CAPTION_INVALID" | "PROVIDER_FAILED" {
+  if (!attempts.some((a) => a.ok)) return "PROVIDER_FAILED";
+  return caption.status === "generated" ? "CAPTION_VALID" : "PROVIDER_OK_CAPTION_INVALID";
 }

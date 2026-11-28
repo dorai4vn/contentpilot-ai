@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import OpenAI from "openai";
-import { AUDIT_PROVIDER_CAP, AuditCapReached, AuditHalted, auditStory, classifyProviderError, createCountedProvider, runAudit } from "./fn11-audit";
+import { AUDIT_PROVIDER_CAP, AuditCapReached, AuditHalted, auditStory, classifyProviderError, createCountedProvider, probeVerdict, runAudit } from "./fn11-audit";
 import type { SportsNewsItem } from "./feeds";
 
 /**
@@ -99,9 +99,9 @@ describe("local failures are not reported as provider failures", () => {
     expect(counted.attempts[0]).toMatchObject({ ok: true });
     expect(counted.attempts[0]!.errorInfo).toBeUndefined();
   });
-  it("schema-invalid JSON => local_error (ZodError), empty content => local_error", async () => {
+  it("schema-invalid JSON => local_error (schema_invalid with allowlisted issues), empty content => local_error", async () => {
     const bad = setup(async () => json(200, { choices: [{ index: 0, message: { role: "assistant", content: "{\"title\":1}" } }] }));
-    expect((await auditStory(1, story, bad.counted.provider, noImage)).caption).toMatchObject({ status: "local_error", guardReason: "ZodError" });
+    expect((await auditStory(1, story, bad.counted.provider, noImage)).caption).toMatchObject({ status: "local_error", guardReason: "schema_invalid", schemaIssues: expect.arrayContaining([expect.objectContaining({ path: "title", code: "invalid_type" })]) });
     const empty = setup(async () => json(200, { choices: [{ index: 0, message: { role: "assistant", content: "" } }] }));
     expect((await auditStory(1, story, empty.counted.provider, noImage)).caption.status).toBe("local_error");
   });
@@ -144,5 +144,72 @@ describe("hard cap, no retries, systemic halt, run status", () => {
     const good = setup(async () => ok());
     const full = await runAudit([item], { client: new OpenAI({ apiKey: DUMMY_KEY, maxRetries: 0, fetch: good.fetchMock as never }), model: "m" }, noImage);
     expect(full).toMatchObject({ status: "COMPLETE", incompleteReasons: [] });
+  });
+});
+
+describe("D4c: caption schema validation (synthetic SDK responses; NOT real model output)", () => {
+  const reply = (content: unknown, extra: Record<string, unknown> = {}, message: Record<string, unknown> = {}) =>
+    json(200, { id: "x", choices: [{ index: 0, finish_reason: "stop", ...extra, message: { role: "assistant", content: typeof content === "string" ? content : JSON.stringify(content), ...message } }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
+  const run = async (res: () => Response) => {
+    const { fetchMock, counted } = setup(async () => res());
+    const r = await auditStory(1, story, counted.provider, noImage);
+    return { r, fetchMock, counted };
+  };
+  const SECRET = "SECRET-VALUE-123";
+
+  it("sends strict structured output (json_schema, all 4 keys required, no extra keys) and still parses a valid draft", async () => {
+    const { r, fetchMock, counted } = await run(() => reply(goodDraft));
+    expect(r.caption.status).toBe("generated");
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body);
+    expect(body.response_format).toMatchObject({ type: "json_schema", json_schema: { strict: true, schema: { additionalProperties: false, required: ["title", "body", "photoSubject", "matchPhoto"] } } });
+    expect(body.messages[0].content).toContain('"matchPhoto"');
+    expect(probeVerdict(counted.attempts, r.caption)).toBe("CAPTION_VALID");
+  });
+  it("valid draft with matchPhoto object is accepted", async () => {
+    const { r } = await run(() => reply({ ...goodDraft, matchPhoto: { opponent: "Man City", playedOn: "2026-11-01" } }));
+    expect(r.caption.status).toBe("generated");
+  });
+  const invalid: [string, unknown, { path: string; code: string; got: string }][] = [
+    ["missing photoSubject", { title: "T", body: "B", matchPhoto: null }, { path: "photoSubject", code: "invalid_type", got: "missing" }],
+    ["missing matchPhoto", { title: "T", body: "B", photoSubject: null }, { path: "matchPhoto", code: "invalid_type", got: "missing" }],
+    ["null title", { ...goodDraft, title: null }, { path: "title", code: "invalid_type", got: "null" }],
+    ["number body", { ...goodDraft, body: 5 }, { path: "body", code: "invalid_type", got: "number" }],
+    ["empty photoSubject string", { ...goodDraft, photoSubject: "" }, { path: "photoSubject", code: "too_small", got: "string" }],
+    ["title too long", { ...goodDraft, title: "x".repeat(81) }, { path: "title", code: "too_big", got: "string" }],
+    ["bad playedOn", { ...goodDraft, matchPhoto: { opponent: "A", playedOn: "unknown" } }, { path: "matchPhoto.playedOn", code: "invalid_format", got: "string" }],
+    ["extra key", { ...goodDraft, [SECRET]: SECRET }, { path: "(root)", code: "unrecognized_keys", got: "object" }],
+  ];
+  for (const [name, content, expected] of invalid) {
+    it(`${name} => local_error/schema_invalid with allowlisted issue only; provider attempt stays ok=true; 1 request`, async () => {
+      const { r, fetchMock, counted } = await run(() => reply(content));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(r.caption).toMatchObject({ status: "local_error", stage: "local_parse_or_validation", guardReason: "schema_invalid" });
+      expect(r.caption.schemaIssues).toContainEqual(expected);
+      expect(counted.attempts[0]).toMatchObject({ ok: true });
+      expect(JSON.stringify(r.caption)).not.toContain(SECRET);
+      expect(probeVerdict(counted.attempts, r.caption)).toBe("PROVIDER_OK_CAPTION_INVALID");
+    });
+  }
+  it("issue list is bounded and never echoes values", async () => {
+    const { r } = await run(() => reply({ title: SECRET, body: SECRET, photoSubject: 1, matchPhoto: 2, a: 1, b: 2 }));
+    expect(r.caption.schemaIssues!.length).toBeLessThanOrEqual(8);
+    expect(JSON.stringify(r.caption)).not.toContain(SECRET);
+  });
+  it("malformed JSON, truncation (finish_reason=length), refusal and empty content are distinguished", async () => {
+    expect((await run(() => reply("{not json"))).r.caption).toMatchObject({ status: "local_error", guardReason: "malformed_json", schemaIssues: [] });
+    expect((await run(() => reply("{\"title\":\"x", { finish_reason: "length" }))).r.caption).toMatchObject({ guardReason: "truncated", finishReason: "length" });
+    expect((await run(() => reply(null as never, {}, { content: null, refusal: "I cannot help" }))).r.caption).toMatchObject({ guardReason: "refusal" });
+    expect(JSON.stringify((await run(() => reply(null as never, {}, { content: null, refusal: SECRET }))).r.caption)).not.toContain(SECRET);
+    expect((await run(() => reply(""))).r.caption).toMatchObject({ guardReason: "empty_content" });
+  });
+  it("valid schema but failing quality guard is guard_rejected, not a schema error; no image fallback network", async () => {
+    const { r } = await run(() => reply({ ...goodDraft, body: "Arsenal thắng Man City 3-0 với ba bàn của Saka." }));
+    expect(r.caption.status).toBe("guard_rejected");
+    expect(r.caption.schemaIssues).toBeUndefined();
+  });
+  it("provider failure is still PROVIDER_FAILED and retries stay 0", async () => {
+    const { r, fetchMock, counted } = await run(() => json(500, { error: { message: "m" } }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(probeVerdict(counted.attempts, r.caption)).toBe("PROVIDER_FAILED");
   });
 });
