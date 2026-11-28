@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({ read: vi.fn(), publish: vi.fn(), rpc: vi.fn(), article: { data: null as unknown, error: null } }));
-vi.mock("./photo-snapshot", () => ({ readSportsPhoto: mocks.read }));
+vi.mock("./photo-snapshot", () => ({ readSportsPhoto: mocks.read, readSportsPhotoWithDigest: async (...a: unknown[]) => { const i = await mocks.read(...a); return i ? { image: i, sha256: "ab".repeat(32) } : null; } }));
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     auth: { signInWithPassword: async () => ({ error: null }) },
@@ -29,12 +29,22 @@ import { readSportsNewsConfig, runSportsDelivery } from "./worker";
 const TG = "88888888-8888-4888-8888-888888888888";
 const row = { id: "d1", destination_id: TG, kind: "telegram", target_ref: "@c", idempotency_key: "k1", post_id: "p1", post_version: 1, title: "T", body: "B" };
 const IMG = new Uint8Array([1, 2, 3]);
+let verifyResult: boolean = true;
 
 describe("requireRssImage", () => {
   beforeEach(() => vi.clearAllMocks());
   it("passes a valid image", async () => {
     mocks.read.mockResolvedValue(IMG);
     expect(await requireRssImage({} as never, "p", 1)).toEqual({ ok: true, image: IMG });
+  });
+  it("with a workspace it verifies the digest of the exact stored bytes with the database; false/error/throw => image_evidence_missing", async () => {
+    mocks.read.mockResolvedValue(IMG);
+    const rpc = vi.fn().mockResolvedValueOnce({ data: true, error: null });
+    expect(await requireRssImage({ rpc } as never, "p", 2, "w")).toEqual({ ok: true, image: IMG });
+    expect(rpc).toHaveBeenCalledWith("verify_sports_image", { p_workspace_id: "w", p_post_id: "p", p_post_version: 2, p_sha256: `\\x${"ab".repeat(32)}` });
+    for (const res of [{ data: false, error: null }, { data: null, error: { message: "x" } }, { data: "true", error: null }]) {
+      expect(await requireRssImage({ rpc: async () => res } as never, "p", 1, "w")).toEqual({ ok: false, code: "image_evidence_missing" });
+    }
   });
   it("skips with no_image when absent or empty", async () => {
     mocks.read.mockResolvedValueOnce(null);
@@ -54,6 +64,7 @@ describe("approved/queued delivery gate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     finished.length = 0;
+    verifyResult = true;
     skips.length = 0;
     Object.assign(process.env, {
       SPORTS_NEWS_WORKSPACE_ID: "22222222-2222-4222-8222-222222222222",
@@ -64,6 +75,7 @@ describe("approved/queued delivery gate", () => {
     mocks.rpc.mockImplementation(async (n: string, a: Record<string, unknown>) => {
       if (n === "purge_sports_automation_history") return { data: 0, error: null };
       if (n === "claim_social_deliveries") { const d = claimed ? [] : [row]; claimed = true; return { data: d, error: null }; }
+      if (n === "verify_sports_image") return { data: verifyResult, error: null };
       if (n === "record_sports_image_skip") { skips.push(a); return { data: null, error: null }; }
       if (n === "finish_social_delivery") { finished.push({ err: a.p_error_code as string | null, ext: a.p_external_id as string | null }); return { data: true, error: null }; }
       throw new Error(n);
@@ -114,10 +126,28 @@ describe("approved/queued delivery gate", () => {
     expect(finished).toEqual([{ err: null, ext: "x" }]);
   });
 
+  it("FN11-B2a: evidence that does not match the stored bytes/policy blocks the approved send (no publisher call, skip logged)", async () => {
+    mocks.read.mockResolvedValue(IMG);
+    verifyResult = false;
+    await runSportsDelivery(readSportsNewsConfig());
+    expect(mocks.publish).not.toHaveBeenCalled();
+    expect(skips[0]).toMatchObject({ p_reason: "image_evidence_missing", p_stage: "app_gate" });
+    expect(finished[0].err).toBe("image_evidence_missing");
+  });
+
   it("manual non-RSS content (no sports row) still publishes without an image", async () => {
     mocks.article = { data: null, error: null };
     mocks.read.mockResolvedValue(null);
     await runSportsDelivery(readSportsNewsConfig());
     expect(mocks.publish).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("FN11-B2a policy version stays in sync with the database", () => {
+  it("the migration's active policy equals IMAGE_POLICY_VERSION", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { IMAGE_POLICY_VERSION } = await import("./image-relevance");
+    const sql = readFileSync("supabase/migrations/20261128220000_rss_image_evidence_binding.sql", "utf8");
+    expect(sql).toContain(`p_policy = '${IMAGE_POLICY_VERSION}'`);
   });
 });

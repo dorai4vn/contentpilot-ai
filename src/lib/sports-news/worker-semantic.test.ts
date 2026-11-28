@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -31,7 +32,7 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 vi.mock("@/lib/env", () => ({ getSupabaseEnv: () => ({ url: "http://127.0.0.1:54321", key: "k" }) }));
 vi.mock("@/lib/publishing/registry", () => ({ getPublisher: () => ({ render: (s: unknown) => s, publish: vi.fn() }) }));
-vi.mock("./photo-snapshot", () => ({ readSportsPhoto: async () => null }));
+vi.mock("./photo-snapshot", () => ({ readSportsPhoto: async () => null, readSportsPhotoWithDigest: async () => null }));
 vi.mock("./source-photo", () => ({ findSourceSportsPhoto: async () => db.photo }));
 vi.mock("./licensed-photo", () => ({ findSportsPostPhoto: async () => null }));
 vi.mock("./feeds", () => ({ collectSportsNews: db.collect }));
@@ -101,7 +102,8 @@ describe("runSportsNews semantic deduplication", () => {
     expect(recorded()).toHaveLength(1);
     expect(attest).toHaveLength(1);
     expect(attest[0]).toMatchObject({ p_post_id: `post-https://a.vn/img`, p_post_version: 1, p_policy_version: expect.stringMatching(/^fn11-/) });
-    expect(Object.keys(attest[0]).sort()).toEqual(["p_policy_version", "p_post_id", "p_post_version", "p_workspace_id"]); // no hash/bytes from the client
+    expect(Object.keys(attest[0]).sort()).toEqual(["p_expected_sha256", "p_policy_version", "p_post_id", "p_post_version", "p_workspace_id"]); // digest only, never bytes
+    expect(attest[0].p_expected_sha256).toBe(`\\x${createHash("sha256").update(Buffer.from("aW1hZ2U=", "base64")).digest("hex")}`);
   });
 
   it("FN11-B2: without an accepted image nothing is attested (the post stays unclaimable)", async () => {

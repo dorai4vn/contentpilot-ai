@@ -518,7 +518,11 @@ export type Database = {
         }>;
       };
       attest_sports_image: {
-        Args: { p_workspace_id: string; p_post_id: string; p_post_version: number; p_policy_version: string };
+        Args: { p_workspace_id: string; p_post_id: string; p_post_version: number; p_policy_version: string; p_expected_sha256: string };
+        Returns: boolean;
+      };
+      verify_sports_image: {
+        Args: { p_workspace_id: string; p_post_id: string; p_post_version: number; p_sha256: string };
         Returns: boolean;
       };
       record_sports_image_skip: {

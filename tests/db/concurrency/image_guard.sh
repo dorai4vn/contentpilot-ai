@@ -32,7 +32,7 @@ GOOD=$(mk good "'aW1hZ2U='" | tail -1)
 BAD=$(mk bad "'aW1hZ2UyCg=='" | tail -1)
 q -o /dev/null <<SQL
 $(as $WORKER)
-select public.attest_sports_image('$WS','$GOOD'::uuid,1,'test-policy');
+select public.attest_sports_image('$WS','$GOOD'::uuid,1,'fn11-a3e.1',sha256(decode('aW1hZ2U=','base64')));
 SQL
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 for i in 1 2 3 4 5 6; do ( claim "$GOOD" | tail -1 > "$tmp/g$i"; claim "$BAD" | tail -1 > "$tmp/b$i" ) & done

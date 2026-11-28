@@ -27,7 +27,7 @@ export async function sendTemporarySportsPost(client: Client, target: Destinatio
 }) {
   // Prepare bytes before reserving the send so a failed crop can still go through human review.
   await assertAutomationNotOff(client, target.workspaceId, target.projectId);
-  const gate = await requireRssImage(client, post.id, 1);
+  const gate = await requireRssImage(client, post.id, 1, target.workspaceId);
   if (!gate.ok) {
     // FN11-B: no image / crop failure => no claim, no send, never text-only. FN11-B2: structured, deduplicated skip log.
     await client.rpc("record_sports_image_skip", {

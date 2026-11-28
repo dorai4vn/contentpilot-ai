@@ -29,7 +29,7 @@ select set_config('request.jwt.claim.sub', :'worker', false);
 select public.record_sports_news(:'ws', :'project', 'https://tuoitre.vn/sports.htm', repeat('a',64),
   8, 'Bản tin', 'Tóm tắt', '/9j/ZXhhbXBsZQ==', 'RSS · 8/10', array[:'channel'::uuid, :'second'::uuid]) as post_id \gset
 -- FN11-B2: delivery needs trusted accepted-image evidence (hash computed by the database).
-select public.attest_sports_image(:'ws', :'post_id', 1, 'test-policy') as attested \gset
+select public.attest_sports_image(:'ws', :'post_id', 1, 'fn11-a3e.1', (select sha256(decode(i.image_base64,'base64')) from public.sports_news_items i where i.post_id = :'post_id')) as attested \gset
 select pg_temp.check_news((
   select count(*) = 2 and bool_and(status = 'pending' and request_source = 'agent')
   from public.content_publish_requests where post_id = :'post_id'
@@ -170,7 +170,7 @@ select public.record_sports_news_assessment(:'ws',:'project','https://tuoitre.vn
 select public.record_sports_news_assessment(:'ws',:'project','https://tuoitre.vn/auto3.htm',repeat('f',64),8,
   'Auto 3','Caption','aW1hZ2U=','Test',array[:'channel'::uuid],
   jsonb_build_object('publishedAt',clock_timestamp(),'rubricVersion','sports-v1','decision','threshold_met')) as auto_three \gset
-select public.attest_sports_image(:'ws', p, 1, 'test-policy') from unnest(array[:'auto_one'::uuid, :'auto_two'::uuid, :'auto_three'::uuid]) p;
+select public.attest_sports_image(:'ws', p, 1, 'fn11-a3e.1', (select sha256(decode(i.image_base64,'base64')) from public.sports_news_items i where i.post_id = p)) from unnest(array[:'auto_one'::uuid, :'auto_two'::uuid, :'auto_three'::uuid]) p;
 select id as first_auto from public.claim_sports_auto_publish(:'ws',:'project',:'channel',:'auto_one') \gset
 select id as second_auto from public.claim_sports_auto_publish(:'ws',:'project',:'channel',:'auto_two') \gset
 do $$
@@ -184,7 +184,7 @@ begin
       md5(i::text) || md5(i::text), 8, 'Auto ' || i, 'Caption', 'aW1hZ2U=', 'Test',
       array['60000000-0000-4000-8000-000000000080'::uuid],
       jsonb_build_object('publishedAt',clock_timestamp(),'rubricVersion','sports-v1','decision','threshold_met'));
-    perform public.attest_sports_image('6c000000-0000-0000-0000-000000000001'::uuid, post_id, 1, 'test-policy');
+    perform public.attest_sports_image('6c000000-0000-0000-0000-000000000001'::uuid, post_id, 1, 'fn11-a3e.1', sha256(decode('aW1hZ2U=','base64')));
     perform public.claim_sports_auto_publish(
       '6c000000-0000-0000-0000-000000000001'::uuid,
       '6c100000-0000-0000-0000-000000000001'::uuid,

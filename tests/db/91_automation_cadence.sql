@@ -20,7 +20,7 @@ begin
   select public.record_sports_news_assessment('6c000000-0000-0000-0000-000000000001', '6c100000-0000-0000-0000-000000000001',
     p_url, encode(sha256(convert_to('fn09' || p_url, 'UTF8')), 'hex'), 9, 'Tin ' || p_url, 'Caption', 'aW1hZ2U=', 'Test', array['60000000-0000-4000-8000-000000000080'::uuid],
     jsonb_build_object('publishedAt', clock_timestamp(), 'rubricVersion', 'sports-v2', 'decision', 'threshold_met')) into v;
-  perform public.attest_sports_image('6c000000-0000-0000-0000-000000000001', v, 1, 'test-policy');
+  perform public.attest_sports_image('6c000000-0000-0000-0000-000000000001', v, 1, 'fn11-a3e.1', (select sha256(decode(i.image_base64,'base64')) from public.sports_news_items i where i.post_id = v));
   return v;
 end
 $$;

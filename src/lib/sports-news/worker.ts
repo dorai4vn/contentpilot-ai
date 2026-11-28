@@ -85,7 +85,7 @@ async function sendApproved(client: Client, config: Config, tokens: Config["toke
     // FN11-B: an RSS sports post (it has a sports_news_items row) is never delivered without a valid image.
     // Manual non-RSS content (no row) keeps its existing workflow. Applies to approved, retried and legacy queued rows.
     const isRss = article.data !== null;
-    const gate = isRss ? await requireRssImage(client, delivery.post_id, delivery.post_version) : null;
+    const gate = isRss ? await requireRssImage(client, delivery.post_id, delivery.post_version, config.workspaceId) : null;
     const stale = article.data !== null && !sportsArticleIsCurrent(article.data.assessment);
     let outcome: { ok: true; externalId: string | null } | { ok: false; code: string };
     if (stale) outcome = { ok: false, code: "stale_article" };
@@ -436,6 +436,8 @@ export async function runSportsNews(config: Config, testDate?: string) {
     if (result.data && photo) {
       await client.rpc("attest_sports_image", {
         p_workspace_id: config.workspaceId, p_post_id: result.data, p_post_version: 1, p_policy_version: IMAGE_POLICY_VERSION,
+        // Digest of the exact QC-validated bytes just stored; the database recomputes and must match (hex bytea).
+        p_expected_sha256: `\\x${createHash("sha256").update(Buffer.from(photo.image, "base64")).digest("hex")}`,
       }).then(() => undefined, () => undefined);
     }
     return result.data && draft

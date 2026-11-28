@@ -17,7 +17,7 @@ draft() {
 $(as $WORKER)
 select public.record_sports_news_assessment('$WS','$PROJECT','https://conc.example/$1',encode(sha256(convert_to('conc-$1','UTF8')),'hex'),9,'Conc $1','Caption','aW1hZ2U=','T',
   array['$CHANNEL'::uuid], jsonb_build_object('publishedAt',clock_timestamp(),'rubricVersion','sports-v1','decision','threshold_met'));
-select public.attest_sports_image('$WS',(select post_id from public.sports_news_items where source_url='https://conc.example/$1'),1,'test-policy');
+select public.attest_sports_image('$WS',(select post_id from public.sports_news_items where source_url='https://conc.example/$1'),1,'fn11-a3e.1',sha256(decode('aW1hZ2U=','base64')));
 SQL
 }
 claim() {

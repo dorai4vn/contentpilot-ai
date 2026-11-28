@@ -462,7 +462,7 @@ update public.sports_news_items set image_base64 = 'aW1hZ2U='
  where post_id in (:'mr_unres', :'mr_follow', :'mr_regular', :'mr_uncertain', :'recon_post2');
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'worker', false);
-select public.attest_sports_image(:'ws', p, 1, 'test-policy')
+select public.attest_sports_image(:'ws', p, 1, 'fn11-a3e.1', (select sha256(decode(i.image_base64,'base64')) from public.sports_news_items i where i.post_id = p))
   from unnest(array[:'mr_unres'::uuid, :'mr_follow', :'mr_regular', :'mr_uncertain', :'recon_post2']) p;
 select pg_temp.check_event(
   (select count(*) = 0 from public.claim_sports_auto_publish(:'ws', :'project', :'channel', :'mr_unres'))
