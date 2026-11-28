@@ -6,7 +6,8 @@ const src = (title: string, summary: string) => ({ title, summary });
 const run = (cap: { title: string; body: string }, s: { title: string; summary: string }) => {
   try { validateSportsCaption(cap, s); return null; } catch (e) { if (e instanceof CaptionQualityError) return e; throw e; }
 };
-const reason = (cap: { title: string; body: string }, s: { title: string; summary: string }): CaptionRejectReason | null => run(cap, s)?.reason ?? null;
+const reason = (cap: { title: string; body: string }, s: { title: string; summary: string }): CaptionRejectReason | "ungrounded_number" | null =>
+  run(cap, s)?.reason ?? validateSportsCaption(cap, s)[0]?.reason ?? null;
 
 const match = src("Arsenal beat Man City 2-1", "Arsenal beat Man City 2-1 at the Emirates. Saka scored twice, including a 90+4 winner, and the hosts moved to 1.5 points clear. Two penalties were saved.");
 
@@ -64,16 +65,21 @@ describe("ungrounded_number matrix", () => {
     ok("Saka lập cú đúp", "Saka ghi hai bàn vào lưới Man City.");
   });
   it("diagnostic detail is bounded numeric tokens only", () => {
-    const err = run({ title: "Arsenal thắng 3-1", body: "Phút 78 Saka ghi bàn." }, match)!;
-    expect(err.reason).toBe("ungrounded_number");
-    expect(err.detail?.offending).toEqual(["3", "78"]);
-    expect(err.detail?.source.every((t) => /^\d+(\.\d+)?$/.test(t))).toBe(true);
-    expect([...err.detail!.offending, ...err.detail!.source].join("")).not.toMatch(/[^0-9.]/);
-    expect(err.message).toBe("sports_caption_ungrounded_number");
+    const w = validateSportsCaption({ title: "Arsenal thắng 3-1", body: "Phút 78 Saka ghi bàn." }, match);
+    expect(w).toHaveLength(1);
+    expect(w[0].detail.offending).toEqual(["3", "78"]);
+    expect(w[0].detail.source.every((t) => /^\d+(\.\d+)?$/.test(t))).toBe(true);
+    expect([...w[0].detail.offending, ...w[0].detail.source].join("")).not.toMatch(/[^0-9.]/);
   });
   it("detail is capped at 8 tokens and never carries text", () => {
-    const err = run({ title: "Số", body: "11 22 33 44 55 66 77 88 99 100 111" }, match)!;
-    expect(err.detail!.offending.length).toBe(8);
+    expect(validateSportsCaption({ title: "Số", body: "11 22 33 44 55 66 77 88 99 100 111" }, match)[0].detail.offending.length).toBe(8);
+  });
+  it("D4f: a numeric warning does NOT short-circuit other guards (quote/meta/filler/repetition still reject)", () => {
+    expect(run({ title: "Arsenal thắng 3-1", body: "Nội dung RSS cho biết Arsenal thắng." }, match)?.reason).toBe("meta_language");
+    expect(run({ title: "Arsenal thắng 3-1", body: "Không thể phủ nhận Arsenal chơi hay." }, match)?.reason).toBe("generic_filler");
+    expect(run({ title: "Arsenal thắng 3-1", body: "Saka nói: \"Chúng tôi sẽ vô địch\" sau trận." }, match)?.reason).toBe("invented_quote");
+    expect(run({ title: "Arsenal 3-1", body: "Saka ghi hai bàn rất đẹp mắt. Saka ghi hai bàn rất đẹp mắt." }, match)?.reason).toBe("repeated_phrasing");
+    expect(run({ title: "Arsenal 3-1", body: "Arsenal." }, src("Tin", "Ngắn."))?.reason).toBe("low_information_source");
   });
   it("other reasons carry no detail", () => {
     expect(run({ title: "Arsenal thắng", body: "Bài viết nói về Arsenal." }, match)?.detail).toBeUndefined();

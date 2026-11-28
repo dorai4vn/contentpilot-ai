@@ -3,7 +3,7 @@ import { CaptionQualityError, validateSportsCaption, type CaptionRejectReason } 
 
 // Deterministic fixtures written by hand (NOT real model output, NOT a real-output audit).
 const src = (title: string, summary: string) => ({ title, summary });
-const reasonOf = (fn: () => void): CaptionRejectReason | null => {
+const reasonOf = (fn: () => unknown): CaptionRejectReason | null => {
   try { fn(); return null; } catch (e) { if (e instanceof CaptionQualityError) return e.reason; throw e; }
 };
 
@@ -16,13 +16,14 @@ describe("validateSportsCaption (deterministic, mock fixtures)", () => {
   it("accepts a grounded score caption with 🔥-free varied emoji at the edge", () => {
     expect(reasonOf(() => validateSportsCaption({ title: "Arsenal hạ Man City 2-1 ⚽", body: "Saka ghi bàn ở phút 78 giúp Arsenal thắng 2-1 tại Emirates.\n\nĐội chủ nhà kém đầu bảng 1 điểm. 📊" }, score))).toBeNull();
   });
-  it("rejects an invented score, minute or stat not in the source", () => {
-    expect(reasonOf(() => validateSportsCaption({ title: "Arsenal thắng 3-1", body: "Saka ghi bàn ở phút 78." }, score))).toBe("ungrounded_number");
-    expect(reasonOf(() => validateSportsCaption({ title: "Arsenal thắng", body: "Saka ghi bàn ở phút 78 và là bàn thứ 20 trong mùa." }, score))).toBe("ungrounded_number");
+  it("D4f: an invented score, minute or stat is an advisory warning, not a rejection", () => {
+    expect(reasonOf(() => validateSportsCaption({ title: "Arsenal thắng 3-1", body: "Saka ghi bàn ở phút 78." }, score))).toBeNull();
+    expect(validateSportsCaption({ title: "Arsenal thắng 3-1", body: "Saka ghi bàn ở phút 78." }, score)[0]).toMatchObject({ reason: "ungrounded_number", detail: { offending: ["3"] } });
+    expect(validateSportsCaption({ title: "Arsenal thắng", body: "Saka ghi bàn ở phút 78 và là bàn thứ 20 trong mùa." }, score)[0].detail.offending).toEqual(["20"]);
   });
-  it("transfer: accepts hedged rumour, rejects invented fee", () => {
+  it("transfer: accepts hedged rumour; invented fee only warns", () => {
     expect(reasonOf(() => validateSportsCaption({ title: "Real quan tâm Rice", body: "Real Madrid được cho là quan tâm Declan Rice, nhưng chưa có đề nghị chính thức." }, transfer))).toBeNull();
-    expect(reasonOf(() => validateSportsCaption({ title: "Real mua Rice", body: "Real Madrid chi 120 triệu euro cho Declan Rice." }, transfer))).toBe("ungrounded_number");
+    expect(reasonOf(() => validateSportsCaption({ title: "Real mua Rice", body: "Real Madrid chi 120 triệu euro cho Declan Rice." }, transfer))).toBeNull();
   });
   it("injury/sensitive: accepts zero-emoji factual caption", () => {
     const out = { title: "Salah dính chấn thương gân kheo", body: "Tiền đạo của Liverpool cần đánh giá thêm trong vài ngày tới." };

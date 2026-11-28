@@ -203,8 +203,9 @@ describe("D4c: caption schema validation (synthetic SDK responses; NOT real mode
     expect((await run(() => reply(""))).r.caption).toMatchObject({ guardReason: "empty_content" });
   });
   it("valid schema but failing quality guard is guard_rejected, not a schema error; no image fallback network", async () => {
-    const { r } = await run(() => reply({ ...goodDraft, body: "Arsenal thắng Man City 3-0 với ba bàn của Saka." }));
+    const { r } = await run(() => reply({ ...goodDraft, body: "Nội dung RSS cho biết Arsenal thắng Man City 3-0." }));
     expect(r.caption.status).toBe("guard_rejected");
+    expect(r.caption.guardReason).toBe("meta_language");
     expect(r.caption.schemaIssues).toBeUndefined();
   });
   it("provider failure is still PROVIDER_FAILED and retries stay 0", async () => {
@@ -215,16 +216,18 @@ describe("D4c: caption schema validation (synthetic SDK responses; NOT real mode
 });
 
 describe("D4e: guard rejection is surfaced with bounded numeric detail through the real SDK synthetic path", () => {
-  it("a schema-valid draft with an invented number => guard_rejected/ungrounded_number + numeric-only guardDetail, one request, no retry", async () => {
+  it("D4f: a schema-valid draft with an invented number => generated + separate numeric-only warning (not guard_rejected), one request, no retry", async () => {
     const draft = { title: "Arsenal hạ Man City", body: "Arsenal thắng Man City 2-1 và có thêm 3 điểm quý giá.", photoSubject: null, matchPhoto: null };
     const { fetchMock, counted } = setup(async () => json(200, { id: "x", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(draft) } }], usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 } }));
     const r = await auditStory(1, story, counted.provider, noImage);
-    expect(r.caption.status).toBe("guard_rejected");
-    expect(r.caption.guardReason).toBe("ungrounded_number");
-    expect(r.caption.guardDetail?.offending).toEqual(["3"]);
-    expect([...r.caption.guardDetail!.offending, ...r.caption.guardDetail!.source].join("")).not.toMatch(/[^0-9.]/);
-    expect(r.caption.title).toBeUndefined(); // rejected output is never persisted
-    expect(r.caption.body).toBeUndefined();
+    expect(r.caption.status).toBe("generated");
+    expect(r.caption.guardReason).toBeUndefined();
+    expect(r.caption.guardDetail).toBeUndefined();
+    expect(r.caption.warnings).toHaveLength(1);
+    expect(r.caption.warnings![0].reason).toBe("ungrounded_number");
+    expect(r.caption.warnings![0].detail.offending).toEqual(["3"]);
+    expect([...r.caption.warnings![0].detail.offending, ...r.caption.warnings![0].detail.source].join("")).not.toMatch(/[^0-9.]/);
+    expect(r.caption.body).toContain("quý giá");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
   it("the request body sent to the provider carries NO publishedAt/timestamp (metadata cannot induce dates)", async () => {

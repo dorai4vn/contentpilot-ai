@@ -9,7 +9,7 @@ import type { SportsNewsItem } from "./feeds";
 import { createImageBudget } from "./image-budget";
 import { topicOf } from "./image-entities";
 import { findSportsPostPhoto } from "./licensed-photo";
-import { CaptionQualityError } from "./caption-quality";
+import { CaptionQualityError, type CaptionWarning } from "./caption-quality";
 import { findSourceSportsPhoto, validateFallbackPhoto } from "./source-photo";
 import type { ImageQcOutcome } from "./image-acquisition";
 import { squareSportsPhoto } from "./square-photo";
@@ -158,7 +158,7 @@ export function captionHeuristics(draft: { title: string; body: string }) {
 
 export type StoryResult = {
   index: number; kind: StoryKind; source: string; url: string; title: string; summaryExcerpt: string;
-  caption: { status: "generated" | "guard_rejected" | "provider_error" | "local_error" | "cap_reached" | "halted"; guardReason?: string; guardDetail?: { offending: string[]; source: string[] }; stage?: string; errorInfo?: ProviderErrorInfo; schemaIssues?: CaptionIssue[]; finishReason?: string | null; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
+  caption: { status: "generated" | "guard_rejected" | "provider_error" | "local_error" | "cap_reached" | "halted"; guardReason?: string; guardDetail?: { offending: string[]; source: string[] }; warnings?: CaptionWarning[]; stage?: string; errorInfo?: ProviderErrorInfo; schemaIssues?: CaptionIssue[]; finishReason?: string | null; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
   image: { decision: "accept" | "reject" | "not_attempted"; method?: string; imageUrl?: string; sha256?: string; width?: number; height?: number; cropped1080?: boolean; qc?: unknown; candidates: ImageQcOutcome[]; budgetUsed: number; ms: number; visualReview: "pending_human" };
   wouldPublish: boolean; // dry-run verdict only; nothing is ever sent or stored
 };
@@ -178,7 +178,7 @@ export async function auditStory(index: number, item: SportsNewsItem & { kind: S
   const t0 = performance.now();
   try {
     draft = await writer(item, provider);
-    result.caption = { status: "generated", title: draft.title, body: draft.body, heuristics: captionHeuristics(draft), ms: 0 };
+    result.caption = { status: "generated", title: draft.title, body: draft.body, heuristics: captionHeuristics(draft), ...(draft.captionWarnings?.length ? { warnings: draft.captionWarnings } : {}), ms: 0 };
   } catch (error) {
     const providerInfo = infoFor(error);
     result.caption = error instanceof CaptionQualityError ? { status: "guard_rejected", guardReason: error.reason, ...(error.detail ? { guardDetail: error.detail } : {}), stage: "local_guard", ms: 0 }
@@ -220,7 +220,7 @@ export function summarize(results: StoryResult[], attempts: ProviderAttempt[], m
     promptTokens: attempts.some((a) => a.promptTokens !== null) ? attempts.reduce((s, a) => s + (a.promptTokens ?? 0), 0) : null,
     completionTokens: attempts.some((a) => a.completionTokens !== null) ? attempts.reduce((s, a) => s + (a.completionTokens ?? 0), 0) : null,
     costUsd: null as null, costNote: "unknown: price not read from provider; compute from tokens + the owner's current price list",
-    captionsGenerated: count((r) => r.caption.status === "generated"), captionsGuardRejected: count((r) => r.caption.status === "guard_rejected"), captionErrors: count((r) => r.caption.status === "provider_error" || r.caption.status === "cap_reached" || r.caption.status === "halted"), captionLocalErrors: count((r) => r.caption.status === "local_error"),
+    captionsGenerated: count((r) => r.caption.status === "generated"), captionsWithWarnings: count((r) => (r.caption.warnings?.length ?? 0) > 0), captionsGuardRejected: count((r) => r.caption.status === "guard_rejected"), captionErrors: count((r) => r.caption.status === "provider_error" || r.caption.status === "cap_reached" || r.caption.status === "halted"), captionLocalErrors: count((r) => r.caption.status === "local_error"),
     errorBreakdown: Object.entries(attempts.filter((a) => a.errorInfo).reduce<Record<string, number>>((m, a) => { const k = `${a.errorInfo!.stage}/${a.errorInfo!.errorClass}/${a.errorInfo!.status ?? "-"}/${a.errorInfo!.code ?? "-"}/${a.errorInfo!.category}`; m[k] = (m[k] ?? 0) + 1; return m; }, {})).map(([signature, count]) => ({ signature, count })),
     imageAccepted: count((r) => r.image.decision === "accept"), imageRejected: count((r) => r.image.decision === "reject"),
     wouldPublish: count((r) => r.wouldPublish),

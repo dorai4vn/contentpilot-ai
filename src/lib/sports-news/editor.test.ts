@@ -240,11 +240,15 @@ it("offline batch: emoji vary by topic and position; some posts have none; none 
   expect(out.filter((o) => !/\p{Extended_Pictographic}/u.test(o)).length).toBeGreaterThan(0);
 });
 
-it("wiring: writeSportsDraft rejects an ungrounded caption with the real quality gate (story skipped, nothing padded)", async () => {
+it("wiring (D4f): writeSportsDraft returns the draft + advisory numeric warning with the real quality gate; hard guards still reject", async () => {
   useRealGate.on = true;
   try {
     reply({ ...base, title: "Arsenal thắng 3-0", body: "Arsenal thắng Man City với tỉ số 3-0 ở Emirates." });
-    await expect(writeSportsDraft(item("Arsenal thắng Man City 2-1", "Arsenal đánh bại Man City 2-1 tại Emirates nhờ bàn của Saka.")))
-      .rejects.toThrow("sports_caption_ungrounded_number");
+    const src = item("Arsenal thắng Man City 2-1", "Arsenal đánh bại Man City 2-1 tại Emirates nhờ bàn của Saka.");
+    const out = await writeSportsDraft(src);
+    expect(out.title).toBe("Arsenal thắng 3-0");
+    expect(out.captionWarnings).toEqual([{ reason: "ungrounded_number", detail: expect.objectContaining({ offending: ["3", "0"] }) }]);
+    reply({ ...base, title: "Arsenal thắng 3-0", body: "Nội dung RSS cho biết Arsenal thắng Man City 3-0." });
+    await expect(writeSportsDraft(src)).rejects.toThrow("sports_caption_meta_language");
   } finally { useRealGate.on = false; }
 });

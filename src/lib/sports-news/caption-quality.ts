@@ -1,16 +1,18 @@
 /**
  * FN11-C: deterministic post-generation validation of Vietnamese sports captions. It runs on the output of the
- * existing generation path (no extra AI call) and fails closed: a caption that adds numbers or quotes the source
- * does not contain, uses meta/filler language or repeats itself is rejected, so the story is skipped (never
+ * existing generation path (no extra AI call) and fails closed: a caption that quotes text the source
+ * does not contain (numeric mismatches are advisory warnings only), uses meta/filler language or repeats itself is rejected, so the story is skipped (never
  * padded or invented). It checks grounding heuristically; it is NOT a semantic fact check.
  */
 export class CaptionQualityError extends Error {
   /**
-   * `detail` is set only for ungrounded_number and holds bounded NUMERIC tokens (digits plus one "." decimal mark, max 12 chars,
+   * `detail` (legacy; ungrounded_number is now an advisory CaptionWarning) holds bounded NUMERIC tokens (digits plus one "." decimal mark, max 12 chars,
    * max 8 each): the offending caption tokens and the source tokens. Never free text, so it cannot leak model output.
    */
   constructor(readonly reason: CaptionRejectReason, readonly detail?: { offending: string[]; source: string[] }) { super(`sports_caption_${reason}`); }
 }
+/** FN11-D4f: advisory only. A numeric mismatch never rejects a caption; it is reported with the same bounded numeric tokens. */
+export type CaptionWarning = { reason: "ungrounded_number"; detail: { offending: string[]; source: string[] } };
 export type CaptionRejectReason =
   | "low_information_source" | "ungrounded_number" | "invented_quote" | "meta_language" | "generic_filler" | "repeated_phrasing";
 
@@ -48,13 +50,15 @@ function sentences(text: string): string[] {
   return text.split(/(?<=[.!?…])\s+|\n+/u).map((s) => fold(s).replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim()).filter((s) => s.split(" ").length >= 4);
 }
 
-export function validateSportsCaption(caption: { title: string; body: string }, source: { title: string; summary: string }): void {
+export function validateSportsCaption(caption: { title: string; body: string }, source: { title: string; summary: string }): CaptionWarning[] {
   const src = fold(`${source.title} ${source.summary}`);
   const text = fold(`${caption.title}\n${caption.body}`);
   if (src.replace(/\s+/g, " ").trim().length < MIN_SOURCE_CHARS) throw new CaptionQualityError("low_information_source");
   const known = sourceNumbers(src);
   const offending = numbers(text).filter((n) => !known.has(n));
-  if (offending.length) throw new CaptionQualityError("ungrounded_number", { offending: [...new Set(offending)].slice(0, 8).map(safeToken), source: [...known].slice(0, 8).map(safeToken) });
+  // Advisory (D4f): recorded, never thrown, and does not short-circuit the checks below.
+  const warnings: CaptionWarning[] = offending.length
+    ? [{ reason: "ungrounded_number", detail: { offending: [...new Set(offending)].slice(0, 8).map(safeToken), source: [...known].slice(0, 8).map(safeToken) } }] : [];
   for (const match of text.matchAll(QUOTE)) {
     if (!src.includes(match[1].trim())) throw new CaptionQualityError("invented_quote");
   }
@@ -70,4 +74,5 @@ export function validateSportsCaption(caption: { title: string; body: string }, 
     if (seen.has(gram)) throw new CaptionQualityError("repeated_phrasing");
     seen.add(gram);
   }
+  return warnings;
 }
