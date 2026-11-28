@@ -1,0 +1,7 @@
+{
+  "result": "BLOCKED",
+  "reason": "provider credentials unavailable in isolated runner; no mock output substituted",
+  "cap_caption_requests": 20,
+  "OPENAI_API_KEY_present": false,
+  "OPENAI_MODEL_present": false
+}
