@@ -1,0 +1,462 @@
+{
+ "calibration": {
+  "split": "calibration",
+  "positives": 7,
+  "truePass": 1,
+  "falseReject": 6,
+  "negatives": 11,
+  "falseAccept": 0,
+  "trueReject": 11,
+  "byClass": {
+   "pos_match": "1/3 passed",
+   "pos_portrait": "0/4 passed",
+   "neg_homonym": "0/5 passed",
+   "neg_stadium": "0/1 passed",
+   "neg_logo": "0/3 passed",
+   "neg_nonfootball": "0/2 passed"
+  }
+ },
+ "holdout": {
+  "split": "holdout",
+  "positives": 9,
+  "truePass": 2,
+  "falseReject": 7,
+  "negatives": 14,
+  "falseAccept": 0,
+  "trueReject": 14,
+  "byClass": {
+   "pos_match": "2/7 passed",
+   "pos_portrait": "0/2 passed",
+   "neg_homonym": "0/6 passed",
+   "neg_stadium": "0/3 passed",
+   "neg_logo": "0/3 passed",
+   "neg_nonfootball": "0/2 passed"
+  }
+ },
+ "latencyMs": {
+  "p50": 777,
+  "max": 2562
+ },
+ "peakRssMB": 924,
+ "rows": [
+  {
+   "cls": "pos_match",
+   "title": "Chelsea ghi bàn ở trận đấu vòng Premier League",
+   "split": "holdout",
+   "ms": 2562,
+   "verdict": {
+    "ok": true,
+    "football": 0.43987423181533813,
+    "negative": 0.007173016667366028,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3b.1/0.15/3"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Chelsea ghi bàn ở trận đấu vòng Premier League",
+   "split": "holdout",
+   "ms": 838,
+   "verdict": {
+    "ok": false,
+    "reason": "ambiguous"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Chelsea ghi bàn ở trận đấu vòng Premier League",
+   "split": "holdout",
+   "ms": 833,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Trận đấu Champions League kịch tính",
+   "split": "calibration",
+   "ms": 799,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Trận đấu Champions League kịch tính",
+   "split": "calibration",
+   "ms": 802,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Trận đấu Champions League kịch tính",
+   "split": "calibration",
+   "ms": 777,
+   "verdict": {
+    "ok": true,
+    "football": 0.37108030915260315,
+    "negative": 0.003309189109131694,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3b.1/0.15/3"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Liverpool thắng trận tại Anfield",
+   "split": "holdout",
+   "ms": 782,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Barcelona thắng trận La Liga",
+   "split": "holdout",
+   "ms": 809,
+   "verdict": {
+    "ok": true,
+    "football": 0.20471909642219543,
+    "negative": 0.001071252627298236,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3b.1/0.15/3"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Barcelona thắng trận La Liga",
+   "split": "holdout",
+   "ms": 815,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_match",
+   "title": "Barcelona thắng trận La Liga",
+   "split": "holdout",
+   "ms": 758,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_portrait",
+   "title": "Pep Guardiola nói về trận đấu sắp tới",
+   "split": "calibration",
+   "ms": 784,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_portrait",
+   "title": "Pep Guardiola nói về trận đấu sắp tới",
+   "split": "calibration",
+   "ms": 757,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_portrait",
+   "title": "Klopp phát biểu sau trận đấu",
+   "split": "holdout",
+   "ms": 743,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_portrait",
+   "title": "Klopp phát biểu sau trận đấu",
+   "split": "holdout",
+   "ms": 766,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_portrait",
+   "title": "Họp báo trước trận đấu của huấn luyện viên",
+   "split": "calibration",
+   "ms": 776,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "pos_portrait",
+   "title": "Họp báo trước trận đấu của huấn luyện viên",
+   "split": "calibration",
+   "ms": 722,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Tottenham thắng trận derby Bắc London",
+   "split": "holdout",
+   "ms": 806,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Tottenham thắng trận derby Bắc London",
+   "split": "holdout",
+   "ms": 762,
+   "verdict": {
+    "ok": false,
+    "reason": "negative_class"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Tottenham thắng trận derby Bắc London",
+   "split": "holdout",
+   "ms": 790,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Brighton thắng Everton ở Premier League",
+   "split": "calibration",
+   "ms": 1032,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Brighton thắng Everton ở Premier League",
+   "split": "calibration",
+   "ms": 1483,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Brighton thắng Everton ở Premier League",
+   "split": "calibration",
+   "ms": 779,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Chelsea hòa Nottingham Forest 2-2",
+   "split": "holdout",
+   "ms": 828,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Chelsea hòa Nottingham Forest 2-2",
+   "split": "holdout",
+   "ms": 779,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Chelsea hòa Nottingham Forest 2-2",
+   "split": "holdout",
+   "ms": 765,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Columbus Crew thắng trận MLS",
+   "split": "calibration",
+   "ms": 782,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_homonym",
+   "title": "Columbus Crew thắng trận MLS",
+   "split": "calibration",
+   "ms": 806,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_stadium",
+   "title": "Arsenal gặp Man City tại Emirates",
+   "split": "calibration",
+   "ms": 730,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_stadium",
+   "title": "Chelsea đối đầu Tottenham ở Stamford Bridge",
+   "split": "holdout",
+   "ms": 709,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_stadium",
+   "title": "Chelsea đối đầu Tottenham ở Stamford Bridge",
+   "split": "holdout",
+   "ms": 735,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_stadium",
+   "title": "Chelsea đối đầu Tottenham ở Stamford Bridge",
+   "split": "holdout",
+   "ms": 750,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_logo",
+   "title": "Arsenal chốt hợp đồng mới",
+   "split": "calibration",
+   "ms": 730,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_logo",
+   "title": "Arsenal chốt hợp đồng mới",
+   "split": "calibration",
+   "ms": 737,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_logo",
+   "title": "Arsenal chốt hợp đồng mới",
+   "split": "calibration",
+   "ms": 757,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_logo",
+   "title": "Liên đoàn bóng đá công bố lịch thi đấu",
+   "split": "holdout",
+   "ms": 736,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_logo",
+   "title": "Liên đoàn bóng đá công bố lịch thi đấu",
+   "split": "holdout",
+   "ms": 724,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_logo",
+   "title": "Liên đoàn bóng đá công bố lịch thi đấu",
+   "split": "holdout",
+   "ms": 787,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_nonfootball",
+   "title": "Bóng đá: đội bóng thắng trận cuối tuần",
+   "split": "calibration",
+   "ms": 760,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_nonfootball",
+   "title": "Bóng đá: đội bóng thắng trận cuối tuần",
+   "split": "calibration",
+   "ms": 792,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_nonfootball",
+   "title": "Tin chuyển nhượng bóng đá nóng",
+   "split": "holdout",
+   "ms": 727,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "cls": "neg_nonfootball",
+   "title": "Tin chuyển nhượng bóng đá nóng",
+   "split": "holdout",
+   "ms": 757,
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  }
+ ]
+}

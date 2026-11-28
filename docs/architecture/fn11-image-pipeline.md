@@ -60,3 +60,12 @@
 
 ## B2 — still to do
 DB claim guard (RPC refuses to claim/send an RSS sports post with no image) and structured auto skip reason (auto path currently returns `false`): new timestamped migration + `tests/db/` assertions; no production migration without approval.
+
+### A3c — real labeled benchmark (2026-11-28, GitHub-hosted runner 4 vCPU, Node 22, CPU, pinned SigLIP q8; REAL inference, no mocks)
+- Data: 41 Wikimedia Commons images (public API, permitted licences CC/PD only), `docs/benchmarks/fn11-a3c/{meta,provenance,bench-result}.json`; collected by `scripts/fn11-bench-collect.mjs` (images not committed). Labels come from search query + context, **not** individually human-reviewed. Split by query (no query shared across splits). Some queries hit HTTP 429, so **pos_youth and info_wrongteam are NOT measured** (0 samples) and pos_match calibration n=3 only.
+- Production validator run with `method=og_image`; thresholds were NOT changed (no tuning on holdout).
+- Calibration (18): positives 7 -> 1 pass / 6 false reject; negatives 11 -> 0 false accept / 11 true reject.
+- Holdout (23): positives 9 -> 2 pass / 7 false reject; negatives 14 -> 0 false accept / 14 true reject.
+- Per class passed (cal | hold): pos_match 1/3 | 2/7; pos_portrait 0/4 | 0/2; neg_homonym 0/5 | 0/6; neg_stadium 0/1 | 0/3; neg_logo 0/3 | 0/3; neg_nonfootball 0/2 | 0/2.
+- Latency: p50 777 ms, max 2562 ms (first/cold image); peak RSS ~924 MB.
+- Finding: fail-closed is safe (0 false accepts) but recall is poor, especially portraits/press-conference (0/6 pass) — the football-vs-negative prompts are match-oriented. Needs prompt/threshold work on calibration data only, then a NEW holdout. Not done here. n is too small for calibrated rates.

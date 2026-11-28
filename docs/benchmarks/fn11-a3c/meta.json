@@ -1,0 +1,289 @@
+[
+ {
+  "file": "img001.jpg",
+  "cls": "pos_match",
+  "title": "Chelsea ghi bàn ở trận đấu vòng Premier League",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img002.jpg",
+  "cls": "pos_match",
+  "title": "Chelsea ghi bàn ở trận đấu vòng Premier League",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img003.jpg",
+  "cls": "pos_match",
+  "title": "Chelsea ghi bàn ở trận đấu vòng Premier League",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img004.jpg",
+  "cls": "pos_match",
+  "title": "Trận đấu Champions League kịch tính",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img005.jpg",
+  "cls": "pos_match",
+  "title": "Trận đấu Champions League kịch tính",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img006.jpg",
+  "cls": "pos_match",
+  "title": "Trận đấu Champions League kịch tính",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img007.jpg",
+  "cls": "pos_match",
+  "title": "Liverpool thắng trận tại Anfield",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img008.jpg",
+  "cls": "pos_match",
+  "title": "Barcelona thắng trận La Liga",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img009.jpg",
+  "cls": "pos_match",
+  "title": "Barcelona thắng trận La Liga",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img010.jpg",
+  "cls": "pos_match",
+  "title": "Barcelona thắng trận La Liga",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img011.jpg",
+  "cls": "pos_portrait",
+  "title": "Pep Guardiola nói về trận đấu sắp tới",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img012.jpg",
+  "cls": "pos_portrait",
+  "title": "Pep Guardiola nói về trận đấu sắp tới",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img013.jpg",
+  "cls": "pos_portrait",
+  "title": "Klopp phát biểu sau trận đấu",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img014.jpg",
+  "cls": "pos_portrait",
+  "title": "Klopp phát biểu sau trận đấu",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img015.jpg",
+  "cls": "pos_portrait",
+  "title": "Họp báo trước trận đấu của huấn luyện viên",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img016.jpg",
+  "cls": "pos_portrait",
+  "title": "Họp báo trước trận đấu của huấn luyện viên",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img017.jpg",
+  "cls": "neg_homonym",
+  "title": "Tottenham thắng trận derby Bắc London",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img018.jpg",
+  "cls": "neg_homonym",
+  "title": "Tottenham thắng trận derby Bắc London",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img019.jpg",
+  "cls": "neg_homonym",
+  "title": "Tottenham thắng trận derby Bắc London",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img020.jpg",
+  "cls": "neg_homonym",
+  "title": "Brighton thắng Everton ở Premier League",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img021.jpg",
+  "cls": "neg_homonym",
+  "title": "Brighton thắng Everton ở Premier League",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img022.jpg",
+  "cls": "neg_homonym",
+  "title": "Brighton thắng Everton ở Premier League",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img023.jpg",
+  "cls": "neg_homonym",
+  "title": "Chelsea hòa Nottingham Forest 2-2",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img024.jpg",
+  "cls": "neg_homonym",
+  "title": "Chelsea hòa Nottingham Forest 2-2",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img025.jpg",
+  "cls": "neg_homonym",
+  "title": "Chelsea hòa Nottingham Forest 2-2",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img026.jpg",
+  "cls": "neg_homonym",
+  "title": "Columbus Crew thắng trận MLS",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img027.jpg",
+  "cls": "neg_homonym",
+  "title": "Columbus Crew thắng trận MLS",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img028.jpg",
+  "cls": "neg_stadium",
+  "title": "Arsenal gặp Man City tại Emirates",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img029.jpg",
+  "cls": "neg_stadium",
+  "title": "Chelsea đối đầu Tottenham ở Stamford Bridge",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img030.jpg",
+  "cls": "neg_stadium",
+  "title": "Chelsea đối đầu Tottenham ở Stamford Bridge",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img031.jpg",
+  "cls": "neg_stadium",
+  "title": "Chelsea đối đầu Tottenham ở Stamford Bridge",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img032.jpg",
+  "cls": "neg_logo",
+  "title": "Arsenal chốt hợp đồng mới",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img033.jpg",
+  "cls": "neg_logo",
+  "title": "Arsenal chốt hợp đồng mới",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img034.jpg",
+  "cls": "neg_logo",
+  "title": "Arsenal chốt hợp đồng mới",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img035.jpg",
+  "cls": "neg_logo",
+  "title": "Liên đoàn bóng đá công bố lịch thi đấu",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img036.jpg",
+  "cls": "neg_logo",
+  "title": "Liên đoàn bóng đá công bố lịch thi đấu",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img037.jpg",
+  "cls": "neg_logo",
+  "title": "Liên đoàn bóng đá công bố lịch thi đấu",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img038.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Bóng đá: đội bóng thắng trận cuối tuần",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img039.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Bóng đá: đội bóng thắng trận cuối tuần",
+  "split": "calibration",
+  "method": "og_image"
+ },
+ {
+  "file": "img040.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Tin chuyển nhượng bóng đá nóng",
+  "split": "holdout",
+  "method": "og_image"
+ },
+ {
+  "file": "img041.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Tin chuyển nhượng bóng đá nóng",
+  "split": "holdout",
+  "method": "og_image"
+ }
+]
