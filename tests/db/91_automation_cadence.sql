@@ -14,10 +14,15 @@ exception when others then
   if sqlstate <> expected then raise exception 'ASSERTION FAILED: % (got % %)', message, sqlstate, sqlerrm; end if;
   raise notice 'ok - %', message;
 end $$;
-create function pg_temp.draft(p_url text) returns uuid language sql as $$
+create function pg_temp.draft(p_url text) returns uuid language plpgsql as $$
+declare v uuid;
+begin
   select public.record_sports_news_assessment('6c000000-0000-0000-0000-000000000001', '6c100000-0000-0000-0000-000000000001',
-    p_url, encode(sha256(convert_to('fn09' || p_url, 'UTF8')), 'hex'), 9, 'Tin ' || p_url, 'Caption', null, 'Test', array['60000000-0000-4000-8000-000000000080'::uuid],
-    jsonb_build_object('publishedAt', clock_timestamp(), 'rubricVersion', 'sports-v2', 'decision', 'threshold_met'))
+    p_url, encode(sha256(convert_to('fn09' || p_url, 'UTF8')), 'hex'), 9, 'Tin ' || p_url, 'Caption', 'aW1hZ2U=', 'Test', array['60000000-0000-4000-8000-000000000080'::uuid],
+    jsonb_build_object('publishedAt', clock_timestamp(), 'rubricVersion', 'sports-v2', 'decision', 'threshold_met')) into v;
+  perform public.attest_sports_image('6c000000-0000-0000-0000-000000000001', v, 1, 'test-policy');
+  return v;
+end
 $$;
 grant execute on function pg_temp.draft(text) to public;
 create function pg_temp.claim(p_post uuid) returns integer language sql as $$

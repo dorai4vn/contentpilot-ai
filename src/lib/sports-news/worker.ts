@@ -19,6 +19,7 @@ import { collectSportsNews } from "./feeds";
 import { sportsFeeds } from "./sources";
 import { dubaiDate, publishedToday, sportsArticleIsCurrent } from "./publication-day";
 import { requireRssImage } from "./image-gate";
+import { IMAGE_POLICY_VERSION } from "./image-relevance";
 import { readSportsPhoto } from "./photo-snapshot";
 import { createImageBudget } from "./image-budget";
 import { findSportsPostPhoto } from "./licensed-photo";
@@ -88,7 +89,14 @@ async function sendApproved(client: Client, config: Config, tokens: Config["toke
     const stale = article.data !== null && !sportsArticleIsCurrent(article.data.assessment);
     let outcome: { ok: true; externalId: string | null } | { ok: false; code: string };
     if (stale) outcome = { ok: false, code: "stale_article" };
-    else if (gate && !gate.ok) outcome = { ok: false, code: gate.code };
+    else if (gate && !gate.ok) {
+      outcome = { ok: false, code: gate.code };
+      // FN11-B2: bounded structured skip log (code only, deduplicated by the database). Never blocks the finish below.
+      await client.rpc("record_sports_image_skip", {
+        p_workspace_id: config.workspaceId, p_project_id: config.projectId, p_post_id: delivery.post_id,
+        p_post_version: delivery.post_version, p_destination_id: delivery.destination_id, p_stage: "app_gate", p_reason: gate.code,
+      }).then(() => undefined, () => undefined);
+    }
     else {
       const image = gate?.ok ? gate.image : await readSportsPhoto(client, delivery.post_id, delivery.post_version).catch(() => null);
       outcome = await adapter.publish(adapter.render({
@@ -423,6 +431,13 @@ export async function runSportsNews(config: Config, testDate?: string) {
       p_event: buildEventPayload(identity, verdict, manual) as unknown as Json,
     });
     if (result.error) throw new Error("sports_news_record_failed");
+    // FN11-B2: only an ACCEPTed image gets database evidence (hash computed by the database from the stored bytes).
+    // A failed attestation leaves the post unclaimable (fail closed) — it is never retried as an unverified send.
+    if (result.data && photo) {
+      await client.rpc("attest_sports_image", {
+        p_workspace_id: config.workspaceId, p_post_id: result.data, p_post_version: 1, p_policy_version: IMAGE_POLICY_VERSION,
+      }).then(() => undefined, () => undefined);
+    }
     return result.data && draft
       ? { id: result.data, title: draft.title, body: draft.body, publishedAt: item.publishedAt, manual } : null;
   };

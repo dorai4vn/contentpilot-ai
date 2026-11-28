@@ -457,8 +457,13 @@ update public.sports_news_items set assessment = coalesce(assessment, '{}'::json
   || jsonb_build_object('publishedAt', clock_timestamp(), 'rubricVersion', 'sports-v1', 'decision', 'threshold_met'),
   created_at = clock_timestamp()
  where post_id in (:'mr_unres', :'mr_follow', :'mr_regular', :'mr_uncertain', :'recon_post2');
+-- FN11-B2: every item has accepted-image evidence, so the assertions below isolate the manual-review guard.
+update public.sports_news_items set image_base64 = 'aW1hZ2U='
+ where post_id in (:'mr_unres', :'mr_follow', :'mr_regular', :'mr_uncertain', :'recon_post2');
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'worker', false);
+select public.attest_sports_image(:'ws', p, 1, 'test-policy')
+  from unnest(array[:'mr_unres'::uuid, :'mr_follow', :'mr_regular', :'mr_uncertain', :'recon_post2']) p;
 select pg_temp.check_event(
   (select count(*) = 0 from public.claim_sports_auto_publish(:'ws', :'project', :'channel', :'mr_unres'))
   and (select count(*) = 0 from public.claim_sports_auto_publish(:'ws', :'project', :'channel', :'mr_follow'))

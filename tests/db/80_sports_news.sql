@@ -27,13 +27,15 @@ values (:'ws', :'project', :'channel', 'semi');
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'worker', false);
 select public.record_sports_news(:'ws', :'project', 'https://tuoitre.vn/sports.htm', repeat('a',64),
-  8, 'Bản tin', 'Tóm tắt', '/9j/example', 'RSS · 8/10', array[:'channel'::uuid, :'second'::uuid]) as post_id \gset
+  8, 'Bản tin', 'Tóm tắt', '/9j/ZXhhbXBsZQ==', 'RSS · 8/10', array[:'channel'::uuid, :'second'::uuid]) as post_id \gset
+-- FN11-B2: delivery needs trusted accepted-image evidence (hash computed by the database).
+select public.attest_sports_image(:'ws', :'post_id', 1, 'test-policy') as attested \gset
 select pg_temp.check_news((
   select count(*) = 2 and bool_and(status = 'pending' and request_source = 'agent')
   from public.content_publish_requests where post_id = :'post_id'
 ), 'RSS generates one pending approval per destination');
 select pg_temp.check_news(public.record_sports_news(:'ws', :'project', 'https://thanhnien.vn/sports.htm', repeat('a',64),
-  9, 'Trùng tiêu đề', 'Tóm tắt', '/9j/example', 'RSS', array[:'channel'::uuid]) is null,
+  9, 'Trùng tiêu đề', 'Tóm tắt', '/9j/ZXhhbXBsZQ==', 'RSS', array[:'channel'::uuid]) is null,
   'the same normalized headline does not create a second draft');
 select pg_temp.check_news((select count(*) = 0 from public.claim_social_deliveries(:'ws', array[:'channel'::uuid])),
   'worker cannot send before approval');
@@ -160,14 +162,15 @@ select pg_temp.check_news((select count(*)=0 from public.get_sports_auto_publish
   'the temporary window cannot apply to Discord');
 
 select public.record_sports_news_assessment(:'ws',:'project','https://tuoitre.vn/auto1.htm',repeat('d',64),9,
-  'Auto 1','Caption',null,'Test',array[:'channel'::uuid],
+  'Auto 1','Caption','aW1hZ2U=','Test',array[:'channel'::uuid],
   jsonb_build_object('publishedAt',clock_timestamp(),'rubricVersion','sports-v1','decision','threshold_met')) as auto_one \gset
 select public.record_sports_news_assessment(:'ws',:'project','https://tuoitre.vn/auto2.htm',repeat('e',64),8,
-  'Auto 2','Caption',null,'Test',array[:'channel'::uuid],
+  'Auto 2','Caption','aW1hZ2U=','Test',array[:'channel'::uuid],
   jsonb_build_object('publishedAt',clock_timestamp(),'rubricVersion','sports-v1','decision','threshold_met')) as auto_two \gset
 select public.record_sports_news_assessment(:'ws',:'project','https://tuoitre.vn/auto3.htm',repeat('f',64),8,
-  'Auto 3','Caption',null,'Test',array[:'channel'::uuid],
+  'Auto 3','Caption','aW1hZ2U=','Test',array[:'channel'::uuid],
   jsonb_build_object('publishedAt',clock_timestamp(),'rubricVersion','sports-v1','decision','threshold_met')) as auto_three \gset
+select public.attest_sports_image(:'ws', p, 1, 'test-policy') from unnest(array[:'auto_one'::uuid, :'auto_two'::uuid, :'auto_three'::uuid]) p;
 select id as first_auto from public.claim_sports_auto_publish(:'ws',:'project',:'channel',:'auto_one') \gset
 select id as second_auto from public.claim_sports_auto_publish(:'ws',:'project',:'channel',:'auto_two') \gset
 do $$
@@ -178,9 +181,10 @@ begin
       '6c000000-0000-0000-0000-000000000001'::uuid,
       '6c100000-0000-0000-0000-000000000001'::uuid,
       'https://tuoitre.vn/auto' || i || '.htm',
-      md5(i::text) || md5(i::text), 8, 'Auto ' || i, 'Caption', null, 'Test',
+      md5(i::text) || md5(i::text), 8, 'Auto ' || i, 'Caption', 'aW1hZ2U=', 'Test',
       array['60000000-0000-4000-8000-000000000080'::uuid],
       jsonb_build_object('publishedAt',clock_timestamp(),'rubricVersion','sports-v1','decision','threshold_met'));
+    perform public.attest_sports_image('6c000000-0000-0000-0000-000000000001'::uuid, post_id, 1, 'test-policy');
     perform public.claim_sports_auto_publish(
       '6c000000-0000-0000-0000-000000000001'::uuid,
       '6c100000-0000-0000-0000-000000000001'::uuid,

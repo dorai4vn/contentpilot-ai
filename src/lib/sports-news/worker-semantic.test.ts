@@ -7,7 +7,7 @@ const PROJECT = "33333333-3333-4333-8333-333333333333";
 type Row = Record<string, unknown>;
 const db = vi.hoisted(() => ({
   items: [] as Row[], posts: [] as Row[], requests: [] as Row[],
-  rpc: vi.fn(), mode: { data: [{ mode: "semi", daily_quota: 40 }], error: null } as { data: unknown; error: unknown }, send: vi.fn(), autoWindow: null as unknown, deliveries: [] as Row[], collect: vi.fn(), assess: vi.fn(), draft: vi.fn(), historyFails: false, evidenceFails: false,
+  rpc: vi.fn(), mode: { data: [{ mode: "semi", daily_quota: 40 }], error: null } as { data: unknown; error: unknown }, send: vi.fn(), autoWindow: null as unknown, deliveries: [] as Row[], collect: vi.fn(), assess: vi.fn(), draft: vi.fn(), historyFails: false, photo: null as unknown, evidenceFails: false,
   scan: { due: true, posts_per_scan: 2, scan_interval_hours: 2 },
 }));
 
@@ -32,7 +32,7 @@ vi.mock("@supabase/supabase-js", () => ({
 vi.mock("@/lib/env", () => ({ getSupabaseEnv: () => ({ url: "http://127.0.0.1:54321", key: "k" }) }));
 vi.mock("@/lib/publishing/registry", () => ({ getPublisher: () => ({ render: (s: unknown) => s, publish: vi.fn() }) }));
 vi.mock("./photo-snapshot", () => ({ readSportsPhoto: async () => null }));
-vi.mock("./source-photo", () => ({ findSourceSportsPhoto: async () => null }));
+vi.mock("./source-photo", () => ({ findSourceSportsPhoto: async () => db.photo }));
 vi.mock("./licensed-photo", () => ({ findSportsPostPhoto: async () => null }));
 vi.mock("./feeds", () => ({ collectSportsNews: db.collect }));
 vi.mock("./editor", () => ({ assessSportsNews: db.assess, writeSportsDraft: db.draft }));
@@ -56,7 +56,7 @@ beforeEach(() => {
     SPORTS_NEWS_WORKSPACE_ID: WS, SPORTS_NEWS_PROJECT_ID: PROJECT, SPORTS_NEWS_WORKER_EMAIL: "w@example.com",
     SPORTS_NEWS_WORKER_PASSWORD: "pw", SPORTS_NEWS_MIN_SCORE: "8",
   });
-  db.mode = { data: [{ mode: "semi", daily_quota: 40 }], error: null }; db.items = []; db.posts = []; db.requests = []; db.deliveries = []; db.autoWindow = null; db.send.mockResolvedValue(true); db.historyFails = false; db.evidenceFails = false; db.scan = { due: true, posts_per_scan: 2, scan_interval_hours: 2 };
+  db.mode = { data: [{ mode: "semi", daily_quota: 40 }], error: null }; db.items = []; db.posts = []; db.requests = []; db.deliveries = []; db.autoWindow = null; db.send.mockResolvedValue(true); db.historyFails = false; db.photo = null; db.evidenceFails = false; db.scan = { due: true, posts_per_scan: 2, scan_interval_hours: 2 };
   db.assess.mockImplementation(async (item: { title: string }) => {
     const n = level(item.title);
     return { playerPopularity: n, teamPopularity: n, competitionPopularity: n, eventImportance: n, engagement: n, reason: "r" };
@@ -93,6 +93,24 @@ function seed(title: string, summary: string, url: string, opts: { post?: boolea
 }
 
 describe("runSportsNews semantic deduplication", () => {
+  it("FN11-B2: an ACCEPTed image is attested by the database right after the post is recorded; a post without image is not", async () => {
+    db.photo = { image: "aW1hZ2U=", metadata: { source: "test" } };
+    feed(article("[9] Real Madrid thắng Barcelona 2-1 ở Siêu kinh điển", "Real Madrid thắng Barca.", "https://a.vn/img"));
+    await runSportsNews(readSportsNewsConfig());
+    const attest = db.rpc.mock.calls.filter(([n]) => n === "attest_sports_image").map(([, a]) => a as Record<string, unknown>);
+    expect(recorded()).toHaveLength(1);
+    expect(attest).toHaveLength(1);
+    expect(attest[0]).toMatchObject({ p_post_id: `post-https://a.vn/img`, p_post_version: 1, p_policy_version: expect.stringMatching(/^fn11-/) });
+    expect(Object.keys(attest[0]).sort()).toEqual(["p_policy_version", "p_post_id", "p_post_version", "p_workspace_id"]); // no hash/bytes from the client
+  });
+
+  it("FN11-B2: without an accepted image nothing is attested (the post stays unclaimable)", async () => {
+    db.photo = null;
+    feed(article("[9] Real Madrid thắng Barcelona 2-1 ở Siêu kinh điển", "Real Madrid thắng Barca.", "https://a.vn/noimg"));
+    await runSportsNews(readSportsNewsConfig());
+    expect(db.rpc.mock.calls.some(([n]) => n === "attest_sports_image")).toBe(false);
+  });
+
   it("suppresses a rewrite (reversed team order, other source) of an accepted post and records evidence, before any AI assessment", async () => {
     seed("Lille hạ Bayern 1-0 ở Champions League", "Lille thắng Bayern Munich.", "https://a.vn/1");
     feed(article("[9] Bayern thua sốc Lille 0-1 tại C1", "Bayern Munich gục ngã. Champions League.", "https://b.vn/1"));

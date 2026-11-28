@@ -27,10 +27,15 @@ $$;
 \set channel '60000000-0000-4000-8000-000000000080'
 
 -- Auto draft fixtures are created through the worker.
-create function pg_temp.draft(p_url text, p_key text) returns uuid language sql as $$
+create function pg_temp.draft(p_url text, p_key text) returns uuid language plpgsql as $$
+declare v uuid;
+begin
   select public.record_sports_news_assessment('6c000000-0000-0000-0000-000000000001', '6c100000-0000-0000-0000-000000000001',
-    p_url, encode(sha256(convert_to('fn08' || p_url, 'UTF8')), 'hex'), 9, 'Tin ' || p_url, 'Caption', null, 'Test', array['60000000-0000-4000-8000-000000000080'::uuid],
-    jsonb_build_object('publishedAt', clock_timestamp(), 'rubricVersion', 'sports-v1', 'decision', 'threshold_met'))
+    p_url, encode(sha256(convert_to('fn08' || p_url, 'UTF8')), 'hex'), 9, 'Tin ' || p_url, 'Caption', 'aW1hZ2U=', 'Test', array['60000000-0000-4000-8000-000000000080'::uuid],
+    jsonb_build_object('publishedAt', clock_timestamp(), 'rubricVersion', 'sports-v1', 'decision', 'threshold_met')) into v;
+  perform public.attest_sports_image('6c000000-0000-0000-0000-000000000001', v, 1, 'test-policy');
+  return v;
+end
 $$;
 grant execute on function pg_temp.draft(text, text) to public;
 

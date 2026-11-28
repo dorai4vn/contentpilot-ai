@@ -50,9 +50,11 @@ describe("requireRssImage", () => {
 
 describe("approved/queued delivery gate", () => {
   const finished: Array<{ err: string | null; ext: string | null }> = [];
+  const skips: Array<Record<string, unknown>> = [];
   beforeEach(() => {
     vi.clearAllMocks();
     finished.length = 0;
+    skips.length = 0;
     Object.assign(process.env, {
       SPORTS_NEWS_WORKSPACE_ID: "22222222-2222-4222-8222-222222222222",
       SPORTS_NEWS_PROJECT_ID: "33333333-3333-4333-8333-333333333333",
@@ -62,6 +64,7 @@ describe("approved/queued delivery gate", () => {
     mocks.rpc.mockImplementation(async (n: string, a: Record<string, unknown>) => {
       if (n === "purge_sports_automation_history") return { data: 0, error: null };
       if (n === "claim_social_deliveries") { const d = claimed ? [] : [row]; claimed = true; return { data: d, error: null }; }
+      if (n === "record_sports_image_skip") { skips.push(a); return { data: null, error: null }; }
       if (n === "finish_social_delivery") { finished.push({ err: a.p_error_code as string | null, ext: a.p_external_id as string | null }); return { data: true, error: null }; }
       throw new Error(n);
     });
@@ -78,8 +81,31 @@ describe("approved/queued delivery gate", () => {
       await runSportsDelivery(readSportsNewsConfig());
       expect(mocks.publish).not.toHaveBeenCalled();
       expect(finished).toEqual([{ err: code, ext: null }]);
+      // FN11-B2: one structured, code-only skip record (no bytes/text) for the audit log.
+      expect(skips).toHaveLength(1);
+      expect(skips[0]).toMatchObject({ p_post_id: "p1", p_post_version: 1, p_stage: "app_gate", p_reason: code });
+      expect(Object.keys(skips[0]).sort()).toEqual(["p_destination_id", "p_post_id", "p_post_version", "p_project_id", "p_reason", "p_stage", "p_workspace_id"]);
     });
   }
+
+  it("a failing skip-log RPC never blocks finishing the delivery (still no send)", async () => {
+    mocks.read.mockResolvedValue(null);
+    const base = mocks.rpc.getMockImplementation()!;
+    mocks.rpc.mockImplementation(async (n: string, a: Record<string, unknown>) => {
+      if (n === "record_sports_image_skip") throw new Error("down");
+      return base(n, a);
+    });
+    await runSportsDelivery(readSportsNewsConfig());
+    expect(mocks.publish).not.toHaveBeenCalled();
+    expect(finished).toEqual([{ err: "no_image", ext: null }]);
+  });
+
+  it("manual non-RSS content writes no skip record", async () => {
+    mocks.article = { data: null, error: null };
+    mocks.read.mockResolvedValue(null);
+    await runSportsDelivery(readSportsNewsConfig());
+    expect(skips).toHaveLength(0);
+  });
 
   it("RSS post with a valid image is sent with the image", async () => {
     mocks.read.mockResolvedValue(IMG);
