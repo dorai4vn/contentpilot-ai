@@ -416,7 +416,7 @@ export async function runSportsNews(config: Config, testDate?: string) {
           reach, freshness,
         },
         title: item.title, photo: photo?.metadata ?? null,
-        // FN11-A3e: structured non-pass image outcomes (reject / review_required). Blocked until B2 approval flow exists.
+        // FN11: structured rejected-candidate outcomes (binary accept/reject policy; original reason kept). No review state.
         imageQc: photo ? [] : imageQc.map((o) => ({ ...o, url: o.url.slice(0, 300) })), publishedAt: new Date(item.publishedAt).toISOString(),
       },
       p_destinations: destinations,

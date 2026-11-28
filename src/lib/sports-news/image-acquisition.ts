@@ -46,7 +46,7 @@ export type ImageSearchProvider = {
 };
 
 export type ImageQcOutcome = {
-  url: string; method: string; decision: Exclude<RelevanceDecision, "pass">; reason: RelevanceRejection | "download_or_technical_invalid";
+  url: string; method: string; decision: "reject"; reason: RelevanceRejection | "download_or_technical_invalid";
 };
 
 export type AcquisitionDeps = {

@@ -89,12 +89,13 @@ DB claim guard (RPC refuses to claim/send an RSS sports post with no image) and 
 - **Resources**: cold model load ≈1.1 s (cached weights), warm inference p50 ≈0.5 s, max ≈1.1–1.8 s per image, peak RSS ≈1.0 GB (Node + onnxruntime), zero API cost.
 - **Conclusion**: false-accept safety held on all fresh data; recall target NOT met/proven → status **FAIL/PENDING**. The policy stays fail-closed (more false rejects, never relaxed). Next: larger fresh holdout with youth/press/wrong-age classes, human visual review of labels, and consider relaxing the "extra team in caption" rule only through a new calibration round.
 
-## FN11-A3e — source-first decision policy (policy `fn11-a3e.1`)
+## FN11-A3e — source-first binary policy (policy `fn11-a3e.2`, owner-corrected)
 
-Outcomes per candidate: **pass**, **reject** (hard: `age_group_conflict`, `entity_conflict`, `negative_class`, `crop_failed`, `decode_failed`) or **review_required** (`not_corroborated`, `ambiguous`, `low_football_score`, `invalid_scores`, `model_unavailable|timeout|error|busy`).
+Exactly two image QC decisions exist: **accept** and **reject** (canonical enum `accept | reject`). There is **no** `review_required` state, no review queue, no image-approval UI and no manual override. Existing Semi editorial approval of otherwise valid posts is unchanged.
 
-- Article-associated images (RSS media/OG/Twitter/JSON-LD/lead) are corroborated only by: allowlisted article host + no team/person/age conflict in the alt/caption/filename + a football scene that clears the local SigLIP check. SigLIP is scene evidence, never sole proof; OG is not trusted unconditionally.
-- External images (search provider, Wikimedia) additionally need a typed entity match (`compareEntities === "match"`); a bare single token is `review_required`.
-- Only `pass` is ever stored/delivered. `review_required` is **blocked**: no image => the B1 No-Image-No-Publish gate stops Auto, temporary Auto, Semi/approved and retries. The structured outcomes are saved in `assessment.imageQc` (no bytes).
-- **NOT implemented (B2 follow-up):** a human image-approval step bound to image hash + post version, DB claim guard, structured skip log. Review is therefore *not* supported yet; do not treat `review_required` as reviewable.
-- Benchmarks from A3c/A3d are regression evidence only. The 80% positive-recall target remains unmet (holdout2 recall 4/9) and Vercel runtime smoke has not been run: both are release gates; no final QC PASS is claimed.
+- Every uncertain outcome (`not_corroborated`, `ambiguous`, `low_football_score`, `invalid_scores`, `model_unavailable|timeout|error|busy`) AND every hard outcome (`age_group_conflict`, `entity_conflict`, `negative_class`, `crop_failed`, `decode_failed`) is **reject**; the original reason is kept in `assessment.imageQc[].reason`.
+- Only **accept** may store/send an image. On reject the next candidate is tried (combined max 5, existing time budget); if none is accepted the story is skipped and the next eligible story is considered within existing scan/quota limits. B1 No-Image-No-Publish blocks Auto, temporary Auto, Semi/approved and retries.
+- Legacy values are read via `normalizeImageQcDecision`: `pass` => accept, `review_required` (and anything unknown) => reject, never accept.
+- Article-associated images are corroborated by allowlisted host + no team/person/age conflict + football scene (SigLIP is scene evidence, not sole proof). External images additionally need a typed entity match. Thresholds are unchanged.
+- B2 next: DB claim guard and structured reject/skip logs only (no image review).
+- The 80% recall target remains unmet (holdout2 recall 4/9) and Vercel runtime smoke has not been run: release gates; no final QC PASS is claimed.

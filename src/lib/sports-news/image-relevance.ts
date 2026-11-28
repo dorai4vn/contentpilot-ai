@@ -92,18 +92,20 @@ export type RelevanceRejection =
   | "age_group_conflict" | "entity_conflict" | "not_corroborated" | "invalid_scores" | "model_busy" | "low_football_score" | "negative_class" | "ambiguous";
 
 /**
- * FN11-A3e source-first decision policy. Every non-pass outcome is either:
- *  - "reject": hard evidence against the candidate (wrong subject/team/age, non-football/negative class, corrupt image).
- *  - "review_required": evidence is insufficient or uncertain (ambiguous scores, external image without typed
- *    corroboration, model unavailable/timeout/error). NOT deliverable: image-less posts are blocked by the B1 gate.
- *    A human image-approval flow bound to image hash + post version does NOT exist yet (B2 follow-up), so
- *    review_required currently behaves as "blocked, with a visible structured reason" and never enters Auto,
- *    temporary Auto, Semi/approved delivery or retries.
+ * FN11 binary image QC policy (owner correction to A3e): exactly two decisions exist.
+ *  - "accept": the only state that may store or send an image.
+ *  - "reject": everything else. Hard evidence against the candidate AND uncertain / insufficient provenance /
+ *    model unavailable|timeout|error|busy / invalid scores are all rejected; the original structured `reason`
+ *    is kept for logs. There is NO review state, review queue or manual image override. The caller tries the next
+ *    candidate (combined max 5, existing time budget); if none is accepted the story is skipped (B1 gate).
  */
-export type RelevanceDecision = "pass" | "reject" | "review_required";
-const HARD_REJECTIONS: readonly RelevanceRejection[] = ["age_group_conflict", "entity_conflict", "decode_failed", "crop_failed", "negative_class"];
-export function decisionForReason(reason: RelevanceRejection): Exclude<RelevanceDecision, "pass"> {
-  return HARD_REJECTIONS.includes(reason) ? "reject" : "review_required";
+export type RelevanceDecision = "accept" | "reject";
+export function decisionForReason(_reason: RelevanceRejection): "reject" {
+  return "reject";
+}
+/** Backwards-compatible reader: legacy "pass" => accept; legacy "review_required" and anything unknown => reject. */
+export function normalizeImageQcDecision(raw: unknown): RelevanceDecision {
+  return raw === "accept" || raw === "pass" ? "accept" : "reject";
 }
 
 const ARTICLE_METHODS = ["rss_media", "og_image", "twitter_image", "json_ld", "lead_image"];

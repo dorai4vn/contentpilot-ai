@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireSourceImage, type ImageQcOutcome } from "./image-acquisition";
-import { decisionForReason, resetRelevanceStateForTests, validateImageRelevance, type ImageScorer, type RelevanceRejection } from "./image-relevance";
+import { decisionForReason, normalizeImageQcDecision, resetRelevanceStateForTests, validateImageRelevance, type ImageScorer, type RelevanceRejection } from "./image-relevance";
 
 vi.mock("server-only", () => ({}));
 beforeEach(() => resetRelevanceStateForTests());
@@ -26,11 +26,14 @@ async function run(page: string, scorer: ImageScorer, opts: { allowedHosts?: str
 const og = '<meta property="og:image" content="https://images2.thanhnien.vn/a.jpg">';
 
 describe("A3e decision policy (MOCK scorer)", () => {
-  it("maps reasons to reject vs review_required", () => {
-    const hard: RelevanceRejection[] = ["age_group_conflict", "entity_conflict", "negative_class", "crop_failed", "decode_failed"];
-    const soft: RelevanceRejection[] = ["not_corroborated", "ambiguous", "low_football_score", "invalid_scores", "model_unavailable", "model_timeout", "model_error", "model_busy"];
-    hard.forEach((r) => expect(decisionForReason(r)).toBe("reject"));
-    soft.forEach((r) => expect(decisionForReason(r)).toBe("review_required"));
+  it("every rejection reason maps to reject; legacy states normalise safely (no third state)", () => {
+    const all: RelevanceRejection[] = ["age_group_conflict", "entity_conflict", "negative_class", "crop_failed", "decode_failed", "not_corroborated", "ambiguous", "low_football_score", "invalid_scores", "model_unavailable", "model_timeout", "model_error", "model_busy"];
+    all.forEach((r) => expect(decisionForReason(r)).toBe("reject"));
+    expect(normalizeImageQcDecision("accept")).toBe("accept");
+    expect(normalizeImageQcDecision("pass")).toBe("accept");
+    expect(normalizeImageQcDecision("reject")).toBe("reject");
+    expect(normalizeImageQcDecision(undefined)).toBe("reject");
+    expect(normalizeImageQcDecision("anything")).toBe("reject");
   });
   it("trusted correct article image with a football scene passes", async () => {
     expect((await run(og, good)).result?.metadata.visualQc).toBe("local_pass");
@@ -45,22 +48,22 @@ describe("A3e decision policy (MOCK scorer)", () => {
     expect(result).toBeNull();
     expect(outcomes[0]).toMatchObject({ decision: "reject", reason: "negative_class" });
   });
-  it("ambiguous scores => review_required, blocked (no image returned)", async () => {
+  it("ambiguous scores => reject, blocked (no image returned)", async () => {
     const { result, outcomes } = await run(og, async () => ({ football: 0.3, negative: 0.2, topNegative: "street" }));
     expect(result).toBeNull();
-    expect(outcomes[0]).toMatchObject({ decision: "review_required", reason: "ambiguous" });
+    expect(outcomes[0]).toMatchObject({ decision: "reject", reason: "ambiguous" });
   });
-  it("model failure/timeout => review_required, never a pass", async () => {
+  it("model failure/timeout => reject, never a pass", async () => {
     const fail = await run(og, async () => { throw new Error("Could not locate file"); });
     expect(fail.result).toBeNull();
-    expect(fail.outcomes[0]).toMatchObject({ decision: "review_required", reason: "model_unavailable" });
+    expect(fail.outcomes[0]).toMatchObject({ decision: "reject", reason: "model_unavailable" });
     const bad = await run(og, async () => ({ football: Number.NaN, negative: 0, topNegative: "" }));
-    expect(bad.outcomes[0]).toMatchObject({ decision: "review_required", reason: "invalid_scores" });
+    expect(bad.outcomes[0]).toMatchObject({ decision: "reject", reason: "invalid_scores" });
   });
-  it("external image needs typed corroboration: uncorroborated => review_required; corroborated passes", async () => {
+  it("external image needs typed corroboration: uncorroborated => reject; corroborated passes", async () => {
     const weak = await run("<p>none</p>", good, { allowedHosts: ["tuoitre.vn"], searchHint: "random pitch" });
     expect(weak.result).toBeNull();
-    expect(weak.outcomes[0]).toMatchObject({ decision: "review_required", reason: "not_corroborated", method: "search_provider" });
+    expect(weak.outcomes[0]).toMatchObject({ decision: "reject", reason: "not_corroborated", method: "search_provider" });
     const wrong = await run("<p>none</p>", good, { allowedHosts: ["tuoitre.vn"], searchHint: "Liverpool Chelsea 2024" });
     expect(wrong.result).toBeNull();
     expect(wrong.outcomes[0]).toMatchObject({ decision: "reject", reason: "entity_conflict" });
