@@ -171,3 +171,52 @@ describe("FN10 history retention in the scheduler tick", () => {
     mocks.mode = { data: [{ mode: "semi", daily_quota: 40 }], error: null };
   });
 });
+
+describe("FN12 run telemetry never interferes with delivery", () => {
+  const FN12 = ["start_sports_run", "update_sports_run", "record_sports_run_feed", "record_sports_run_event"];
+  function withTelemetry(behaviour: "ok" | "throw" | "error") {
+    const q = queue(8);
+    const base = mocks.rpc.getMockImplementation()!;
+    const seen: Array<{ name: string; args: Record<string, unknown> }> = [];
+    mocks.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (!FN12.includes(name)) return base(name, args);
+      seen.push({ name, args });
+      if (behaviour === "throw") throw new Error("telemetry down");
+      if (behaviour === "error") return { data: null, error: { message: "boom" } };
+      return { data: name === "start_sports_run" ? "run-1" : null, error: null };
+    });
+    return { q, seen };
+  }
+
+  it.each(["throw", "error"] as const)("delivers identically when every telemetry RPC fails (%s)", async (behaviour) => {
+    const { q } = withTelemetry(behaviour);
+    const report = await runSportsDelivery(config());
+    expect(report).toMatchObject({ rounds: 2, claimed: 8, delivered: 8, deliveryFailures: 0, truncated: false });
+    expect(mocks.publish).toHaveBeenCalledTimes(8);
+    expect(q.finished).toHaveLength(8);
+  });
+
+  it("records one real delivery_only run with the measured counters when telemetry works", async () => {
+    const { seen } = withTelemetry("ok");
+    await runSportsDelivery(config());
+    expect(seen[0]).toMatchObject({ name: "start_sports_run", args: { p_kind: "delivery_only" } });
+    const last = seen[seen.length - 1];
+    expect(last.name).toBe("update_sports_run");
+    expect(last.args).toMatchObject({ p_outcome: "completed", p_counters: { claimed: 8, delivered: 8, deliveryFailures: 0, staleSkipped: 0 } });
+    expect(JSON.stringify(seen)).not.toMatch(/tg-token|pw|http/);
+  });
+
+  it("reports a delivery failure as partial without changing the delivery result", async () => {
+    const { seen } = withTelemetry("ok");
+    mocks.publish.mockImplementation(async (_s: unknown, o: { idempotencyKey: string }) => o.idempotencyKey === "key-2" ? { ok: false, code: "rate_limited" } : { ok: true, externalId: "x" });
+    expect(await runSportsDelivery(config())).toMatchObject({ delivered: 7, deliveryFailures: 1 });
+    expect(seen[seen.length - 1].args).toMatchObject({ p_outcome: "partial" });
+  });
+
+  it("records nothing while Off (no run row for a stopped tick)", async () => {
+    const { seen } = withTelemetry("ok");
+    mocks.mode = { data: [{ mode: "off", daily_quota: 40 }], error: null };
+    await runSportsDelivery(config());
+    expect(seen).toEqual([]);
+  });
+});

@@ -236,12 +236,12 @@ export default async function ApprovalsPage({
                         {destinationLabel(r.destinationId, destinationNames)}
                       </span>{" "}
                       · Phiên bản {r.postVersion} · gửi bởi{" "}
-                      {actorLabel(r.requestedBy, user.id, people)} ·{" "}
+                      {actorLabel(r.requestedBy, user.id, people)} · Gửi duyệt:{" "}
                       <LocalDateTime iso={r.requestedAt} />
                       {r.displayStatus === "pending" ? (
                         <>
                           {" "}
-                          · hạn duyệt <LocalDateTime iso={r.expiresAt} />
+                          · Hết hạn: <LocalDateTime iso={r.expiresAt} />
                         </>
                       ) : null}
                     </p>

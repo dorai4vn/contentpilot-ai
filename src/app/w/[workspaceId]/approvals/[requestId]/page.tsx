@@ -162,8 +162,8 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
                   testId: "review-current-version",
                 },
                 { label: "Người gửi", value: who(request.requestedBy), testId: "review-requester" },
-                { label: "Thời điểm gửi", value: <LocalDateTime iso={request.requestedAt} />, testId: "review-requested-at" },
-                { label: "Hạn duyệt", value: <LocalDateTime iso={request.expiresAt} />, testId: "review-expires-at" },
+                { label: "Gửi duyệt", value: <LocalDateTime iso={request.requestedAt} />, testId: "review-requested-at" },
+                { label: "Hết hạn", value: <LocalDateTime iso={request.expiresAt} />, testId: "review-expires-at" },
                 ...(request.reason ? [{ label: "Ghi chú của người gửi", value: `“${request.reason}”` }] : []),
                 ...(delivery
                   ? [{ label: "Thực thi xuất bản", value: delivery.status === "failed" && delivery.nextAttemptAt
