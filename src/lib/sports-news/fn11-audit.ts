@@ -201,7 +201,8 @@ export async function auditStory(index: number, item: SportsNewsItem & { kind: S
     try { squared = await square(bytes); } catch { squared = null; }
     const m = photo.metadata as { source: string; method: string; width: number; height: number; qc?: unknown };
     result.image = { ...result.image, decision: squared ? "accept" : "reject", method: m.method, imageUrl: m.source.slice(0, 300), sha256: createHash("sha256").update(bytes).digest("hex"), width: m.width, height: m.height, cropped1080: Boolean(squared), qc: m.qc };
-    if (!squared) result.image.candidates.push({ url: m.source.slice(0, 300), method: m.method, decision: "reject", reason: "download_or_technical_invalid" });
+    // Report the winning candidate too (previously accepted stories showed candidates=[]).
+    result.image.candidates.push(squared ? { url: m.source.slice(0, 300), method: m.method, decision: "accept", reason: "accepted" } : { url: m.source.slice(0, 300), method: m.method, decision: "reject", reason: "download_or_technical_invalid" });
   } else result.image.decision = "reject";
   result.image.ms = Math.round(performance.now() - t1);
   result.wouldPublish = result.caption.status === "generated" && result.image.decision === "accept"; // No Image No Publish

@@ -51,12 +51,12 @@ export type ImageSearchProvider = {
  */
 export type AcquisitionReason =
   | "article_host_not_allowed" | "page_fetch_failed" | "page_not_html" | "no_candidates_discovered"
-  | "prefilter_rejected_term" | "host_not_allowed" | "unsafe_url" | "fetch_failed" | "http_not_ok" | "not_image_type"
+  | "prefilter_rejected_term" | "icon_or_vector_candidate" | "host_not_allowed" | "unsafe_url" | "fetch_failed" | "http_not_ok" | "not_image_type"
   | "too_small_bytes" | "bad_signature" | "bad_dimensions" | "candidate_budget_exhausted"
   | "fallback_no_subject" | "fallback_no_result" | "fallback_budget_exhausted";
 
 export type ImageQcOutcome = {
-  url: string; method: string; decision: "reject"; reason: RelevanceRejection | AcquisitionReason | "download_or_technical_invalid";
+  url: string; method: string; decision: "reject" | "accept"; reason: RelevanceRejection | AcquisitionReason | "download_or_technical_invalid" | "accepted";
 };
 
 export type AcquisitionDeps = {
@@ -273,7 +273,7 @@ function leadImage(html: string): { url: string; hint?: string } | null {
 }
 
 /** Candidate discovery from a fetched article page, in priority order. Pure; resolves relative URLs. */
-export function discoverCandidates(html: string, articleUrl: URL, rssMedia?: string): ImageCandidate[] {
+export function discoverCandidates(html: string, articleUrl: URL, rssMedia?: string, dropped?: ImageQcOutcome[]): ImageCandidate[] {
   const raw: ImageCandidate[] = [];
   if (rssMedia) raw.push({ url: rssMedia, method: "rss_media" });
   const og = metaContent(html, "og:image:secure_url") ?? metaContent(html, "og:image");
@@ -289,6 +289,8 @@ export function discoverCandidates(html: string, articleUrl: URL, rssMedia?: str
     try {
       const resolved = new URL(candidate.url, articleUrl);
       resolved.hash = "";
+      // Icons/vector/animated assets (e.g. live.svg) are never photos: drop before any download. Discovery only; QC is unchanged.
+      if (/\.(?:svg|gif|ico)$/i.test(resolved.pathname)) { dropped?.push({ url: resolved.href.slice(0, 300), method: candidate.method, decision: "reject", reason: "icon_or_vector_candidate" }); continue; }
       if (seen.has(resolved.href)) continue;
       seen.add(resolved.href);
       out.push({ ...candidate, url: resolved.href });
@@ -360,11 +362,12 @@ export async function acquireSourceImage(item: SportsNewsItem & { imageUrl?: str
       return null;
     }
     let candidates: ImageCandidate[] = [];
+    const dropped: ImageQcOutcome[] = [];
     try {
       const page = await safeGet(articleUrl, resolved, (host) => allowedArticleHost(host, extra), "text/html");
       if (page.ok && /text\/html/i.test(page.headers.get("content-type") ?? "")) {
         const body = await readBounded(page, MAX_HTML);
-        if (body) candidates = discoverCandidates(new TextDecoder().decode(body), articleUrl, item.imageUrl);
+        if (body) candidates = discoverCandidates(new TextDecoder().decode(body), articleUrl, item.imageUrl, dropped);
         else note(item.url, "article", "page_fetch_failed");
       } else {
         note(item.url, "article", page.ok ? "page_not_html" : "page_fetch_failed");
@@ -374,7 +377,8 @@ export async function acquireSourceImage(item: SportsNewsItem & { imageUrl?: str
       note(item.url, "article", "page_fetch_failed");
     }
     // The RSS media image is article-associated and needs no page fetch: keep it as a candidate when the page is unusable.
-    if (candidates.length === 0 && item.imageUrl) candidates = discoverCandidates("", articleUrl, item.imageUrl);
+    if (candidates.length === 0 && item.imageUrl) candidates = discoverCandidates("", articleUrl, item.imageUrl, dropped);
+    for (const d of dropped) deps.onOutcome?.(d);
     if (candidates.length === 0) note(item.url, "article", "no_candidates_discovered");
     for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
       if (!budget.take()) {

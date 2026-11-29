@@ -25,7 +25,8 @@ export function classifyFootballRelevance(item: { title: string; summary?: strin
 }
 
 /** Explicitly historical/retrospective source (not breaking news): the caption must say so instead of presenting it as current. */
-const HISTORICAL = /\b(nhin lai|hoi tuong|ky niem|cach day \d+ nam|ngay nay nam|nam xua|thuo ay|huyen thoai tung|mot thoi|khoanh khac lich su|ngay nay \d+ nam)\b/;
+const HISTORICAL = /\b(nhin lai|hoi tuong|ky niem|cach day \d+ nam|ngay nay nam|nam xua|thuo ay|huyen thoai tung|mot thoi|khoanh khac lich su|ngay nay \d+ nam)\b|^ngay (?!hom |nay|mai|qua|thi dau|dau )(?:\w+ ){1,4}?(?:bat dau|tung|lan dau|da tung)\b/;
 export function isHistoricalStory(item: { title: string; summary?: string }): boolean {
-  return HISTORICAL.test(fold(`${item.title} ${item.summary ?? ""}`));
+  // "Ngày <subject> bắt đầu/từng ..." is a retrospective headline pattern; anchored on the title only (no dates are inferred).
+  return HISTORICAL.test(fold(item.title)) || HISTORICAL.test(fold(item.summary ?? ""));
 }

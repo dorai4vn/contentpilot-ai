@@ -144,3 +144,13 @@ describe("D5c diagnostics and coverage", () => {
     expect(reasons(log)).toEqual(["not_image_type"]);
   });
 });
+
+describe("discoverCandidates icon exclusion (FN11-D5e)", () => {
+  it("drops svg/gif/ico candidates before download and reports them", () => {
+    const html = `<meta property="og:image" content="https://img.example.vn/live.svg"><meta name="twitter:image" content="https://img.example.vn/a.jpg">`;
+    const dropped: Parameters<NonNullable<typeof discoverCandidates>>[3] = [];
+    const found = discoverCandidates(html, new URL("https://example.vn/a.html"), undefined, dropped);
+    expect(found.map((c) => c.url)).toEqual(["https://img.example.vn/a.jpg"]);
+    expect(dropped).toEqual([expect.objectContaining({ reason: "icon_or_vector_candidate", decision: "reject", method: "og_image" })]);
+  });
+});

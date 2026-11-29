@@ -24,3 +24,13 @@ describe("football relevance gate (offline fixtures from the D5b pilot failure p
     expect(isHistoricalStory({ title: "Neymar ghi bàn cho Santos", summary: "Đêm qua" })).toBe(false);
   });
 });
+
+describe("FN11-D5e historical pattern", () => {
+  it("flags the Neymar 'Ngày … bắt đầu' retrospective title", () => {
+    expect(isHistoricalStory({ title: "Ngày Neymar bắt đầu có ý định rời bỏ Barcelona" })).toBe(true);
+  });
+  it("does not flag current-news titles starting with Ngày", () => {
+    expect(isHistoricalStory({ title: "Ngày mai Arsenal bắt đầu hành trình tại Champions League" })).toBe(false);
+    expect(isHistoricalStory({ title: "Arsenal bắt đầu chiến dịch mới" })).toBe(false);
+  });
+});
