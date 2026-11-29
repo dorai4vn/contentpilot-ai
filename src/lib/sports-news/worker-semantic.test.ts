@@ -33,7 +33,7 @@ vi.mock("@supabase/supabase-js", () => ({
 vi.mock("@/lib/env", () => ({ getSupabaseEnv: () => ({ url: "http://127.0.0.1:54321", key: "k" }) }));
 vi.mock("@/lib/publishing/registry", () => ({ getPublisher: () => ({ render: (s: unknown) => s, publish: vi.fn() }) }));
 vi.mock("./photo-snapshot", () => ({ readSportsPhoto: async () => null, readSportsPhotoWithDigest: async () => null }));
-vi.mock("./source-photo", () => ({ findSourceSportsPhoto: async () => db.photo }));
+vi.mock("./source-photo", () => ({ findSportsPhotoWithFallback: async () => db.photo }));
 vi.mock("./licensed-photo", () => ({ findSportsPostPhoto: async () => null }));
 vi.mock("./feeds", () => ({ collectSportsNews: db.collect }));
 vi.mock("./editor", () => ({ assessSportsNews: db.assess, writeSportsDraft: db.draft }));

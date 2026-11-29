@@ -63,10 +63,10 @@ describe("A3e decision policy (MOCK scorer)", () => {
   it("external image needs typed corroboration: uncorroborated => reject; corroborated passes", async () => {
     const weak = await run("<p>none</p>", good, { allowedHosts: ["tuoitre.vn"], searchHint: "random pitch" });
     expect(weak.result).toBeNull();
-    expect(weak.outcomes[0]).toMatchObject({ decision: "reject", reason: "not_corroborated", method: "search_provider" });
+    expect(weak.outcomes.find((o) => o.method === "search_provider")).toMatchObject({ decision: "reject", reason: "not_corroborated", method: "search_provider" });
     const wrong = await run("<p>none</p>", good, { allowedHosts: ["tuoitre.vn"], searchHint: "Liverpool Chelsea 2024" });
     expect(wrong.result).toBeNull();
-    expect(wrong.outcomes[0]).toMatchObject({ decision: "reject", reason: "entity_conflict" });
+    expect(wrong.outcomes.find((o) => o.method === "search_provider")).toMatchObject({ decision: "reject", reason: "entity_conflict" });
     const ok = await run("<p>none</p>", good, { allowedHosts: ["tuoitre.vn"], searchHint: "Arsenal Man City 2024" });
     expect(ok.result?.metadata.method).toBe("search_provider");
   });

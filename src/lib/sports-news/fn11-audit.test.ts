@@ -70,7 +70,8 @@ describe("runAudit (MOCK writer/image)", () => {
     const writer = vi.fn(async () => ({ title: "T", body: "B", photoSubject: null, matchPhoto: null, photoNeedsAction: false }));
     const r = await auditStory(1, { ...item(1, "Arsenal thắng"), kind: "match" }, mockInner().provider, { writer: writer as never, findSource: findSource as never, ...noFallback });
     expect(r.image).toMatchObject({ decision: "reject", visualReview: "pending_human" });
-    expect(r.image.candidates).toHaveLength(1);
+    // D5c: the QC rejection AND the (previously silent) fallback outcome are both recorded.
+    expect(r.image.candidates.map((c) => c.reason)).toEqual(["model_negative", "fallback_no_result"]);
     expect(r.wouldPublish).toBe(false);
   });
   it("accepted image + generated caption => wouldPublish true (dry-run verdict only) with sha256, crop flag", async () => {

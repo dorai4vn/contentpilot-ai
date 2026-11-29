@@ -45,8 +45,18 @@ export type ImageSearchProvider = {
   search(query: string, signal: AbortSignal): Promise<ImageCandidate[]>;
 };
 
+/**
+ * Structured, bounded diagnostic reasons (FN11-D5c). Every dropped candidate / empty discovery / fallback skip emits
+ * one of these so an empty `candidates` list in a report is never silent. Never contains bytes, headers or messages.
+ */
+export type AcquisitionReason =
+  | "article_host_not_allowed" | "page_fetch_failed" | "page_not_html" | "no_candidates_discovered"
+  | "prefilter_rejected_term" | "host_not_allowed" | "unsafe_url" | "fetch_failed" | "http_not_ok" | "not_image_type"
+  | "too_small_bytes" | "bad_signature" | "bad_dimensions" | "candidate_budget_exhausted"
+  | "fallback_no_subject" | "fallback_no_result" | "fallback_budget_exhausted";
+
 export type ImageQcOutcome = {
-  url: string; method: string; decision: "reject"; reason: RelevanceRejection | "download_or_technical_invalid";
+  url: string; method: string; decision: "reject"; reason: RelevanceRejection | AcquisitionReason | "download_or_technical_invalid";
 };
 
 export type AcquisitionDeps = {
@@ -96,7 +106,8 @@ function hostMatches(hostname: string, host: string) {
 
 function allowedImageHost(articleHost: string, imageHost: string, extra: readonly string[]) {
   const builtin = Object.keys(DEFAULT_SOURCES).find((host) => hostMatches(articleHost, host));
-  if (builtin && DEFAULT_SOURCES[builtin].includes(imageHost)) return true;
+  // Same-publisher CDN subdomains (e.g. media.bongda.com.vn, img.thethao247.vn) are public article assets of that site.
+  if (builtin && (DEFAULT_SOURCES[builtin].includes(imageHost) || hostMatches(imageHost, builtin))) return true;
   return extra.some((host) => hostMatches(imageHost, host));
 }
 
@@ -293,18 +304,29 @@ async function downloadCandidate(
   deps: Required<Pick<AcquisitionDeps, "fetchImpl" | "resolveHost">>, extra: readonly string[],
   validate: NonNullable<AcquisitionDeps["validate"]>, onOutcome?: AcquisitionDeps["onOutcome"],
 ): Promise<AcquiredImage | null> {
-  if (rejectCandidateReason(candidate)) return null;
+  const log = (reason: ImageQcOutcome["reason"]) => {
+    onOutcome?.({ url: candidate.url.slice(0, 300), method: candidate.method, decision: "reject", reason });
+    return null;
+  };
+  if (rejectCandidateReason(candidate)) return log("prefilter_rejected_term");
   const url = new URL(candidate.url);
   const hostOk = (host: string) => allowedImageHost(articleUrl.hostname, host, extra);
-  const response = await safeGet(url, deps, hostOk, "image/jpeg,image/png,image/webp");
-  if (!response.ok || !/^image\/(?:jpeg|png|webp)(?:;|$)/i.test(response.headers.get("content-type") ?? "")) return null;
+  let response: Response;
+  try {
+    response = await safeGet(url, deps, hostOk, "image/jpeg,image/png,image/webp");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    return log(message === "host_not_allowed" ? "host_not_allowed" : message === "unsafe_url" || message === "unsafe_address" ? "unsafe_url" : "fetch_failed");
+  }
+  if (!response.ok) return log("http_not_ok");
+  if (!/^image\/(?:jpeg|png|webp)(?:;|$)/i.test(response.headers.get("content-type") ?? "")) return log("not_image_type");
   const bytes = await readBounded(response, MAX_BYTES);
-  if (!bytes || bytes.length < MIN_BYTES) return null;
+  if (!bytes || bytes.length < MIN_BYTES) return log("too_small_bytes");
   const format = signature(bytes);
-  if (!format) return null;
+  if (!format) return log("bad_signature");
   const info = await sharp(bytes, { limitInputPixels: MAX_SIDE * MAX_SIDE }).metadata().catch(() => null);
-  if (!info?.width || !info.height || info.format !== format) return null;
-  if (info.width < MIN_SIDE || info.height < MIN_SIDE || info.width > MAX_SIDE || info.height > MAX_SIDE) return null;
+  if (!info?.width || !info.height || info.format !== format) return log("bad_dimensions");
+  if (info.width < MIN_SIDE || info.height < MIN_SIDE || info.width > MAX_SIDE || info.height > MAX_SIDE) return log("bad_dimensions");
   const verdict = await validate(bytes, { title, method: candidate.method, hint: candidate.hint, sourceUrl: url.href });
   if (!verdict.ok) {
     onOutcome?.({ url: url.href, method: candidate.method, decision: decisionForReason(verdict.reason), reason: verdict.reason });
@@ -329,24 +351,42 @@ export async function acquireSourceImage(item: SportsNewsItem & { imageUrl?: str
   const resolved = { fetchImpl: deps.fetchImpl ?? fetch, resolveHost: deps.resolveHost ?? defaultResolve };
   const validate = deps.validate ?? validateImageRelevance;
   const budget = deps.budget ?? createImageBudget();
+  const note = (url: string, method: string, reason: AcquisitionReason) =>
+    deps.onOutcome?.({ url: url.slice(0, 300), method, decision: "reject", reason });
   try {
     const articleUrl = new URL(item.url);
-    if (articleUrl.protocol !== "https:" || !allowedArticleHost(articleUrl.hostname, extra)) return null;
-    const page = await safeGet(articleUrl, resolved, (host) => allowedArticleHost(host, extra), "text/html");
-    let candidates: ImageCandidate[] = [];
-    if (page.ok && /text\/html/i.test(page.headers.get("content-type") ?? "")) {
-      const body = await readBounded(page, MAX_HTML);
-      if (body) candidates = discoverCandidates(new TextDecoder().decode(body), articleUrl, item.imageUrl);
-    } else if (item.imageUrl) {
-      candidates = discoverCandidates("", articleUrl, item.imageUrl);
+    if (articleUrl.protocol !== "https:" || !allowedArticleHost(articleUrl.hostname, extra)) {
+      note(item.url, "article", "article_host_not_allowed");
+      return null;
     }
+    let candidates: ImageCandidate[] = [];
+    try {
+      const page = await safeGet(articleUrl, resolved, (host) => allowedArticleHost(host, extra), "text/html");
+      if (page.ok && /text\/html/i.test(page.headers.get("content-type") ?? "")) {
+        const body = await readBounded(page, MAX_HTML);
+        if (body) candidates = discoverCandidates(new TextDecoder().decode(body), articleUrl, item.imageUrl);
+        else note(item.url, "article", "page_fetch_failed");
+      } else {
+        note(item.url, "article", page.ok ? "page_not_html" : "page_fetch_failed");
+        await page.body?.cancel().catch(() => undefined);
+      }
+    } catch {
+      note(item.url, "article", "page_fetch_failed");
+    }
+    // The RSS media image is article-associated and needs no page fetch: keep it as a candidate when the page is unusable.
+    if (candidates.length === 0 && item.imageUrl) candidates = discoverCandidates("", articleUrl, item.imageUrl);
+    if (candidates.length === 0) note(item.url, "article", "no_candidates_discovered");
     for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
-      if (!budget.take()) return null;
+      if (!budget.take()) {
+        note(candidate.url, candidate.method, "candidate_budget_exhausted");
+        return null;
+      }
       try {
         const acquired = await downloadCandidate(candidate, articleUrl, item.title, resolved, extra, validate, deps.onOutcome);
         if (acquired) return acquired;
       } catch {
         // Bounded substitution: try the next candidate.
+        note(candidate.url, candidate.method, "fetch_failed");
       }
     }
     const provider = deps.searchProvider;

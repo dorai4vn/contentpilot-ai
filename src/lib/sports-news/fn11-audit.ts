@@ -10,7 +10,7 @@ import { createImageBudget } from "./image-budget";
 import { topicOf } from "./image-entities";
 import { findSportsPostPhoto } from "./licensed-photo";
 import { CaptionQualityError, type CaptionWarning } from "./caption-quality";
-import { findSourceSportsPhoto, validateFallbackPhoto } from "./source-photo";
+import { findSourceSportsPhoto, findSportsPhotoWithFallback, validateFallbackPhoto } from "./source-photo";
 import type { ImageQcOutcome } from "./image-acquisition";
 import { squareSportsPhoto } from "./square-photo";
 
@@ -163,12 +163,12 @@ export type StoryResult = {
   wouldPublish: boolean; // dry-run verdict only; nothing is ever sent or stored
 };
 
-export type StoryDeps = { writer?: typeof writeSportsDraft; findSource?: typeof findSourceSportsPhoto; findFallback?: typeof findSportsPostPhoto; validateFallback?: typeof validateFallbackPhoto; square?: typeof squareSportsPhoto };
+export type StoryDeps = { writer?: typeof writeSportsDraft; findSource?: typeof findSourceSportsPhoto; findFallback?: typeof findSportsPostPhoto; findWithFallback?: typeof findSportsPhotoWithFallback; validateFallback?: typeof validateFallbackPhoto; square?: typeof squareSportsPhoto };
 
 /** One story: caption (counted) -> image acquisition/QC (production path) -> crop. Never writes/sends; never throws except unexpected bugs. */
 export async function auditStory(index: number, item: SportsNewsItem & { kind: StoryKind }, provider: EditorProvider, deps: StoryDeps = {}): Promise<StoryResult> {
   const writer = deps.writer ?? writeSportsDraft, findSource = deps.findSource ?? findSourceSportsPhoto;
-  const findFallback = deps.findFallback ?? findSportsPostPhoto, validateFallback = deps.validateFallback ?? validateFallbackPhoto, square = deps.square ?? squareSportsPhoto;
+  const findWithFallback = deps.findWithFallback ?? findSportsPhotoWithFallback, findFallback = deps.findFallback ?? findSportsPostPhoto, validateFallback = deps.validateFallback ?? validateFallbackPhoto, square = deps.square ?? squareSportsPhoto;
   const result: StoryResult = {
     index, kind: item.kind, source: item.source, url: item.url, title: item.title, summaryExcerpt: item.summary.slice(0, 300),
     caption: { status: "provider_error", ms: 0 },
@@ -193,9 +193,7 @@ export async function auditStory(index: number, item: SportsNewsItem & { kind: S
   // The image path is audited for EVERY story (incl. caption-rejected ones) so coverage is not cherry-picked; it costs no provider calls.
   const t1 = performance.now();
   const budget = createImageBudget();
-  const photo = await findSource(item, budget, (o) => { if (result.image.candidates.length < 10) result.image.candidates.push({ ...o, url: o.url.slice(0, 300) }); })
-    ?? (draft?.photoSubject && !budget.exhausted
-      ? await validateFallback(await findFallback(draft.photoSubject, draft.matchPhoto ?? undefined, draft.photoNeedsAction), item, { budget }) : null);
+  const photo = await findWithFallback(item, draft, budget, (o) => { if (result.image.candidates.length < 10) result.image.candidates.push({ ...o, url: o.url.slice(0, 300) }); }, { source: findSource, find: findFallback, validate: validateFallback });
   result.image.budgetUsed = budget.used;
   if (photo) {
     const bytes = Buffer.from(photo.image, "base64");

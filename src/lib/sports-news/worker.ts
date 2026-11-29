@@ -23,9 +23,8 @@ import { requireRssImage } from "./image-gate";
 import { IMAGE_POLICY_VERSION } from "./image-relevance";
 import { readSportsPhoto } from "./photo-snapshot";
 import { createImageBudget } from "./image-budget";
-import { findSportsPostPhoto } from "./licensed-photo";
 import type { ImageQcOutcome } from "./image-acquisition";
-import { findSourceSportsPhoto, validateFallbackPhoto } from "./source-photo";
+import { findSportsPhotoWithFallback } from "./source-photo";
 import { readReviewNoticeConfig, sendReviewNotices } from "./review-notices";
 import { inspectTelegramSetup } from "./telegram-setup";
 import { footballPriority, scoreSportsNews, selectSportsNews, SPORTS_NEWS_DRAFT_CALL_BUDGET, SPORTS_NEWS_OUTPUT_PER_SCAN, SPORTS_SCORING_RUBRIC } from "./scoring";
@@ -400,10 +399,7 @@ export async function runSportsNews(config: Config, testDate?: string) {
     }
     const imageBudget = createImageBudget();
     const imageQc: ImageQcOutcome[] = [];
-    const photo = draft ? await findSourceSportsPhoto(item, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); })
-      ?? (draft.photoSubject && !imageBudget.exhausted
-        ? await validateFallbackPhoto(await findSportsPostPhoto(draft.photoSubject, draft.matchPhoto ?? undefined, draft.photoNeedsAction), item, { budget: imageBudget })
-        : null) : null;
+    const photo = draft ? await findSportsPhotoWithFallback(item, draft, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); }) : null;
     if (!testDate && !publishedToday(item.publishedAt)) return null;
     const manual = reportOf(entry);
     const result = await client.rpc("record_sports_news_event_assessment", {

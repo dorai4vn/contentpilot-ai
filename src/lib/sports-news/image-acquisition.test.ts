@@ -94,3 +94,53 @@ describe("acquireSourceImage", () => {
     expect(r?.metadata.method).toBe("search_provider");
   });
 });
+
+// FN11-D5c regression fixtures modelled on the real D5b pilot failures (offline; MOCK fetch/validator, no network).
+describe("D5c diagnostics and coverage", () => {
+  const reasons = (log: { reason: string }[]) => log.map((o) => o.reason);
+  it("story 2 pattern: single og_image rejected by QC is logged with its reason, nothing silent", async () => {
+    const log: { reason: string }[] = [];
+    const fetchImpl = vi.fn(async (u: URL | string) => String(u).endsWith(".html")
+      ? html('<meta property="og:image" content="https://media.bongda.com.vn/news/editor/a.jpg">') : img());
+    const out = await acquireSourceImage({ ...item, url: "https://bongda.com.vn/neymar-d1.html" }, {
+      fetchImpl: fetchImpl as unknown as typeof fetch, resolveHost: publicDns, allowedHosts: [],
+      validate: async () => ({ ok: false as const, reason: "low_football_score" as const }), onOutcome: (o) => log.push(o),
+    });
+    expect(out).toBeNull();
+    expect(reasons(log)).toEqual(["low_football_score"]);
+  });
+  it("story 5 pattern: page fetch failure logs page_fetch_failed + no_candidates_discovered (was an empty list)", async () => {
+    const log: { reason: string }[] = [];
+    const out = await acquireSourceImage({ ...item, url: "https://thethao247.vn/175391-x-d448570.html" }, {
+      fetchImpl: (async () => new Response("", { status: 503 })) as unknown as typeof fetch, resolveHost: publicDns,
+      allowedHosts: [], validate: passAll, onOutcome: (o) => log.push(o),
+    });
+    expect(out).toBeNull();
+    expect(reasons(log)).toEqual(["page_fetch_failed", "no_candidates_discovered"]);
+  });
+  it("uses the RSS media image when the article page cannot be fetched (still QC-validated)", async () => {
+    const fetchImpl = async (u: URL | string) => String(u).includes("/rss.jpg") ? img() : new Response("", { status: 503 });
+    const out = await acquireSourceImage({ ...item, url: "https://thethao247.vn/a-d1.html", imageUrl: "https://img.thethao247.vn/rss.jpg" }, {
+      fetchImpl: fetchImpl as unknown as typeof fetch, resolveHost: publicDns, allowedHosts: [], validate: passAll,
+    });
+    expect(out?.metadata.method).toBe("rss_media");
+  });
+  it("same-publisher CDN subdomains are allowed; foreign hosts are still blocked and logged", async () => {
+    const log: { reason: string }[] = [];
+    const page = '<meta property="og:image" content="https://evil.example.com/a.jpg"><meta name="twitter:image" content="https://img.thethao247.vn/t.jpg">';
+    const fetchImpl = async (u: URL | string) => String(u).endsWith(".html") ? html(page) : img();
+    const out = await acquireSourceImage({ ...item, url: "https://thethao247.vn/a-d1.html" }, {
+      fetchImpl: fetchImpl as unknown as typeof fetch, resolveHost: publicDns, allowedHosts: [], validate: passAll, onOutcome: (o) => log.push(o),
+    });
+    expect(out?.metadata.method).toBe("twitter_image");
+    expect(reasons(log)).toEqual(["host_not_allowed"]);
+  });
+  it("logs technical drops (not an image type) and never accepts them", async () => {
+    const log: { reason: string }[] = [];
+    const fetchImpl = async (u: URL | string) => String(u).endsWith(".htm")
+      ? html('<meta property="og:image" content="https://images2.thanhnien.vn/a.jpg">') : new Response("x", { headers: { "content-type": "text/plain" } });
+    const out = await acquireSourceImage(item, { fetchImpl: fetchImpl as unknown as typeof fetch, resolveHost: publicDns, allowedHosts: [], validate: passAll, onOutcome: (o) => log.push(o) });
+    expect(out).toBeNull();
+    expect(reasons(log)).toEqual(["not_image_type"]);
+  });
+});
