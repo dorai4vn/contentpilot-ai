@@ -16,6 +16,7 @@ import { assessSportsNews, writeSportsDraft } from "./editor";
 import { loadEventHistory } from "./event-history";
 import { buildEventIdentity, buildEventPayload, classifyEvent, manualReviewReason, type EventDecision, type EventIdentity, type KnownEvent, type ManualReviewReason } from "./event-identity";
 import { collectSportsNews } from "./feeds";
+import { classifyFootballRelevance } from "./football-relevance";
 import { sportsFeeds } from "./sources";
 import { dubaiDate, publishedToday, sportsArticleIsCurrent } from "./publication-day";
 import { requireRssImage } from "./image-gate";
@@ -305,7 +306,8 @@ export async function runSportsNews(config: Config, testDate?: string) {
   const history = await loadEventHistory(client, config.workspaceId, seen.data);
   const knownEvents: KnownEvent[] = history.blocking;
   const skippedEvents: { url: string; key: string; identity: EventIdentity; verdict: EventDecision }[] = [];
-  const prioritized = articles.map((item) => ({ item, priority: footballPriority(item.title, [item.summary, item.categories].filter(Boolean).join(" ")) }))
+  // FN11-D5c: non-football stories never reach the paid scoring/caption path.
+  const prioritized = articles.filter((item) => classifyFootballRelevance({ title: item.title, summary: item.summary, categories: item.categories ?? null }).football).map((item) => ({ item, priority: footballPriority(item.title, [item.summary, item.categories].filter(Boolean).join(" ")) }))
     .sort((a, b) => a.priority - b.priority || b.item.publishedAt - a.item.publishedAt);
   const candidates: { item: (typeof articles)[number]; key: string; priority: number; identity: EventIdentity; verdict: EventDecision; reconsidered: boolean }[] = [];
   for (const { item, priority } of prioritized) {

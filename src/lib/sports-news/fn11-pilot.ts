@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import type { EditorProvider } from "./editor";
 import type { SportsNewsItem } from "./feeds";
+import { classifyFootballRelevance } from "./football-relevance";
 import {
   auditStory, createCountedProvider, storyKind, TELEGRAM_CAPTION_LIMIT,
   type ProviderAttempt, type StoryDeps, type StoryKind, type StoryResult,
@@ -38,17 +39,18 @@ const similarity = (a: Set<string>, b: Set<string>) => {
 
 export type PilotSelection = {
   selected: (SportsNewsItem & { kind: StoryKind })[];
-  skipped: { insufficientSource: number; duplicateUrl: number; duplicateEvent: number };
+  skipped: { insufficientSource: number; duplicateUrl: number; duplicateEvent: number; nonFootball: number };
 };
 
 /** Up to 5 DISTINCT real stories with enough source material; diverse kinds when available; newest first within a kind. Never invents items. */
 export function selectPilotArticles(articles: SportsNewsItem[], limit: number = PILOT_MAX_ARTICLES): PilotSelection {
   const max = Math.min(limit, PILOT_MAX_ARTICLES);
-  const skipped = { insufficientSource: 0, duplicateUrl: 0, duplicateEvent: 0 };
+  const skipped = { insufficientSource: 0, duplicateUrl: 0, duplicateEvent: 0, nonFootball: 0 };
   const seenUrls = new Set<string>();
   const lanes = new Map<StoryKind, (SportsNewsItem & { kind: StoryKind })[]>();
   for (const item of [...articles].sort((a, b) => b.publishedAt - a.publishedAt)) {
     if (item.summary.trim().length < PILOT_MIN_SUMMARY_CHARS || item.title.trim().length < PILOT_MIN_TITLE_CHARS) { skipped.insufficientSource++; continue; }
+    if (!classifyFootballRelevance(item).football) { skipped.nonFootball++; continue; } // before any paid call
     const key = canonicalUrl(item.url);
     if (seenUrls.has(key)) { skipped.duplicateUrl++; continue; }
     seenUrls.add(key);

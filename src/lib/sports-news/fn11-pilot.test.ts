@@ -36,6 +36,12 @@ beforeEach(() => { unexpectedNetwork.length = 0; vi.stubGlobal("fetch", (async (
 afterEach(() => { vi.unstubAllGlobals(); expect(unexpectedNetwork).toEqual([]); });
 
 describe("story selection (synthetic pool)", () => {
+  it("D5c: a non-football multi-sport story never enters the pilot (counted, no provider call)", () => {
+    const games = art(95, "Đoàn thể thao Việt Nam giành HCV bơi lội tại SEA Games", long("Môn bơi lội và điền kinh mang về nhiều huy chương cho đoàn thể thao Việt Nam"));
+    const sel = selectPilotArticles([games, ...pool]);
+    expect(sel.selected.map((s) => s.url)).not.toContain(games.url);
+    expect(sel.skipped.nonFootball).toBe(1);
+  });
   it("picks at most 5 distinct, diverse, source-sufficient stories and records skips", () => {
     const thin = art(90, "Tin ngắn không đủ nguồn", "quá ngắn");
     const dupUrl = { ...pool[0]!, title: "Tiêu đề khác nhưng cùng URL bài viết đầu" };
