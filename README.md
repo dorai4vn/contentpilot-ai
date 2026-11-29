@@ -110,7 +110,7 @@ Nguyên tắc bảo mật: xác thực người dùng ở backend; RLS theo work
 
 **7. Chạy ứng dụng ở môi trường phát triển**
 
-Yêu cầu: Node.js từ phiên bản 20.9 trở lên, npm và dự án Supabase (hoặc Docker để dùng Supabase Local).
+Yêu cầu: Node.js 24 LTS trở lên (xem `.nvmrc`), npm và dự án Supabase (hoặc Docker để dùng Supabase Local).
 npm install
 cp .env.example .env.local
 

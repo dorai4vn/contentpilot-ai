@@ -1,6 +1,6 @@
 # ChatGPT / Claude Code orchestration
 
-Scope: dorai4vn/contentpilot-ai only. Reference: Mandarin AI workflow, adapted to Node 22/npm. No cross-project credentials or resources.
+Scope: dorai4vn/contentpilot-ai only. Reference: Mandarin AI workflow, adapted to Node 24/npm. No cross-project credentials or resources.
 
 ## Activation prerequisites
 1. Owner reviews and explicitly approves merging the workflow PR. The workflow must exist on main.
