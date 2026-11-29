@@ -28,6 +28,8 @@ const reply = (caption: object) => {
   complete.mockResolvedValueOnce({ choices: [{ message: { content: JSON.stringify(caption) } }] });
 };
 const base = { photoSubject: null, matchPhoto: null };
+// Text with the (fallback or model) emoji removed, to assert facts/structure are untouched.
+const noEmoji = (text: string) => text.replace(/\p{Extended_Pictographic}\uFE0F?[ \t]?/gu, "").replace(/[ \t]+$/gm, "").trim();
 
 it("prompt asks for varied structure, optional emoji and no fixed pattern", async () => {
   reply({ ...base, title: "Hà Nội FC vào chung kết", body: "Thắng 2–1 nhờ bàn phút 88." });
@@ -55,20 +57,24 @@ it("does not inject 🔥/⚡/👀 or paragraph structure into varied captions", 
     results.push(await writeSportsDraft(item(c.title, c.body)));
   }
   for (const [i, r] of results.entries()) {
-    expect(r.title).toBe(captions[i].title);
-    expect(r.body).toBe(captions[i].body);
+    // Facts and structure are untouched; a caption the model left emoji-free only gains one fallback emoji.
+    expect(noEmoji(r.title)).toBe(noEmoji(captions[i].title));
+    expect(noEmoji(r.body)).toBe(noEmoji(captions[i].body));
     expect(`${r.title}${r.body}`).not.toMatch(/🔥|⚡|👀/);
+    expect(`${r.title}${r.body}`).toMatch(/\p{Extended_Pictographic}/u);
   }
   // không có mẫu "mỗi đoạn một emoji mở đầu"; số đoạn khác nhau
   expect(new Set(results.map((r) => r.body.split("\n\n").length)).size).toBeGreaterThan(1);
-  expect(results[0].title).not.toMatch(/^\p{Extended_Pictographic}/u);
+  for (const r of results) expect(r.title).not.toMatch(/^(?:🔥|⚡|👀)/u);
 });
 
-it("fallback: a plain model reply without emoji stays plain (no forced prefix) and keeps facts", async () => {
+it("fallback: a plain model reply without emoji gets one contextual emoji and keeps facts", async () => {
   reply({ ...base, title: "Man City vô địch", body: "Man City giành chức vô địch sau trận hòa 1-1.\n\n\n\nĐây là lần thứ 9 của CLB." });
   const r = await writeSportsDraft(own());
-  expect(r.title).toBe("Man City vô địch");
-  expect(r.body).toBe("Man City giành chức vô địch sau trận hòa 1-1.\n\nĐây là lần thứ 9 của CLB.");
+  expect(`${r.title}${r.body}`.match(/\p{Extended_Pictographic}/gu)).toHaveLength(1);
+  expect(`${r.title}${r.body}`).toMatch(/🏆|🥇/u);
+  expect(noEmoji(r.title)).toBe("Man City vô địch");
+  expect(noEmoji(r.body)).toBe("Man City giành chức vô địch sau trận hòa 1-1.\n\nĐây là lần thứ 9 của CLB.");
   expect(r.photoNeedsAction).toBe(true);
 });
 
@@ -117,7 +123,7 @@ it("keeps a realistic full-length multi-paragraph Vietnamese caption intact and 
   expect(words(body)).toBeGreaterThan(100);
   reply({ ...base, title, body });
   const r = await writeSportsDraft(own());
-  expect(r.body).toBe(body);
+  expect(noEmoji(r.body)).toBe(body);
   expect(r.body.split("\n\n")).toHaveLength(3);
   expect(`${r.title}\n\n${r.body}`.length).toBeLessThanOrEqual(SPORTS_CAPTION_BUDGET);
 });
@@ -125,7 +131,7 @@ it("keeps a realistic full-length multi-paragraph Vietnamese caption intact and 
 it("sparse input stays short: no filler is added", async () => {
   reply({ ...base, title: "Son dính chấn thương", body: "Son rời sân ở phút 30." });
   const r = await writeSportsDraft(own());
-  expect(r.body).toBe("Son rời sân ở phút 30.");
+  expect(noEmoji(r.body)).toBe("Son rời sân ở phút 30.");
 });
 
 it("over-budget body is cut at paragraph/sentence boundary, never mid-sentence", async () => {
@@ -161,8 +167,9 @@ it("normalizes decomposed Vietnamese diacritics to NFC so length is not inflated
   const nfd = "Việt Nam thắng".normalize("NFD");
   reply({ ...base, title: nfd, body: nfd });
   const r = await writeSportsDraft(own());
-  expect(r.title).toBe("Việt Nam thắng");
-  expect(r.body).toBe("Việt Nam thắng");
+  expect(noEmoji(r.title)).toBe("Việt Nam thắng");
+  expect(noEmoji(r.body)).toBe("Việt Nam thắng");
+  expect(`${r.title}${r.body}`.match(/\p{Extended_Pictographic}/gu)).toHaveLength(1);
 });
 
 it("rejects captions that are empty after normalization", async () => {
@@ -205,7 +212,7 @@ it("prompt guides contextual emoji (not blanket omission) and forbids mid-paragr
 it("moves mid-paragraph emoji to paragraph end without adding, changing or dropping text", async () => {
   const cases = [
     { title: "Lille hạ Bayern", body: "Bàn thắng ⚽ đến ở phút 90+2. Lille thắng 1–0.", out: "Bàn thắng đến ở phút 90+2. Lille thắng 1–0. ⚽" },
-    { title: "Chấn thương của Son 🩹", body: "🩹 Son rời sân.\n\nChưa rõ thời gian vắng mặt 📉 theo nguồn tin.", out: "🩹 Son rời sân.\n\nChưa rõ thời gian vắng mặt theo nguồn tin. 📉" },
+    { title: "Chấn thương của Son 🩹", body: "🩹 Son rời sân.\n\nChưa rõ thời gian vắng mặt 📉 theo nguồn tin.", out: "🩹 Son rời sân.\n\nChưa rõ thời gian vắng mặt theo nguồn tin." },
     { title: "Man City vô địch 🏆", body: "Man City lên ngôi sau trận hòa 1-1.", out: "Man City lên ngôi sau trận hòa 1-1." },
   ];
   for (const c of cases) {
@@ -237,7 +244,180 @@ it("offline batch: emoji vary by topic and position; some posts have none; none 
   const all = out.join("\n");
   const kinds = new Set(all.match(/\p{Extended_Pictographic}/gu));
   expect(kinds.size).toBeGreaterThanOrEqual(5);
-  expect(out.filter((o) => !/\p{Extended_Pictographic}/u.test(o)).length).toBeGreaterThan(0);
+  // FN11 hotfix: every ordinary caption now carries emoji (model-chosen or the deterministic fallback).
+  expect(out.filter((o) => !/\p{Extended_Pictographic}/u.test(o))).toEqual([]);
+});
+
+const emojiOf = (text: string) => text.match(/\p{Extended_Pictographic}/gu) ?? [];
+const fullLength = (r: { title: string; body: string }) => `${r.title}\n\n${r.body}`.length;
+// Emoji only at the start/end of the title or of a paragraph — never inside a sentence.
+const expectNoMidParagraphEmoji = (r: { title: string; body: string }) => {
+  for (const part of [r.title, ...r.body.split("\n\n")]) {
+    const stripped = part.replace(/^\p{Extended_Pictographic}️?\s+/u, "").replace(/\s+\p{Extended_Pictographic}️?$/u, "");
+    expect(stripped).not.toMatch(/\p{Extended_Pictographic}/u);
+  }
+};
+
+it("FN11 hotfix: ordinary captions without model emoji get exactly one diverse contextual emoji in a valid position; no extra AI call", async () => {
+  const ordinary = [
+    { title: "Brentford đại thắng Burnley", body: "Brentford thắng Burnley 4-0 ở vòng đấu cuối tuần." },
+    { title: "Man City vô địch", body: "Man City giành chức vô địch sau trận hòa 1-1." },
+    { title: "Chelsea chiêu mộ tiền vệ", body: "Chelsea đạt thỏa thuận chuyển nhượng với tiền vệ trẻ." },
+    { title: "Pep nói về chiến thuật", body: "HLV Pep chia sẻ cách xoay tua đội hình mùa này." },
+    { title: "Lịch thi đấu vòng 12", body: "Vòng 12 khởi tranh tối thứ Sáu với nhiều cuộc đối đầu hấp dẫn." },
+    { title: "Haaland lập kỷ lục", body: "Số liệu mới cho thấy Haaland cán mốc ghi bàn nhanh nhất." },
+    { title: "Sao trẻ ra mắt đội một", body: "Tài năng trẻ của học viện lần đầu được trao cơ hội." },
+    { title: "Nhận định cuối tuần", body: "Hai đội cùng tìm lại phong độ trước giờ bóng lăn." },
+  ];
+  const picked: string[] = [];
+  for (const c of ordinary) {
+    reply({ ...base, ...c });
+    const r = await writeSportsDraft(own());
+    const emoji = emojiOf(`${r.title}${r.body}`);
+    expect(emoji).toHaveLength(1);
+    expect(noEmoji(r.title)).toBe(c.title);
+    expect(noEmoji(r.body)).toBe(c.body);
+    expect(emoji[0]).not.toMatch(/🔥|⚡|👀/u);
+    expect(r.title.length).toBeLessThanOrEqual(80);
+    expect(fullLength(r)).toBeLessThanOrEqual(SPORTS_CAPTION_BUDGET);
+    expectNoMidParagraphEmoji(r);
+    picked.push(emoji[0] as string);
+  }
+  expect(complete).toHaveBeenCalledTimes(ordinary.length); // one model call per caption: the fallback is deterministic
+  expect(new Set(picked).size).toBeGreaterThanOrEqual(5); // not one fixed default
+});
+
+it("FN11 hotfix: fallback placement varies across posts (title end/start, paragraph start/end)", async () => {
+  const where = new Set<string>();
+  for (let i = 0; i < 24; i++) {
+    const title = `Đội ${i} thắng đậm`;
+    const body = `Đội ${i} thắng đậm ở vòng ${i}.\n\nĐội khách chưa tìm được lối chơi.`;
+    reply({ ...base, title, body });
+    const r = await writeSportsDraft(own());
+    const paragraphs = r.body.split("\n\n");
+    if (/\p{Extended_Pictographic}$/u.test(r.title)) where.add("title-end");
+    else if (/^\p{Extended_Pictographic}/u.test(r.title)) where.add("title-start");
+    else if (/^\p{Extended_Pictographic}/u.test(paragraphs[0])) where.add("body-start");
+    else if (/\p{Extended_Pictographic}$/u.test(paragraphs[paragraphs.length - 1])) where.add("body-end");
+    expectNoMidParagraphEmoji(r);
+  }
+  expect(where.size).toBeGreaterThanOrEqual(3);
+});
+
+it("FN11 hotfix: sensitive topics get no emoji — judged on the draft AND on the source, and model emoji are removed too", async () => {
+  const sensitive = [
+    { title: "Cựu cầu thủ qua đời", body: "CLB gửi lời chia buồn tới gia đình sau khi ông qua đời ở tuổi 70." },
+    { title: "Cầu thủ chấn thương nặng", body: "Anh bị đứt dây chằng và phải phẫu thuật, nghỉ nhiều tháng." },
+    { title: "Bê bối ở CLB", body: "Vụ kiện khiến ban lãnh đạo bị điều tra." },
+  ];
+  for (const c of sensitive) {
+    reply({ ...base, ...c });
+    const plain = await writeSportsDraft(own());
+    expect(emojiOf(`${plain.title}${plain.body}`)).toHaveLength(0);
+    expect(plain.title).toBe(c.title);
+    reply({ ...base, title: `${c.title} 😢`, body: `🙏 ${c.body} 🕊️` }); // model emoji on a sensitive story
+    const stripped = await writeSportsDraft(own());
+    expect(emojiOf(`${stripped.title}${stripped.body}`)).toHaveLength(0);
+    expect(stripped.title).toBe(c.title);
+    expect(stripped.body).toBe(c.body);
+  }
+  // Source-aware: the caption itself is mild, the RSS source reveals a serious story.
+  reply({ ...base, title: "Tiền đạo vắng mặt dài hạn ⚽", body: "Anh sẽ nghỉ nhiều tháng 🩹 và CLB chưa công bố thời gian trở lại." });
+  const src = item("Tiền đạo đứt dây chằng", "Tiền đạo bị đứt dây chằng chéo trước và sẽ phải phẫu thuật.");
+  const r = await writeSportsDraft(src);
+  expect(emojiOf(`${r.title}${r.body}`)).toHaveLength(0);
+  reply({ ...base, title: "Đội trưởng vắng mặt", body: "Anh không có tên trong danh sách." });
+  const r2 = await writeSportsDraft(item("Đội trưởng vắng mặt", "Đội trưởng bị cấm thi đấu hai trận vì kỷ luật."));
+  expect(emojiOf(`${r2.title}${r2.body}`)).toHaveLength(0);
+});
+
+it("FN11 hotfix: model emoji are capped to 1–2 in TOTAL (title ≤ 1), grapheme-safe, never splitting ZWJ/skin-tone sequences", async () => {
+  reply({ ...base, title: "Man City vô địch 🏆🥇", body: "Man City lên ngôi 🎉 sau trận hòa 1-1.\n\nĐây là lần thứ chín ⚽ của CLB. 🔥" });
+  const a = await writeSportsDraft(own());
+  expect(emojiOf(`${a.title}${a.body}`)).toHaveLength(2);
+  expect(a.title).toBe("Man City vô địch 🏆");
+  expectNoMidParagraphEmoji(a);
+  const family = "👨‍👩‍👧";
+  reply({ ...base, title: `Gia đình cầu thủ ${family}`, body: `Cổ động viên 👍🏽 vẫy cờ ${family} 🏆 và hát vang 🎉 suốt trận.` });
+  const b = await writeSportsDraft(own());
+  const segments = Array.from(new Intl.Segmenter("vi", { granularity: "grapheme" }).segment(`${b.title}${b.body}`), (s) => s.segment);
+  const emojiGraphemes = segments.filter((g) => /\p{Extended_Pictographic}/u.test(g));
+  expect(emojiGraphemes).toHaveLength(2);
+  expect(emojiGraphemes[0]).toBe(family); // whole sequence kept
+  expect(emojiGraphemes[1]).toBe("👍🏽"); // whole sequence kept (skin tone not orphaned)
+  expect(`${b.title}${b.body}`).not.toMatch(/‍(?!\p{Extended_Pictographic})|(?<!\p{Extended_Pictographic})‍/u);
+  expect(noEmoji(b.body)).not.toMatch(/\u{1F3FB}-\u{1F3FF}/u);
+});
+
+it("FN11 hotfix: fallback is applied AFTER fitting — fitBody cutting the only emoji away still yields one emoji within title 80 and the budget", async () => {
+  const sentence = "Brentford thắng 4-0 và kiểm soát trận đấu từ đầu đến cuối";
+  const long = `${Array.from({ length: 16 }, (_, i) => `${sentence}, phút ${i}.`).join(" ")} ⚽`; // the model's only emoji sits in the part that gets cut
+  reply({ ...base, title: "Brentford đại thắng", body: long });
+  const r = await writeSportsDraft(own());
+  expect(emojiOf(`${r.title}${r.body}`)).toHaveLength(1);
+  expect(fullLength(r)).toBeLessThanOrEqual(SPORTS_CAPTION_BUDGET);
+  expect(r.body).toMatch(/[.!?…]( \p{Extended_Pictographic}️?)?$/u); // still ends on a whole sentence
+  // A body that exactly fills the budget is trimmed to make room for the fallback emoji, never overflowing.
+  const para = (n: number) => `Câu ${n} nói về diễn biến trận đấu giữa hai đội.`;
+  const exact = Array.from({ length: 22 }, (_, i) => para(i)).join(" ");
+  reply({ ...base, title: "Man City vô địch", body: exact });
+  const fit = await writeSportsDraft(own());
+  expect(emojiOf(`${fit.title}${fit.body}`)).toHaveLength(1);
+  expect(fullLength(fit)).toBeLessThanOrEqual(SPORTS_CAPTION_BUDGET);
+});
+
+it("FN11 hotfix: a title already at 80 chars never exceeds 80 — the fallback goes to the body instead", async () => {
+  for (let i = 0; i < 6; i++) {
+    const t = `Man City vô địch ${i} `.padEnd(79, "x") + "y"; // exactly 80 characters
+    expect(t).toHaveLength(80);
+    reply({ ...base, title: t, body: `Man City giành chức vô địch ${i}.` });
+    const r = await writeSportsDraft(own());
+    expect(r.title).toBe(t);
+    expect(r.title.length).toBeLessThanOrEqual(80);
+    expect(emojiOf(r.body)).toHaveLength(1);
+  }
+});
+
+it("FN11 hotfix: defeat / relegation / sacking news never gets a celebratory emoji (💪🥅🏆⚽👏)", async () => {
+  const losses = [
+    { title: "Burnley xuống hạng", body: "Burnley chính thức xuống hạng sau trận thua trên sân nhà." },
+    { title: "Everton thua đậm Arsenal", body: "Everton thua Arsenal 0-4 ở vòng đấu cuối tuần." },
+    { title: "Spurs sa thải HLV", body: "Spurs sa thải HLV sau chuỗi trận thất bại." },
+    { title: "Leeds bị loại khỏi cúp", body: "Leeds thất bại ở vòng bốn và bị loại." },
+  ];
+  for (const c of losses) {
+    reply({ ...base, ...c });
+    const r = await writeSportsDraft(own());
+    const emoji = emojiOf(`${r.title}${r.body}`);
+    expect(emoji).toHaveLength(1);
+    expect(emoji[0]).toMatch(/📉|🧐/u);
+    expect(emoji[0]).not.toMatch(/💪|🥅|🏆|⚽|👏|🥇|🎉/u);
+  }
+  // The same words in the SOURCE steer the fallback even when the draft is vaguer.
+  reply({ ...base, title: "Burnley nhận kết cục đau", body: "Đội bóng không thể tránh khỏi kịch bản xấu nhất." });
+  const r = await writeSportsDraft(item("Burnley xuống hạng", "Burnley xuống hạng sau trận thua Brentford 0-4."));
+  expect(emojiOf(`${r.title}${r.body}`)[0]).toMatch(/📉|🧐/u);
+});
+
+it("FN11 hotfix: the two production topics (Brentford 4-0 win; a defeat/relegation story) with offline fixtures", async () => {
+  const brentford = item("Brentford thắng 4-0", "Brentford đánh bại đối thủ 4-0 trên sân nhà.");
+  reply({ ...base, title: "Brentford thắng 4-0", body: "Brentford đánh bại đối thủ 4-0 trên sân nhà, chủ nhà làm chủ trận đấu từ đầu." });
+  const win = await writeSportsDraft(brentford);
+  expect(emojiOf(`${win.title}${win.body}`)).toHaveLength(1);
+  expect(emojiOf(`${win.title}${win.body}`)[0]).toMatch(/⚽|🥅|👏/u);
+  reply({ ...base, title: "Đội khách xuống hạng", body: "Họ chính thức xuống hạng sau trận thua 0-4." });
+  const lost = await writeSportsDraft(item("Đội khách xuống hạng", "Đội khách xuống hạng sau trận thua 0-4."));
+  expect(emojiOf(`${lost.title}${lost.body}`)).toHaveLength(1);
+  expect(emojiOf(`${lost.title}${lost.body}`)[0]).toMatch(/📉|🧐/u);
+});
+
+it("FN11 hotfix: prompt requires emoji for ordinary captions, lists the sensitive exception and forbids repeated facts", async () => {
+  reply({ ...base, title: "Hà Nội FC vào chung kết", body: "Thắng 2–1 nhờ bàn phút 88." });
+  await writeSportsDraft(item("Hà Nội FC vào chung kết", "Thắng 2–1 nhờ bàn ở phút 88."));
+  const system: string = complete.mock.calls[0][0].messages[0].content;
+  expect(system).toContain("BẮT BUỘC có 1–2 emoji");
+  expect(system).toContain("KHÔNG dùng emoji");
+  expect(system).toContain("không nhắc lại cùng một tỉ số");
 });
 
 it("wiring (D4f): writeSportsDraft returns the draft + advisory numeric warning with the real quality gate; hard guards still reject", async () => {
@@ -246,7 +426,7 @@ it("wiring (D4f): writeSportsDraft returns the draft + advisory numeric warning 
     reply({ ...base, title: "Arsenal thắng 3-0", body: "Arsenal thắng Man City với tỉ số 3-0 ở Emirates." });
     const src = item("Arsenal thắng Man City 2-1", "Arsenal đánh bại Man City 2-1 tại Emirates nhờ bàn của Saka.");
     const out = await writeSportsDraft(src);
-    expect(out.title).toBe("Arsenal thắng 3-0");
+    expect(out.title).toMatch(/^(?:(?:⚽|🥅|👏) )?Arsenal thắng 3-0(?: (?:⚽|🥅|👏))?$/u);
     expect(out.captionWarnings).toEqual([{ reason: "ungrounded_number", detail: expect.objectContaining({ offending: ["3", "0"] }) }]);
     reply({ ...base, title: "Arsenal thắng 3-0", body: "Nội dung RSS cho biết Arsenal thắng Man City 3-0." });
     await expect(writeSportsDraft(src)).rejects.toThrow("sports_caption_meta_language");
