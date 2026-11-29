@@ -1,0 +1,49 @@
+name: FN11-D5d real content re-test
+on:
+  push:
+    branches: [audit/fn11-d5d-once]
+    paths: ['.github/workflows/fn11-d5-pilot.yml']
+permissions:
+  contents: read
+concurrency:
+  group: fn11-d5-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: >-
+      github.repository == 'dorai4vn/contentpilot-ai' &&
+      github.ref == 'refs/heads/audit/fn11-d5d-once' &&
+      github.actor == 'dorai4vn' &&
+      github.triggering_actor == 'dorai4vn' &&
+      github.run_attempt == 1 &&
+      github.event.before == 'bc17167db1a3474c53900eacc6bd117896185231' &&
+      github.event.forced == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '80f95685e79e74672197add923770f009103eef6'
+          persist-credentials: false
+          fetch-depth: 1
+      - run: test "$(git rev-parse HEAD)" = '80f95685e79e74672197add923770f009103eef6'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Offline regression and budget checks
+        run: ./node_modules/.bin/vitest run src/lib/sports-news/fn11-pilot.test.ts src/lib/sports-news/fn11-audit.test.ts src/lib/sports-news/fn11-audit.sdk.test.ts src/lib/sports-news/football-relevance.test.ts src/lib/sports-news/image-acquisition.test.ts src/lib/sports-news/source-photo.fallback.test.ts
+      - name: Execute real pilot (maximum five caption requests)
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+          FN11_D5_BUDGET_APPROVAL: APPROVE_FN11_D5_MAX_5_CAPTION_CALLS
+          FN11_D5_PILOT_OUT: ${{ runner.temp }}/fn11-d5
+        run: ./node_modules/.bin/vitest run src/lib/sports-news/fn11-pilot.run.test.ts --retry=0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: fn11-d5-pilot
+          path: ${{ runner.temp }}/fn11-d5
+          retention-days: 14
+          if-no-files-found: warn
