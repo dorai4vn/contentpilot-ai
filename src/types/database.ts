@@ -456,6 +456,26 @@ export type Database = {
         Args: { p_workspace_id: string; p_project_id: string };
         Returns: { due: boolean; posts_per_scan: number; scan_interval_hours: number; is_retry: boolean }[];
       };
+      start_sports_run: {
+        Args: { p_workspace_id: string; p_project_id: string; p_kind: string; p_is_retry: boolean };
+        Returns: string;
+      };
+      update_sports_run: {
+        Args: { p_workspace_id: string; p_project_id: string; p_run_id: string; p_stage: string | null; p_counters: Json; p_outcome: string | null; p_reason: string | null };
+        Returns: undefined;
+      };
+      record_sports_run_feed: {
+        Args: { p_workspace_id: string; p_project_id: string; p_run_id: string; p_feed_index: number; p_state: string; p_duration_ms: number; p_accepted: number | null };
+        Returns: undefined;
+      };
+      record_sports_run_event: {
+        Args: { p_workspace_id: string; p_project_id: string; p_run_id: string; p_stage: string; p_code: string; p_data: Json };
+        Returns: undefined;
+      };
+      get_sports_automation_monitor: {
+        Args: { p_workspace_id: string; p_project_id: string };
+        Returns: Json;
+      };
       finish_sports_scan: {
         Args: { p_workspace_id: string; p_project_id: string; p_ok: boolean };
         Returns: undefined;

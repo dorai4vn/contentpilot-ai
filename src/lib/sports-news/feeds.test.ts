@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseSportsFeed } from "./feeds";
 import { calculateNewsScore } from "./scoring";
 
@@ -48,4 +48,23 @@ it("parses Vietnam-local RSS timestamps and reads competition categories on Bong
   expect(parseSportsFeed(xml, source, now)).toMatchObject([{
     categories: "Ngoại hạng Anh, Cúp C1", publishedAt: Date.parse("2026-11-26T19:00:00+07:00"),
   }]);
+});
+
+describe("FN12 per-feed progress", () => {
+  it("emits one real event per feed with the ACCEPTED count, and a throwing callback never affects collection", async () => {
+    const { collectSportsNews } = await import("./feeds");
+    const { sportsFeeds } = await import("./sources");
+    const now = Date.parse("2026-11-29T05:00:00Z");
+    const xml = `<?xml version="1.0"?><rss><channel><item><title>A</title><link>https://tuoitre.vn/a-1.htm</link><description>d</description><pubDate>Sun, 29 Nov 2026 04:00:00 GMT</pubDate></item><item><title>no link</title><description>d</description></item></channel></rss>`;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).includes("tuoitre") ? new Response(xml) : new Response("nope", { status: 503 }));
+    const events: { index: number; ok: boolean; accepted: number }[] = [];
+    const result = await collectSportsNews(now, (progress) => { events.push(progress); throw new Error("observer bug"); });
+    fetchMock.mockRestore();
+    expect(events).toHaveLength(sportsFeeds.length);
+    const tuoi = events.find((event) => event.index === sportsFeeds.findIndex((feed) => feed.name === "Tuổi Trẻ"))!;
+    expect(tuoi).toMatchObject({ ok: true, accepted: 1 });
+    expect(events.filter((event) => !event.ok)).toHaveLength(sportsFeeds.length - 1);
+    expect(result.articles).toHaveLength(1);
+  });
 });

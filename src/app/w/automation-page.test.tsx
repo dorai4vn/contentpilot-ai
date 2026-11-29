@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), rpc: vi.fn(), from: vi.fn() }));
 vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
 vi.mock("@/lib/sports-news/control-target", () => ({ sportsControlTarget: () => ({
   workspaceId: "workspace-1", projectId: "project-1", destinationId: "destination-1",
@@ -93,4 +94,36 @@ it("FN10: empty history keeps the placeholder", async () => {
   mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Sports", role: "owner" } });
   const html = renderToStaticMarkup(await AutomationPage({ params: Promise.resolve({ workspaceId: "workspace-1" }), searchParams: Promise.resolve({}) } as never));
   expect(html).toContain("Chưa có thay đổi chế độ nào.");
+});
+
+it("FN12 Live Monitor shows real recorded data, unknown states, and keeps every existing control", async () => {
+  const NOW = "2026-11-29T10:00:00Z";
+  const monitor = (runs: unknown[]) => ({ server_now: NOW, confirmed_today: 4, attempts_today: 5, scan_status: "done", scan_retries: 0, runs });
+  const run = { id: "r1", kind: "scan", configured_mode: "auto", scan_seq: 7, is_retry: false, stage: "draft", started_at: "2026-11-29T09:58:00Z",
+    heartbeat_at: "2026-11-29T09:59:50Z", finished_at: null, outcome: null, reason: null, counters: { collected: 31, assessed: 9 },
+    feeds: [{ feed_index: 9, state: "ok", duration_ms: 420, accepted_count: 12 }, { feed_index: 10, state: "failed", duration_ms: 8000, accepted_count: null }],
+    events: [{ at: "2026-11-29T09:58:30Z", stage: "filter", code: "no_new_candidates", data: {} }] };
+  const input = { params: Promise.resolve({ workspaceId: "workspace-1" }), searchParams: Promise.resolve({}) };
+  mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Sports", role: "owner" } });
+  const base = rpcFor("auto");
+  mocks.from.mockImplementation(() => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "x" }, error: null }) }) }) }) }));
+
+  mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_automation_monitor" ? { data: monitor([run]), error: null } : base(name));
+  const html = renderToStaticMarkup(await AutomationPage(input as never));
+  expect(html).toContain('data-status="running"');
+  expect(html).toContain("4 / 25");
+  expect(html).toContain("RSS nhận được");
+  expect(html).toContain("Thanh Niên");
+  expect(html).toContain("Lỗi truy cập");
+  expect(html).not.toContain("Bài đã duyệt nhận"); // unmeasured counters are not shown as 0
+  expect(html).toContain("Daily Limit"); expect(html).toContain("Emergency Stop"); expect(html).toContain("Lịch sử thao tác");
+  expect(html.indexOf("Live Monitor")).toBeLessThan(html.indexOf("Phương thức xuất bản"));
+
+  mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_automation_monitor" ? { data: null, error: { message: "x" } } : base(name));
+  const broken = renderToStaticMarkup(await AutomationPage(input as never));
+  expect(broken).toContain("Không đọc được dữ liệu giám sát");
+  expect(broken).toContain("Phương thức xuất bản");
+
+  mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_automation_monitor" ? { data: monitor([]), error: null } : base(name));
+  expect(renderToStaticMarkup(await AutomationPage(input as never))).toContain("Chưa có dữ liệu chạy");
 });
