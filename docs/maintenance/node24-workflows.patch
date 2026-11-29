@@ -1,0 +1,49 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index e32e771..41dba0a 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -17,10 +17,10 @@ jobs:
+     name: Lint, typecheck, test, build
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-node@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with:
+-          node-version: 22
++          node-version: 24
+           cache: npm
+       - run: npm ci
+       - run: npm run lint
+@@ -43,7 +43,7 @@ jobs:
+           --health-timeout 5s
+           --health-retries 10
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Apply migrations and run RLS tests
+         env:
+           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+diff --git a/.github/workflows/claude.yml b/.github/workflows/claude.yml
+index 6810884..4a699d7 100644
+--- a/.github/workflows/claude.yml
++++ b/.github/workflows/claude.yml
+@@ -29,14 +29,14 @@ jobs:
+       actions: read
+     steps:
+       - name: Checkout trusted base
+-        uses: actions/checkout@v4
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+         with:
+           fetch-depth: 1
+           persist-credentials: false
+           ref: main
+-      - uses: actions/setup-node@v4
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with:
+-          node-version: 22
++          node-version: 24
+           cache: npm
+       - run: npm ci
+       - name: Run Claude Code
