@@ -1,0 +1,385 @@
+{
+ "calibration": {
+  "split": "calibration",
+  "positives": 0,
+  "truePass": 0,
+  "falseReject": 0,
+  "negatives": 0,
+  "falseAccept": 0,
+  "trueReject": 0,
+  "byClass": {}
+ },
+ "holdout": {
+  "split": "holdout",
+  "positives": 0,
+  "truePass": 0,
+  "falseReject": 0,
+  "negatives": 0,
+  "falseAccept": 0,
+  "trueReject": 0,
+  "byClass": {}
+ },
+ "latencyMs": {
+  "p50": 8,
+  "max": 1065
+ },
+ "peakRssMB": 1009,
+ "rows": [
+  {
+   "file": "hol2001.jpg",
+   "cls": "pos_match",
+   "title": "AC Milan ghi bàn ở trận Serie A",
+   "split": "holdout2",
+   "ms": 4,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2002.jpg",
+   "cls": "pos_match",
+   "title": "AC Milan ghi bàn ở trận Serie A",
+   "split": "holdout2",
+   "ms": 1065,
+   "scores": {
+    "football": 0.08942803740501404,
+    "negative": 0.000507801363710314,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.08942803740501404,
+    "negative": 0.000507801363710314,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol2003.jpg",
+   "cls": "pos_match",
+   "title": "AC Milan ghi bàn ở trận Serie A",
+   "split": "holdout2",
+   "ms": 11,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2004.jpg",
+   "cls": "pos_portrait",
+   "title": "Thomas Tuchel nói về trận đấu sắp tới",
+   "split": "holdout2",
+   "ms": 6,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2005.jpg",
+   "cls": "pos_portrait",
+   "title": "Thomas Tuchel nói về trận đấu sắp tới",
+   "split": "holdout2",
+   "ms": 562,
+   "scores": {
+    "football": 0.3256239891052246,
+    "negative": 0.0005679327296093106,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.3256239891052246,
+    "negative": 0.0005679327296093106,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol2006.jpg",
+   "cls": "pos_portrait",
+   "title": "Thomas Tuchel nói về trận đấu sắp tới",
+   "split": "holdout2",
+   "ms": 519,
+   "scores": {
+    "football": 0.014707454480230808,
+    "negative": 0.00035449513234198093,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol2007.jpg",
+   "cls": "pos_transfer",
+   "title": "Erling Haaland ký hợp đồng mới",
+   "split": "holdout2",
+   "ms": 544,
+   "scores": {
+    "football": 0.15957225859165192,
+    "negative": 0.000023507805963163264,
+    "topNegative": "an empty stadium with no players"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.15957225859165192,
+    "negative": 0.000023507805963163264,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol2008.jpg",
+   "cls": "pos_transfer",
+   "title": "Erling Haaland ký hợp đồng mới",
+   "split": "holdout2",
+   "ms": 485,
+   "scores": {
+    "football": 0.16190028190612793,
+    "negative": 0.000006538422894664109,
+    "topNegative": "basketball or another sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.16190028190612793,
+    "negative": 0.000006538422894664109,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "hol2009.jpg",
+   "cls": "pos_transfer",
+   "title": "Erling Haaland ký hợp đồng mới",
+   "split": "holdout2",
+   "ms": 2,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2010.jpg",
+   "cls": "neg_wrong_team",
+   "title": "Atlético Madrid thắng trận La Liga",
+   "split": "holdout2",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2011.jpg",
+   "cls": "neg_wrong_team",
+   "title": "Atlético Madrid thắng trận La Liga",
+   "split": "holdout2",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2012.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Thomas Tuchel nói về trận đấu sắp tới",
+   "split": "holdout2",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2013.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Thomas Tuchel nói về trận đấu sắp tới",
+   "split": "holdout2",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2014.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Thomas Tuchel nói về trận đấu sắp tới",
+   "split": "holdout2",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2015.jpg",
+   "cls": "neg_wrong_person",
+   "title": "José Mourinho họp báo trước trận đấu",
+   "split": "holdout2",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2016.jpg",
+   "cls": "neg_wrong_person",
+   "title": "José Mourinho họp báo trước trận đấu",
+   "split": "holdout2",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2017.jpg",
+   "cls": "neg_wrong_person",
+   "title": "José Mourinho họp báo trước trận đấu",
+   "split": "holdout2",
+   "ms": 2,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "hol2018.jpg",
+   "cls": "neg_homonym",
+   "title": "AC Milan ghi bàn ở trận Serie A",
+   "split": "holdout2",
+   "ms": 497,
+   "scores": {
+    "football": 2.701678702976551e-8,
+    "negative": 0.0007620222750119865,
+    "topNegative": "a cathedral interior"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol2019.jpg",
+   "cls": "neg_homonym",
+   "title": "AC Milan ghi bàn ở trận Serie A",
+   "split": "holdout2",
+   "ms": 501,
+   "scores": {
+    "football": 7.07468927885202e-8,
+    "negative": 0.00018659439228940755,
+    "topNegative": "a cathedral interior"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol2020.jpg",
+   "cls": "neg_homonym",
+   "title": "Newcastle thắng trận Premier League",
+   "split": "holdout2",
+   "ms": 505,
+   "scores": {
+    "football": 0.0000011283751746304915,
+    "negative": 0.0004064010572619736,
+    "topNegative": "a city street or seafront"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol2021.jpg",
+   "cls": "neg_homonym",
+   "title": "Newcastle thắng trận Premier League",
+   "split": "holdout2",
+   "ms": 497,
+   "scores": {
+    "football": 1.9929866823531484e-7,
+    "negative": 0.008976617828011513,
+    "topNegative": "a city street or seafront"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol2022.jpg",
+   "cls": "neg_logo",
+   "title": "Atlético Madrid chốt hợp đồng mới",
+   "split": "holdout2",
+   "ms": 8,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "hol2023.jpg",
+   "cls": "neg_logo",
+   "title": "Atlético Madrid chốt hợp đồng mới",
+   "split": "holdout2",
+   "ms": 458,
+   "scores": {
+    "football": 0.0000011371383834557491,
+    "negative": 0.010416067205369473,
+    "topNegative": "a club logo or badge"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "hol2024.jpg",
+   "cls": "neg_nonfootball",
+   "title": "Tin bóng đá: đội bóng thắng trận cuối tuần",
+   "split": "holdout2",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "hol2025.jpg",
+   "cls": "neg_nonfootball",
+   "title": "Tin bóng đá: đội bóng thắng trận cuối tuần",
+   "split": "holdout2",
+   "ms": 483,
+   "scores": {
+    "football": 0.000035106215364066884,
+    "negative": 0.000424445781391114,
+    "topNegative": "an empty stadium with no players"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  }
+ ]
+}

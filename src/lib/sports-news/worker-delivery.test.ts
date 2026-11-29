@@ -28,7 +28,7 @@ vi.mock("@/lib/env", () => ({ getSupabaseEnv: () => ({ url: "http://127.0.0.1:54
 vi.mock("@/lib/publishing/registry", () => ({
   getPublisher: () => ({ render: (s: unknown) => s, publish: mocks.publish }),
 }));
-vi.mock("./photo-snapshot", () => ({ readSportsPhoto: async () => null }));
+vi.mock("./photo-snapshot", () => ({ readSportsPhoto: async () => null, readSportsPhotoWithDigest: async () => null }));
 vi.mock("./feeds", () => ({ collectSportsNews: mocks.collect }));
 vi.mock("./editor", () => ({ assessSportsNews: mocks.assess, writeSportsDraft: mocks.assess }));
 vi.mock("./auto-delivery", () => ({ getTemporaryAutoWindow: mocks.window, sendTemporarySportsPost: vi.fn() }));

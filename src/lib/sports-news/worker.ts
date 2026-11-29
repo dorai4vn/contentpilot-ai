@@ -16,11 +16,15 @@ import { assessSportsNews, writeSportsDraft } from "./editor";
 import { loadEventHistory } from "./event-history";
 import { buildEventIdentity, buildEventPayload, classifyEvent, manualReviewReason, type EventDecision, type EventIdentity, type KnownEvent, type ManualReviewReason } from "./event-identity";
 import { collectSportsNews } from "./feeds";
+import { classifyFootballRelevance } from "./football-relevance";
 import { sportsFeeds } from "./sources";
 import { dubaiDate, publishedToday, sportsArticleIsCurrent } from "./publication-day";
+import { requireRssImage } from "./image-gate";
+import { IMAGE_POLICY_VERSION } from "./image-relevance";
 import { readSportsPhoto } from "./photo-snapshot";
-import { findSportsPostPhoto } from "./licensed-photo";
-import { findSourceSportsPhoto } from "./source-photo";
+import { createImageBudget } from "./image-budget";
+import type { ImageQcOutcome } from "./image-acquisition";
+import { findSportsPhotoWithFallback } from "./source-photo";
 import { readReviewNoticeConfig, sendReviewNotices } from "./review-notices";
 import { inspectTelegramSetup } from "./telegram-setup";
 import { footballPriority, scoreSportsNews, selectSportsNews, SPORTS_NEWS_DRAFT_CALL_BUDGET, SPORTS_NEWS_OUTPUT_PER_SCAN, SPORTS_SCORING_RUBRIC } from "./scoring";
@@ -78,21 +82,32 @@ async function sendApproved(client: Client, config: Config, tokens: Config["toke
       .eq("workspace_id", config.workspaceId).eq("post_id", delivery.post_id).maybeSingle();
     if (article.error) throw new Error("sports_news_assessment_read_failed");
     const adapter = getPublisher(delivery.kind);
-    const image = await readSportsPhoto(client, delivery.post_id, delivery.post_version);
-    const snapshot = {
-      postId: delivery.post_id,
-      postVersion: delivery.post_version,
-      title: delivery.title,
-      body: delivery.body,
-      ...(image ? { image } : {}),
-    };
+    // FN11-B: an RSS sports post (it has a sports_news_items row) is never delivered without a valid image.
+    // Manual non-RSS content (no row) keeps its existing workflow. Applies to approved, retried and legacy queued rows.
+    const isRss = article.data !== null;
+    const gate = isRss ? await requireRssImage(client, delivery.post_id, delivery.post_version, config.workspaceId) : null;
     const stale = article.data !== null && !sportsArticleIsCurrent(article.data.assessment);
-    const outcome = stale ? { ok: false as const, code: "stale_article" }
-      : await adapter.publish(adapter.render(snapshot), {
-      credentials: new PublisherSecret(tokens[delivery.destination_id]),
-      targetRef: delivery.target_ref,
-      idempotencyKey: delivery.idempotency_key,
-    });
+    let outcome: { ok: true; externalId: string | null } | { ok: false; code: string };
+    if (stale) outcome = { ok: false, code: "stale_article" };
+    else if (gate && !gate.ok) {
+      outcome = { ok: false, code: gate.code };
+      // FN11-B2: bounded structured skip log (code only, deduplicated by the database). Never blocks the finish below.
+      await client.rpc("record_sports_image_skip", {
+        p_workspace_id: config.workspaceId, p_project_id: config.projectId, p_post_id: delivery.post_id,
+        p_post_version: delivery.post_version, p_destination_id: delivery.destination_id, p_stage: "app_gate", p_reason: gate.code,
+      }).then(() => undefined, () => undefined);
+    }
+    else {
+      const image = gate?.ok ? gate.image : await readSportsPhoto(client, delivery.post_id, delivery.post_version).catch(() => null);
+      outcome = await adapter.publish(adapter.render({
+        postId: delivery.post_id, postVersion: delivery.post_version, title: delivery.title, body: delivery.body,
+        ...(image ? { image } : {}),
+      }), {
+        credentials: new PublisherSecret(tokens[delivery.destination_id]),
+        targetRef: delivery.target_ref,
+        idempotencyKey: delivery.idempotency_key,
+      });
+    }
     const completion = await client.rpc("finish_social_delivery", {
       p_workspace_id: config.workspaceId,
       p_id: delivery.id,
@@ -290,7 +305,8 @@ export async function runSportsNews(config: Config, testDate?: string) {
   const history = await loadEventHistory(client, config.workspaceId, seen.data);
   const knownEvents: KnownEvent[] = history.blocking;
   const skippedEvents: { url: string; key: string; identity: EventIdentity; verdict: EventDecision }[] = [];
-  const prioritized = articles.map((item) => ({ item, priority: footballPriority(item.title, [item.summary, item.categories].filter(Boolean).join(" ")) }))
+  // FN11-D5c: non-football stories never reach the paid scoring/caption path.
+  const prioritized = articles.filter((item) => classifyFootballRelevance({ title: item.title, summary: item.summary, categories: item.categories ?? null }).football).map((item) => ({ item, priority: footballPriority(item.title, [item.summary, item.categories].filter(Boolean).join(" ")) }))
     .sort((a, b) => a.priority - b.priority || b.item.publishedAt - a.item.publishedAt);
   const candidates: { item: (typeof articles)[number]; key: string; priority: number; identity: EventIdentity; verdict: EventDecision; reconsidered: boolean }[] = [];
   for (const { item, priority } of prioritized) {
@@ -381,8 +397,9 @@ export async function runSportsNews(config: Config, testDate?: string) {
       draft = await writeSportsDraft(item);
       await assertAutomationNotOff(client, config.workspaceId, config.projectId);
     }
-    const photo = draft ? await findSourceSportsPhoto(item)
-      ?? (draft.photoSubject ? await findSportsPostPhoto(draft.photoSubject, draft.matchPhoto ?? undefined, draft.photoNeedsAction) : null) : null;
+    const imageBudget = createImageBudget();
+    const imageQc: ImageQcOutcome[] = [];
+    const photo = draft ? await findSportsPhotoWithFallback(item, draft, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); }) : null;
     if (!testDate && !publishedToday(item.publishedAt)) return null;
     const manual = reportOf(entry);
     const result = await client.rpc("record_sports_news_event_assessment", {
@@ -404,12 +421,23 @@ export async function runSportsNews(config: Config, testDate?: string) {
           engagement: assessment.engagement,
           reach, freshness,
         },
-        title: item.title, photo: photo?.metadata ?? null, publishedAt: new Date(item.publishedAt).toISOString(),
+        title: item.title, photo: photo?.metadata ?? null,
+        // FN11: structured rejected-candidate outcomes (binary accept/reject policy; original reason kept). No review state.
+        imageQc: photo ? [] : imageQc.map((o) => ({ ...o, url: o.url.slice(0, 300) })), publishedAt: new Date(item.publishedAt).toISOString(),
       },
       p_destinations: destinations,
       p_event: buildEventPayload(identity, verdict, manual) as unknown as Json,
     });
     if (result.error) throw new Error("sports_news_record_failed");
+    // FN11-B2: only an ACCEPTed image gets database evidence (hash computed by the database from the stored bytes).
+    // A failed attestation leaves the post unclaimable (fail closed) — it is never retried as an unverified send.
+    if (result.data && photo) {
+      await client.rpc("attest_sports_image", {
+        p_workspace_id: config.workspaceId, p_post_id: result.data, p_post_version: 1, p_policy_version: IMAGE_POLICY_VERSION,
+        // Digest of the exact QC-validated bytes just stored; the database recomputes and must match (hex bytea).
+        p_expected_sha256: `\\x${createHash("sha256").update(Buffer.from(photo.image, "base64")).digest("hex")}`,
+      }).then(() => undefined, () => undefined);
+    }
     return result.data && draft
       ? { id: result.data, title: draft.title, body: draft.body, publishedAt: item.publishedAt, manual } : null;
   };

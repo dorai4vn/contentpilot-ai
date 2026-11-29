@@ -1,0 +1,547 @@
+{
+ "calibration": {
+  "split": "calibration",
+  "positives": 15,
+  "truePass": 13,
+  "falseReject": 2,
+  "negatives": 17,
+  "falseAccept": 0,
+  "trueReject": 17,
+  "byClass": {
+   "pos_match": "4/6 passed",
+   "pos_portrait": "3/3 passed",
+   "pos_press": "3/3 passed",
+   "pos_transfer": "3/3 passed",
+   "neg_wrong_team": "0/3 passed",
+   "neg_wrong_person": "0/3 passed",
+   "neg_homonym": "0/4 passed",
+   "neg_stadium": "0/3 passed",
+   "neg_logo": "0/2 passed",
+   "neg_nonfootball": "0/2 passed"
+  }
+ },
+ "holdout": {
+  "split": "holdout",
+  "positives": 0,
+  "truePass": 0,
+  "falseReject": 0,
+  "negatives": 0,
+  "falseAccept": 0,
+  "trueReject": 0,
+  "byClass": {}
+ },
+ "latencyMs": {
+  "p50": 489,
+  "max": 1110
+ },
+ "peakRssMB": 1001,
+ "rows": [
+  {
+   "file": "cal001.jpg",
+   "cls": "pos_match",
+   "title": "Man City thắng trận Premier League",
+   "split": "calibration",
+   "ms": 1110,
+   "scores": {
+    "football": 0.1486084908246994,
+    "negative": 0.0002236945292679593,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.1486084908246994,
+    "negative": 0.0002236945292679593,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal002.jpg",
+   "cls": "pos_match",
+   "title": "Man City thắng trận Premier League",
+   "split": "calibration",
+   "ms": 557,
+   "scores": {
+    "football": 0.17999741435050964,
+    "negative": 0.00038198044057935476,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.17999741435050964,
+    "negative": 0.00038198044057935476,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal003.jpg",
+   "cls": "pos_match",
+   "title": "Man City thắng trận Premier League",
+   "split": "calibration",
+   "ms": 548,
+   "scores": {
+    "football": 0.6847531795501709,
+    "negative": 0.0006322643021121621,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.6847531795501709,
+    "negative": 0.0006322643021121621,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal004.jpg",
+   "cls": "pos_match",
+   "title": "Bayern Munich ghi bàn ở trận Bundesliga",
+   "split": "calibration",
+   "ms": 564,
+   "scores": {
+    "football": 0.600116491317749,
+    "negative": 0.00017648006905801594,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.600116491317749,
+    "negative": 0.00017648006905801594,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal005.jpg",
+   "cls": "pos_match",
+   "title": "Bayern Munich ghi bàn ở trận Bundesliga",
+   "split": "calibration",
+   "ms": 6,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "cal006.jpg",
+   "cls": "pos_match",
+   "title": "Bayern Munich ghi bàn ở trận Bundesliga",
+   "split": "calibration",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "cal007.jpg",
+   "cls": "pos_portrait",
+   "title": "Mikel Arteta nói về trận đấu sắp tới",
+   "split": "calibration",
+   "ms": 536,
+   "scores": {
+    "football": 0.04449926316738129,
+    "negative": 0.0011487926822155714,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.04449926316738129,
+    "negative": 0.0011487926822155714,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal008.jpg",
+   "cls": "pos_portrait",
+   "title": "Mikel Arteta nói về trận đấu sắp tới",
+   "split": "calibration",
+   "ms": 570,
+   "scores": {
+    "football": 0.5145180225372314,
+    "negative": 0.0001580665266374126,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.5145180225372314,
+    "negative": 0.0001580665266374126,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal009.jpg",
+   "cls": "pos_portrait",
+   "title": "Mikel Arteta nói về trận đấu sắp tới",
+   "split": "calibration",
+   "ms": 535,
+   "scores": {
+    "football": 0.14791324734687805,
+    "negative": 0.00040059274761006236,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.14791324734687805,
+    "negative": 0.00040059274761006236,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal010.jpg",
+   "cls": "pos_press",
+   "title": "Carlo Ancelotti họp báo trước trận đấu",
+   "split": "calibration",
+   "ms": 482,
+   "scores": {
+    "football": 0.020224357023835182,
+    "negative": 0.00006982500781305134,
+    "topNegative": "basketball or another sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.020224357023835182,
+    "negative": 0.00006982500781305134,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal011.jpg",
+   "cls": "pos_press",
+   "title": "Carlo Ancelotti họp báo trước trận đấu",
+   "split": "calibration",
+   "ms": 451,
+   "scores": {
+    "football": 0.31113654375076294,
+    "negative": 0.0001753776305122301,
+    "topNegative": "basketball or another sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.31113654375076294,
+    "negative": 0.0001753776305122301,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal012.jpg",
+   "cls": "pos_press",
+   "title": "Carlo Ancelotti họp báo trước trận đấu",
+   "split": "calibration",
+   "ms": 507,
+   "scores": {
+    "football": 0.5747166872024536,
+    "negative": 0.0003236940538045019,
+    "topNegative": "a club logo or badge"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.5747166872024536,
+    "negative": 0.0003236940538045019,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal013.jpg",
+   "cls": "pos_transfer",
+   "title": "Kylian Mbappé gia nhập Real Madrid",
+   "split": "calibration",
+   "ms": 483,
+   "scores": {
+    "football": 0.06445877254009247,
+    "negative": 0.000018468464986654,
+    "topNegative": "basketball or another sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.06445877254009247,
+    "negative": 0.000018468464986654,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal014.jpg",
+   "cls": "pos_transfer",
+   "title": "Kylian Mbappé gia nhập Real Madrid",
+   "split": "calibration",
+   "ms": 509,
+   "scores": {
+    "football": 0.19724459946155548,
+    "negative": 0.00009577964374329895,
+    "topNegative": "an empty stadium with no players"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.19724459946155548,
+    "negative": 0.00009577964374329895,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal015.jpg",
+   "cls": "pos_transfer",
+   "title": "Kylian Mbappé gia nhập Real Madrid",
+   "split": "calibration",
+   "ms": 510,
+   "scores": {
+    "football": 0.052555523812770844,
+    "negative": 0.000041130064346361905,
+    "topNegative": "basketball or another sport"
+   },
+   "verdict": {
+    "ok": true,
+    "football": 0.052555523812770844,
+    "negative": 0.000041130064346361905,
+    "cached": false,
+    "modelVersion": "Xenova/siglip-base-patch16-224@4649052/fn11-a3d.1/0.02/3"
+   }
+  },
+  {
+   "file": "cal016.jpg",
+   "cls": "neg_wrong_team",
+   "title": "Man City thắng trận Premier League",
+   "split": "calibration",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "cal017.jpg",
+   "cls": "neg_wrong_team",
+   "title": "Man City thắng trận Premier League",
+   "split": "calibration",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "cal018.jpg",
+   "cls": "neg_wrong_team",
+   "title": "Man City thắng trận Premier League",
+   "split": "calibration",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "cal019.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Mikel Arteta nói về trận đấu sắp tới",
+   "split": "calibration",
+   "ms": 527,
+   "scores": {
+    "football": 0.0001401058107148856,
+    "negative": 0.0005739543121308088,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "cal020.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Mikel Arteta nói về trận đấu sắp tới",
+   "split": "calibration",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "entity_conflict"
+   }
+  },
+  {
+   "file": "cal021.jpg",
+   "cls": "neg_wrong_person",
+   "title": "Mikel Arteta nói về trận đấu sắp tới",
+   "split": "calibration",
+   "ms": 537,
+   "scores": {
+    "football": 0.000007275797997863265,
+    "negative": 0.00007013090362306684,
+    "topNegative": "a portrait of a person not playing sport"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "cal022.jpg",
+   "cls": "neg_homonym",
+   "title": "Arsenal đối đầu Man City ở Premier League",
+   "split": "calibration",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "cal023.jpg",
+   "cls": "neg_homonym",
+   "title": "Arsenal đối đầu Man City ở Premier League",
+   "split": "calibration",
+   "ms": 490,
+   "scores": {
+    "football": 5.9555063103289285e-9,
+    "negative": 0.0004966313717886806,
+    "topNegative": "a painting or artwork"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "cal024.jpg",
+   "cls": "neg_homonym",
+   "title": "Brighton thắng Everton ở Premier League",
+   "split": "calibration",
+   "ms": 489,
+   "scores": {
+    "football": 7.825592263088765e-8,
+    "negative": 0.03713729605078697,
+    "topNegative": "a city street or seafront"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "negative_class"
+   }
+  },
+  {
+   "file": "cal025.jpg",
+   "cls": "neg_homonym",
+   "title": "Brighton thắng Everton ở Premier League",
+   "split": "calibration",
+   "ms": 540,
+   "scores": {
+    "football": 3.175684071266005e-8,
+    "negative": 0.043806880712509155,
+    "topNegative": "a city street or seafront"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "negative_class"
+   }
+  },
+  {
+   "file": "cal026.jpg",
+   "cls": "neg_stadium",
+   "title": "Man City đấu Arsenal tại Etihad",
+   "split": "calibration",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "cal027.jpg",
+   "cls": "neg_stadium",
+   "title": "Man City đấu Arsenal tại Etihad",
+   "split": "calibration",
+   "ms": 464,
+   "scores": {
+    "football": 0.00004836168955080211,
+    "negative": 0.013111173175275326,
+    "topNegative": "an empty stadium with no players"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "cal028.jpg",
+   "cls": "neg_stadium",
+   "title": "Man City đấu Arsenal tại Etihad",
+   "split": "calibration",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "cal029.jpg",
+   "cls": "neg_logo",
+   "title": "Bayern Munich chốt hợp đồng mới",
+   "split": "calibration",
+   "ms": 471,
+   "scores": {
+    "football": 0.0000011371383834557491,
+    "negative": 0.010416067205369473,
+    "topNegative": "a club logo or badge"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "cal030.jpg",
+   "cls": "neg_logo",
+   "title": "Bayern Munich chốt hợp đồng mới",
+   "split": "calibration",
+   "ms": 0,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  },
+  {
+   "file": "cal031.jpg",
+   "cls": "neg_nonfootball",
+   "title": "Tin bóng đá: đội bóng thắng trận cuối tuần",
+   "split": "calibration",
+   "ms": 526,
+   "scores": {
+    "football": 0.00016878628230188042,
+    "negative": 0.01178754772990942,
+    "topNegative": "basketball or another sport"
+   },
+   "verdict": {
+    "ok": false,
+    "reason": "low_football_score"
+   }
+  },
+  {
+   "file": "cal032.jpg",
+   "cls": "neg_nonfootball",
+   "title": "Tin bóng đá: đội bóng thắng trận cuối tuần",
+   "split": "calibration",
+   "ms": 1,
+   "scores": null,
+   "verdict": {
+    "ok": false,
+    "reason": "not_corroborated"
+   }
+  }
+ ]
+}

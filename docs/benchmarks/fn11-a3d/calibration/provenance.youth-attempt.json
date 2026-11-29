@@ -1,0 +1,12 @@
+{
+ "source": "Wikimedia Commons API (public)",
+ "split": "calibration",
+ "collectedAt": "2026-11-28T20:40:20.973Z",
+ "count": 0,
+ "labelBasis": "query + caption/category corroboration; NOT human visual review",
+ "blocked": [
+  "short: Under-17 football Japan got 0/3",
+  "short: Under-19 football match got 0/2"
+ ],
+ "items": []
+}

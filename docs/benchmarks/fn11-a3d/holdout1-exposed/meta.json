@@ -1,0 +1,266 @@
+[
+ {
+  "file": "hol001.jpg",
+  "cls": "pos_match",
+  "title": "Dortmund thắng trận Bundesliga",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "2021-11-06 Fußball, Männer, 1. Bundesliga, RB Leipzig - Borussia Dortmund 1DX 1527 by Stepro (cropped2). Fußball, Männer, 1. Bundesliga, RB Leipzig - Borussia Dortmund: Tyler Adams (RB Leipzig, 14); Freisteller, Einzelbild, Aktion, action"
+ },
+ {
+  "file": "hol002.jpg",
+  "cls": "pos_match",
+  "title": "Dortmund thắng trận Bundesliga",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "2021-11-06 Fußball, Männer, 1. Bundesliga, RB Leipzig - Borussia Dortmund 1DX 1511 by Stepro. Fußball, Männer, 1. Bundesliga, RB Leipzig - Borussia Dortmund: Benjamin Henrichs (RB Leipzig, 39); Freisteller, Einzelbild, Aktion, action"
+ },
+ {
+  "file": "hol003.jpg",
+  "cls": "pos_match",
+  "title": "Dortmund thắng trận Bundesliga",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "2021-11-06 Fußball, Männer, 1. Bundesliga, RB Leipzig - Borussia Dortmund 1DX 1510 by Stepro. Fußball, Männer, 1. Bundesliga, RB Leipzig - Borussia Dortmund: Benjamin Henrichs (RB Leipzig, 39); Freisteller, Einzelbild, Aktion, action"
+ },
+ {
+  "file": "hol004.jpg",
+  "cls": "pos_match",
+  "title": "Juventus ghi bàn ở trận Serie A",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Juventus FC 2012-2013 players (Shakthar Donetsk - Juventus). players of Fc Juventus"
+ },
+ {
+  "file": "hol005.jpg",
+  "cls": "pos_match",
+  "title": "Juventus ghi bàn ở trận Serie A",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "1971–72 Serie A - Juventus v Torino - Capello's goal. Turin (Italy), Communal Stadium, December 5, 1971. Juventus FC – AC Torino 2-1, Matchday 8 of Italian League 1971–72 Serie A: Juventus' midfielder Fabio Capello (out of picture) beats Torino's goalkeeper Franco Sattolo (centre) and scores at 63' the winning goal; Juventus' forward Roberto Bettega (right) observes the action."
+ },
+ {
+  "file": "hol006.jpg",
+  "cls": "pos_match",
+  "title": "Juventus ghi bàn ở trận Serie A",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "1968–69 Serie A - Juventus v Torino - Poletti, Cereser, Anastasi. Turin (Italy), Communal Stadium, March 16, 1969. Juventus FC – AC Torino 0-0, Matchday 22 of Italian League 1968–69 Serie A; from left to right: Torino's defenders Fabrizio Poletti and Angelo Cereser, and Juventus' forward Pietro Anastasi in action."
+ },
+ {
+  "file": "hol007.jpg",
+  "cls": "pos_portrait",
+  "title": "Zinedine Zidane nói về trận đấu sắp tới",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Zinedine Zidane 2018. Финал ЛЧ в Киеве: 13-й кубок «Реала» и слёзы «Ливерпуля»"
+ },
+ {
+  "file": "hol008.jpg",
+  "cls": "pos_portrait",
+  "title": "Zinedine Zidane nói về trận đấu sắp tới",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Zinedine Zidane 2015 (cropped). Rueda de prensa del XII Prix Diálogo concedido a Zinedine Zidane y Mireia Belmonte."
+ },
+ {
+  "file": "hol009.jpg",
+  "cls": "pos_portrait",
+  "title": "Zinedine Zidane nói về trận đấu sắp tới",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Zinedine Zidane 2008-2. Zinedine Zidane"
+ },
+ {
+  "file": "hol010.jpg",
+  "cls": "pos_transfer",
+  "title": "Lionel Messi ký hợp đồng mới",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "FWC 2018 - Group D - ARG v ISL - Messi penalty kick. Лионель Месси не реализовывает одиннадцатиметровый удар (вратарь)"
+ },
+ {
+  "file": "hol011.jpg",
+  "cls": "pos_transfer",
+  "title": "Lionel Messi ký hợp đồng mới",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Suisse vs Argentine - Granit Xhaka & Lionel Messi. Granit Xhaka Lionel Messi"
+ },
+ {
+  "file": "hol012.jpg",
+  "cls": "pos_transfer",
+  "title": "Lionel Messi ký hợp đồng mới",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Lionel Messi 20180626. Argentine footballer Lionel Messi on 26 June 2018, ahead of the 2018 FIFA World Cup group stage match against Nigeria."
+ },
+ {
+  "file": "hol013.jpg",
+  "cls": "pos_youth",
+  "title": "Honduras U20 thắng trận vòng loại",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "2023 FIFA U-20 World Cup Match, Honduras v France 06. Partido entre las selecciones de Honduras y Francia por el grupo F de la Copa Mundial de Fútbol sub-20 de 2023, desarrollado en el Estadio Diego Armando Maradona de la ciudad de La Plata el día 28 de mayo de 2023."
+ },
+ {
+  "file": "hol014.jpg",
+  "cls": "pos_youth",
+  "title": "Honduras U20 thắng trận vòng loại",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "2023 FIFA U-20 World Cup Match, Honduras v France 08. Partido entre las selecciones de Honduras y Francia por el grupo F de la Copa Mundial de Fútbol sub-20 de 2023, desarrollado en el Estadio Diego Armando Maradona de la ciudad de La Plata el día 28 de mayo de 2023."
+ },
+ {
+  "file": "hol015.jpg",
+  "cls": "pos_youth",
+  "title": "Honduras U20 thắng trận vòng loại",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "2023 FIFA U-20 World Cup Match, Honduras v France 07. Partido entre las selecciones de Honduras y Francia por el grupo F de la Copa Mundial de Fútbol sub-20 de 2023, desarrollado en el Estadio Diego Armando Maradona de la ciudad de La Plata el día 28 de mayo de 2023."
+ },
+ {
+  "file": "hol016.jpg",
+  "cls": "neg_wrong_team",
+  "title": "Dortmund thắng trận Bundesliga",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Krasnodar u19- RMu19 (2). Arutyun Grigoryan, Sergio López"
+ },
+ {
+  "file": "hol017.jpg",
+  "cls": "neg_wrong_team",
+  "title": "Dortmund thắng trận Bundesliga",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Flickr - Government Press Office (GPO) - Maccabi Tel Aviv. Maccabi Tel Aviv scoring against Real Madrid during a game held at Tel Aviv's Yad Eliyahu Stadium. מכבי תל אביב קולעת סל במשחקה כנגד ריאל מדריד באיצטדיון יד אליהו Photo: .mw-parser-output .commons-creator-table{background-color:#f0f0ff;box-sizing:border-box;font-size:95%;text-align:start;color:inherit}.mw-parser-output .commons-creator-tab"
+ },
+ {
+  "file": "hol018.jpg",
+  "cls": "neg_wrong_team",
+  "title": "Dortmund thắng trận Bundesliga",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Raúl González 2009. Raul Gonzalez of Real Madrid in action during the La Liga match between Real Madrid and Deportivo La Coruna at the Santiago Bernabeu stadium on August 29, 2009 in Madrid, Spain."
+ },
+ {
+  "file": "hol019.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Zinedine Zidane nói về trận đấu sắp tới",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Pep Guardiola Training FC Bayern München-5. Pep Guardiola, Trainer, beim Training auf dem Gelände des FC Bayern München"
+ },
+ {
+  "file": "hol020.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Zinedine Zidane nói về trận đấu sắp tới",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Pep Guardiola Training FC Bayern München-11. Pep Guardiola beim Training auf dem Gelände des FC Bayern München"
+ },
+ {
+  "file": "hol021.jpg",
+  "cls": "neg_wrong_person",
+  "title": "Zinedine Zidane nói về trận đấu sắp tới",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Pep Guardiola Training FC Bayern München-6. Pep Guardiola beim Training auf dem Gelände des FC Bayern München"
+ },
+ {
+  "file": "hol022.jpg",
+  "cls": "neg_wrong_age",
+  "title": "Juventus thắng trận Serie A",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Women football youth olympic games. Singapore 2010 Youth Olympic Games Football, Iran vs Turkey (goal shoot)"
+ },
+ {
+  "file": "hol023.jpg",
+  "cls": "neg_wrong_age",
+  "title": "Juventus thắng trận Serie A",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "2013 UEFA European Under-17 Football Championship - Final match5. 2013 UEFA European Under-17 Football Championship - Final match"
+ },
+ {
+  "file": "hol024.jpg",
+  "cls": "neg_homonym",
+  "title": "Tottenham thắng trận derby Bắc London",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Tottenham High Road - geograph.org.uk - 2166348. Tottenham High Road"
+ },
+ {
+  "file": "hol025.jpg",
+  "cls": "neg_homonym",
+  "title": "Tottenham thắng trận derby Bắc London",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "High Road, Tottenham - geograph.org.uk - 7080804. High Road, Tottenham"
+ },
+ {
+  "file": "hol026.jpg",
+  "cls": "neg_homonym",
+  "title": "Chelsea hòa Nottingham Forest 2-2",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "First site of the Chelsea Arts Club - 181 King's Road London SW3 5EB. First site of the Chelsea Arts Club - 181 King's Road London SW3 5EB"
+ },
+ {
+  "file": "hol027.jpg",
+  "cls": "neg_homonym",
+  "title": "Chelsea hòa Nottingham Forest 2-2",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Shops on King's Road, Chelsea - geograph.org.uk - 5813102. Shops on King's Road, Chelsea"
+ },
+ {
+  "file": "hol028.jpg",
+  "cls": "neg_stadium",
+  "title": "Juventus đấu Dortmund tại Allianz",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Beijing national stadium. Beijing National Stadium . Architect: Herzog de Meuron , ArupSport, China Architectural Design Research Group."
+ },
+ {
+  "file": "hol029.jpg",
+  "cls": "neg_stadium",
+  "title": "Juventus đấu Dortmund tại Allianz",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Petrovskiy football stadium in SPB. Petrovskiy football stadium in Saint Petersburg"
+ },
+ {
+  "file": "hol030.jpg",
+  "cls": "neg_stadium",
+  "title": "Juventus đấu Dortmund tại Allianz",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Helsinki Olympic Stadium Tower. Helsinki Olympic Stadium Tower. Authors of the stadium: architects Yrjö Lindegren (1900-52) and Toivo Jäntti (1900-75)."
+ },
+ {
+  "file": "hol031.jpg",
+  "cls": "neg_logo",
+  "title": "Liên đoàn bóng đá công bố lịch thi đấu",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Gaebal united Emblem. (With white outline). 개발 유나이티드 엠블럼"
+ },
+ {
+  "file": "hol032.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Tin chuyển nhượng bóng đá nóng",
+  "split": "holdout",
+  "method": "image_search",
+  "hint": "Laon Cathedral Interior 04. Interior of Laon Cathedral Notre-Dame, Picardy, France"
+ },
+ {
+  "file": "hol033.jpg",
+  "cls": "neg_nonfootball",
+  "title": "Tin chuyển nhượng bóng đá nóng",
+  "split": "holdout",
+  "method": "og_image",
+  "hint": "Saint Isaac's Cathedral Sept. 2012 Interior. The panoramic photo of the interior of Saint Isaac's Cathedral , St. Petersburg ."
+ }
+]

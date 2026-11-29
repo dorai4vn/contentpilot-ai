@@ -4,6 +4,13 @@ import { socialPublisher } from "@/lib/publishing/adapters/social";
 
 const { complete } = vi.hoisted(() => ({ complete: vi.fn() }));
 vi.mock("server-only", () => ({}));
+// Formatting/budget tests use synthetic repeated filler sentences that the real quality gate (correctly) rejects;
+// the gate is bypassed by default here, covered in caption-quality.test.ts, and wired for real in the last test.
+const { useRealGate } = vi.hoisted(() => ({ useRealGate: { on: false } }));
+vi.mock("./caption-quality", async (orig) => {
+  const actual = await orig<typeof import("./caption-quality")>();
+  return { ...actual, validateSportsCaption: (...a: Parameters<typeof actual.validateSportsCaption>) => (useRealGate.on ? actual.validateSportsCaption(...a) : undefined) };
+});
 vi.mock("@/lib/agent/config", () => ({
   getOpenAIConfig: () => ({ model: "test-model" }),
   createOpenAIClient: () => ({ chat: { completions: { create: complete } } }),
@@ -13,7 +20,13 @@ beforeEach(() => complete.mockReset());
 const item = (title: string, summary: string) => ({
   source: "Báo thể thao", url: "https://example.com/x", title, summary, publishedAt: 0,
 });
-const reply = (caption: object) => complete.mockResolvedValueOnce({ choices: [{ message: { content: JSON.stringify(caption) } }] });
+let last = { title: "", body: "" };
+// Formatting/budget tests: the source is the caption itself, so grounding checks are trivially satisfied (they are covered in caption-quality.test.ts).
+const own = () => item(last.title, last.body);
+const reply = (caption: object) => {
+  last = caption as typeof last;
+  complete.mockResolvedValueOnce({ choices: [{ message: { content: JSON.stringify(caption) } }] });
+};
 const base = { photoSubject: null, matchPhoto: null };
 
 it("prompt asks for varied structure, optional emoji and no fixed pattern", async () => {
@@ -53,7 +66,7 @@ it("does not inject 🔥/⚡/👀 or paragraph structure into varied captions", 
 
 it("fallback: a plain model reply without emoji stays plain (no forced prefix) and keeps facts", async () => {
   reply({ ...base, title: "Man City vô địch", body: "Man City giành chức vô địch sau trận hòa 1-1.\n\n\n\nĐây là lần thứ 9 của CLB." });
-  const r = await writeSportsDraft(item("Man City vô địch", "Hòa 1-1."));
+  const r = await writeSportsDraft(own());
   expect(r.title).toBe("Man City vô địch");
   expect(r.body).toBe("Man City giành chức vô địch sau trận hòa 1-1.\n\nĐây là lần thứ 9 của CLB.");
   expect(r.photoNeedsAction).toBe(true);
@@ -61,7 +74,7 @@ it("fallback: a plain model reply without emoji stays plain (no forced prefix) a
 
 it("strips markdown markers (Telegram bold is applied by delivery) and caps emoji spam", async () => {
   reply({ ...base, title: "🔥🔥 **Arsenal** thắng", body: "⚡ *Arsenal* thắng 1–0 ⚽🏆👀🔥" });
-  const r = await writeSportsDraft(item("Arsenal thắng", "1–0"));
+  const r = await writeSportsDraft(own());
   expect(r.title).not.toMatch(/[*_`#]/);
   expect(r.body).not.toMatch(/[*_`#]/);
   expect(r.title.match(/\p{Extended_Pictographic}/gu)?.length).toBe(1);
@@ -82,7 +95,7 @@ const para = (from: number, count: number) => Array.from({ length: count }, (_, 
 
 it("prompt drops the 1–2 sentence / 620 rule, sets word targets and the shared platform budget", async () => {
   reply({ ...base, title: "Tin", body: "Nội dung." });
-  await writeSportsDraft(item("Tin", "Nội dung."));
+  await writeSportsDraft(own());
   const { messages, max_completion_tokens } = complete.mock.calls[0][0];
   const system: string = messages[0].content;
   expect(system).not.toMatch(/620|mỗi đoạn 1–2 câu/);
@@ -103,7 +116,7 @@ it("keeps a realistic full-length multi-paragraph Vietnamese caption intact and 
   const title = "Lille hạ Bayern ở Champions League";
   expect(words(body)).toBeGreaterThan(100);
   reply({ ...base, title, body });
-  const r = await writeSportsDraft(item(title, "x"));
+  const r = await writeSportsDraft(own());
   expect(r.body).toBe(body);
   expect(r.body.split("\n\n")).toHaveLength(3);
   expect(`${r.title}\n\n${r.body}`.length).toBeLessThanOrEqual(SPORTS_CAPTION_BUDGET);
@@ -111,7 +124,7 @@ it("keeps a realistic full-length multi-paragraph Vietnamese caption intact and 
 
 it("sparse input stays short: no filler is added", async () => {
   reply({ ...base, title: "Son dính chấn thương", body: "Son rời sân ở phút 30." });
-  const r = await writeSportsDraft(item("Son dính chấn thương", "Son rời sân."));
+  const r = await writeSportsDraft(own());
   expect(r.body).toBe("Son rời sân ở phút 30.");
 });
 
@@ -120,7 +133,7 @@ it("over-budget body is cut at paragraph/sentence boundary, never mid-sentence",
   const body = [para(1, 5), para(6, 5), para(11, 5)].join("\n\n");
   expect(body.length).toBeGreaterThan(SPORTS_CAPTION_BUDGET);
   reply({ ...base, title, body });
-  const r = await writeSportsDraft(item(title, "x"));
+  const r = await writeSportsDraft(own());
   expect(`${r.title}\n\n${r.body}`.length).toBeLessThanOrEqual(SPORTS_CAPTION_BUDGET);
   expect(r.body.endsWith(".")).toBe(true);
   expect(body.startsWith(r.body)).toBe(true);
@@ -130,7 +143,7 @@ it("over-budget body is cut at paragraph/sentence boundary, never mid-sentence",
 
 it("a single over-long paragraph is trimmed to whole sentences", async () => {
   reply({ ...base, title: "T", body: para(1, 14) });
-  const r = await writeSportsDraft(item("T", "x"));
+  const r = await writeSportsDraft(own());
   expect(r.body.length).toBeLessThanOrEqual(SPORTS_CAPTION_BUDGET - 3);
   expect(r.body.endsWith("trận đấu giữa hai đội ở vòng đấu này.")).toBe(true);
 });
@@ -139,7 +152,7 @@ it("counts emoji surrogate pairs in UTF-16 units against the budget", async () =
   const title = "⚽ Chung kết";
   const body = Array.from({ length: 60 }, () => "Bàn thắng đẹp. 🏆").join(" ");
   reply({ ...base, title, body });
-  const r = await writeSportsDraft(item(title, "x"));
+  const r = await writeSportsDraft(own());
   expect(`${r.title}\n\n${r.body}`.length).toBeLessThanOrEqual(SPORTS_CAPTION_BUDGET);
   expect(r.body.match(/\p{Extended_Pictographic}/gu)?.length).toBeLessThanOrEqual(3);
 });
@@ -147,7 +160,7 @@ it("counts emoji surrogate pairs in UTF-16 units against the budget", async () =
 it("normalizes decomposed Vietnamese diacritics to NFC so length is not inflated", async () => {
   const nfd = "Việt Nam thắng".normalize("NFD");
   reply({ ...base, title: nfd, body: nfd });
-  const r = await writeSportsDraft(item("a", "b"));
+  const r = await writeSportsDraft(own());
   expect(r.title).toBe("Việt Nam thắng");
   expect(r.body).toBe("Việt Nam thắng");
 });
@@ -162,7 +175,7 @@ it("rejects captions that are empty after normalization", async () => {
 it("a normalized full caption is accepted by Telegram photo delivery with correct bold title entity", async () => {
   const title = "⚽ Lille hạ Bayern";
   reply({ ...base, title, body: [para(1, 5), para(6, 5)].join("\n\n") });
-  const draft = await writeSportsDraft(item(title, "x"));
+  const draft = await writeSportsDraft(own());
   const adapter = socialPublisher("telegram");
   const payload = adapter.render({ title: draft.title, body: draft.body, image: new Uint8Array([1, 2, 3]) } as never);
   const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -225,4 +238,17 @@ it("offline batch: emoji vary by topic and position; some posts have none; none 
   const kinds = new Set(all.match(/\p{Extended_Pictographic}/gu));
   expect(kinds.size).toBeGreaterThanOrEqual(5);
   expect(out.filter((o) => !/\p{Extended_Pictographic}/u.test(o)).length).toBeGreaterThan(0);
+});
+
+it("wiring (D4f): writeSportsDraft returns the draft + advisory numeric warning with the real quality gate; hard guards still reject", async () => {
+  useRealGate.on = true;
+  try {
+    reply({ ...base, title: "Arsenal thắng 3-0", body: "Arsenal thắng Man City với tỉ số 3-0 ở Emirates." });
+    const src = item("Arsenal thắng Man City 2-1", "Arsenal đánh bại Man City 2-1 tại Emirates nhờ bàn của Saka.");
+    const out = await writeSportsDraft(src);
+    expect(out.title).toBe("Arsenal thắng 3-0");
+    expect(out.captionWarnings).toEqual([{ reason: "ungrounded_number", detail: expect.objectContaining({ offending: ["3", "0"] }) }]);
+    reply({ ...base, title: "Arsenal thắng 3-0", body: "Nội dung RSS cho biết Arsenal thắng Man City 3-0." });
+    await expect(writeSportsDraft(src)).rejects.toThrow("sports_caption_meta_language");
+  } finally { useRealGate.on = false; }
 });
