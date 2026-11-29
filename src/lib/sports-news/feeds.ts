@@ -129,8 +129,24 @@ async function loadFeed(source: SportsFeedSource, now: number): Promise<SportsNe
   return parseSportsFeed(xml + decoder.decode(), source, now);
 }
 
-export async function collectSportsNews(now = Date.now()) {
-  const results = await Promise.allSettled(sportsFeeds.map((source) => loadFeed(source, now)));
+/** Real per-feed outcome, emitted the moment each (parallel) feed settles. accepted = items kept by the parser filters. */
+export type FeedProgress = { index: number; ok: boolean; durationMs: number; accepted: number };
+
+export async function collectSportsNews(now = Date.now(), onFeed?: (progress: FeedProgress) => void) {
+  const results = await Promise.allSettled(sportsFeeds.map(async (source, index) => {
+    const started = Date.now();
+    const report = (ok: boolean, accepted: number) => {
+      try { onFeed?.({ index, ok, durationMs: Date.now() - started, accepted }); } catch { /* observability never affects collection */ }
+    };
+    try {
+      const items = await loadFeed(source, now);
+      report(true, items.length);
+      return items;
+    } catch (error) {
+      report(false, 0);
+      throw error;
+    }
+  }));
   const available = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
   available.sort((first, second) => second.publishedAt - first.publishedAt);
   const seen = new Set<string>();

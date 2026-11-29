@@ -16,6 +16,7 @@ import { assessSportsNews, writeSportsDraft } from "./editor";
 import { loadEventHistory } from "./event-history";
 import { buildEventIdentity, buildEventPayload, classifyEvent, manualReviewReason, type EventDecision, type EventIdentity, type KnownEvent, type ManualReviewReason } from "./event-identity";
 import { collectSportsNews } from "./feeds";
+import { createRunObserver, noopObserver, type RunObserver } from "./run-monitor";
 import { classifyFootballRelevance } from "./football-relevance";
 import { sportsFeeds } from "./sources";
 import { dubaiDate, publishedToday, sportsArticleIsCurrent } from "./publication-day";
@@ -158,7 +159,7 @@ async function purgeAutomationHistory(client: Awaited<ReturnType<typeof connectW
 }
 
 export async function runSportsDelivery(
-  config: Config, now: () => number = Date.now, timeBudgetMs: number = DELIVERY_TIME_BUDGET_MS,
+  config: Config, now: () => number = Date.now, timeBudgetMs: number = DELIVERY_TIME_BUDGET_MS, observe = true,
 ) {
   const notices = readReviewNoticeConfig();
   const client = await connectWorker(config);
@@ -167,29 +168,40 @@ export async function runSportsDelivery(
   if (await readAutomationMode(client, config.workspaceId, config.projectId) === "off") {
     return { rounds: 0, claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0, truncated: false, autoPublishActive: false, mode: "off" as const, skipped: "automation_off" as const };
   }
-  const tokens = await resolveTokens(client, config, notices);
-  const telegramId = config.telegramDestinationId;
-  const autoTarget = telegramId && tokens[telegramId]
-    ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
-  const autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
-  const approvedTokens = { ...tokens };
-  if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
-
+  // FN12: a delivery-only run is recorded only when it is the whole run (not when a scan tick delegates to it).
+  const obs = observe ? await createRunObserver(client, config, "delivery_only") : noopObserver;
   const total = { rounds: 0, claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0, truncated: false };
-  const started = now();
-  for (;;) {
-    if (total.rounds >= DELIVERY_MAX_ROUNDS || now() - started >= timeBudgetMs) {
-      total.truncated = true;
-      break;
+  let autoWindow: Awaited<ReturnType<typeof getTemporaryAutoWindow>> | null = null;
+  try {
+    await obs.stage("deliver");
+    const tokens = await resolveTokens(client, config, notices);
+    const telegramId = config.telegramDestinationId;
+    const autoTarget = telegramId && tokens[telegramId]
+      ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
+    autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
+    const approvedTokens = { ...tokens };
+    if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
+
+    const started = now();
+    for (;;) {
+      if (total.rounds >= DELIVERY_MAX_ROUNDS || now() - started >= timeBudgetMs) {
+        total.truncated = true;
+        break;
+      }
+      const round = await sendApproved(client, config, approvedTokens);
+      total.rounds += 1;
+      total.claimed += round.claimed;
+      total.delivered += round.delivered;
+      total.deliveryFailures += round.deliveryFailures;
+      total.staleSkipped += round.staleSkipped;
+      if (round.claimed < DELIVERY_CLAIM_BATCH) break;
     }
-    const round = await sendApproved(client, config, approvedTokens);
-    total.rounds += 1;
-    total.claimed += round.claimed;
-    total.delivered += round.delivered;
-    total.deliveryFailures += round.deliveryFailures;
-    total.staleSkipped += round.staleSkipped;
-    if (round.claimed < DELIVERY_CLAIM_BATCH) break;
+  } catch (error) {
+    await obs.finish("failed", "delivery_error", { claimed: total.claimed, delivered: total.delivered, deliveryFailures: total.deliveryFailures, staleSkipped: total.staleSkipped });
+    throw error;
   }
+  await obs.finish(total.deliveryFailures > 0 || total.truncated ? "partial" : "completed", total.truncated ? "time_budget" : undefined,
+    { claimed: total.claimed, delivered: total.delivered, deliveryFailures: total.deliveryFailures, staleSkipped: total.staleSkipped });
   return { ...total, autoPublishActive: autoWindow !== null, mode: "on" as const, skipped: null };
 }
 
@@ -220,7 +232,37 @@ export async function checkSportsNewsSetup(config: Config, channelUsername?: str
   };
 }
 
+type RunHolder = { obs: RunObserver };
+type ScanReport = {
+  mode: string; skipped: string | null; scanFailed?: boolean; itemFailures: number; autoPublishFailures: number;
+  deliveryFailures: number; feedsUnavailable: string[];
+};
+
+/** FN12: maps the real report of an execution to a terminal outcome. Observability only; never changes the report. */
+function outcomeOf(report: ScanReport): { outcome: "completed" | "partial" | "failed" | "stopped"; reason?: string } {
+  if (report.mode === "stopped") return { outcome: "stopped", reason: "automation_off" };
+  if (report.scanFailed) return { outcome: "failed", reason: "all_feeds_unavailable" };
+  if (report.itemFailures > 0 || report.autoPublishFailures > 0 || report.deliveryFailures > 0 || report.feedsUnavailable.length > 0) {
+    return { outcome: "partial", reason: report.feedsUnavailable.length > 0 && report.itemFailures === 0 ? "feeds_unavailable" : "item_failures" };
+  }
+  return { outcome: "completed" };
+}
+
 export async function runSportsNews(config: Config, testDate?: string) {
+  const holder: RunHolder = { obs: noopObserver };
+  let report: Awaited<ReturnType<typeof executeSportsNews>>;
+  try {
+    report = await executeSportsNews(config, testDate, holder);
+  } catch (error) {
+    await holder.obs.finish("failed", "worker_error");
+    throw error;
+  }
+  const { outcome, reason } = outcomeOf(report as ScanReport);
+  await holder.obs.finish(outcome, reason);
+  return report;
+}
+
+async function executeSportsNews(config: Config, testDate: string | undefined, holder: RunHolder) {
   const notices = readReviewNoticeConfig();
   const client = await connectWorker(config);
   await purgeAutomationHistory(client, config);
@@ -235,8 +277,12 @@ export async function runSportsNews(config: Config, testDate?: string) {
   if (!testDate) {
     const gate = await client.rpc("begin_sports_scan", { p_workspace_id: config.workspaceId, p_project_id: config.projectId });
     if (gate.error || !gate.data?.[0]) throw new Error("sports_news_scan_gate_failed");
+    // FN12: a due gate is an actual scan; a not-due tick that only delivers approved items is recorded as such.
+    holder.obs = await createRunObserver(client, config, gate.data[0].due ? "scan" : "tick_delivery", gate.data[0].is_retry);
     if (!gate.data[0].due) {
-      const deliveryOnly = await runSportsDelivery(config);
+      await holder.obs.stage("deliver");
+      const deliveryOnly = await runSportsDelivery(config, Date.now, DELIVERY_TIME_BUDGET_MS, false);
+      await holder.obs.counters({ claimed: deliveryOnly.claimed, delivered: deliveryOnly.delivered, deliveryFailures: deliveryOnly.deliveryFailures, staleSkipped: deliveryOnly.staleSkipped });
       return { autoPublishUntil: null, autoPublished: 0, autoPublishFailures: 0, semanticDuplicates: 0, followUps: 0, eventEvidenceFailures: 0, feedsUnavailable: [] as string[], assessed: 0, drafted: 0, itemFailures: 0, ...deliveryOnly, mode: deliveryOnly.mode, skipped: "scan_not_due" as const };
     }
     postsPerScan = gate.data[0].posts_per_scan;
@@ -271,7 +317,10 @@ export async function runSportsNews(config: Config, testDate?: string) {
   const autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
   const approvedTokens = { ...tokens };
   if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
+  const obs = holder.obs;
+  await obs.stage("deliver");
   const delivery = await sendApproved(client, config, testDate ? {} : approvedTokens);
+  await obs.counters({ claimed: delivery.claimed, delivered: delivery.delivered, deliveryFailures: delivery.deliveryFailures, staleSkipped: delivery.staleSkipped });
   const alert = () => sendReviewNotices(client, config.workspaceId, config.projectId, notices);
   const now = Date.now();
   // FN09 scan outcome: a collection that throws or finds EVERY feed unavailable is a transient failure (the DB gate then
@@ -279,15 +328,20 @@ export async function runSportsNews(config: Config, testDate?: string) {
   // The outcome is recorded before any AI/delivery work, so a retry can never repeat AI calls or deliveries.
   const reportScan = async (ok: boolean) => { if (!testDate) await client.rpc("finish_sports_scan", { p_workspace_id: config.workspaceId, p_project_id: config.projectId, p_ok: ok }); };
   let feed: Awaited<ReturnType<typeof collectSportsNews>>;
-  try { feed = await collectSportsNews(now); } catch (error) { await reportScan(false).catch(() => undefined); throw error; }
+  await obs.stage("collect", { feedsTotal: sportsFeeds.length });
+  try { feed = await collectSportsNews(now, (progress) => obs.feed(progress)); } catch (error) { await reportScan(false).catch(() => undefined); throw error; }
   const { unavailableSources } = feed;
   const scanFailed = unavailableSources.length >= sportsFeeds.length;
   await reportScan(!scanFailed);
+  await obs.flush();
+  await obs.counters({ feedsOk: sportsFeeds.length - unavailableSources.length, feedsFailed: unavailableSources.length, collected: feed.articles.length });
+  if (scanFailed) await obs.event("collect", "all_feeds_unavailable", { feedsFailed: unavailableSources.length });
   const articles = feed.articles.filter((item) => testDate
     ? item.publishedAt <= now && dubaiDate(item.publishedAt) === testDate
     : publishedToday(item.publishedAt, now));
   const report = { mode: "on" as "on" | "stopped", skipped: null as "automation_off" | null, ...delivery, autoPublishActive: autoWindow !== null, autoPublishUntil: autoWindow?.ends_at ?? null, persistentAuto: autoWindow?.persistent ?? false, autoPublished: 0, autoPublishFailures: 0, semanticDuplicates: 0, followUps: 0, eventEvidenceFailures: 0, feedsUnavailable: unavailableSources, scanFailed, assessed: 0, drafted: 0, itemFailures: 0 };
-  if (!articles.length) return { ...report, ...await alert() };
+  await obs.stage("filter", { today: articles.length });
+  if (!articles.length) { await obs.event("filter", "no_articles_today"); return { ...report, ...await alert() }; }
 
   const seen = await client
     .from("sports_news_items")
@@ -332,11 +386,14 @@ export async function runSportsNews(config: Config, testDate?: string) {
     if (candidates.length === (testDate ? 16 : 20)) break;
   }
 
+  await obs.counters({ football: prioritized.length, candidates: candidates.length, semanticDuplicates: report.semanticDuplicates, followUps: report.followUps });
+  if (!candidates.length) await obs.event("filter", "no_new_candidates");
   // Safe checkpoint: nothing has been sent to the AI yet. A late Off switch ends the run without any AI call.
   try { await assertAutomationNotOff(client, config.workspaceId, config.projectId); } catch (error) {
-    if (error instanceof AutomationOffError) return { ...report, mode: "stopped" as const, skipped: "automation_off" as const };
+    if (error instanceof AutomationOffError) { await obs.event("filter", "stopped_automation_off"); return { ...report, mode: "stopped" as const, skipped: "automation_off" as const }; }
     throw error;
   }
+  await obs.stage("assess");
   const assessments = await Promise.allSettled(candidates.map(async ({ item, key, priority, identity, verdict, reconsidered }) => {
     const assessment = await assessSportsNews(item);
     return { item, key, priority, identity, verdict, reconsidered, assessment, ...scoreSportsNews(assessment, item.publishedAt, now, weights) };
@@ -370,6 +427,11 @@ export async function runSportsNews(config: Config, testDate?: string) {
   const fallback = !testDate && selection.fallback;
   const selected = testDate ? (selection.fallback ? [] : selection.selected.slice(0, 1)) : selection.selected;
   const selectedKeys = new Set(selected.map((entry) => entry.key));
+  await obs.counters({ assessed: assessed.length, itemFailures: report.itemFailures, selected: selected.length });
+  if (fallback) await obs.event("assess", "fallback_selection", { selected: selected.length });
+  if (!selected.length) await obs.event("assess", "nothing_selected");
+  await obs.stage("draft");
+  const imageOutcomes = { imagesAccepted: 0, imagesRejected: 0 };
 
   const evidence = await Promise.allSettled(skippedEvents.map(({ url, key, identity, verdict }) =>
     client.rpc("record_sports_news_event_duplicate", {
@@ -400,6 +462,7 @@ export async function runSportsNews(config: Config, testDate?: string) {
     const imageBudget = createImageBudget();
     const imageQc: ImageQcOutcome[] = [];
     const photo = draft ? await findSportsPhotoWithFallback(item, draft, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); }) : null;
+    if (draft) { if (photo) imageOutcomes.imagesAccepted += 1; else imageOutcomes.imagesRejected += 1; }
     if (!testDate && !publishedToday(item.publishedAt)) return null;
     const manual = reportOf(entry);
     const result = await client.rpc("record_sports_news_event_assessment", {
@@ -462,7 +525,10 @@ export async function runSportsNews(config: Config, testDate?: string) {
   };
   const settled = await Promise.all(selected.map(settle));
   // Off arrived mid-run: stop at this checkpoint (no further AI, image, notice or delivery work).
-  if (report.mode === "stopped") return { ...report, drafted: settled.filter((entry) => entry.saved).length };
+  if (report.mode === "stopped") {
+    await obs.event("draft", "stopped_automation_off");
+    return { ...report, drafted: settled.filter((entry) => entry.saved).length };
+  }
   const usedKeys = new Set(settled.flatMap((entry) => entry.used ? [entry.used.key] : []));
   const materializedLeads = new Set(selected.filter((_, index) => !settled[index].failed).map((entry) => entry.key));
 
@@ -491,7 +557,9 @@ export async function runSportsNews(config: Config, testDate?: string) {
 
   const drafts = settled.flatMap((entry) => entry.saved ? [entry.saved] : []);
   report.drafted = drafts.length;
+  await obs.counters({ drafted: drafts.length, ...imageOutcomes, belowThreshold: lows.length, itemFailures: report.itemFailures, semanticDuplicates: report.semanticDuplicates });
   if (autoWindow && autoTarget) {
+    await obs.stage("publish");
     // Only regular eligible drafts may be auto-published. Unresolved identities, follow-ups, uncertain facts and
     // reconsidered (previously archived/rejected) events are manual review only; the database enforces it too.
     // Persistent Auto (owner-approved FN08) also permits those; confirmed duplicates never become drafts.
@@ -500,6 +568,7 @@ export async function runSportsNews(config: Config, testDate?: string) {
       sendTemporarySportsPost(client, autoTarget, tokens[autoTarget.destinationId], draft)));
     report.autoPublished = sent.filter((item) => item.status === "fulfilled" && item.value).length;
     report.autoPublishFailures = sent.length - report.autoPublished;
+    await obs.counters({ autoPublished: report.autoPublished, autoPublishFailures: report.autoPublishFailures });
   }
   report.itemFailures += lowResults.filter((item) => item.status === "rejected").length;
   return { ...report, ...await alert() };
