@@ -1,4 +1,4 @@
-import { COUNTER_LABELS, EVENT_LABELS, FAILURE_LABELS, REASON_LABELS, STAGES, liveStatus, nextEligibleScan, sourceRows, splitRuns, stageStates, type Monitor, type MonitorRun } from "@/lib/sports-news/monitor-view";
+import { COUNTER_LABELS, EVENT_LABELS, FAILURE_LABELS, REASON_LABELS, STAGES, isStale, liveStatus, nextEligibleScan, sourceRows, splitRuns, stageStates, type Monitor, type MonitorRun } from "@/lib/sports-news/monitor-view";
 
 import { MonitorPoller } from "./monitor-poller";
 
@@ -21,14 +21,14 @@ function Counters({ run }: { run: MonitorRun }) {
   return <dl className="football-monitor-counters">{shown.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{run.counters[key]}</dd></div>)}</dl>;
 }
 
-function Sources({ run }: { run: MonitorRun }) {
-  return <ul className="football-monitor-feeds" aria-label="Nguồn RSS">{sourceRows(run).map((row) => <li key={row.id} data-source={row.id} data-state={row.state} className={row.state === "failed" ? "is-failed" : ""}>
+function Sources({ run, stale = false }: { run: MonitorRun; stale?: boolean }) {
+  return <ul className="football-monitor-feeds" aria-label="Nguồn RSS">{sourceRows(run, stale).map((row) => <li key={row.id} data-source={row.id} data-state={row.state} className={row.state === "failed" ? "is-failed" : ""}>
     <span>{row.label}</span>
     <span>{row.state === "ok" ? `${row.accepted ?? 0} bài hợp lệ` : row.state === "failed" ? `Lỗi: ${FAILURE_LABELS[row.failure ?? ""] ?? "không rõ nguyên nhân"}` : SOURCE_TEXT[row.state]}{row.durationMs !== null ? ` · ${duration(row.durationMs)}` : ""}</span></li>)}</ul>;
 }
 
-function Stages({ run }: { run: MonitorRun }) {
-  const states = stageStates(run);
+function Stages({ run, stale = false }: { run: MonitorRun; stale?: boolean }) {
+  const states = stageStates(run, stale);
   const text = { done: "đã chạy", active: "đang chạy", pending: "chưa tới", skipped: "không chạy / không ghi nhận", interrupted: "dừng tại đây" } as const;
   return <ol className="football-monitor-stages" aria-label="Pipeline">{STAGES.map(([key, label]) => {
     const state = states[key] ?? "pending";
@@ -36,12 +36,12 @@ function Stages({ run }: { run: MonitorRun }) {
   })}</ol>;
 }
 
-function RunDetail({ run }: { run: MonitorRun }) {
+function RunDetail({ run, stale }: { run: MonitorRun; stale: boolean }) {
   return <div className="football-monitor-detail">
     <Counters run={run} />
     {run.kind === "scan" ? <>
       <h4>Nguồn RSS</h4>
-      <Sources run={run} />
+      <Sources run={run} stale={stale} />
     </> : null}
     <h4>Dòng thời gian</h4>
     {run.events.length ? <ol className="football-mode-log">{run.events.map((event, index) => <li key={`${event.at}-${index}`}>
@@ -56,7 +56,8 @@ export function LiveMonitor({ monitor, mode, lastScanAt, intervalHours, dailyQuo
   const { status, run: latest } = liveStatus(monitor, mode);
   const { scan, delivery } = splitRuns(monitor);
   const next = nextEligibleScan(mode, lastScanAt, intervalHours, { scanStatus: monitor?.scan_status, scanRetries: monitor?.scan_retries, now: monitor?.server_now });
-  const tickRunning = delivery && !delivery.finished_at && status !== "stale";
+  const tickRunning = delivery && !delivery.finished_at && monitor && !isStale(delivery, monitor.server_now);
+  const scanStale = Boolean(scan && monitor && isStale(scan, monitor.server_now));
   return <section className="football-panel p-6" aria-label="Live Monitor" data-testid="live-monitor" data-status={status}>
     {mode !== "off" || status === "running" ? <MonitorPoller /> : null}
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -71,17 +72,17 @@ export function LiveMonitor({ monitor, mode, lastScanAt, intervalHours, dailyQuo
       <div><span>Giao bài đã duyệt gần nhất</span><strong>{delivery ? (tickRunning ? "Đang chạy" : delivery.outcome ? STATUS_TEXT[delivery.outcome] : "Chưa kết thúc") : "—"}</strong><small>{delivery ? <><time dateTime={delivery.started_at}>{when(delivery.started_at)}</time> · {KIND_TEXT[delivery.kind]}</> : "Không có dữ liệu"}</small></div>
     </div>
     {scan ? <div className="mt-5" data-testid="current-scan">
-      <h3 className="text-sm font-bold">{scan.finished_at ? "Lượt quét RSS gần nhất" : "Lượt quét RSS đang chạy"}</h3>
-      <p className="mt-1 text-xs text-slate-500">Bắt đầu <time dateTime={scan.started_at}>{when(scan.started_at)}</time>{scan.is_retry ? " · thử lại" : ""}{scan.finished_at ? <> · kết thúc <time dateTime={scan.finished_at}>{when(scan.finished_at)}</time> · {STATUS_TEXT[scan.outcome ?? "idle"]}</> : " · chưa kết thúc"}</p>
-      <Stages run={scan} />
+      <h3 className="text-sm font-bold">{scan.finished_at ? "Lượt quét RSS gần nhất" : scanStale ? "Lượt quét RSS gần nhất (mất heartbeat)" : "Lượt quét RSS đang chạy"}</h3>
+      <p className="mt-1 text-xs text-slate-500">Bắt đầu <time dateTime={scan.started_at}>{when(scan.started_at)}</time>{scan.is_retry ? " · thử lại" : ""}{scan.finished_at ? <> · kết thúc <time dateTime={scan.finished_at}>{when(scan.finished_at)}</time> · {STATUS_TEXT[scan.outcome ?? "idle"]}</> : scanStale ? " · không còn heartbeat, có thể đã dừng" : " · chưa kết thúc"}</p>
+      <Stages run={scan} stale={scanStale} />
       <Counters run={scan} />
       {scan.reason ? <p className="mt-2 text-sm text-slate-600">Lý do: {REASON_LABELS[scan.reason] ?? scan.reason}</p> : null}
       <h4 className="mt-4 text-xs font-bold">Nguồn RSS</h4>
-      <Sources run={scan} />
+      <Sources run={scan} stale={scanStale} />
     </div> : <p className="mt-4 text-sm text-slate-600">{monitor ? "Chưa có lượt quét RSS nào được ghi nhận. Dữ liệu chỉ xuất hiện sau lượt quét thật đầu tiên." : "Không có dữ liệu lượt quét."}</p>}
     {monitor?.runs.length ? <div className="mt-5"><h3 className="text-sm font-bold">Lịch sử lượt chạy</h3>
       <div className="football-monitor-runs">{monitor.runs.map((item) => <details key={item.id}>
-        <summary><time dateTime={item.started_at}>{when(item.started_at)}</time><span>{KIND_TEXT[item.kind]}</span><span>{item.finished_at ? STATUS_TEXT[item.outcome ?? "idle"] : "Đang chạy / chưa kết thúc"}</span></summary>
-        <RunDetail run={item} /></details>)}</div></div> : null}
+        <summary><time dateTime={item.started_at}>{when(item.started_at)}</time><span>{KIND_TEXT[item.kind]}</span><span>{item.finished_at ? STATUS_TEXT[item.outcome ?? "idle"] : monitor && isStale(item, monitor.server_now) ? STATUS_TEXT.stale : "Đang chạy"}</span></summary>
+        <RunDetail run={item} stale={Boolean(monitor && isStale(item, monitor.server_now))} /></details>)}</div></div> : null}
   </section>;
 }

@@ -465,6 +465,37 @@ describe("runSportsNews semantic deduplication", () => {
       expect(db.send).not.toHaveBeenCalled();
     });
 
+    it("FN12-D: every attempted auto draft is counted in exactly one measured fate (a throw is counted as errored)", async () => {
+      process.env.SPORTS_NEWS_TELEGRAM_DESTINATION_ID = TELEGRAM;
+      process.env.SPORTS_NEWS_SOCIAL_TOKENS = JSON.stringify({ [TELEGRAM]: "token" });
+      setMode("auto");
+      db.autoWindow = { id: "w", starts_at: new Date(0).toISOString(), ends_at: null, persistent: true };
+      db.scan = { due: true, posts_per_scan: 4, scan_interval_hours: 2 };
+      const base = db.rpc.getMockImplementation()!;
+      db.rpc.mockImplementation((name: string, args: Record<string, unknown>) => name === "start_sports_run" ? Promise.resolve({ data: "run-1", error: null })
+        : name.endsWith("_run") || name.startsWith("record_sports_run") ? Promise.resolve({ data: null, error: null }) : base(name, args));
+      const fates = ["delivered", "image_rejected", "claim_denied", "boom"];
+      db.send.mockImplementation(async (_c: unknown, _t: unknown, _k: unknown, draft: { id: string }, onOutcome?: (o: string) => void) => {
+        const fate = fates[["a", "b", "c", "d"].findIndex((x) => draft.id.endsWith(`/${x}`))];
+        if (fate === "boom") throw new Error("send");
+        onOutcome?.(fate);
+        return fate === "delivered";
+      });
+      feed(
+        article("[10] Real Madrid thắng Barcelona 2-1 ở Siêu kinh điển", "Real Madrid thắng Barcelona.", "https://x.vn/a"),
+        article("[10] Liverpool hạ Arsenal 3-1 tại Anfield", "Liverpool thắng Arsenal.", "https://x.vn/b"),
+        article("[10] Juventus cầm hòa Inter 1-1 ở Serie A", "Juventus hòa Inter.", "https://x.vn/c"),
+        article("[10] Man City đánh bại Chelsea 4-0 ở Premier League", "Man City thắng Chelsea.", "https://x.vn/d"),
+      );
+      const report = await runSportsNews(readSportsNewsConfig());
+      expect(report).toMatchObject({ autoPublished: 1, autoPublishFailures: 3 });
+      const counters = db.rpc.mock.calls.filter(([n, a]) => n === "update_sports_run" && "autoAttempted" in ((a as { p_counters: object }).p_counters))
+        .map(([, a]) => (a as { p_counters: Record<string, number> }).p_counters);
+      expect(counters).toHaveLength(1);
+      expect(counters[0]).toMatchObject({ autoAttempted: 4, autoDelivered: 1, autoImageRejected: 1, autoClaimDenied: 1, autoDeliveryFailed: 0, autoErrored: 1 });
+      expect(counters[0].autoDelivered + counters[0].autoDeliveryFailed + counters[0].autoImageRejected + counters[0].autoClaimDenied + counters[0].autoErrored).toBe(counters[0].autoAttempted);
+    });
+
     it("persistent Auto also sends unresolved, follow-up and reconsidered drafts (confirmed duplicates stay blocked)", async () => {
       process.env.SPORTS_NEWS_TELEGRAM_DESTINATION_ID = TELEGRAM;
       process.env.SPORTS_NEWS_SOCIAL_TOKENS = JSON.stringify({ [TELEGRAM]: "token" });

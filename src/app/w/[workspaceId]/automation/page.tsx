@@ -5,8 +5,9 @@ import { sportsControlTarget } from "@/lib/sports-news/control-target";
 import { createClient } from "@/lib/supabase/server";
 
 import { loadWorkspace } from "../../_lib/load";
-import { parseMonitor } from "@/lib/sports-news/monitor-view";
+import { parseAnalytics, parseMonitor } from "@/lib/sports-news/monitor-view";
 import { LiveMonitor } from "./live-monitor";
+import { PublicationAnalytics } from "./publication-analytics";
 import { emergencyStop, resetScoring, saveScoring, setAutomationMode } from "./actions";
 
 export const metadata: Metadata = { title: "Auto Post" };
@@ -19,7 +20,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   if (!target) return <div className="football-page"><h1 className="text-2xl font-bold">Auto Post</h1><p className="mt-3">RSS chưa được cấu hình cho không gian này.</p></div>;
 
   const client = await createClient();
-  const [windowResult, projectResult, destinationResult, scoringResult, modeResult, eventsResult, monitorResult] = await Promise.all([
+  const [windowResult, projectResult, destinationResult, scoringResult, modeResult, eventsResult, monitorResult, analyticsResult] = await Promise.all([
     client.rpc("read_sports_auto_publish_control", {
       p_workspace_id: target.workspaceId, p_project_id: target.projectId, p_destination_id: target.destinationId,
     }),
@@ -31,6 +32,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
     client.rpc("list_sports_automation_events", { p_workspace_id: workspace.id, p_project_id: target.projectId }),
     // FN12: read-only; a monitoring failure never breaks the controls below.
     client.rpc("get_sports_automation_monitor", { p_workspace_id: workspace.id, p_project_id: target.projectId }),
+    client.rpc("get_sports_publication_analytics", { p_workspace_id: workspace.id, p_project_id: target.projectId, p_days: 7 }),
   ]);
   if (windowResult.error || projectResult.error || destinationResult.error || scoringResult.error || modeResult.error || eventsResult.error) throw new Error("automation_control_read_failed");
   const active = windowResult.data?.[0] ?? null;
@@ -48,6 +50,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
       {query.status ? <p role="status" className="football-feedback">{query.status === "mode-auto" ? "Đã chuyển sang Auto Publish. Chỉ áp dụng cho bài tạo từ bây giờ." : query.status === "mode-semi" ? "Đã chuyển sang Semi Publish. Bài mới chờ duyệt trước khi gửi." : query.status === "mode-off" ? "Đã tắt Auto Post. Không quét RSS, không gọi AI và không gửi bài." : query.status === "scoring" ? "Đã lưu tiêu chuẩn xuất bản. Áp dụng từ lượt quét tiếp theo." : "Đã lưu."}</p> : null}
       {query.error ? <p role="alert" className="football-feedback is-error">Không lưu được cấu hình. Kiểm tra quyền và giới hạn rồi thử lại.</p> : null}
       <LiveMonitor monitor={monitorResult?.error ? null : parseMonitor(monitorResult?.data)} mode={mode} lastScanAt={current.last_scan_at} intervalHours={current.scan_interval_hours} dailyQuota={current.daily_quota} />
+      <PublicationAnalytics analytics={analyticsResult?.error ? null : parseAnalytics(analyticsResult?.data)} dailyQuota={current.daily_quota} />
       <section className="football-panel p-6" aria-label="Chế độ Auto Post">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div><p className="football-eyebrow">Chế độ hiện tại</p><h2 className="text-xl font-bold">{mode === "auto" ? "Auto Publish" : mode === "semi" ? "Semi Publish" : "Off"}</h2><p className="mt-2 text-sm text-slate-600">ContentPilot AI · Tự động đăng tin mỗi ngày trên các kênh social brand</p></div>

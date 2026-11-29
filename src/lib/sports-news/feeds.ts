@@ -140,6 +140,7 @@ export function classifyFeedFailure(error: unknown): FeedFailure {
   if (name === "TimeoutError" || name === "AbortError") return "timeout";
   if (message === "sports_feed_unavailable") return "http";
   if (message === "sports_feed_too_large") return "too_large";
+  if (message === "invalid_sports_feed") return "parse";
   if (error instanceof TypeError) return "network";
   return "other";
 }

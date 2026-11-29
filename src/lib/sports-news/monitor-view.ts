@@ -36,6 +36,11 @@ export const STALE_AFTER_MS = 5 * 60 * 1000;
 /** begin_sports_scan tolerates 10 minutes of scheduler jitter. */
 const GATE_JITTER_MS = 10 * 60 * 1000;
 
+/** True when an unfinished run has not sent a heartbeat for STALE_AFTER_MS (judged on the server clock). */
+export function isStale(run: MonitorRun, serverNow: string): boolean {
+  return !run.finished_at && Date.parse(serverNow) - Date.parse(run.heartbeat_at) > STALE_AFTER_MS;
+}
+
 export function parseMonitor(data: unknown): Monitor | null {
   const parsed = monitor.safeParse(data);
   return parsed.success ? parsed.data : null;
@@ -50,8 +55,7 @@ export function liveStatus(monitorData: Monitor | null, configuredMode: "off" | 
   if (!monitorData) return { status: "error", run: null };
   if (!latest) return { status: "no-data", run: null };
   if (!latest.finished_at) {
-    const age = Date.parse(monitorData.server_now) - Date.parse(latest.heartbeat_at);
-    return { status: age > STALE_AFTER_MS ? "stale" : "running", run: latest };
+    return { status: isStale(latest, monitorData.server_now) ? "stale" : "running", run: latest };
   }
   return { status: latest.outcome ?? "idle", run: latest };
 }
@@ -93,10 +97,12 @@ const STAGE_EVIDENCE: Record<string, string> = { deliver: "claimed", collect: "f
  * Completed/partial: a stage is done only if its measured counter exists (or an event was recorded for it); otherwise skipped
  * (e.g. early no-articles exit, all feeds failed, or Semi never running auto publish).
  */
-export function stageStates(run: MonitorRun): Record<string, StageState> {
+export function stageStates(run: MonitorRun, stale = false): Record<string, StageState> {
   const result: Record<string, StageState> = {};
   const index = STAGES.findIndex(([key]) => key === run.stage);
   STAGES.forEach(([key], position) => {
+    // A stale run (no heartbeat) is not active: its last recorded stage is shown as interrupted, later stages as not reached.
+    if (!run.finished_at && stale) { result[key] = index < 0 ? "skipped" : position < index ? "done" : position === index ? "interrupted" : "skipped"; return; }
     if (!run.finished_at) { result[key] = position < index ? "done" : position === index ? "active" : "pending"; return; }
     if (run.stage !== "done") { result[key] = index < 0 ? "skipped" : position < index ? "done" : position === index ? "interrupted" : "skipped"; return; }
     const proven = typeof run.counters[STAGE_EVIDENCE[key] ?? ""] === "number" || run.events.some((event) => event.stage === key);
@@ -108,8 +114,8 @@ export function stageStates(run: MonitorRun): Record<string, StageState> {
 export type SourceRow = { id: string; label: string; state: "ok" | "failed" | "fetching" | "not-recorded" | "retired"; accepted: number | null; durationMs: number | null; failure: string | null };
 
 /** One row per configured source (stable id = URL hash). Unsettled sources are "fetching" only while the collect stage is really active. */
-export function sourceRows(run: MonitorRun): SourceRow[] {
-  const fetching = !run.finished_at && run.stage === "collect";
+export function sourceRows(run: MonitorRun, stale = false): SourceRow[] {
+  const fetching = !run.finished_at && !stale && run.stage === "collect";
   const used = new Set<number>();
   const rows: SourceRow[] = sportsFeeds.map((source, position) => {
     const id = feedKey(source.url);
@@ -142,6 +148,8 @@ export const COUNTER_LABELS: [string, string][] = [
   ["autoPublished", "Đã đăng"], ["autoPublishFailures", "Đăng lỗi"], ["itemFailures", "Lỗi bài"], ["semanticDuplicates", "Trùng sự kiện"],
   ["followUps", "Tin cập nhật"], ["belowThreshold", "Dưới ngưỡng"], ["claimed", "Bài đã duyệt nhận"], ["delivered", "Đã giao"],
   ["deliveryFailures", "Giao lỗi"], ["staleSkipped", "Bỏ vì cũ"],
+  ["autoAttempted", "Bài thử gửi tự động"], ["autoDelivered", "Tự động: đã gửi"], ["autoDeliveryFailed", "Tự động: gửi lỗi"],
+  ["autoImageRejected", "Tự động: ảnh bị chặn"], ["autoClaimDenied", "Tự động: bị từ chối giữ chỗ"], ["autoErrored", "Tự động: lỗi chưa rõ"],
 ];
 
 export const EVENT_LABELS: Record<string, string> = {
@@ -153,3 +161,62 @@ export const REASON_LABELS: Record<string, string> = {
   all_feeds_unavailable: "Mọi nguồn RSS lỗi", feeds_unavailable: "Một số nguồn RSS lỗi", item_failures: "Có bài xử lý lỗi",
   automation_off: "Auto Post đã tắt", worker_error: "Worker gặp lỗi", delivery_error: "Giao bài gặp lỗi", time_budget: "Hết ngân sách thời gian",
 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FN12-D Publication Analytics view-model. Only stored/measured numbers; unmeasured = null (never 0).
+// ---------------------------------------------------------------------------------------------------------------------
+const measured = z.object({ sum: z.number(), runs: z.number() });
+const analytics = z.object({
+  server_now: z.string(),
+  time_zone: z.string(),
+  telemetry_since: z.string().nullable(),
+  days: z.array(z.object({
+    day: z.string(), confirmed: z.number(), attempts: z.number(), failed: z.number(), uncertain: z.number(), sending: z.number(),
+    scans: z.number(), scans_finished: z.number(), outcomes: z.record(z.string(), z.number()),
+    coverage: z.enum(["none", "partial", "full"]), counters: z.record(z.string(), measured),
+  })),
+  scans: z.array(z.object({
+    id: z.string(), scan_seq: z.number().nullable(), is_retry: z.boolean(), started_at: z.string(), finished_at: z.string().nullable(),
+    outcome: z.enum(["completed", "partial", "failed", "stopped"]).nullable(), counters: z.record(z.string(), z.number()),
+    confirmed: z.number(), failed: z.number(), uncertain: z.number(), sending: z.number(),
+  })),
+});
+export type Analytics = z.infer<typeof analytics>;
+export type AnalyticsDay = Analytics["days"][number];
+export type AnalyticsScan = Analytics["scans"][number];
+
+export function parseAnalytics(data: unknown): Analytics | null {
+  const parsed = analytics.safeParse(data);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Overlapping stage counts (each measured on its own). Never summed into exclusive categories. */
+export const FUNNEL_KEYS: [string, string][] = [
+  ["collected", "RSS nhận được"], ["today", "Trong ngày"], ["football", "Bóng đá"], ["candidates", "Ứng viên mới"],
+  ["assessed", "Đã chấm"], ["selected", "Được chọn"], ["drafted", "Đã viết"], ["imagesAccepted", "Ảnh đạt"], ["autoDelivered", "Gửi thành công (đo theo lượt)"],
+];
+/** Reasons a candidate did not progress. Each is measured independently and they may overlap, so they are NOT totals of each other. */
+export const SKIP_KEYS: [string, string][] = [
+  ["semanticDuplicates", "Trùng sự kiện"], ["belowThreshold", "Dưới ngưỡng"], ["imagesRejected", "Ảnh bị loại khi viết"], ["itemFailures", "Lỗi xử lý bài"], ["staleSkipped", "Bài duyệt quá cũ"],
+];
+/** Per-draft auto-publish fates: provably mutually exclusive (one per attempted draft) when ALL are measured in the same run. */
+export const AUTO_FATE_KEYS: [string, string][] = [
+  ["autoDelivered", "Đã gửi"], ["autoDeliveryFailed", "Gửi lỗi (đã giữ chỗ)"], ["autoImageRejected", "Ảnh bị chặn (không giữ chỗ)"],
+  ["autoClaimDenied", "Bị từ chối giữ chỗ (hạn mức/điều kiện)"], ["autoErrored", "Lỗi giữa chừng (chưa rõ kết quả)"],
+];
+
+export type MeasuredValue = { value: number; runs: number } | null;
+/** Sum over the runs that measured the key; null (unknown) when no finished run measured it. */
+export function measuredCounter(day: AnalyticsDay, key: string): MeasuredValue {
+  const entry = day.counters[key];
+  return entry ? { value: entry.sum, runs: entry.runs } : null;
+}
+
+/** autoAttempted must equal the sum of the five fates in a single run; otherwise the breakdown is not shown as exclusive. */
+export function exclusiveFates(counters: Record<string, number>): Record<string, number> | null {
+  if (typeof counters.autoAttempted !== "number" || AUTO_FATE_KEYS.some(([key]) => typeof counters[key] !== "number")) return null;
+  const total = AUTO_FATE_KEYS.reduce((sum, [key]) => sum + (counters[key] ?? 0), 0);
+  return total === counters.autoAttempted ? Object.fromEntries(AUTO_FATE_KEYS.map(([key]) => [key, counters[key] ?? 0])) : null;
+}
+
+export const COVERAGE_TEXT = { none: "Chưa có dữ liệu telemetry cho ngày này", partial: "Telemetry chỉ có từ giữa ngày", full: "Đủ dữ liệu telemetry" } as const;

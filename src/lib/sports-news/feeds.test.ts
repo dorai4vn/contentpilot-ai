@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseSportsFeed } from "./feeds";
+import { classifyFeedFailure, parseSportsFeed } from "./feeds";
 import { calculateNewsScore } from "./scoring";
 
 const source = { name: "Tuổi Trẻ", url: "https://tuoitre.vn/rss/the-thao.rss" };
@@ -66,5 +66,17 @@ describe("FN12 per-feed progress", () => {
     expect(tuoi).toMatchObject({ ok: true, accepted: 1 });
     expect(events.filter((event) => !event.ok)).toHaveLength(sportsFeeds.length - 1);
     expect(result.articles).toHaveLength(1);
+  });
+});
+
+describe("FN12 feed failure classification (fixed codes, never raw messages)", () => {
+  it("maps parse, http, size, timeout and network failures", () => {
+    expect(() => parseSportsFeed("<rss><channel>", { name: "S", url: "https://a.vn/rss" }, Date.now())).toThrow("invalid_sports_feed");
+    expect(classifyFeedFailure(new Error("invalid_sports_feed"))).toBe("parse");
+    expect(classifyFeedFailure(new Error("sports_feed_unavailable"))).toBe("http");
+    expect(classifyFeedFailure(new Error("sports_feed_too_large"))).toBe("too_large");
+    expect(classifyFeedFailure(Object.assign(new Error("x"), { name: "TimeoutError" }))).toBe("timeout");
+    expect(classifyFeedFailure(new TypeError("fetch failed"))).toBe("network");
+    expect(classifyFeedFailure(new Error("https://secret?token=1"))).toBe("other");
   });
 });

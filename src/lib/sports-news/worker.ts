@@ -564,11 +564,18 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
     // reconsidered (previously archived/rejected) events are manual review only; the database enforces it too.
     // Persistent Auto (owner-approved FN08) also permits those; confirmed duplicates never become drafts.
     const eligible = autoWindow.persistent ? drafts : drafts.filter((draft) => draft.manual === null);
-    const sent = await Promise.allSettled(eligible.slice(0, autoWindow.persistent ? postsPerScan : AUTO_PUBLISH_MAX_PER_RUN).map((draft) =>
-      sendTemporarySportsPost(client, autoTarget, tokens[autoTarget.destinationId], draft)));
+    // FN12-D: each attempted draft ends in exactly one measured fate; a throw (fate unknown) is counted as errored.
+    const fates = { autoDelivered: 0, autoDeliveryFailed: 0, autoImageRejected: 0, autoClaimDenied: 0, autoErrored: 0 };
+    const fateKey = { delivered: "autoDelivered", delivery_failed: "autoDeliveryFailed", image_rejected: "autoImageRejected", claim_denied: "autoClaimDenied" } as const;
+    const sent = await Promise.allSettled(eligible.slice(0, autoWindow.persistent ? postsPerScan : AUTO_PUBLISH_MAX_PER_RUN).map(async (draft) => {
+      let fate: keyof typeof fates = "autoErrored";
+      try {
+        return await sendTemporarySportsPost(client, autoTarget, tokens[autoTarget.destinationId], draft, (outcome) => { fate = fateKey[outcome]; });
+      } finally { fates[fate] += 1; }
+    }));
     report.autoPublished = sent.filter((item) => item.status === "fulfilled" && item.value).length;
     report.autoPublishFailures = sent.length - report.autoPublished;
-    await obs.counters({ autoPublished: report.autoPublished, autoPublishFailures: report.autoPublishFailures });
+    await obs.counters({ autoPublished: report.autoPublished, autoPublishFailures: report.autoPublishFailures, autoAttempted: sent.length, ...fates });
   }
   report.itemFailures += lowResults.filter((item) => item.status === "rejected").length;
   return { ...report, ...await alert() };

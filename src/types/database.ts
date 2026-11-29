@@ -476,6 +476,10 @@ export type Database = {
         Args: { p_workspace_id: string; p_project_id: string };
         Returns: Json;
       };
+      get_sports_publication_analytics: {
+        Args: { p_workspace_id: string; p_project_id: string; p_days?: number };
+        Returns: Json;
+      };
       finish_sports_scan: {
         Args: { p_workspace_id: string; p_project_id: string; p_ok: boolean };
         Returns: undefined;

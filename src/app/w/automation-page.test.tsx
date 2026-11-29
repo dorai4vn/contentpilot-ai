@@ -135,3 +135,35 @@ it("FN12 Live Monitor shows real recorded data, unknown states, and keeps every 
   mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_automation_monitor" ? { data: monitor([]), error: null } : base(name));
   expect(renderToStaticMarkup(await AutomationPage(input as never))).toContain("Chưa có dữ liệu chạy");
 });
+
+it("FN12-D Publication Analytics: confirmed vs quota attempts, explicit unmeasured/no-history labels, chart from stored scans, read failure isolated", async () => {
+  const NOW = "2026-11-29T10:00:00Z";
+  const day = (over: Record<string, unknown>) => ({ day: "2026-11-29", confirmed: 3, attempts: 5, failed: 1, uncertain: 0, sending: 1, scans: 2, scans_finished: 2, outcomes: { completed: 2 }, coverage: "full",
+    counters: { drafted: { sum: 6, runs: 2 }, semanticDuplicates: { sum: 1, runs: 2 } }, ...over });
+  const analytics = { server_now: NOW, time_zone: "Asia/Dubai", telemetry_since: "2026-11-28T06:00:00Z",
+    days: [day({}), day({ day: "2026-11-28", confirmed: 2, attempts: 2, failed: 0, sending: 0, coverage: "partial", counters: {} }),
+      day({ day: "2026-11-27", confirmed: 1, attempts: 1, failed: 0, sending: 0, scans: 0, scans_finished: 0, outcomes: {}, coverage: "none", counters: {} })],
+    scans: [{ id: "s2", scan_seq: 8, is_retry: false, started_at: "2026-11-29T08:00:00Z", finished_at: "2026-11-29T08:02:00Z", outcome: "completed", counters: {}, confirmed: 2, failed: 1, uncertain: 0, sending: 0 },
+      { id: "s1", scan_seq: 7, is_retry: true, started_at: "2026-11-29T06:00:00Z", finished_at: null, outcome: null, counters: {}, confirmed: 0, failed: 0, uncertain: 0, sending: 0 }] };
+  const input = { params: Promise.resolve({ workspaceId: "workspace-1" }), searchParams: Promise.resolve({}) };
+  mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Sports", role: "owner" } });
+  mocks.from.mockImplementation(() => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "x" }, error: null }) }) }) }) }));
+  const base = rpcFor("auto");
+  mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_publication_analytics" ? { data: analytics, error: null } : base(name));
+  const html = renderToStaticMarkup(await AutomationPage(input as never));
+  expect(html).toContain('data-testid="publication-analytics"');
+  expect(html).toMatch(/data-day="2026-11-29"[\s\S]*data-field="confirmed">3 \/ 25[\s\S]*data-field="attempts">5/); // confirmed vs quota attempts, separate columns
+  expect(html).toContain("Không có dữ liệu lịch sử cho ngày này"); // coverage none, explicit
+  expect(html).toMatch(/data-counter="drafted" data-measured="yes"/);
+  expect(html).toMatch(/data-counter="imagesRejected" data-measured="no"[\s\S]*?Chưa đo/); // unmeasured is not 0
+  expect(html).toContain("không phải các nhóm loại trừ nhau");
+  expect(html).toMatch(/data-scan="s1"[\s\S]*data-scan="s2"/); // chart is chronological, one bar per stored scan
+  expect(html).toContain("2 thành công, 1 lỗi");
+  expect(html.indexOf("Thống kê xuất bản")).toBeLessThan(html.indexOf("Phương thức xuất bản"));
+  expect(html).toContain("Daily Limit"); expect(html).toContain("Emergency Stop");
+
+  mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_publication_analytics" ? { data: null, error: { message: "x" } } : base(name));
+  const broken = renderToStaticMarkup(await AutomationPage(input as never));
+  expect(broken).toContain("Không đọc được dữ liệu thống kê");
+  expect(broken).toContain("Phương thức xuất bản");
+});
