@@ -1,0 +1,117 @@
+name: FN11 pre-release encrypted database backup
+on:
+  push:
+    branches: [backup/fn11-diagnose-export-once]
+    paths: ['.github/workflows/fn11-backup.yml']
+permissions:
+  contents: read
+concurrency:
+  group: fn11-pre-release-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    if: >-
+      github.repository == 'dorai4vn/contentpilot-ai' &&
+      github.actor == 'dorai4vn' &&
+      github.triggering_actor == 'dorai4vn' &&
+      github.run_attempt == 1 &&
+      github.event.before == 'bc17167db1a3474c53900eacc6bd117896185231' &&
+      github.event.forced == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install verified Supabase CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 --output supabase-cli.tar.gz https://github.com/supabase/cli/releases/download/v3.4.0/supabase_3.4.0_linux_amd64.tar.gz
+          echo 'd82f8fc8a1611c45b9422b10378f61df614325f7e25624acda3704544513d6ac  supabase-cli.tar.gz' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/fn11-cli"
+          tar -xzf supabase-cli.tar.gz -C "$RUNNER_TEMP/fn11-cli" supabase
+          echo "$RUNNER_TEMP/fn11-cli" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/fn11-cli/supabase" --version
+          "$RUNNER_TEMP/fn11-cli/supabase" db dump --help
+          gpg --version
+      - name: Export and encrypt (no plaintext output)
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$SUPABASE_DB_URL" || ${#BACKUP_ENCRYPTION_PASSWORD} -lt 20 ]]; then
+            echo 'Missing connection or encryption password too short.'
+            exit 1
+          fi
+          # Reject unexpected project, scheme, port, or host before connecting.
+          python3 - <<'PY'
+          import os, urllib.parse, re
+          u = urllib.parse.urlsplit(os.environ["SUPABASE_DB_URL"])
+          assert u.scheme in ("postgresql", "postgres"), "Invalid scheme"
+          assert re.fullmatch(r"aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com", u.hostname or ""), "Unexpected pooler domain"
+          assert u.username == "postgres.cbhkwttzxmmydzrspgme", "Unexpected database project"
+          assert u.port == 5432 and u.path == "/postgres", "Expected session pooler database"
+          PY
+          work="$(mktemp -d "$RUNNER_TEMP/fn11-private.XXXXXX")"
+          out="$RUNNER_TEMP/fn11-encrypted"
+          trap 'rm -rf "$work"' EXIT
+          mkdir -m 700 "$out"
+          export GNUPGHOME="$work/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          # Keep CLI logs private even if the connection fails.
+          flag=--db-url
+          if supabase db dump --help | grep -q -- '--remote'; then flag=--remote; fi
+          dump() {
+            local name="$1"; shift
+            if ! supabase db dump "$flag=$SUPABASE_DB_URL" -f "$work/$name" "$@" >"$work/cli.log" 2>&1; then
+              echo "Database export failed: $name"
+              python3 - "$work/cli.log" <<'PY'
+          import sys
+          s = open(sys.argv[1], errors="replace").read().lower()
+          patterns = {
+              "AUTHENTICATION_FAILED": ["password authentication failed", "invalid password", "authentication failed", "sasl authentication"],
+              "POOLER_TENANT_OR_USER": ["tenant or user not found", "tenant not found", "user not found"],
+              "NETWORK_OR_DNS": ["connection refused", "network is unreachable", "i/o timeout", "connection timed out", "could not translate host", "no such host", "failed to connect", "temporary failure in name resolution"],
+              "TLS": ["certificate verify failed", "ssl error", "tls handshake"],
+              "DOCKER_OR_IMAGE": ["docker daemon", "docker image", "failed to pull", "toomanyrequests", "cannot connect to the docker"],
+              "CLI_USAGE": ["unknown flag", "invalid argument", "unknown command", "not linked", "supabase login", "access token", "failed to parse", "invalid dsn"],
+              "PERMISSION": ["permission denied", "must be superuser", "insufficient privilege"],
+              "VERSION_MISMATCH": ["server version mismatch", "aborting because of server version"],
+              "MISSING_RELATION": ["does not exist", "no matching tables"],
+          }
+          matches = [k for k,v in patterns.items() if any(p in s for p in v)]
+          print("Safe error categories:", ", ".join(matches) or "UNCLASSIFIED")
+          PY
+              exit 1
+            fi
+            test -s "$work/$name"
+            echo "Exported $name"
+          }
+          dump roles.sql --role-only
+          dump schema.sql
+          dump data.sql --data-only --use-copy -x storage.buckets_vectors -x storage.vector_indexes
+          dump history_schema.sql --schema supabase_migrations
+          dump history_data.sql --data-only --use-copy --schema supabase_migrations
+          (
+            cd "$work"
+            sha256sum roles.sql schema.sql data.sql history_schema.sql history_data.sql > SHA256SUMS
+            tar -czf backup.tar.gz roles.sql schema.sql data.sql history_schema.sql history_data.sql SHA256SUMS
+          )
+          printf '%s\n' "$BACKUP_ENCRYPTION_PASSWORD" | gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --passphrase-fd 0 --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 --compress-algo none --symmetric --output "$work/backup.tar.gz.gpg" "$work/backup.tar.gz" >"$work/gpg.log" 2>&1
+          printf '%s\n' "$BACKUP_ENCRYPTION_PASSWORD" | gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --passphrase-fd 0 --decrypt --output "$work/verified.tar.gz" "$work/backup.tar.gz.gpg" >"$work/gpg-verify.log" 2>&1
+          cmp "$work/backup.tar.gz" "$work/verified.tar.gz"
+          mkdir "$work/verify"
+          tar -xzf "$work/verified.tar.gz" -C "$work/verify"
+          (cd "$work/verify"; sha256sum -c SHA256SUMS)
+          name="contentpilot-pre-fn11-${GITHUB_RUN_ID}.tar.gz.gpg"
+          mv "$work/backup.tar.gz.gpg" "$out/$name"
+          (cd "$out"; sha256sum "$name" > "$name.sha256"; ls -lh)
+          echo 'Encrypted backup and decryption integrity verified; no database restore test.'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contentpilot-pre-fn11-encrypted
+          path: ${{ runner.temp }}/fn11-encrypted/
+          retention-days: 7
+          if-no-files-found: error
