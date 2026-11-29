@@ -53,7 +53,9 @@ select public.update_sports_run(:'ws', :'project', current_setting('fn12.run')::
   '{"feedsTotal": 11, "evil": 5, "collected": "x", "today": -1, "assessed": 1.5, "feedsOk": 9}'::jsonb, null, null);
 select public.record_sports_run_feed(:'ws', :'project', current_setting('fn12.run')::uuid, 0, 'ok', 300, 12);
 select public.record_sports_run_feed(:'ws', :'project', current_setting('fn12.run')::uuid, 0, 'failed', 5, null);
-select public.record_sports_run_feed(:'ws', :'project', current_setting('fn12.run')::uuid, 1, 'failed', 8000, 99);
+select public.record_sports_run_feed(:'ws', :'project', current_setting('fn12.run')::uuid, 1, 'failed', 8000, 99, 'a1b2c3d4', 'timeout');
+select public.record_sports_run_feed(:'ws', :'project', current_setting('fn12.run')::uuid, 2, 'failed', 10, null, 'NOT-HEX!', 'secret=abc http://x');
+select public.record_sports_run_feed(:'ws', :'project', current_setting('fn12.run')::uuid, 3, 'ok', 10, 3, '0a0b0c0d', 'timeout');
 select public.record_sports_run_event(:'ws', :'project', current_setting('fn12.run')::uuid, 'filter', 'no_articles_today', '{"today": 0, "url": 7, "note": "x"}'::jsonb);
 select pg_temp.denied(format('select public.record_sports_run_event(%L,%L,%L,''filter'',''Bad Code!'',''{}'')', :'ws', :'project', current_setting('fn12.run')), '23514', 'event code must be a fixed lower_snake code');
 
@@ -62,8 +64,13 @@ select pg_temp.check_mode((select counters = '{"feedsTotal": 11, "feedsOk": 9}':
   'only allow-listed integer counters are stored (unknown keys, text, negatives and fractions dropped)');
 select pg_temp.check_mode((select scan_seq is not distinct from (select m.scan_seq from contentpilot_private.sports_automation_modes m where m.project_id = :'project') and is_retry and configured_mode in ('off','semi','auto') from contentpilot_private.sports_automation_runs where id = current_setting('fn12.run')::uuid),
   'run identity: scan_seq/mode come from the database, retry flag kept');
-select pg_temp.check_mode((select count(*) = 2 and bool_or(state = 'ok' and accepted_count = 12) and bool_or(state = 'failed' and accepted_count is null) from contentpilot_private.sports_automation_run_feeds where run_id = current_setting('fn12.run')::uuid),
+select pg_temp.check_mode((select count(*) = 4 and bool_or(feed_index = 0 and state = 'ok' and accepted_count = 12) and bool_or(feed_index = 1 and state = 'failed' and accepted_count is null) from contentpilot_private.sports_automation_run_feeds where run_id = current_setting('fn12.run')::uuid),
   'feeds: first write wins, failed feed has no accepted count (unknown, not 0)');
+select pg_temp.check_mode((select bool_or(feed_index = 1 and feed_key = 'a1b2c3d4' and failure_code = 'timeout')
+    and bool_or(feed_index = 2 and feed_key is null and failure_code is null)
+    and bool_or(feed_index = 3 and feed_key = '0a0b0c0d' and failure_code is null)
+  from contentpilot_private.sports_automation_run_feeds where run_id = current_setting('fn12.run')::uuid),
+  'feed key must be 8 hex, failure code must be a fixed code and only for failed feeds (free text dropped)');
 select pg_temp.check_mode((select data = '{"today": 0}'::jsonb from contentpilot_private.sports_automation_run_events where run_id = current_setting('fn12.run')::uuid), 'event data is sanitised to allow-listed integers');
 
 -- scope: a run of another project cannot be updated through a mismatched scope
@@ -88,7 +95,7 @@ select pg_temp.denied(format('update contentpilot_private.sports_automation_runs
 -- read RPC: members only, scoped, real data
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'owner', false);
-select pg_temp.check_mode((select jsonb_array_length(r->'runs') = 1 and r->'runs'->0->>'outcome' = 'partial' and jsonb_array_length(r->'runs'->0->'feeds') = 2
+select pg_temp.check_mode((select jsonb_array_length(r->'runs') = 1 and r->'runs'->0->>'outcome' = 'partial' and jsonb_array_length(r->'runs'->0->'feeds') = 4
   and jsonb_array_length(r->'runs'->0->'events') = 1 and (r->>'confirmed_today')::int >= 0 from (select public.get_sports_automation_monitor(:'ws', :'project') r) x), 'member reads runs, feeds and events');
 select pg_temp.check_mode((select jsonb_array_length(public.get_sports_automation_monitor(:'ws', :'other_project')->'runs') = 0), 'other project sees no runs');
 

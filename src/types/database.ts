@@ -465,7 +465,7 @@ export type Database = {
         Returns: undefined;
       };
       record_sports_run_feed: {
-        Args: { p_workspace_id: string; p_project_id: string; p_run_id: string; p_feed_index: number; p_state: string; p_duration_ms: number; p_accepted: number | null };
+        Args: { p_workspace_id: string; p_project_id: string; p_run_id: string; p_feed_index: number; p_state: string; p_duration_ms: number; p_accepted: number | null; p_feed_key?: string | null; p_failure?: string | null };
         Returns: undefined;
       };
       record_sports_run_event: {

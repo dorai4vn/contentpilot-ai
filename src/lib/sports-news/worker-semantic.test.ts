@@ -358,6 +358,42 @@ describe("runSportsNews semantic deduplication", () => {
       expect(finished()).toEqual([true]);
     });
 
+    it("FN12: scan-path telemetry failures (sync throw, rejection, error, never-settling) do not change the scan result or gate calls", async () => {
+      const FN12 = ["start_sports_run", "update_sports_run", "record_sports_run_feed", "record_sports_run_event"];
+      const base = db.rpc.getMockImplementation()!;
+      const articles = [article("[9] Real Madrid thắng Barcelona 2-1 ở Siêu kinh điển", "Real Madrid thắng Barca.", "https://a.vn/tele")];
+      const run = async (behaviour: "ok" | "sync-throw" | "reject" | "error" | "hang") => {
+        db.rpc.mockReset();
+        db.items = []; db.posts = []; db.requests = [];
+        db.rpc.mockImplementation((name: string, args: Record<string, unknown>) => {
+          if (!FN12.includes(name)) return base(name, args);
+          if (behaviour === "sync-throw") throw new Error("sync");
+          if (behaviour === "reject") return Promise.reject(new Error("down"));
+          if (behaviour === "error") return Promise.resolve({ data: null, error: { message: "x" } });
+          if (behaviour === "hang") return name === "start_sports_run" ? Promise.resolve({ data: "run-1", error: null }) : new Promise(() => undefined);
+          return Promise.resolve({ data: name === "start_sports_run" ? "run-1" : null, error: null });
+        });
+        db.collect.mockResolvedValue({ articles, unavailableSources: [] });
+        const report = await runSportsNews(readSportsNewsConfig());
+        return { report, gate: db.rpc.mock.calls.filter(([n]) => !FN12.includes(n as string)).map(([n]) => n) };
+      };
+      const baseline = await run("ok");
+      expect(baseline.report).toMatchObject({ drafted: 1 });
+      for (const behaviour of ["sync-throw", "reject", "error"] as const) {
+        const result = await run(behaviour);
+        expect(result.report).toEqual(baseline.report);
+        expect(result.gate).toEqual(baseline.gate);
+      }
+      vi.useFakeTimers();
+      try {
+        const pending = run("hang");
+        await vi.advanceTimersByTimeAsync(60_000);
+        const hung = await pending;
+        expect(hung.report).toEqual(baseline.report);
+        expect(hung.gate).toEqual(baseline.gate);
+      } finally { vi.useRealTimers(); }
+    });
+
     it("FN09-QC-C: a throwing collection marks the scan failed and still fails the run", async () => {
       db.collect.mockRejectedValue(new Error("network"));
       await expect(runSportsNews(readSportsNewsConfig())).rejects.toThrow("network");

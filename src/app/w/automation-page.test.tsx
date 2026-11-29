@@ -114,7 +114,15 @@ it("FN12 Live Monitor shows real recorded data, unknown states, and keeps every 
   expect(html).toContain("4 / 25");
   expect(html).toContain("RSS nhận được");
   expect(html).toContain("Thanh Niên");
-  expect(html).toContain("Lỗi truy cập");
+  expect(html).toContain("Lỗi: không rõ nguyên nhân");
+  expect(html).not.toContain("Đang tải…"); // collect is over: unsettled sources are "not recorded", never faked as fetching
+  expect(html).toContain("Chưa ghi nhận");
+  expect(html).toMatch(/data-testid="current-scan"[\s\S]*data-source=/); // sources visible in the current run, not only in history
+  mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_automation_monitor" ? { data: monitor([{ ...run, stage: "collect" }]), error: null } : base(name));
+  expect(renderToStaticMarkup(await AutomationPage(input as never))).toContain("Đang tải…");
+  mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_automation_monitor" ? { data: monitor([run]), error: null } : base(name));
+  expect(html).toContain("(giờ Dubai)"); expect(html).not.toContain("Ho_Chi_Minh");
+  expect(html).toMatch(/football-mode-limits">[\s\S]*Daily Limit[\s\S]*Scan Interval[\s\S]*Posts per Scan[\s\S]*<\/div>\s*<button/);
   expect(html).not.toContain("Bài đã duyệt nhận"); // unmeasured counters are not shown as 0
   expect(html).toContain("Daily Limit"); expect(html).toContain("Emergency Stop"); expect(html).toContain("Lịch sử thao tác");
   expect(html.indexOf("Live Monitor")).toBeLessThan(html.indexOf("Phương thức xuất bản"));

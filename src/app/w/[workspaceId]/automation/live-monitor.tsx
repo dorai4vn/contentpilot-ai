@@ -1,15 +1,18 @@
-import { COUNTER_LABELS, EVENT_LABELS, REASON_LABELS, STAGES, feedLabel, liveStatus, nextEligibleScan, type Monitor, type MonitorRun } from "@/lib/sports-news/monitor-view";
+import { COUNTER_LABELS, EVENT_LABELS, FAILURE_LABELS, REASON_LABELS, STAGES, liveStatus, nextEligibleScan, sourceRows, splitRuns, stageStates, type Monitor, type MonitorRun } from "@/lib/sports-news/monitor-view";
 
 import { MonitorPoller } from "./monitor-poller";
 
 const STATUS_TEXT = {
-  "no-data": "Chưa có dữ liệu chạy", off: "Off — không chạy", running: "Đang chạy", stale: "Mất heartbeat (có thể đã dừng)", idle: "Rảnh",
+  "no-data": "Chưa có dữ liệu chạy", error: "Không đọc được dữ liệu giám sát", off: "Off — không chạy", running: "Đang chạy", stale: "Mất heartbeat (có thể đã dừng)", idle: "Rảnh",
   completed: "Hoàn tất", partial: "Hoàn tất một phần", failed: "Thất bại", stopped: "Đã dừng",
 } as const;
 const KIND_TEXT = { scan: "Lượt quét RSS", tick_delivery: "Tick chỉ giao bài đã duyệt", delivery_only: "Giao bài đã duyệt" } as const;
 const MODE_TEXT = { off: "Off", semi: "Semi Publish", auto: "Auto Publish" } as const;
 
-const when = (value: string) => new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "medium" });
+/** Same calendar as the quota/schedule rules and the rest of the app: Asia/Dubai. */
+export const MONITOR_TIME_ZONE = "Asia/Dubai";
+const when = (value: string) => new Date(value).toLocaleString("vi-VN", { timeZone: MONITOR_TIME_ZONE, dateStyle: "short", timeStyle: "medium" });
+const SOURCE_TEXT = { fetching: "Đang tải…", "not-recorded": "Chưa ghi nhận", retired: "Đã đổi cấu hình" } as const;
 const duration = (ms: number) => ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 
 function Counters({ run }: { run: MonitorRun }) {
@@ -18,15 +21,27 @@ function Counters({ run }: { run: MonitorRun }) {
   return <dl className="football-monitor-counters">{shown.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{run.counters[key]}</dd></div>)}</dl>;
 }
 
+function Sources({ run }: { run: MonitorRun }) {
+  return <ul className="football-monitor-feeds" aria-label="Nguồn RSS">{sourceRows(run).map((row) => <li key={row.id} data-source={row.id} data-state={row.state} className={row.state === "failed" ? "is-failed" : ""}>
+    <span>{row.label}</span>
+    <span>{row.state === "ok" ? `${row.accepted ?? 0} bài hợp lệ` : row.state === "failed" ? `Lỗi: ${FAILURE_LABELS[row.failure ?? ""] ?? "không rõ nguyên nhân"}` : SOURCE_TEXT[row.state]}{row.durationMs !== null ? ` · ${duration(row.durationMs)}` : ""}</span></li>)}</ul>;
+}
+
+function Stages({ run }: { run: MonitorRun }) {
+  const states = stageStates(run);
+  const text = { done: "đã chạy", active: "đang chạy", pending: "chưa tới", skipped: "không chạy / không ghi nhận", interrupted: "dừng tại đây" } as const;
+  return <ol className="football-monitor-stages" aria-label="Pipeline">{STAGES.map(([key, label]) => {
+    const state = states[key] ?? "pending";
+    return <li key={key} data-stage={key} data-state={state} aria-current={state === "active" ? "step" : undefined}>{label}<span className="sr-only"> — {text[state]}</span></li>;
+  })}</ol>;
+}
+
 function RunDetail({ run }: { run: MonitorRun }) {
   return <div className="football-monitor-detail">
     <Counters run={run} />
     {run.kind === "scan" ? <>
       <h4>Nguồn RSS</h4>
-      {run.feeds.length ? <ul className="football-monitor-feeds">{run.feeds.map((feed) => <li key={feed.feed_index} className={feed.state === "failed" ? "is-failed" : ""}>
-        <span>{feedLabel(feed.feed_index)}</span>
-        <span>{feed.state === "ok" ? `${feed.accepted_count ?? 0} bài hợp lệ` : "Lỗi truy cập"} · {duration(feed.duration_ms)}</span></li>)}</ul>
-        : <p className="text-sm text-slate-600">Chưa có nguồn nào hoàn tất.</p>}
+      <Sources run={run} />
     </> : null}
     <h4>Dòng thời gian</h4>
     {run.events.length ? <ol className="football-mode-log">{run.events.map((event, index) => <li key={`${event.at}-${index}`}>
@@ -38,33 +53,35 @@ function RunDetail({ run }: { run: MonitorRun }) {
 export function LiveMonitor({ monitor, mode, lastScanAt, intervalHours, dailyQuota }: {
   monitor: Monitor | null; mode: "off" | "semi" | "auto"; lastScanAt: string | null; intervalHours: number; dailyQuota: number;
 }) {
-  const { status, run } = liveStatus(monitor, mode);
-  const next = nextEligibleScan(mode, lastScanAt, intervalHours);
-  const stageIndex = run ? STAGES.findIndex(([key]) => key === run.stage) : -1;
+  const { status, run: latest } = liveStatus(monitor, mode);
+  const { scan, delivery } = splitRuns(monitor);
+  const next = nextEligibleScan(mode, lastScanAt, intervalHours, { scanStatus: monitor?.scan_status, scanRetries: monitor?.scan_retries, now: monitor?.server_now });
+  const tickRunning = delivery && !delivery.finished_at && status !== "stale";
   return <section className="football-panel p-6" aria-label="Live Monitor" data-testid="live-monitor" data-status={status}>
     {mode !== "off" || status === "running" ? <MonitorPoller /> : null}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="football-eyebrow">Live Monitor</p><h2 className="text-xl font-bold">Trạng thái vận hành</h2></div>
-      <span className={`football-state football-monitor-${status}`} role="status">{STATUS_TEXT[status]}</span>
+      <span className={`football-state football-monitor-${status}`} role="status">{STATUS_TEXT[status]}{latest && status === "running" ? ` · ${KIND_TEXT[latest.kind]}` : ""}</span>
     </div>
-    <p className="mt-2 text-xs text-slate-500">{monitor ? <>Cập nhật lúc <time dateTime={monitor.server_now}>{when(monitor.server_now)}</time> · tự làm mới ~10 giây khi tab đang hiển thị</> : "Không đọc được dữ liệu giám sát."}</p>
+    <p className="mt-2 text-xs text-slate-500">{monitor ? <>Cập nhật lúc <time dateTime={monitor.server_now}>{when(monitor.server_now)}</time> (giờ Dubai) · tự làm mới ~10 giây khi tab đang hiển thị</> : "Không đọc được dữ liệu giám sát. Các điều khiển bên dưới vẫn hoạt động bình thường."}</p>
     <div className="football-monitor-grid">
-      <div><span>Chế độ cấu hình</span><strong>{MODE_TEXT[mode]}</strong><small>{run ? `Lượt gần nhất chạy khi: ${MODE_TEXT[run.configured_mode]}` : "Chưa có lượt chạy"}</small></div>
+      <div><span>Chế độ cấu hình</span><strong>{MODE_TEXT[mode]}</strong><small>{scan ? `Lượt quét gần nhất chạy khi: ${MODE_TEXT[scan.configured_mode]}` : "Chưa có lượt quét"}</small></div>
       <div><span>Đăng thành công hôm nay (Dubai)</span><strong>{monitor ? `${monitor.confirmed_today} / ${dailyQuota}` : "—"}</strong><small>{monitor ? `Hạn mức tính ${monitor.attempts_today} lượt gửi (gồm lỗi/đang gửi)` : "Không rõ"}</small></div>
-      <div><span>Lượt quét kế tiếp (sớm nhất)</span><strong>{next.kind === "at" && next.at ? <time dateTime={next.at}>{when(next.at)}</time> : next.kind === "next-tick" ? "Tick kế tiếp" : "Không áp dụng"}</strong><small>{next.kind === "unknown" ? "Auto Post đang Off" : "Phụ thuộc lịch scheduler, không phải đồng hồ đếm ngược"}</small></div>
-      <div><span>Lượt gần nhất</span><strong>{run ? KIND_TEXT[run.kind] : "—"}</strong><small>{run ? <>Bắt đầu <time dateTime={run.started_at}>{when(run.started_at)}</time>{run.is_retry ? " · thử lại" : ""}</> : "Không có dữ liệu"}</small></div>
+      <div><span>Lượt quét kế tiếp (sớm nhất)</span><strong>{next.kind === "at" && next.at ? <time dateTime={next.at}>{when(next.at)}</time> : next.kind === "next-tick" ? "Ở tick kế tiếp" : "Không áp dụng"}</strong><small>{next.kind === "unknown" ? "Auto Post đang Off" : `${next.retry ? "Thử lại lượt lỗi · " : ""}Theo cổng scheduler hiện có, không phải đồng hồ đếm ngược`}</small></div>
+      <div><span>Giao bài đã duyệt gần nhất</span><strong>{delivery ? (tickRunning ? "Đang chạy" : delivery.outcome ? STATUS_TEXT[delivery.outcome] : "Chưa kết thúc") : "—"}</strong><small>{delivery ? <><time dateTime={delivery.started_at}>{when(delivery.started_at)}</time> · {KIND_TEXT[delivery.kind]}</> : "Không có dữ liệu"}</small></div>
     </div>
-    {run && run.kind !== "delivery_only" ? <ol className="football-monitor-stages" aria-label="Pipeline">
-      {STAGES.map(([key, label], index) => {
-        const state = run.finished_at ? (index <= stageIndex || run.stage === "done" ? "done" : "skipped") : index < stageIndex ? "done" : index === stageIndex ? "active" : "pending";
-        return <li key={key} data-state={state} aria-current={state === "active" ? "step" : undefined}>{label}</li>;
-      })}
-    </ol> : null}
-    {run ? <div className="mt-4"><Counters run={run} />{run.reason ? <p className="mt-2 text-sm text-slate-600">Lý do: {REASON_LABELS[run.reason] ?? run.reason}</p> : null}</div> : null}
+    {scan ? <div className="mt-5" data-testid="current-scan">
+      <h3 className="text-sm font-bold">{scan.finished_at ? "Lượt quét RSS gần nhất" : "Lượt quét RSS đang chạy"}</h3>
+      <p className="mt-1 text-xs text-slate-500">Bắt đầu <time dateTime={scan.started_at}>{when(scan.started_at)}</time>{scan.is_retry ? " · thử lại" : ""}{scan.finished_at ? <> · kết thúc <time dateTime={scan.finished_at}>{when(scan.finished_at)}</time> · {STATUS_TEXT[scan.outcome ?? "idle"]}</> : " · chưa kết thúc"}</p>
+      <Stages run={scan} />
+      <Counters run={scan} />
+      {scan.reason ? <p className="mt-2 text-sm text-slate-600">Lý do: {REASON_LABELS[scan.reason] ?? scan.reason}</p> : null}
+      <h4 className="mt-4 text-xs font-bold">Nguồn RSS</h4>
+      <Sources run={scan} />
+    </div> : <p className="mt-4 text-sm text-slate-600">{monitor ? "Chưa có lượt quét RSS nào được ghi nhận. Dữ liệu chỉ xuất hiện sau lượt quét thật đầu tiên." : "Không có dữ liệu lượt quét."}</p>}
     {monitor?.runs.length ? <div className="mt-5"><h3 className="text-sm font-bold">Lịch sử lượt chạy</h3>
       <div className="football-monitor-runs">{monitor.runs.map((item) => <details key={item.id}>
         <summary><time dateTime={item.started_at}>{when(item.started_at)}</time><span>{KIND_TEXT[item.kind]}</span><span>{item.finished_at ? STATUS_TEXT[item.outcome ?? "idle"] : "Đang chạy / chưa kết thúc"}</span></summary>
-        <RunDetail run={item} /></details>)}</div></div>
-      : <p className="mt-4 text-sm text-slate-600">Chưa ghi nhận lượt chạy nào. Dữ liệu chỉ xuất hiện sau lượt chạy thật đầu tiên.</p>}
+        <RunDetail run={item} /></details>)}</div></div> : null}
   </section>;
 }

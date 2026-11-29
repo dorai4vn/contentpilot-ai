@@ -34,6 +34,9 @@ create table contentpilot_private.sports_automation_run_feeds (
   state text not null check (state in ('ok','failed')),
   duration_ms integer not null check (duration_ms between 0 and 600000),
   accepted_count integer check (accepted_count is null or accepted_count between 0 and 1000),
+  -- Stable source identity (hash of the configured URL; survives re-ordering of the source list) and a fixed failure code.
+  feed_key text check (feed_key is null or feed_key ~ '^[a-f0-9]{8}$'),
+  failure_code text check (failure_code is null or failure_code in ('timeout','http','too_large','network','parse','other')),
   finished_at timestamptz not null default clock_timestamp(),
   primary key (run_id, feed_index)
 );
@@ -112,7 +115,8 @@ begin
 end $$;
 
 create function public.record_sports_run_feed(p_workspace_id uuid, p_project_id uuid, p_run_id uuid,
-  p_feed_index integer, p_state text, p_duration_ms integer, p_accepted integer)
+  p_feed_index integer, p_state text, p_duration_ms integer, p_accepted integer,
+  p_feed_key text default null, p_failure text default null)
 returns void language plpgsql security definer set search_path = '' as $$
 begin
   if not contentpilot_private.can_run_news(p_workspace_id) then
@@ -120,8 +124,10 @@ begin
   end if;
   if not exists (select 1 from contentpilot_private.sports_automation_runs r
       where r.id = p_run_id and (r.workspace_id, r.project_id) = (p_workspace_id, p_project_id) and r.finished_at is null) then return; end if;
-  insert into contentpilot_private.sports_automation_run_feeds(run_id, feed_index, state, duration_ms, accepted_count)
-  values (p_run_id, p_feed_index, p_state, least(greatest(p_duration_ms, 0), 600000), case when p_state = 'ok' then p_accepted end)
+  insert into contentpilot_private.sports_automation_run_feeds(run_id, feed_index, state, duration_ms, accepted_count, feed_key, failure_code)
+  values (p_run_id, p_feed_index, p_state, least(greatest(p_duration_ms, 0), 600000), case when p_state = 'ok' then p_accepted end,
+    case when p_feed_key ~ '^[a-f0-9]{8}$' then p_feed_key end,
+    case when p_state = 'failed' and p_failure in ('timeout','http','too_large','network','parse','other') then p_failure end)
   on conflict do nothing;
   update contentpilot_private.sports_automation_runs set heartbeat_at = clock_timestamp() where id = p_run_id;
 end $$;
@@ -142,10 +148,10 @@ begin
 end $$;
 
 revoke all on function public.start_sports_run(uuid,uuid,text,boolean), public.update_sports_run(uuid,uuid,uuid,text,jsonb,text,text),
-  public.record_sports_run_feed(uuid,uuid,uuid,integer,text,integer,integer),
+  public.record_sports_run_feed(uuid,uuid,uuid,integer,text,integer,integer,text,text),
   public.record_sports_run_event(uuid,uuid,uuid,text,text,jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.start_sports_run(uuid,uuid,text,boolean), public.update_sports_run(uuid,uuid,uuid,text,jsonb,text,text),
-  public.record_sports_run_feed(uuid,uuid,uuid,integer,text,integer,integer),
+  public.record_sports_run_feed(uuid,uuid,uuid,integer,text,integer,integer,text,text),
   public.record_sports_run_event(uuid,uuid,uuid,text,text,jsonb) to authenticated;
 
 -- Read-only monitor. Any workspace member. Returns the server clock so staleness is judged without browser clock skew.
@@ -175,7 +181,7 @@ begin
         'stage', r.stage, 'started_at', r.started_at, 'heartbeat_at', r.heartbeat_at, 'finished_at', r.finished_at,
         'outcome', r.outcome, 'reason', r.reason, 'counters', r.counters,
         'feeds', coalesce((select jsonb_agg(jsonb_build_object('feed_index', f.feed_index, 'state', f.state,
-            'duration_ms', f.duration_ms, 'accepted_count', f.accepted_count) order by f.feed_index)
+            'duration_ms', f.duration_ms, 'accepted_count', f.accepted_count, 'feed_key', f.feed_key, 'failure_code', f.failure_code) order by f.feed_index)
           from contentpilot_private.sports_automation_run_feeds f where f.run_id = r.id), '[]'::jsonb),
         'events', coalesce((select jsonb_agg(jsonb_build_object('at', e.at, 'stage', e.stage, 'code', e.code, 'data', e.data) order by e.id)
           from contentpilot_private.sports_automation_run_events e where e.run_id = r.id), '[]'::jsonb)

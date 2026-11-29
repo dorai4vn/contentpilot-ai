@@ -19,6 +19,13 @@ export const sportsFeeds: readonly SportsFeedSource[] = [
   { name: "Thanh Niên", url: "https://thanhnien.vn/rss/the-thao.rss" },
 ];
 
+/** Stable 8-hex source id derived from the configured URL (FNV-1a), so history stays attributable if the list is re-ordered. */
+export function feedKey(url: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < url.length; index += 1) hash = Math.imul(hash ^ url.charCodeAt(index), 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, "0");
+}
+
 const origins = new Set(sportsFeeds.map((feed) => new URL(feed.url).origin));
 
 export function isSportsNewsSourceUrl(value: string): boolean {

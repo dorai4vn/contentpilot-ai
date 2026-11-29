@@ -38,7 +38,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   const mode = current.mode === "semi" || current.mode === "auto" ? current.mode : "off";
   // FN10: the database already returns only the newest 5 visible events; the cap is a defensive UI guard.
   const events = (eventsResult.data ?? []).slice(0, 5);
-  const when = (value: string) => new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short" });
+  const when = (value: string) => new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Dubai", dateStyle: "short", timeStyle: "short" });
   const scoring = scoringResult.data;
   const canManage = workspace.role === "owner" || workspace.role === "admin";
 
@@ -69,9 +69,11 @@ export default async function AutomationPage({ params, searchParams }: PageProps
             <label><input type="radio" name="mode" value="semi" defaultChecked={mode === "semi"} /><span><strong>Semi Publish</strong>Tự quét, chấm điểm, loại trùng, viết caption và xử lý ảnh; người duyệt phải phê duyệt trước khi gửi.</span></label>
             <label><input type="radio" name="mode" value="off" defaultChecked={mode === "off"} /><span><strong>Off</strong>Dừng quét RSS, gọi AI, xử lý ảnh và gửi bài trước mọi cuộc gọi ngoài. Việc đang chạy dừng ở điểm kiểm tra an toàn.</span></label>
           </fieldset>
+          <div className="football-mode-limits">
           <label className="football-quota">Daily Limit — bài mỗi ngày (1–120)<input name="dailyQuota" type="number" min="1" max="120" step="1" defaultValue={current.daily_quota} required /></label>
           <label className="football-quota">Scan Interval — giờ giữa hai lượt quét (2–24, bước 2)<input name="scanIntervalHours" type="number" min="2" max="24" step="2" defaultValue={current.scan_interval_hours} required /></label>
           <label className="football-quota">Posts per Scan — bài mỗi lượt, tổng mọi nguồn (1–10)<input name="postsPerScan" type="number" min="1" max="10" step="1" defaultValue={current.posts_per_scan} required /></label>
+          </div>
           <button type="submit" className="football-action">Lưu</button>
         </form>
       </section> : null}
