@@ -130,16 +130,9 @@ Soạn caption thể thao tiếng Việt để đăng kèm ảnh trên Telegram,
 - matchPhoto: với tin về một trận đã diễn ra, trả { "opponent": tên đội còn lại, "playedOn": ngày thi đấu YYYY-MM-DD theo lịch địa phương nếu dữ kiện đủ rõ }. Trả null khi không xác định được ngày hoặc đối thủ. Với tin ngoài sân đấu cũng trả null.
 `.trim();
 
-const EMOJI = /\p{Extended_Pictographic}/gu;
 const EMOJI_TEST = /\p{Extended_Pictographic}/u;
 
-// Chỉ làm sạch, không chèn emoji hay ép cấu trúc: đa dạng do nội dung quyết định.
-function limitEmoji(text: string, max: number) {
-  let seen = 0;
-  return text.replace(EMOJI, (match) => (++seen <= max ? match : "")).replace(/[ \t]{2,}/g, " ");
-}
-
-const EMOJI_RUN = /(?:\p{Extended_Pictographic}️?(?:‍\p{Extended_Pictographic}️?)*[ \t]*)+/gu;
+const EMOJI_RUN = /(?:\p{Extended_Pictographic}[\u{1F3FB}-\u{1F3FF}]?\uFE0F?(?:\u200D\p{Extended_Pictographic}[\u{1F3FB}-\u{1F3FF}]?\uFE0F?)*[ \t]*)+/gu;
 
 // Emoji chỉ được ở đầu hoặc cuối đoạn. Emoji lọt vào giữa đoạn được dời về cuối đoạn (không thêm, không đổi loại).
 export function moveMidParagraphEmoji(paragraph: string): string {
@@ -178,9 +171,12 @@ function fitBody(body: string, budget: number): string {
   return kept.join("\n\n");
 }
 
-// FN11 hotfix: ordinary football captions must carry context-appropriate emoji (prompt: 1–2). The model is asked to; if it
-// still omits them this deterministic fallback adds them (no extra AI call). Sensitive/serious topics get none.
+// FN11 hotfix: ordinary football captions must carry 1–2 context-appropriate emoji. The prompt requires it; if the model
+// still omits them (or fitting the body cut them away) this deterministic fallback adds ONE (no extra AI call).
+// Sensitive/serious topics get none, judged on the SOURCE (RSS title + summary) as well as the draft.
 const SENSITIVE = /(qua đời|tử vong|từ trần|tang lễ|đột tử|ung thư|tai nạn|đứt dây chằng|gãy (?:chân|xương|cổ|tay)|chấn thương nặng|phẫu thuật|bị bắt|bắt giữ|vụ kiện|bị kiện|kiện tụng|khởi kiện|tòa án|bê bối|scandal|phân biệt chủng tộc|kỷ luật|cấm thi đấu|án phạt|doping|lạm dụng|bạo lực|thương vong|died|death|funeral|cancer|arrest|racis|abuse)/iu;
+const LOSS = /((?<!\p{L})thua(?!\p{L})|thất bại|thảm bại|đại bại|bị loại|xuống hạng|sa thải|mất ngôi|defeat|relegat|sacked|(?<!\p{L})lost(?!\p{L}))/iu;
+const WIN = /(thắng|đánh bại|chiến thắng|hạ gục|vô địch|lên ngôi|champion)/iu;
 const EMOJI_TOPICS: { test: RegExp; options: string[] }[] = [
   { test: /(vô địch|chức vô địch|cúp|danh hiệu|chung kết|champion|trophy)/iu, options: ["🏆", "🥇"] },
   { test: /(chuyển nhượng|ký hợp đồng|hợp đồng|gia nhập|thương vụ|transfer)/iu, options: ["✍️", "🔄"] },
@@ -189,9 +185,27 @@ const EMOJI_TOPICS: { test: RegExp; options: string[] }[] = [
   { test: /(lịch thi đấu|đối đầu|chạm trán|vòng đấu|bốc thăm|fixture)/iu, options: ["📅", "🗓️"] },
   { test: /(thống kê|kỷ lục|số liệu|thành tích|record)/iu, options: ["📊", "📈"] },
   { test: /(trẻ|tài năng|học viện|debut|ra mắt|U\d{2})/iu, options: ["🌱", "⭐"] },
-  { test: /(thắng|hòa|thua|bàn thắng|ghi bàn|đánh bại|hat-trick|chiến thắng|\d+\s*[-–:]\s*\d+)/iu, options: ["⚽", "🥅", "💪"] },
+  { test: /((?<!\p{L})hòa(?!\p{L})|cầm hòa)/iu, options: ["🤝", "⚽"] },
+  { test: /(thắng|bàn thắng|ghi bàn|đánh bại|hat-trick|chiến thắng|\d+\s*[-–:]\s*\d+)/iu, options: ["⚽", "🥅", "👏"] },
 ];
 const DEFAULT_EMOJI = ["⚽", "🥅"];
+// Defeat / relegation / sacking: never a celebratory or cheering emoji.
+const LOSS_EMOJI = ["📉", "🧐"];
+const MIXED_RESULT_EMOJI = ["⚽", "📊"];
+
+const SEGMENTER = new Intl.Segmenter("vi", { granularity: "grapheme" });
+const graphemes = (text: string) => Array.from(SEGMENTER.segment(text), (part) => part.segment);
+
+export function countEmoji(text: string) {
+  return graphemes(text).filter((g) => EMOJI_TEST.test(g)).length;
+}
+
+// Keeps the first `max` emoji (whole grapheme clusters: ZWJ sequences, skin tones and VS16 are never split) and removes the rest.
+function keepEmoji(text: string, max: number): { text: string; kept: number } {
+  let kept = 0;
+  const out = graphemes(text).filter((g) => !EMOJI_TEST.test(g) || ++kept <= max).join("");
+  return { text: out.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+\n/g, "\n"), kept: Math.min(kept, max) };
+}
 
 function hashOf(text: string) {
   let h = 0;
@@ -201,34 +215,67 @@ function hashOf(text: string) {
 
 export function isSensitiveCaption(text: string) { return SENSITIVE.test(text); }
 
-/** Picks one context emoji for a caption, or null for a sensitive/serious one. Deterministic per title (varies across posts). */
-export function pickContextEmoji(title: string, body: string): string | null {
-  const text = `${title}\n${body}`;
+/** Picks one context emoji, or null for a sensitive/serious text. Deterministic per seed (varies across posts). */
+export function pickContextEmoji(text: string, seed: string): string | null {
   if (SENSITIVE.test(text)) return null;
-  const seed = hashOf(title);
-  const topic = EMOJI_TOPICS.find((candidate) => candidate.test.test(text));
-  const options = topic?.options ?? DEFAULT_EMOJI;
-  return options[seed % options.length];
+  const loss = LOSS.test(text);
+  const win = WIN.test(text);
+  const options = loss ? (win ? MIXED_RESULT_EMOJI : LOSS_EMOJI) : (EMOJI_TOPICS.find((c) => c.test.test(text))?.options ?? DEFAULT_EMOJI);
+  return options[hashOf(seed) % options.length];
 }
 
-export function normalizeSportsCaption<T extends { title: string; body: string }>(draft: T): T {
+export type CaptionSource = { title: string; summary?: string };
+const TITLE_MAX = 80;
+type Placement = "title-end" | "body-end" | "title-start" | "body-start";
+const PLACEMENTS: Placement[] = ["title-end", "body-end", "title-start", "body-start"];
+
+export function normalizeSportsCaption<T extends { title: string; body: string }>(draft: T, source?: CaptionSource): T {
   const strip = (text: string) => text.normalize("NFC").replace(/[*_`#~]+/g, "").replace(/[ \t]+\n/g, "\n");
-  const title = moveMidParagraphEmoji(limitEmoji(strip(draft.title), 1).replace(/\s+/g, " ").trim());
+  const rawTitle = strip(draft.title);
+  const rawBody = strip(draft.body);
+  const sourceText = source ? `${source.title}\n${source.summary ?? ""}` : "";
+  const context = `${sourceText}\n${rawTitle}\n${rawBody}`;
+  const sensitive = SENSITIVE.test(context);
+  // Total cap 1–2 (title at most 1); sensitive topics keep none, even ones the model added.
+  const titleKept = keepEmoji(rawTitle, sensitive ? 0 : 1);
+  const bodyKept = keepEmoji(rawBody, sensitive ? 0 : 2 - titleKept.kept);
+  let title = moveMidParagraphEmoji(titleKept.text.replace(/\s+/g, " ").trim());
   if (!title) throw new Error("sports_editor_empty_caption");
-  const body = strip(draft.body).split(/\n[ \t]*\n+/)
-    .map((part) => moveMidParagraphEmoji(part.trim())).filter(Boolean).join("\n\n");
-  // Fallback only when the model gave no emoji at all: exactly one, at the end of the title (body text is untouched,
-  // so the caption budget only grows by the emoji and a space, which the body budget below accounts for).
-  const first = pickContextEmoji(title, body);
-  const finalTitle = first !== null && !EMOJI_TEST.test(`${title}${body}`) ? `${title} ${first}` : title;
-  const fitted = fitBody(limitEmoji(body, 3), SPORTS_CAPTION_BUDGET - finalTitle.length - TITLE_BODY_SEPARATOR).trim();
+  const body = bodyKept.text.split(/\n[ \t]*\n+/).map((part) => moveMidParagraphEmoji(part.trim())).filter(Boolean).join("\n\n");
+  const room = (reserved: number) => SPORTS_CAPTION_BUDGET - title.length - TITLE_BODY_SEPARATOR - reserved;
+  let fitted = fitBody(body, room(0)).trim();
   if (!fitted) throw new Error("sports_editor_empty_caption");
-  const finalBody = fitted;
-  return { ...draft, title: finalTitle, body: finalBody };
+  // Fallback decided AFTER fitting: fitBody may have cut the only emoji away. The emoji must fit the title (80) and the
+  // total budget, so the body is re-fitted with its cost reserved; a placement that cannot fit is skipped.
+  if (!sensitive && countEmoji(`${title}${fitted}`) === 0) {
+    const emoji = pickContextEmoji(context, title);
+    if (emoji) {
+      const cost = emoji.length + 1;
+      const start = hashOf(`${title}|${body.length}`) % PLACEMENTS.length;
+      for (let i = 0; i < PLACEMENTS.length; i++) {
+        const placement = PLACEMENTS[(start + i) % PLACEMENTS.length];
+        const inTitle = placement.startsWith("title");
+        if (inTitle && title.length + cost > TITLE_MAX) continue;
+        const refit = fitBody(body, room(cost)).trim();
+        if (!refit) continue;
+        if (inTitle) {
+          title = placement === "title-end" ? `${title} ${emoji}` : `${emoji} ${title}`;
+          fitted = refit;
+        } else {
+          const paragraphs = refit.split("\n\n");
+          if (placement === "body-end") paragraphs[paragraphs.length - 1] += ` ${emoji}`;
+          else paragraphs[0] = `${emoji} ${paragraphs[0]}`;
+          fitted = paragraphs.join("\n\n");
+        }
+        break;
+      }
+    }
+  }
+  return { ...draft, title, body: fitted };
 }
 
 export async function writeSportsDraft(item: SportsNewsItem, provider?: EditorProvider) {
-  const draft = normalizeSportsCaption(await askEditor(draftSchema, socialCaptionInstructions, item, provider, draftJsonSchema));
+  const draft = normalizeSportsCaption(await askEditor(draftSchema, socialCaptionInstructions, item, provider, draftJsonSchema), item);
   // Hard guards throw CaptionQualityError => story skipped, never padded. Numeric mismatch is advisory (D4f): returned as a warning.
   const captionWarnings = validateSportsCaption(draft, item) ?? [];
   const describesResult = /\b\d{1,2}\s*[-–:]\s*\d{1,2}\b/.test(`${item.title} ${item.summary} ${draft.body}`);
