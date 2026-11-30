@@ -6,11 +6,10 @@ vi.mock("server-only", () => ({}));
 import { AUDIT_PROVIDER_CAP, AuditCapReached, auditStory, captionHeuristics, createCountedProvider, runAudit, selectAuditArticles, storyKind } from "./fn11-audit";
 import type { SportsNewsItem } from "./feeds";
 
-// Offline guard: any real network access (e.g. Wikimedia fallback) fails the test.
+// Offline guard: any real network access (IPL has no external image discovery) fails the test.
 const unexpectedNetwork: string[] = [];
 beforeEach(() => { unexpectedNetwork.length = 0; vi.stubGlobal("fetch", (async (u: unknown) => { unexpectedNetwork.push(String(u)); throw new Error("unexpected network access in offline test"); }) as never); });
 afterEach(() => { vi.unstubAllGlobals(); expect(unexpectedNetwork).toEqual([]); });
-const noFallback = { findFallback: vi.fn(async () => null) as never, validateFallback: vi.fn(async () => null) as never };
 
 // ALL provider / image / network behaviour in this file is a MOCK. Nothing here is real model output or a real audit.
 const item = (n: number, title: string, summary = "Arsenal thắng Man City 2-1 trong trận đấu ở Premier League tối qua"): SportsNewsItem =>
@@ -55,7 +54,7 @@ describe("runAudit (MOCK writer/image)", () => {
       return { title: "T", body: "B", photoSubject: null, matchPhoto: null, photoNeedsAction: false };
     });
     const articles = Array.from({ length: 50 }, (_, i) => item(i, `Arsenal thắng Chelsea ${i}`));
-    const r = await runAudit(articles, inner.provider, { writer: writer as never, findSource: vi.fn(async () => null) as never, ...noFallback });
+    const r = await runAudit(articles, inner.provider, { writer: writer as never, findSource: vi.fn(async () => null) as never });
     expect(r.status).toBe("COMPLETE");
     if (r.status !== "COMPLETE") return;
     expect(r.results).toHaveLength(20);
@@ -68,18 +67,18 @@ describe("runAudit (MOCK writer/image)", () => {
     const candidates = [{ url: "https://img.test/a.jpg", method: "og_image", decision: "reject" as const, reason: "model_negative" as never }];
     const findSource = vi.fn(async (_i: unknown, _b: unknown, on?: (o: unknown) => void) => { candidates.forEach((o) => on?.(o)); return null; });
     const writer = vi.fn(async () => ({ title: "T", body: "B", photoSubject: null, matchPhoto: null, photoNeedsAction: false }));
-    const r = await auditStory(1, { ...item(1, "Arsenal thắng"), kind: "match" }, mockInner().provider, { writer: writer as never, findSource: findSource as never, ...noFallback });
+    const r = await auditStory(1, { ...item(1, "Arsenal thắng"), kind: "match" }, mockInner().provider, { writer: writer as never, findSource: findSource as never });
     expect(r.image).toMatchObject({ decision: "reject", visualReview: "pending_human" });
-    // D5c: the QC rejection AND the (previously silent) fallback outcome are both recorded.
-    expect(r.image.candidates.map((c) => c.reason)).toEqual(["model_negative", "fallback_no_result"]);
+    // The rejected candidate outcome is recorded (never silent); IPL has no external fallback stage.
+    expect(r.image.candidates.map((c) => c.reason)).toEqual(["model_negative"]);
     expect(r.wouldPublish).toBe(false);
   });
   it("accepted image + generated caption => wouldPublish true (dry-run verdict only) with sha256, crop flag", async () => {
     const jpeg = Buffer.from("fake-bytes").toString("base64");
-    const photo = { image: jpeg, metadata: { source: "https://img.test/a.jpg", method: "og_image", width: 800, height: 600, qc: { football: 0.5 } } };
+    const photo = { image: jpeg, metadata: { source: "https://img.test/a.jpg", method: "og_image", width: 800, height: 600 } };
     const r = await auditStory(1, { ...item(1, "x"), kind: "match" }, mockInner().provider, {
       writer: (async () => ({ title: "T", body: "B", photoSubject: null, matchPhoto: null, photoNeedsAction: false })) as never,
-      findSource: (async () => photo) as never, ...noFallback, square: (async () => new Uint8Array([1])) as never });
+      findSource: (async () => photo) as never, square: (async () => new Uint8Array([1])) as never });
     expect(r.wouldPublish).toBe(true);
     expect(r.image).toMatchObject({ decision: "accept", cropped1080: true });
     expect(r.image.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -88,7 +87,7 @@ describe("runAudit (MOCK writer/image)", () => {
     const photo = { image: "AA==", metadata: { source: "https://img.test/a.jpg", method: "og_image", width: 800, height: 600 } };
     const r = await auditStory(1, { ...item(1, "x"), kind: "match" }, mockInner().provider, {
       writer: (async () => ({ title: "T", body: "B", photoSubject: null, matchPhoto: null, photoNeedsAction: false })) as never,
-      findSource: (async () => photo) as never, ...noFallback, square: (async () => { throw new Error("bad"); }) as never });
+      findSource: (async () => photo) as never, square: (async () => { throw new Error("bad"); }) as never });
     expect(r.image.decision).toBe("reject");
     expect(r.wouldPublish).toBe(false);
   });

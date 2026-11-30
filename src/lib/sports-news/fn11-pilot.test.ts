@@ -28,8 +28,8 @@ const provider = (impl: () => Promise<Response> = async () => okRes()) => {
   const fetchMock = vi.fn(impl);
   return { fetchMock, provider: { client: new OpenAI({ apiKey: "sk-dummy-offline-key-0000000000", maxRetries: 0, timeout: 500, fetch: fetchMock as never }), model: "synthetic-model" } };
 };
-const photo = { image: Buffer.from("x").toString("base64"), metadata: { source: "https://img.test/a.jpg", method: "og_image", width: 800, height: 600, qc: { football: 0.9 } } };
-const deps = (accept: boolean) => ({ findSource: vi.fn(async () => (accept ? photo : null)) as never, findFallback: vi.fn(async () => null) as never, validateFallback: vi.fn(async () => null) as never, square: vi.fn(async () => new Uint8Array([1, 2, 3])) as never });
+const photo = { image: Buffer.from("x").toString("base64"), metadata: { source: "https://img.test/a.jpg", method: "og_image", width: 800, height: 600 } };
+const deps = (accept: boolean) => ({ findSource: vi.fn(async () => (accept ? photo : null)) as never, square: vi.fn(async () => new Uint8Array([1, 2, 3])) as never });
 
 const unexpectedNetwork: string[] = [];
 beforeEach(() => { unexpectedNetwork.length = 0; vi.stubGlobal("fetch", (async (u: unknown) => { unexpectedNetwork.push(String(u)); throw new Error("unexpected network access in offline test"); }) as never); });

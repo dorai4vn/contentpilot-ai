@@ -1,6 +1,6 @@
 /**
- * FN11-A3b: ONE candidate/time budget per article, shared by every image source (article discovery, search provider
- * and the Wikimedia fallback). Each candidate download/validation consumes one slot, so the combined total is <= max.
+ * FN11-A3b: ONE candidate/time budget per article, shared by every image source (article RSS/og/lead candidates only;
+ * IPL has no search provider or Wikimedia fallback). Each candidate download/validation consumes one slot, so the combined total is <= max.
  */
 export const IMAGE_MAX_CANDIDATES = 5;
 export const IMAGE_SCAN_BUDGET_MS = 90_000;
