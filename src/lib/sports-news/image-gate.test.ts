@@ -143,11 +143,12 @@ describe("approved/queued delivery gate", () => {
   });
 });
 
-describe("FN11-B2a policy version stays in sync with the database", () => {
-  it("the migration's active policy equals IMAGE_POLICY_VERSION", async () => {
+describe("IPL policy versions stay in sync with the database", () => {
+  it("the migration accepts exactly the legacy and the current policy", async () => {
     const { readFileSync } = await import("node:fs");
-    const { IMAGE_POLICY_VERSION } = await import("./image-relevance");
-    const sql = readFileSync("supabase/migrations/20261128220000_rss_image_evidence_binding.sql", "utf8");
-    expect(sql).toContain(`p_policy = '${IMAGE_POLICY_VERSION}'`);
+    const { IMAGE_POLICY_VERSION, LEGACY_IMAGE_POLICY_VERSION } = await import("./image-policy");
+    const sql = readFileSync("supabase/migrations/20261130200000_ipl_image_policy_dedup.sql", "utf8");
+    expect(sql).toContain(`p_policy in ('${LEGACY_IMAGE_POLICY_VERSION}', '${IMAGE_POLICY_VERSION}')`);
+    expect(sql).toContain(`p_policy_version = '${IMAGE_POLICY_VERSION}'`);
   });
 });

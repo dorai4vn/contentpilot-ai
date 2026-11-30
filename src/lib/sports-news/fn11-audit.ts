@@ -8,16 +8,15 @@ import { CaptionResponseError, writeSportsDraft, type CaptionIssue, type EditorP
 import type { SportsNewsItem } from "./feeds";
 import { createImageBudget } from "./image-budget";
 import { topicOf } from "./image-entities";
-import { findSportsPostPhoto } from "./licensed-photo";
 import { CaptionQualityError, type CaptionWarning } from "./caption-quality";
-import { findSourceSportsPhoto, findSportsPhotoWithFallback, validateFallbackPhoto } from "./source-photo";
+import { findSourceSportsPhoto } from "./source-photo";
 import type { ImageQcOutcome } from "./image-acquisition";
 import { squareSportsPhoto } from "./square-photo";
 
 /**
  * FN11-D isolated real-output audit harness (dry run). It reuses the PRODUCTION functions for caption generation
  * (writeSportsDraft: prompt, normalization, quality guard), image acquisition (acquireSourceImage), pinned local
- * SigLIP + binary ACCEPT/REJECT QC and the 1080x1080 crop. It imports NO Supabase, Telegram, social, dispatch or
+ * IPL deterministic image checks and the 1080x1080 crop. It imports NO Supabase, Telegram, social, dispatch or
  * worker module: it cannot write to a database, queue or publish (enforced by a source-scan test).
  * Hard cap: 20 provider attempts TOTAL (each attempt counted BEFORE it is sent; failed calls count; SDK retries off).
  */
@@ -159,16 +158,16 @@ export function captionHeuristics(draft: { title: string; body: string }) {
 export type StoryResult = {
   index: number; kind: StoryKind; source: string; url: string; title: string; summaryExcerpt: string;
   caption: { status: "generated" | "guard_rejected" | "provider_error" | "local_error" | "cap_reached" | "halted"; guardReason?: string; guardDetail?: { offending: string[]; source: string[] }; warnings?: CaptionWarning[]; stage?: string; errorInfo?: ProviderErrorInfo; schemaIssues?: CaptionIssue[]; finishReason?: string | null; title?: string; body?: string; heuristics?: ReturnType<typeof captionHeuristics>; ms: number };
-  image: { decision: "accept" | "reject" | "not_attempted"; method?: string; imageUrl?: string; sha256?: string; width?: number; height?: number; cropped1080?: boolean; qc?: unknown; candidates: ImageQcOutcome[]; budgetUsed: number; ms: number; visualReview: "pending_human" };
+  image: { decision: "accept" | "reject" | "not_attempted"; method?: string; imageUrl?: string; sha256?: string; width?: number; height?: number; cropped1080?: boolean; candidates: ImageQcOutcome[]; budgetUsed: number; ms: number; visualReview: "pending_human" };
   wouldPublish: boolean; // dry-run verdict only; nothing is ever sent or stored
 };
 
-export type StoryDeps = { writer?: typeof writeSportsDraft; findSource?: typeof findSourceSportsPhoto; findFallback?: typeof findSportsPostPhoto; findWithFallback?: typeof findSportsPhotoWithFallback; validateFallback?: typeof validateFallbackPhoto; square?: typeof squareSportsPhoto };
+export type StoryDeps = { writer?: typeof writeSportsDraft; findSource?: typeof findSourceSportsPhoto; square?: typeof squareSportsPhoto };
 
 /** One story: caption (counted) -> image acquisition/QC (production path) -> crop. Never writes/sends; never throws except unexpected bugs. */
 export async function auditStory(index: number, item: SportsNewsItem & { kind: StoryKind }, provider: EditorProvider, deps: StoryDeps = {}): Promise<StoryResult> {
   const writer = deps.writer ?? writeSportsDraft, findSource = deps.findSource ?? findSourceSportsPhoto;
-  const findWithFallback = deps.findWithFallback ?? findSportsPhotoWithFallback, findFallback = deps.findFallback ?? findSportsPostPhoto, validateFallback = deps.validateFallback ?? validateFallbackPhoto, square = deps.square ?? squareSportsPhoto;
+  const square = deps.square ?? squareSportsPhoto;
   const result: StoryResult = {
     index, kind: item.kind, source: item.source, url: item.url, title: item.title, summaryExcerpt: item.summary.slice(0, 300),
     caption: { status: "provider_error", ms: 0 },
@@ -193,14 +192,14 @@ export async function auditStory(index: number, item: SportsNewsItem & { kind: S
   // The image path is audited for EVERY story (incl. caption-rejected ones) so coverage is not cherry-picked; it costs no provider calls.
   const t1 = performance.now();
   const budget = createImageBudget();
-  const photo = await findWithFallback(item, draft, budget, (o) => { if (result.image.candidates.length < 10) result.image.candidates.push({ ...o, url: o.url.slice(0, 300) }); }, { source: findSource, find: findFallback, validate: validateFallback });
+  const photo = await findSource(item, budget, (o) => { if (result.image.candidates.length < 10) result.image.candidates.push({ ...o, url: o.url.slice(0, 300) }); });
   result.image.budgetUsed = budget.used;
   if (photo) {
     const bytes = Buffer.from(photo.image, "base64");
     let squared: Uint8Array | null = null;
     try { squared = await square(bytes); } catch { squared = null; }
-    const m = photo.metadata as { source: string; method: string; width: number; height: number; qc?: unknown };
-    result.image = { ...result.image, decision: squared ? "accept" : "reject", method: m.method, imageUrl: m.source.slice(0, 300), sha256: createHash("sha256").update(bytes).digest("hex"), width: m.width, height: m.height, cropped1080: Boolean(squared), qc: m.qc };
+    const m = photo.metadata;
+    result.image = { ...result.image, decision: squared ? "accept" : "reject", method: m.method, imageUrl: m.source.slice(0, 300), sha256: createHash("sha256").update(bytes).digest("hex"), width: m.width, height: m.height, cropped1080: Boolean(squared) };
     // Report the winning candidate too (previously accepted stories showed candidates=[]).
     result.image.candidates.push(squared ? { url: m.source.slice(0, 300), method: m.method, decision: "accept", reason: "accepted" } : { url: m.source.slice(0, 300), method: m.method, decision: "reject", reason: "download_or_technical_invalid" });
   } else result.image.decision = "reject";

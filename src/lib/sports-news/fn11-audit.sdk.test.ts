@@ -22,7 +22,7 @@ const setup = (impl: (url?: unknown, init?: { signal?: AbortSignal }) => Promise
 };
 // Every image dependency is injected, so auditStory can never reach Wikimedia / any real network (root cause of the D4a CI timeout:
 // with only findSource mocked, a draft with photoSubject fell through to the REAL findSportsPostPhoto => live Commons requests).
-const noImage = { findSource: vi.fn(async () => null) as never, findFallback: vi.fn(async () => null) as never, validateFallback: vi.fn(async () => null) as never, square: vi.fn(async () => { throw new Error("unexpected square"); }) as never };
+const noImage = { findSource: vi.fn(async () => null) as never, square: vi.fn(async () => { throw new Error("unexpected square"); }) as never };
 // Global fetch is poisoned: only the SDK's injected synthetic fetch may be used. Any other network attempt fails the test.
 const unexpectedNetwork: string[] = [];
 beforeEach(() => { unexpectedNetwork.length = 0; vi.stubGlobal("fetch", (async (u: unknown) => { unexpectedNetwork.push(String(u)); throw new Error("unexpected network access in offline test"); }) as never); });

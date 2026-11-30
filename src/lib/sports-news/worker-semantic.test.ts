@@ -33,8 +33,7 @@ vi.mock("@supabase/supabase-js", () => ({
 vi.mock("@/lib/env", () => ({ getSupabaseEnv: () => ({ url: "http://127.0.0.1:54321", key: "k" }) }));
 vi.mock("@/lib/publishing/registry", () => ({ getPublisher: () => ({ render: (s: unknown) => s, publish: vi.fn() }) }));
 vi.mock("./photo-snapshot", () => ({ readSportsPhoto: async () => null, readSportsPhotoWithDigest: async () => null }));
-vi.mock("./source-photo", () => ({ findSportsPhotoWithFallback: async () => db.photo }));
-vi.mock("./licensed-photo", () => ({ findSportsPostPhoto: async () => null }));
+vi.mock("./source-photo", () => ({ findSourceSportsPhoto: async () => db.photo }));
 vi.mock("./feeds", () => ({ collectSportsNews: db.collect }));
 vi.mock("./editor", () => ({ assessSportsNews: db.assess, writeSportsDraft: db.draft }));
 vi.mock("./auto-delivery", () => ({ getTemporaryAutoWindow: async () => db.autoWindow, sendTemporarySportsPost: db.send }));
@@ -94,23 +93,36 @@ function seed(title: string, summary: string, url: string, opts: { post?: boolea
 }
 
 describe("runSportsNews semantic deduplication", () => {
-  it("FN11-B2: an ACCEPTed image is attested by the database right after the post is recorded; a post without image is not", async () => {
-    db.photo = { image: "aW1hZ2U=", metadata: { source: "test" } };
+  it("IPL: an accepted article image is attested (policy ipl-1.0) by the database right after the post is recorded; a post without image is not", async () => {
+    db.photo = { image: "aW1hZ2U=", metadata: { source: "test", sha256: createHash("sha256").update(Buffer.from("aW1hZ2U=", "base64")).digest("hex") } };
     feed(article("[9] Real Madrid thắng Barcelona 2-1 ở Siêu kinh điển", "Real Madrid thắng Barca.", "https://a.vn/img"));
     await runSportsNews(readSportsNewsConfig());
     const attest = db.rpc.mock.calls.filter(([n]) => n === "attest_sports_image").map(([, a]) => a as Record<string, unknown>);
     expect(recorded()).toHaveLength(1);
     expect(attest).toHaveLength(1);
-    expect(attest[0]).toMatchObject({ p_post_id: `post-https://a.vn/img`, p_post_version: 1, p_policy_version: expect.stringMatching(/^fn11-/) });
+    expect(attest[0]).toMatchObject({ p_post_id: `post-https://a.vn/img`, p_post_version: 1, p_policy_version: "ipl-1.0" });
     expect(Object.keys(attest[0]).sort()).toEqual(["p_expected_sha256", "p_policy_version", "p_post_id", "p_post_version", "p_workspace_id"]); // digest only, never bytes
     expect(attest[0].p_expected_sha256).toBe(`\\x${createHash("sha256").update(Buffer.from("aW1hZ2U=", "base64")).digest("hex")}`);
   });
 
-  it("FN11-B2: without an accepted image nothing is attested (the post stays unclaimable)", async () => {
+  it("IPL: without an accepted image nothing is attested; a distinct no_image skip is recorded (post stays unclaimable in review)", async () => {
     db.photo = null;
     feed(article("[9] Real Madrid thắng Barcelona 2-1 ở Siêu kinh điển", "Real Madrid thắng Barca.", "https://a.vn/noimg"));
     await runSportsNews(readSportsNewsConfig());
     expect(db.rpc.mock.calls.some(([n]) => n === "attest_sports_image")).toBe(false);
+    const skips = db.rpc.mock.calls.filter(([n]) => n === "record_sports_image_skip").map(([, a]) => a as Record<string, unknown>);
+    expect(skips).toHaveLength(1);
+    expect(skips[0]).toMatchObject({ p_post_id: "post-https://a.vn/noimg", p_post_version: 1, p_stage: "record", p_reason: "no_image" });
+  });
+
+  it("IPL: a duplicate-image refusal from the database (attest => false) does not retry, attest again or deliver", async () => {
+    db.photo = { image: "aW1hZ2U=", metadata: { source: "test", sha256: createHash("sha256").update(Buffer.from("aW1hZ2U=", "base64")).digest("hex") } };
+    const original = db.rpc.getMockImplementation();
+    db.rpc.mockImplementation(async (name: string, args: unknown) => name === "attest_sports_image" ? { data: false, error: null } : original ? original(name, args) : { data: null, error: null });
+    feed(article("[9] Real Madrid thắng Barcelona 2-1 ở Siêu kinh điển", "Real Madrid thắng Barca.", "https://a.vn/dup"));
+    await runSportsNews(readSportsNewsConfig());
+    expect(db.rpc.mock.calls.filter(([n]) => n === "attest_sports_image")).toHaveLength(1);
+    expect(db.send).not.toHaveBeenCalled();
   });
 
   it("suppresses a rewrite (reversed team order, other source) of an accepted post and records evidence, before any AI assessment", async () => {

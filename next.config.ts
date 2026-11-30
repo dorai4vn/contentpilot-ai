@@ -12,11 +12,13 @@ const nextConfig: NextConfig = {
   // request-time rendering instead of Cache Components' static shells.
   cacheComponents: false,
   poweredByHeader: false,
-  // FN11-A3: the file tracer follows onnxruntime_binding.node but NOT the libonnxruntime.so it dlopen()s, so the
-  // serverless bundle failed with ERR_DLOPEN_FAILED (=> image QC fails closed => no RSS image post). Include the
-  // linux/x64 native libs for the worker route only (other platforms are excluded to keep the bundle small).
-  outputFileTracingIncludes: {
-    "/api/cron/sports-news": ["./node_modules/onnxruntime-node/bin/napi-v3/linux/x64/**"],
+  // IPL: no ONNX/Transformers/SigLIP anymore, so no native include is needed. Only the root sharp (glibc linux-x64 libvips)
+  // is traced; Vercel Functions run on glibc (Amazon Linux), so the musl sharp/libvips prebuilds are never loaded there.
+  outputFileTracingExcludes: {
+    "/*": [
+      "./node_modules/@img/sharp-libvips-linuxmusl-x64/**",
+      "./node_modules/@img/sharp-linuxmusl-x64/**",
+    ],
   },
   turbopack: {
     rules: {
