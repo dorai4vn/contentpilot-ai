@@ -1,7 +1,7 @@
 import "server-only";
 
 import { logSafeError, safeErrorInfo } from "@/lib/logging/safe-log";
-import { DISPATCH_TIME_BUDGET_MS, readSportsNewsConfig, runSportsDelivery } from "./worker";
+import { DISPATCH_TIME_BUDGET_MS, readSportsNewsConfig, runSportsDelivery } from "./delivery-worker";
 
 /**
  * Prompt post-approval dispatch. Called after a human approval has been

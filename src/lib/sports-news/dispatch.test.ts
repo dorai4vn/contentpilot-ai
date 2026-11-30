@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({ read: vi.fn(), run: vi.fn(), log: vi.fn() }));
-vi.mock("./worker", () => ({ readSportsNewsConfig: mocks.read, runSportsDelivery: mocks.run, DISPATCH_TIME_BUDGET_MS: 40_000 }));
+vi.mock("./delivery-worker", () => ({ readSportsNewsConfig: mocks.read, runSportsDelivery: mocks.run, DISPATCH_TIME_BUDGET_MS: 40_000 }));
 vi.mock("@/lib/logging/safe-log", () => ({ logSafeError: mocks.log, safeErrorInfo: () => ({ type: "Error" }) }));
 
 import { dispatchApprovedDeliveries } from "./dispatch";
