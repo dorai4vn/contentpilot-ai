@@ -7,8 +7,8 @@ import nextConfig from "../../../next.config";
 const SRC = resolve(__dirname, "../..");
 const FORBIDDEN = [
   "@huggingface/transformers", "onnxruntime-node", "onnxruntime-common",
-  "sports-news/image-relevance", "sports-news/image-acquisition", "sports-news/source-photo",
-  "sports-news/editor", "sports-news/feeds", "sports-news/licensed-photo",
+  "sports-news/image-acquisition", "sports-news/source-photo",
+  "sports-news/editor", "sports-news/feeds",
 ];
 
 function resolveImport(from: string, spec: string): string | null {
@@ -42,7 +42,7 @@ function offenders(entry: string) {
 }
 
 describe("P0 import boundary: approval/dispatch path stays free of the scan/AI worker", () => {
-  it("dispatch.ts does not reach SigLIP/transformers/onnxruntime/RSS/editor modules", () => {
+  it("dispatch.ts does not reach the image acquisition/RSS/editor modules", () => {
     expect(offenders(join(SRC, "lib/sports-news/dispatch.ts"))).toEqual([]);
   });
   it("delivery-worker.ts (approved delivery) does not reach the scan pipeline", () => {
@@ -64,23 +64,21 @@ describe("P0 import boundary: approval/dispatch path stays free of the scan/AI w
   });
 });
 
-describe("P1 trace config (storage audit #59)", () => {
-  const includes = nextConfig.outputFileTracingIncludes?.["/api/cron/sports-news"] ?? [];
+describe("IPL trace config", () => {
+  const pkg = JSON.parse(readFileSync(resolve(SRC, "../package.json"), "utf8")) as { dependencies: Record<string, string> };
   const excludes = nextConfig.outputFileTracingExcludes?.["/*"] ?? [];
 
-  it("still includes the native ONNX loader files the binding dlopen()s (ERR_DLOPEN_FAILED guard)", () => {
-    const joined = includes.join("\n");
-    expect(joined).toContain("linux/x64/onnxruntime_binding.node");
-    expect(joined).toContain("linux/x64/libonnxruntime.so.1");
-    expect(joined).toContain("linux/x64/libonnxruntime_providers_shared.so");
-    expect(includes.some((g) => /\*/.test(g))).toBe(false);
+  it("no ONNX/Transformers/SigLIP dependency or native tracing include remains; root sharp stays", () => {
+    expect(Object.keys(pkg.dependencies).filter((name) => /onnx|transformers|siglip/i.test(name))).toEqual([]);
+    expect(pkg.dependencies.sharp).toBeTruthy();
+    expect(nextConfig.outputFileTracingIncludes ?? {}).toEqual({});
+    expect(existsSync(resolve(SRC, "../.npmrc"))).toBe(false);
   });
-  it("does not ship the byte-identical versioned duplicate or other platforms", () => {
-    expect(includes.join("\n")).not.toContain("so.1.21.0");
-    expect(includes.join("\n")).not.toMatch(/darwin|win32|arm64/);
-  });
-  it("excludes only musl sharp/libvips, never the glibc linux-x64 ones", () => {
+  it("excludes only musl sharp/libvips, never the glibc linux-x64 ones (Vercel runs glibc)", () => {
     expect(excludes.length).toBeGreaterThan(0);
-    for (const glob of excludes) expect(glob).toContain("linuxmusl-x64");
+    for (const glob of excludes) {
+      expect(glob).toContain("linuxmusl-x64");
+      expect(glob).not.toContain("huggingface");
+    }
   });
 });

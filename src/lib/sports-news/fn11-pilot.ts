@@ -15,7 +15,7 @@ import {
 /**
  * FN11-D5 content pilot harness (INERT by default). Reuses the audit/production path: real `writeSportsDraft` caption
  * generation (+ normalization + quality guard; the numeric warning is advisory only), production image acquisition,
- * pinned local SigLIP binary ACCEPT/REJECT QC and the 1080x1080 crop. It imports NO database, Telegram, social, dispatch or
+ * IPL deterministic image checks (no model) and the 1080x1080 crop. It imports NO database, Telegram, social, dispatch or
  * worker module, never writes anywhere except the optional local artifact directory, and never publishes.
  *
  * Budget gate: at most PILOT_PROVIDER_CAP (5) caption-provider attempts TOTAL, counted before sending (failures count),
@@ -87,7 +87,7 @@ export type PilotStoryReport = {
   caption: { status: StoryResult["caption"]["status"]; guardReason?: string; stage?: string; title?: string; body?: string; bodyWords?: number; lengthBand?: string; totalUtf16Length?: number; withinTelegramLimit?: boolean; within1000?: boolean; emoji?: string[]; emojiCount?: number; midParagraphEmoji?: boolean; warnings: StoryResult["caption"]["warnings"]; ms: number };
   image: {
     decision: StoryResult["image"]["decision"]; method?: string; imageUrl?: string; sha256?: string; width?: number; height?: number; cropped1080: boolean;
-    previewFile: string | null; previewSha256: string | null; qc?: unknown; candidates: StoryResult["image"]["candidates"];
+    previewFile: string | null; previewSha256: string | null; candidates: StoryResult["image"]["candidates"];
     /** Rights are NOT verified (no license module by owner decision): provenance only; Commons metadata, when present, is passed through. */
     rights: string; license: string | null;
   };
@@ -151,7 +151,6 @@ function toStoryReport(r: StoryResult, item: SportsNewsItem, preview: Uint8Array
   const draft = r.caption.title !== undefined && r.caption.body !== undefined ? { title: r.caption.title, body: r.caption.body } : null;
   const rendered = draft ? `${draft.title}\n\n${draft.body}` : null;
   const words = draft ? bodyWordCount(draft.body) : undefined;
-  const license = (r.image.qc && typeof r.image.qc === "object" && "license" in r.image.qc && typeof (r.image.qc as { license: unknown }).license === "string") ? (r.image.qc as { license: string }).license : null;
   return {
     index: r.index, kind: r.kind,
     source: { name: item.source, url: item.url, publishedAt: Number.isFinite(item.publishedAt) ? new Date(item.publishedAt).toISOString() : null, summaryChars: item.summary.length, summaryExcerpt: r.summaryExcerpt },
@@ -160,8 +159,8 @@ function toStoryReport(r: StoryResult, item: SportsNewsItem, preview: Uint8Array
       decision: r.image.decision, ...(r.image.method ? { method: r.image.method } : {}), ...(r.image.imageUrl ? { imageUrl: r.image.imageUrl } : {}), ...(r.image.sha256 ? { sha256: r.image.sha256 } : {}),
       ...(r.image.width ? { width: r.image.width } : {}), ...(r.image.height ? { height: r.image.height } : {}), cropped1080: r.image.cropped1080 ?? false,
       previewFile: preview ? `preview-${r.index}.jpg` : null, previewSha256: preview ? createHash("sha256").update(preview).digest("hex") : null,
-      ...(r.image.qc !== undefined ? { qc: r.image.qc } : {}), candidates: r.image.candidates,
-      rights: "not verified (no license module by owner decision); provenance recorded, publisher/provider reuse terms apply", license,
+      candidates: r.image.candidates,
+      rights: "not verified (no license module by owner decision); provenance recorded, publisher/provider reuse terms apply", license: null,
     },
     candidateForHumanReview: r.caption.status === "generated" && r.image.decision === "accept" && preview !== null,
     humanReview: { image: "pending_human", editorial: "pending_human" },

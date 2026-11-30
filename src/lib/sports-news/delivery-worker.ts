@@ -3,8 +3,8 @@ import "server-only";
 /**
  * Lightweight approved-delivery worker (P0 import boundary, storage audit #59). Everything the post-approval
  * dispatch and the delivery-only cron mode need lives here: config, claim/lease, time budget, image gate and
- * the temporary auto-publish window. It must NOT import the scan pipeline (RSS, LLM editor, SigLIP/transformers/
- * onnxruntime), so server actions and approval pages do not bundle them. `worker.ts` re-exports it.
+ * the temporary auto-publish window. It must NOT import the scan pipeline (RSS, LLM editor, image acquisition/
+ * sharp), so server actions and approval pages do not bundle them. `worker.ts` re-exports it.
  * The logic below was moved verbatim from worker.ts; only `export` keywords were added.
  */
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";

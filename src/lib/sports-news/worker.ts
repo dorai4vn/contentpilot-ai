@@ -14,10 +14,10 @@ import { collectSportsNews } from "./feeds";
 import { classifyFootballRelevance } from "./football-relevance";
 import { sportsFeeds } from "./sources";
 import { dubaiDate, publishedToday } from "./publication-day";
-import { IMAGE_POLICY_VERSION } from "./image-relevance";
+import { IMAGE_POLICY_VERSION, imageSkipReason } from "./image-policy";
 import { createImageBudget } from "./image-budget";
 import type { ImageQcOutcome } from "./image-acquisition";
-import { findSportsPhotoWithFallback } from "./source-photo";
+import { findSourceSportsPhoto } from "./source-photo";
 import { readReviewNoticeConfig, sendReviewNotices } from "./review-notices";
 import { inspectTelegramSetup } from "./telegram-setup";
 import { footballPriority, scoreSportsNews, selectSportsNews, SPORTS_NEWS_DRAFT_CALL_BUDGET, SPORTS_NEWS_OUTPUT_PER_SCAN, SPORTS_SCORING_RUBRIC } from "./scoring";
@@ -223,7 +223,7 @@ export async function runSportsNews(config: Config, testDate?: string) {
     }
     const imageBudget = createImageBudget();
     const imageQc: ImageQcOutcome[] = [];
-    const photo = draft ? await findSportsPhotoWithFallback(item, draft, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); }) : null;
+    const photo = draft ? await findSourceSportsPhoto(item, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); }) : null;
     if (!testDate && !publishedToday(item.publishedAt)) return null;
     const manual = reportOf(entry);
     const result = await client.rpc("record_sports_news_event_assessment", {
@@ -246,21 +246,35 @@ export async function runSportsNews(config: Config, testDate?: string) {
           reach, freshness,
         },
         title: item.title, photo: photo?.metadata ?? null,
-        // FN11: structured rejected-candidate outcomes (binary accept/reject policy; original reason kept). No review state.
+        // IPL: structured rejected-candidate outcomes (deterministic checks; original reason kept). No review state.
         imageQc: photo ? [] : imageQc.map((o) => ({ ...o, url: o.url.slice(0, 300) })), publishedAt: new Date(item.publishedAt).toISOString(),
       },
       p_destinations: destinations,
       p_event: buildEventPayload(identity, verdict, manual) as unknown as Json,
     });
     if (result.error) throw new Error("sports_news_record_failed");
-    // FN11-B2: only an ACCEPTed image gets database evidence (hash computed by the database from the stored bytes).
-    // A failed attestation leaves the post unclaimable (fail closed) — it is never retried as an unverified send.
-    if (result.data && photo) {
-      await client.rpc("attest_sports_image", {
-        p_workspace_id: config.workspaceId, p_post_id: result.data, p_post_version: 1, p_policy_version: IMAGE_POLICY_VERSION,
-        // Digest of the exact QC-validated bytes just stored; the database recomputes and must match (hex bytea).
-        p_expected_sha256: `\\x${createHash("sha256").update(Buffer.from(photo.image, "base64")).digest("hex")}`,
+    // IPL: only an accepted article image gets database evidence (hash recomputed by the database from the stored bytes;
+    // exact-byte duplicates of another post in this workspace are refused there). A story without evidence is never
+    // claimed, delivered or auto-published; it stays a draft in review. Each skip is logged with a DISTINCT reason.
+    if (result.data && draft) {
+      const postId = result.data;
+      const skip = (reason: string) => client.rpc("record_sports_image_skip", {
+        p_workspace_id: config.workspaceId, p_project_id: config.projectId, p_post_id: postId, p_post_version: 1,
+        p_destination_id: null as unknown as string, p_stage: "record", p_reason: reason,
       }).then(() => undefined, () => undefined);
+      if (!photo) {
+        const reason = imageSkipReason(imageQc);
+        console.warn("sports_news_image_skip", { reason, outcomes: imageQc.map((o) => o.reason) });
+        await skip(reason);
+      } else {
+        const attested = await client.rpc("attest_sports_image", {
+          p_workspace_id: config.workspaceId, p_post_id: postId, p_post_version: 1, p_policy_version: IMAGE_POLICY_VERSION,
+          // Digest of the exact bytes just stored; the database recomputes and must match (hex bytea).
+          p_expected_sha256: `\\x${photo.metadata.sha256}`,
+        }).then((r) => r, () => ({ data: null, error: true }));
+        // false => duplicate of another post's exact bytes (the database logs image_duplicate) or bytes mismatch.
+        if (attested.data !== true) console.warn("sports_news_image_skip", { reason: attested.error ? "attest_failed" : "not_attested" });
+      }
     }
     return result.data && draft
       ? { id: result.data, title: draft.title, body: draft.body, publishedAt: item.publishedAt, manual } : null;

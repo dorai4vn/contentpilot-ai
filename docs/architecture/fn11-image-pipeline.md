@@ -1,3 +1,5 @@
+> **SUPERSEDED by [IPL — Image Pipeline Lite](ipl-image-pipeline.md).** SigLIP/Transformers/ONNX/Wikimedia were removed; this document is kept as history of policy `fn11-a3e.1`.
+
 # FN11 image pipeline (A1 acquisition → A2 validation → B gate)
 
 ## A1 — acquisition (`src/lib/sports-news/image-acquisition.ts`)
