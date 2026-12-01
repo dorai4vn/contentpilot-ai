@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
   listPublishDeliveries: vi.fn(),
   listProjects: vi.fn(),
   findSportsNewsReview: vi.fn(),
+  listImageGates: vi.fn(),
+  externalDestinationIds: vi.fn(),
   actions: {
     requestPublishAction: vi.fn(),
     approvePublishAction: vi.fn(),
@@ -35,6 +37,10 @@ vi.mock("next/navigation", () => ({
     throw new Error("NEXT_NOT_FOUND");
   },
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
+vi.mock("@/lib/content/image-gate", () => ({
+  listImageGates: m.listImageGates,
+  externalDestinationIds: m.externalDestinationIds,
 }));
 vi.mock("@/lib/sports-news/review", () => ({ findSportsNewsReview: m.findSportsNewsReview }));
 vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: m.loadWorkspace, routeId: (v: string) => v }));
@@ -181,6 +187,11 @@ beforeEach(() => {
   m.countPublishRequests.mockResolvedValue({ pending: 0, expired: 0, approved: 0, rejected: 0, cancelled: 0, declined: 0, all: 0 });
   m.listPostSummariesByIds.mockResolvedValue(new Map([[POST, post]]));
   m.listProjects.mockResolvedValue([]);
+  // Default: internal destination, gate not applicable (unchanged internal/manual path).
+  m.externalDestinationIds.mockResolvedValue(new Set());
+  m.listImageGates.mockImplementation(async (_ws: string, items: { requestId: string }[]) =>
+    new Map(items.map((i) => [i.requestId, { status: "not_applicable" }])),
+  );
 });
 
 describe("review page", () => {
@@ -232,25 +243,52 @@ describe("review page", () => {
 
   describe.each(["owner", "admin"] as const)("image gate on a social destination (%s)", (role) => {
     const social = { ...internalDestination, kind: "telegram", targetRef: "@kenh" };
-    const news = (hasImage: boolean) => ({
-      source_url: "https://example.com/a",
-      score: 7,
-      has_image: hasImage,
-      assessment: { publishedAt: new Date().toISOString() },
-    });
-    it("no image: approve is withheld with a truthful notice, reject stays", async () => {
+    const gate = (g: unknown) =>
+      m.listImageGates.mockImplementation(async (_ws: string, items: { requestId: string }[]) =>
+        new Map(items.map((i) => [i.requestId, g])),
+      );
+    const setup = (g: unknown, external = true) => {
       asRole(role);
       m.listPublishingDestinations.mockResolvedValue([social]);
-      m.findSportsNewsReview.mockResolvedValue(news(false));
+      m.externalDestinationIds.mockResolvedValue(external ? new Set([DEST]) : new Set());
+      gate(g);
+      m.findSportsNewsReview.mockResolvedValue({
+        source_url: "https://example.com/a",
+        score: 7,
+        has_image: true,
+        assessment: { publishedAt: new Date().toISOString() },
+      });
+    };
+    it.each([
+      ["no_image", /không có ảnh/],
+      ["image_source_invalid", /bài nguồn không hợp lệ/],
+      ["image_duplicate", /trùng/],
+      ["image_invalid", /không đọc được/],
+      ["evidence_missing", /chưa được xác minh/],
+    ])("blocked (%s): approve is withheld with the measured reason, reject stays", async (reason, text) => {
+      setup({ status: "blocked", reason });
       const markup = await reviewPage();
       expect(markup).toContain('data-testid="review-image-blocked"');
+      expect(markup).toMatch(text);
       expect(markup).not.toContain('data-testid="approve-start"');
       expect(markup).toContain('data-testid="reject-form"');
     });
-    it("image present: approval offered as before", async () => {
-      asRole(role);
-      m.listPublishingDestinations.mockResolvedValue([social]);
-      m.findSportsNewsReview.mockResolvedValue(news(true));
+    it("ok (legacy or IPL evidence): approval offered as before", async () => {
+      setup({ status: "ok" });
+      const markup = await reviewPage();
+      expect(markup).not.toContain("review-image-blocked");
+      expect(markup).toContain('data-testid="approve-start"');
+    });
+    it("unknown / read failure fails closed for an external destination but still allows reject", async () => {
+      setup({ status: "unknown" });
+      const markup = await reviewPage();
+      expect(markup).toContain('data-testid="review-image-blocked"');
+      expect(markup).toContain("Chưa xác minh được");
+      expect(markup).not.toContain('data-testid="approve-start"');
+      expect(markup).toContain('data-testid="reject-form"');
+    });
+    it("unknown on an internal destination does not block (internal path unchanged)", async () => {
+      setup({ status: "unknown" }, false);
       const markup = await reviewPage();
       expect(markup).not.toContain("review-image-blocked");
       expect(markup).toContain('data-testid="approve-start"');
@@ -365,6 +403,24 @@ describe("approvals list", () => {
     expect(all.match(/data-testid="approval-item"/g)).toHaveLength(3);
     expect(all).not.toContain('data-testid="approve-start"'); // the list itself offers no approve button
     expect(all).not.toContain("approvals-pagination");
+  });
+
+  it("a pending row blocked by the image gate shows the reason, stays selectable (for reject) and is flagged", async () => {
+    m.externalDestinationIds.mockResolvedValue(new Set([DEST]));
+    m.listImageGates.mockResolvedValue(new Map([[REQUEST, { status: "blocked", reason: "image_duplicate" }]]));
+    m.countPublishRequests.mockResolvedValue({ pending: 1, expired: 0, approved: 0, rejected: 0, cancelled: 0, declined: 0, all: 1 });
+    m.listPublishRequestsPage.mockResolvedValue({ items: [request], filter: "pending", page: 1, pageSize: 20, total: 1, totalPages: 1 });
+    const markup = await render({});
+    expect(markup).toContain('data-testid="approval-item-image-blocked"');
+    expect(markup).toMatch(/trùng/);
+    expect(markup).toContain('data-testid="bulk-item-checkbox"'); // still selectable: it can be rejected
+  });
+
+  it("non-pending rows and members never trigger a gate read", async () => {
+    asRole("member");
+    m.listPublishRequestsPage.mockResolvedValue({ items: [request], filter: "pending", page: 1, pageSize: 20, total: 1, totalPages: 1 });
+    await render({});
+    expect(m.listImageGates).not.toHaveBeenCalled();
   });
 
   it("Không duyệt tab combines rejected + cancelled; sub-filter keeps the stored statuses", async () => {

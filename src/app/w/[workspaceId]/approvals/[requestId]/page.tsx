@@ -6,6 +6,8 @@ import { notFound } from "next/navigation";
 import { contentPaths } from "@/lib/content/paths";
 import { publishPermissions } from "@/lib/content/permissions";
 import { getPost, getPostHistory } from "@/lib/content/posts";
+import { externalDestinationIds, listImageGates } from "@/lib/content/image-gate";
+import { approvalBlockedByGate, imageGateMessage } from "@/lib/content/image-gate-status";
 import { getPublishRequest } from "@/lib/content/publish-requests";
 import { isSportsNewsSourceUrl } from "@/lib/sports-news/sources";
 import { sportsArticleIsCurrent } from "@/lib/sports-news/publication-day";
@@ -77,12 +79,16 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
   const stillCurrent = post.version === request.postVersion && post.status !== "published" && post.archivedAt === null;
   const stale = news !== null && !sportsArticleIsCurrent(news.assessment);
   const decidable = status === "pending" && stillCurrent && can.decidePublish && !stale;
-  // FN12-F: for an external (social) destination the server-side image gate never sends a story without
-  // an image, so approving it would only queue a delivery that is later refused. Measured fact only:
-  // sports_news_items.has_image (this exact version) is false. The precise reason (no_image /
-  // image_source_invalid / image_duplicate / evidence missing) lives in a private table with no
-  // authorized read, so it is not shown. Reject / cancel stay available; the gate itself is unchanged.
-  const imageBlocked = socialTarget !== undefined && socialTarget !== null && news !== null && !news.has_image;
+  // FN12-R2.1: same database-derived gate status as the list and the server recheck. Unknown / read errors fail
+  // closed for external destinations. Reject / cancel stay available; the delivery gate itself is unchanged.
+  const gateRows = await listImageGates(workspace.id, [
+    { requestId: request.id, postVersion: request.postVersion, destinationId: request.destinationId },
+  ]);
+  const externalIds = await externalDestinationIds(workspace.id);
+  const isExternal = externalIds === null ? true : externalIds.has(request.destinationId);
+  const gate = gateRows.get(request.id) ?? { status: "unknown" as const };
+  const imageBlocked = approvalBlockedByGate(gate, isExternal);
+  const imageBlockedMessage = imageGateMessage(gate, isExternal);
   const cancellable =
     request.status === "pending" && (request.requestedBy === user.id || can.cancelAnyRequest);
 
@@ -237,9 +243,9 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
             ) : decidable && requested && imageBlocked ? (
               <div className="space-y-5" data-testid="decision-panel">
                 <Notice tone="warning" testId="review-image-blocked">
-                  Bản này chưa có ảnh đạt chuẩn nên hệ thống sẽ không gửi lên kênh ngoài. Không thể phê duyệt ở
-                  đây; bạn vẫn có thể từ chối hoặc hủy yêu cầu. Chưa có cách khôi phục ảnh cho phiên bản này trong
-                  giao diện.
+                  {imageBlockedMessage} Hệ thống sẽ không gửi bản tin này lên kênh ngoài nên không thể phê duyệt ở đây;
+                  bạn vẫn có thể từ chối hoặc hủy yêu cầu. Chưa có cách khôi phục hay thay ảnh cho phiên bản này
+                  trong giao diện.
                 </Notice>
                 <RejectForm workspaceId={workspace.id} requestId={request.id} />
               </div>

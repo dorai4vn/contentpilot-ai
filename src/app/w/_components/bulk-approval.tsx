@@ -36,8 +36,13 @@ export type BulkQueueItem = {
   postVersion: number;
   destinationId: string;
   destinationName: string;
-  /** Pending and decidable by the current user. */
+  /** Pending and decidable by the current user: may be selected (for approve AND reject). */
   eligible: boolean;
+  /**
+   * Why APPROVAL is refused for this row (image gate, FN12-R2.1), or null when approval is allowed. A blocked row stays
+   * selectable so it can still be rejected; it can never be approved from here (the server rechecks anyway).
+   */
+  approvalBlock: string | null;
   className: string;
   status: string;
   children: ReactNode;
@@ -97,6 +102,7 @@ export function BulkApprovalList({
   // Only ids still on the page and eligible count.
   const chosen = eligible.filter((i) => selected.has(i.requestId));
   const tooMany = chosen.length > BULK_APPROVE_MAX;
+  const chosenBlocked = chosen.filter((i) => i.approvalBlock !== null);
   const allSelected = eligible.length > 0 && chosen.length === eligible.length;
 
   // The confirmation is valid only while every confirmed item is still on the
@@ -260,6 +266,17 @@ export function BulkApprovalList({
             Đã chọn {chosen.length}/{eligible.length}
             {tooMany ? ` — tối đa ${BULK_APPROVE_MAX} mỗi lần` : ""}
           </span>
+          {chosenBlocked.length > 0 ? (
+            <span
+              className="basis-full text-xs font-medium text-amber-700 dark:text-amber-400"
+              role="status"
+              data-testid="bulk-blocked-hint"
+            >
+              {chosenBlocked.length} yêu cầu đã chọn bị chặn phê duyệt vì ảnh
+              (không thể phê duyệt, vẫn có thể từ chối). Bỏ chọn chúng để phê
+              duyệt phần còn lại.
+            </span>
+          ) : null}
           <div className="ml-auto flex flex-wrap gap-2">
             <button
               type="button"
@@ -278,7 +295,14 @@ export function BulkApprovalList({
                 setMode("approve");
                 setConfirmation(chosen);
               }}
-              disabled={busy || chosen.length === 0 || tooMany}
+              disabled={
+                busy || chosen.length === 0 || tooMany || chosenBlocked.length > 0
+              }
+              title={
+                chosenBlocked.length > 0
+                  ? "Có yêu cầu bị chặn vì ảnh trong lựa chọn: bỏ chọn chúng hoặc dùng Từ chối."
+                  : undefined
+              }
               data-testid="bulk-approve-start"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden />
@@ -536,6 +560,15 @@ export function BulkApprovalList({
                 ) : null}
                 <div className="min-w-0 flex-1">
                   {i.children}
+                  {i.approvalBlock !== null ? (
+                    <p
+                      className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-400"
+                      data-testid="approval-item-image-blocked"
+                    >
+                      Không thể phê duyệt: {i.approvalBlock} Vẫn có thể từ chối
+                      hoặc hủy.
+                    </p>
+                  ) : null}
                   {result && !result.ok ? (
                     <p
                       className="mt-2 text-xs font-medium text-red-700"

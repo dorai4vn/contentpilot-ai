@@ -18,6 +18,11 @@ import { listPublishingDestinations } from "@/lib/publishing/destinations";
 import { listWorkspaceMembers } from "@/lib/workspaces/queries";
 
 import { BulkApprovalList } from "../../_components/bulk-approval";
+import { externalDestinationIds, listImageGates } from "@/lib/content/image-gate";
+import {
+  approvalBlockedByGate,
+  imageGateMessage,
+} from "@/lib/content/image-gate-status";
 import { LocalDateTime } from "../../_components/client-ui";
 import {
   PUBLISH_STATUS_LABELS,
@@ -108,6 +113,28 @@ export default async function ApprovalsPage({
     workspaceId: workspace.id,
     postIds: shown.map((r) => r.postId),
   });
+  // FN12-R2.1: image-gate status of the visible pending rows (same RPC as the detail page and the server recheck).
+  // Only pending rows an owner/admin can decide are read (<= page size); unknown/read errors fail closed (external).
+  const decidable = shown.filter((r) => r.displayStatus === "pending" && can.decidePublish);
+  const [gates, externalIds] = decidable.length
+    ? await Promise.all([
+        listImageGates(
+          workspace.id,
+          decidable.map((r) => ({
+            requestId: r.id,
+            postVersion: r.postVersion,
+            destinationId: r.destinationId,
+          })),
+        ),
+        externalDestinationIds(workspace.id),
+      ])
+    : [new Map(), null];
+  const approvalBlockOf = (r: (typeof shown)[number]): string | null => {
+    if (!decidable.includes(r)) return null;
+    const external = externalIds === null ? true : externalIds.has(r.destinationId);
+    const gate = gates.get(r.id) ?? { status: "unknown" as const };
+    return approvalBlockedByGate(gate, external) ? imageGateMessage(gate, external) : null;
+  };
   const people = {
     roles: new Map(members.map((m) => [m.userId, m.role])),
     names: await listDisplayNames(
@@ -243,6 +270,7 @@ export default async function ApprovalsPage({
                 destinationNames,
               ),
               eligible: isPending && can.decidePublish,
+              approvalBlock: approvalBlockOf(r),
               status: r.displayStatus,
               className: `rounded-xl border p-3.5 transition sm:p-4 ${
                 isPending
