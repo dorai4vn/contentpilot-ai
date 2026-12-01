@@ -132,3 +132,6 @@ Xem `QUALITY_STANDARDS.md` (publisher mock/dry-run; test song song claim; chaos 
 
 ## 15. Quyết định mở & rủi ro
 Lưu credential (Vault vs envelope) · runtime worker (A/B/C) · mở rộng `publish_deliveries` vs bảng mới · object storage cho ảnh · Meta approval/API (Pages) · hạn mức/chính sách từng nền tảng [U] · quyền sử dụng ảnh · quota storage/backup/PITR · hiệu năng RLS ở quy mô lớn · chi phí token thật.
+
+## 16. Owner clarification — pipeline dùng chung cho Auto/Semi
+Mode không thay đổi cardinality: một accepted story × N selected eligible channels tạo N logical variants cho cả hai mode. T2 generation và QC dùng chung. T3 Auto enqueue QC-pass; Semi lưu N approval candidates (mỗi revision + destination riêng, bất biến), chỉ enqueue khi được duyệt đúng snapshot và qua gate hiện hành. Bulk approval là tập request/version/destination được người dùng xác nhận rõ, kết quả riêng từng item; reject/partial approval không làm thay đổi các item khác; edit/regenerate làm mất hiệu lực duyệt cũ đối với bản sửa. T4 kiểm mode hiện hành, stop, channel, quota, QC và image evidence; không dùng snapshot Auto để bỏ qua duyệt khi chuyển Semi. Không có đường gửi Semi một kênh riêng trong kiến trúc mục tiêu. Quyết định chi tiết transaction trước CP08.

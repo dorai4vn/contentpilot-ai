@@ -58,3 +58,6 @@ AC: mỗi chỉ số nêu nguồn dữ liệu; thiếu dữ liệu = "unknown"; 
 ## CP10 — Scale Testing & Production Hardening
 Mô phỏng 1/10/90/250/500 kênh (nghiệm thu & stress); lỗi/phục hồi; quota/bảo mật/cô lập; hosting/chi phí; rollout theo giai đoạn & rollback. **Không đăng hàng loạt thật**; các mức là mục tiêu benchmark.
 AC: báo cáo đo thật (ghi môi trường) hoặc ghi "chưa đo"; chaos tests; staged rollout checklist có rollback đã diễn tập trên môi trường tạm. Phụ thuộc CP09.
+
+## Owner clarification — phạm vi CP06–CP10
+CP06 sinh N variant đầy đủ cho cả Auto và Semi từ cùng pipeline. CP07 dùng chung queue, quota, retry và rate-limit. CP08 nghiệm thu cả Auto Publish (tự gửi QC-pass) và Semi Publish (N yêu cầu duyệt riêng đúng revision + destination; duyệt từng bài/hàng loạt có xác nhận, từ chối, chỉnh sửa và duyệt lại, duyệt một phần; chỉ gửi phần được duyệt còn hợp lệ). CP09 tách thống kê theo mode; CP10 chạy cùng kịch bản tải 1/10/90/250/500 cho cả hai, mock publisher, không gửi thật. Không thay đổi FN12 trong CP00.

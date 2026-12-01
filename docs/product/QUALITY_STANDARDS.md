@@ -36,3 +36,6 @@ Mỗi PR báo bằng tiếng Việt: base/head SHA, danh sách file, kết quả
 
 ## 6. Giới hạn đã biết của CP00
 Không truy cập DB live, không xác minh chính sách nền tảng trực tuyến (không có truy cập mạng; việc xác minh hoãn sang CP04/CP05), không đo hiệu năng; mọi mục đó được đánh dấu [U] ở các tài liệu liên quan.
+
+## 7. Acceptance bổ sung — Auto/Semi parity
+Mock N=1/10/90/250/500: cùng snapshot và dữ kiện tạo N variant mục tiêu trong cả Auto/Semi (QC fail/thiếu quota có trạng thái rõ). Auto chỉ gửi QC-pass; Semi không gửi trước duyệt, chỉ gửi tập revision/destination đã duyệt còn hợp lệ. Test duyệt một phần, bulk theo platform/brand có xác nhận, reject, edit làm mất duyệt cũ, version conflict, image gate, channel disabled, stop, Auto→Semi, concurrent approvals và duplicate delivery. Đo cả hai mode độc lập; không gửi thật.

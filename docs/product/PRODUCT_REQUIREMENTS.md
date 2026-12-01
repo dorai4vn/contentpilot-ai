@@ -61,3 +61,6 @@ Content Studio, AI Agent; lịch đăng (calendar) mới; media library mới; A
 
 ## 7. Câu hỏi/quyết định mở
 Xem `CP00_AUDIT_AND_DECISIONS.md` §4–§6 và `SYSTEM_ARCHITECTURE.md` §12.
+
+## 8. Owner clarification — Auto Publish và Semi Publish (bắt buộc)
+Cả hai mode dùng chung RSS, snapshot N kênh đủ điều kiện được chọn, N variant riêng có ảnh hợp lệ và emoji ngữ cảnh (CR05), profile, QC, quota và delivery queue. Auto tự gửi variant đạt QC; Semi tạo yêu cầu duyệt riêng cho mỗi variant revision bất biến + destination đạt QC, cho phép duyệt/từ chối từng bài hoặc duyệt hàng loạt có xác nhận rõ phạm vi (theo platform/brand hoặc toàn bộ tập được chọn), duyệt một phần và chỉnh sửa tạo revision mới cần duyệt lại. Chỉ gửi đúng snapshot đã duyệt và vẫn đạt gate hiện hành. Off dừng cả hai. AC03/AC09/AC10 áp dụng cùng workload cho Auto và Semi; không giới hạn Semi về một kênh. QC fail được giữ lý do, không tự gửi.
