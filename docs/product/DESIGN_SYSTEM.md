@@ -19,7 +19,22 @@ Phông Inter; Lucide icons; radius 8–12 px; bóng `--shadow-card/--shadow-rais
 Mọi token mới (trạng thái success/warning/danger/info, màu biểu đồ) phải khai báo thành biến ngữ nghĩa cho cả Light và Dark và **kiểm tra tương phản WCAG AA** (≥4,5:1 chữ thường, ≥3:1 thành phần UI lớn/biểu đồ) trước khi dùng — chưa có bảng tương phản đã đo cho token mới trong CP00 [U].
 
 ## 3. Cấu trúc điều hướng 2.0
-Sidebar HUB (CP01/CP03): Overview · Newsroom (CP02) · Automation · Review Queue · Channels & Groups (CP04) · Profiles (CP05) · Activity/Analytics (CP09) · Settings. **Content Studio và AI Agent giữ nguyên làm điều hướng phụ (đóng băng).** Chọn HUB: ghi nhớ mặc định hợp lệ phía server.
+Sidebar (CP01/CP03), giữ nhãn **Auto Post** đã được Owner duyệt:
+```
+Overview                       (toàn cục)
+Social Automation
+  └ Football HUB
+      ├ Newsroom               (CP02)
+      ├ Chờ duyệt
+      ├ Auto Post              (Auto/Semi/Off — FN12)
+      ├ Social Channels        (CP04)
+      ├ Content Profiles       (CP05)
+      ├ Publishing Queue       (CP07)
+      └ Analytics              (CP09)
+Content Studio                 (toàn cục, đóng băng, giữ nguyên)
+Settings                       (toàn cục; quản lý HUB — CP03)
+```
+Mục chưa có milestone triển khai không hiển thị số liệu giả: ẩn hoặc trạng thái "Chưa có dữ liệu"/"Sắp có", không placeholder KPI. AI Agent giữ nguyên là điều hướng phụ (đóng băng). Chọn HUB: ghi nhớ mặc định hợp lệ phía server.
 
 ## 4. Thành phần
 Thẻ bài viết (thumbnail thật, điểm + bằng chứng, trạng thái xuất bản); bảng kênh có phân trang server, bộ lọc, thao tác hàng loạt có xác nhận; badge trạng thái (enabled/disabled/health/unknown); hộp thoại xác nhận cho thao tác nguy hiểm (bật Auto, Emergency Stop) hiển thị phạm vi (HUB/nhóm/kênh); trạng thái loading/empty/error cho mọi danh sách.

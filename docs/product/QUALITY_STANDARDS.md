@@ -22,9 +22,9 @@
 | CP03 | zod HUB | HUB mới inert; archive; cô lập | e2e Settings | không kế thừa credential/auto |
 | CP04 | validate target, mã hoá/giải mã credential | RLS credential (client không đọc được); bulk | health-check mock (0 lần gửi tin) | thêm kênh không đổi ENV |
 | CP05 | resolver kế thừa (property test: mandatory thắng) | revision bất biến | golden profile | chính sách chưa xác minh bị gắn cờ |
-| CP06 | LLM giả: variant khác biệt, emoji, facts-only QC, ngân sách token | unique `(story,channel)`, asset 1/story, chặn chéo story | snapshot QC | không gọi API ảnh sinh; 0 AI cho ảnh |
-| CP07 | backoff/jitter, phân loại outcome | claim song song không trùng (`SKIP LOCKED`), lease hết hạn, `outcome_unknown` không resend | benchmark worker với MockPublisher | fair scheduling, rate-limit |
-| CP08 | mode × stop × quota | quota đồng thời không vượt; stop chặn lời gọi ngoài | hồi quy toàn bộ `tests/db/9x`, `worker-*.test.ts` | giữ hành vi 1 kênh FN12 |
+| CP06 | LLM giả: variant khác biệt, emoji, facts-only QC, ngân sách token (đặt chỗ nguyên tử); CR13 fallback ảnh (fetch/search giả): **dương** — RSS+bài gốc thiếu, ứng viên allow-list hợp lệ → asset `source_kind=search`; **âm** — RSS/bài gốc hợp lệ thì *không* tìm kiếm, host ngoài allow-list/IP riêng/redirect nội bộ, MIME/size sai, thiếu provenance/quyền, ảnh không liên quan (stock), ảnh story khác → từ chối/skip | unique `(hub,story,channel)`, asset 1/story, chặn chéo story, derivative hash/spec | snapshot QC | không gọi API ảnh sinh; 0 AI cho ảnh; không dịch vụ ảnh AI trả phí; CR13 chỉ chạy khi Owner duyệt CP06 |
+| CP07 | backoff/jitter, phân loại outcome | claim song song không trùng (`SKIP LOCKED`), generation job lease/recover, lease hết hạn, `outcome_unknown` không resend, variant revision mới không gửi lần 2 cùng `(story,channel)` | benchmark worker với MockPublisher | fair scheduling, rate-limit |
+| CP08 | mode × stop × quota; Auto→Semi không gửi variant chưa duyệt | quota reserve/consume/release đồng thời không vượt và không đếm đôi; sau khi worker quan sát stop không có lần gửi mới; stop kênh/nhóm không đổi mode HUB; cuộc gọi in-flight đối soát | hồi quy toàn bộ `tests/db/9x`, `worker-*.test.ts` | giữ hành vi 1 kênh FN12 |
 | CP09 | tổng hợp, unknown≠0 | RPC analytics + RLS | e2e dashboard | không KPI bịa |
 | CP10 | — | chaos/failover tạm | mô phỏng 1/10/90/250/500 | báo cáo đo thật hoặc "chưa đo" |
 
@@ -35,4 +35,4 @@ Checklist tự động (bản ghi kết quả + mã lý do): (1) facts ⊆ canon
 Mỗi PR báo bằng tiếng Việt: base/head SHA, danh sách file, kết quả check thực tế, giới hạn/blocker; không tuyên bố đạt khi chưa chạy.
 
 ## 6. Giới hạn đã biết của CP00
-Không truy cập DB live, không xác minh chính sách nền tảng trực tuyến, không đo hiệu năng; mọi mục đó được đánh dấu [U] ở các tài liệu liên quan.
+Không truy cập DB live, không xác minh chính sách nền tảng trực tuyến (không có truy cập mạng; việc xác minh hoãn sang CP04/CP05), không đo hiệu năng; mọi mục đó được đánh dấu [U] ở các tài liệu liên quan.

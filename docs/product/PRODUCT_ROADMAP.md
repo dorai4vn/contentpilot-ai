@@ -40,16 +40,16 @@ Kế thừa HUB → Platform → Brand → Channel, quy tắc biên tập có ve
 AC: resolver kế thừa thuần (pure function) có test property: rule `mandatory` luôn thắng; mỗi revision bất biến; xác minh chính sách chính thức tại thời điểm làm, mục chưa xác minh được gắn cờ [U]; không giả định quyền vô hạn. Phụ thuộc CP04.
 
 ## CP06 — Content Variant Engine & Shared Images
-Canonical source/facts; batch theo nền tảng; biến thể phân biệt theo khán giả; QC/regenerate theo variant; ngân sách token; asset ảnh dùng chung. Không AI image.
-AC: xem CR03/05/07/08/11–16. Kiểm thử bằng LLM giả (test double chỉ trong unit test) + fixture; đo token thật chỉ khi Owner cho phép gọi AI. Phụ thuộc CP05.
+Canonical source/facts; batch theo nền tảng; biến thể phân biệt theo khán giả; QC/regenerate theo variant; ngân sách token; asset ảnh dùng chung. Không AI image. **Bao gồm CR13 (đã duyệt): fallback tìm ảnh Internet sau RSS và ảnh bài gốc** — chỉ triển khai khi Owner duyệt milestone CP06, qua cổng nguồn/quyền/provenance/liên quan/SSRF/size/MIME/QC; không ảnh AI, không dịch vụ ảnh AI trả phí, không stock không liên quan.
+AC: xem CR03/05/07/08/11–16 (test dương/âm của CR13 ở `PRODUCT_REQUIREMENTS.md` AC13). Kiểm thử bằng LLM giả (test double chỉ trong unit test) + fixture; đo token thật chỉ khi Owner cho phép gọi AI. Phụ thuộc CP05.
 
 ## CP07 — Publishing Queue & Delivery Workers
 Job bền vững có giới hạn, lease, concurrency, lập lịch công bằng, rate-limit theo nền tảng/bot/kênh, retry/backoff, đối soát kết quả không xác định (không retry mù), idempotency, DLQ, benchmark worker runtime; tách sinh nội dung và gửi.
-AC: test: 2 worker song song không claim trùng; lease hết hạn → `outcome_unknown` → reconcile, không resend; backoff có jitter; DLQ sau N lần. Benchmark runtime với publisher mock. Phụ thuộc CP04, CP06.
+AC: test: 2 worker song song không claim trùng; job sinh nội dung bền vững và job giao tách biệt; lease hết hạn khi đang `sending` → `outcome_unknown` → reconcile, không resend (hiện hữu: `next_attempt_at=NULL` đã chặn auto-reclaim — CP07 làm nó tường minh); backoff có jitter; DLQ sau N lần. Benchmark runtime với publisher mock. Phụ thuộc CP04, CP06.
 
 ## CP08 — Multi-Channel Auto Post
 Tích hợp FN12 Auto/Semi/Off; snapshot kênh đủ điều kiện đã chọn; kiểm lại enabled/stop **trước mỗi cuộc gọi ngoài**; quota source vs variant vs delivery; duyệt đúng version + đích; dedup từng kênh; image gate; Emergency Stop HUB/nhóm/kênh; giữ hành vi 1 kênh.
-AC: test hồi quy toàn bộ `worker-*.test.ts`, `tests/db/9x`; stop giữa chừng → 0 cuộc gọi ngoài sau thời điểm stop (mock đếm lời gọi); quota đồng thời không vượt (DB concurrency test). Phụ thuộc CP07.
+AC: test hồi quy toàn bộ `worker-*.test.ts`, `tests/db/9x`; sau khi worker quan sát stop → 0 lần gửi *mới* (mock đếm lời gọi; cuộc gọi đã rời đi được đối soát, không hứa 0 tuyệt đối do TOCTOU); stop nhóm/kênh không chuyển cả HUB sang Off; Auto→Semi không gửi variant chưa duyệt bằng snapshot cũ; quota đặt chỗ nguyên tử, đồng thời không vượt (DB concurrency test). Phụ thuộc CP07.
 
 ## CP09 — Multi-Channel Analytics
 Hiệu suất nguồn RSS, chất lượng, giao theo nền tảng/thương hiệu/kênh, chi phí AI, chỉ số hàng đợi/worker, chẩn đoán lỗi, unknown vs zero, nối tiếp telemetry FN12.
