@@ -138,7 +138,7 @@ it("FN12 Live Monitor shows real recorded data, unknown states, and keeps every 
 
 it("FN12-D Publication Analytics: confirmed vs quota attempts, explicit unmeasured/no-history labels, chart from stored scans, read failure isolated", async () => {
   const NOW = "2026-11-29T10:00:00Z";
-  const day = (over: Record<string, unknown>) => ({ day: "2026-11-29", confirmed: 3, attempts: 5, failed: 1, uncertain: 0, sending: 1, scans: 2, scans_finished: 2, outcomes: { completed: 2 }, coverage: "full",
+  const day = (over: Record<string, unknown>) => ({ day: "2026-11-29", confirmed: 3, attempts: 5, failed: 1, uncertain: 0, sending: 1, scans: 2, scans_finished: 2, outcomes: { completed: 2 }, coverage: "partial",
     counters: { drafted: { sum: 6, runs: 2 }, semanticDuplicates: { sum: 1, runs: 2 } }, ...over });
   const analytics = { server_now: NOW, time_zone: "Asia/Dubai", telemetry_since: "2026-11-28T06:00:00Z",
     days: [day({}), day({ day: "2026-11-28", confirmed: 2, attempts: 2, failed: 0, sending: 0, coverage: "partial", counters: {} }),

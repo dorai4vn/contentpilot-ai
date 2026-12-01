@@ -230,10 +230,7 @@ describe("review page", () => {
     for (const fn of Object.values(m.actions)) expect(fn).not.toHaveBeenCalled();
   });
 
-  describe.each([
-    ["owner", true],
-    ["admin", true],
-  ] as const)("image gate on a social destination (%s)", (role) => {
+  describe.each(["owner", "admin"] as const)("image gate on a social destination (%s)", (role) => {
     const social = { ...internalDestination, kind: "telegram", targetRef: "@kenh" };
     const news = (hasImage: boolean) => ({
       source_url: "https://example.com/a",

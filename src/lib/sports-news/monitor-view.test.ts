@@ -131,7 +131,7 @@ describe("FN12 retry-aware next scan mirrors begin_sports_scan", () => {
 });
 
 describe("FN12-D analytics view-model", () => {
-  const day = (over: Record<string, unknown> = {}) => ({ day: "2026-11-29", confirmed: 3, attempts: 5, failed: 1, uncertain: 0, sending: 1, scans: 4, scans_finished: 3, outcomes: { completed: 3 }, coverage: "full", counters: { drafted: { sum: 6, runs: 3 } }, ...over });
+  const day = (over: Record<string, unknown> = {}) => ({ day: "2026-11-29", confirmed: 3, attempts: 5, failed: 1, uncertain: 0, sending: 1, scans: 4, scans_finished: 3, outcomes: { completed: 3 }, coverage: "partial", counters: { drafted: { sum: 6, runs: 3 } }, ...over });
   const payload = (days: unknown[], scans: unknown[] = []) => ({ server_now: new Date(NOW).toISOString(), time_zone: "Asia/Dubai", telemetry_since: null, days, scans });
   it("parses real payloads, rejects malformed ones, and keeps unmeasured keys null (never 0)", () => {
     const parsed = parseAnalytics(payload([day()]))!;
@@ -139,6 +139,7 @@ describe("FN12-D analytics view-model", () => {
     expect(measuredCounter(parsed.days[0], "imagesRejected")).toBeNull();
     expect(parseAnalytics({ days: "x" })).toBeNull();
     expect(parseAnalytics(payload([day({ coverage: "invented" })]))).toBeNull();
+    expect(parseAnalytics(payload([day({ coverage: "full" })]))).toBeNull(); // full coverage can never be proven
   });
   it("shows exclusive auto fates only when all are measured and sum to the attempts", () => {
     const ok = { autoAttempted: 4, autoDelivered: 1, autoDeliveryFailed: 1, autoImageRejected: 1, autoClaimDenied: 1, autoErrored: 0 };

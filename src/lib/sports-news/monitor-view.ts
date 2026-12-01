@@ -173,7 +173,7 @@ const analytics = z.object({
   days: z.array(z.object({
     day: z.string(), confirmed: z.number(), attempts: z.number(), failed: z.number(), uncertain: z.number(), sending: z.number(),
     scans: z.number(), scans_finished: z.number(), outcomes: z.record(z.string(), z.number()),
-    coverage: z.enum(["none", "partial", "full"]), counters: z.record(z.string(), measured),
+    coverage: z.enum(["none", "partial"]), counters: z.record(z.string(), measured),
   })),
   scans: z.array(z.object({
     id: z.string(), scan_seq: z.number().nullable(), is_retry: z.boolean(), started_at: z.string(), finished_at: z.string().nullable(),
@@ -219,4 +219,4 @@ export function exclusiveFates(counters: Record<string, number>): Record<string,
   return total === counters.autoAttempted ? Object.fromEntries(AUTO_FATE_KEYS.map(([key]) => [key, counters[key] ?? 0])) : null;
 }
 
-export const COVERAGE_TEXT = { none: "Chưa có dữ liệu telemetry cho ngày này", partial: "Telemetry chỉ có từ giữa ngày", full: "Đủ dữ liệu telemetry" } as const;
+export const COVERAGE_TEXT = { none: "Chưa có dữ liệu telemetry cho ngày này", partial: "Telemetry có thể chưa đầy đủ (không xác nhận được toàn bộ ngày)" } as const;

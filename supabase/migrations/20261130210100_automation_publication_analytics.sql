@@ -125,9 +125,9 @@ begin
         'scans_finished', (select count(*) from sc where sc.day = d.day and sc.finished_at is not null),
         'outcomes', (select coalesce(jsonb_object_agg(o.outcome, o.n), '{}'::jsonb) from
             (select sc.outcome, count(*) n from sc where sc.day = d.day and sc.outcome is not null group by sc.outcome) o),
-        -- none: telemetry did not exist yet; partial: the day that contains the first retained scan; full: every scan since is retained.
-        'coverage', case when v_oldest is null or ((d.day + 1)::timestamp at time zone 'Asia/Dubai') <= v_oldest then 'none'
-                         when (d.day::timestamp at time zone 'Asia/Dubai') < v_oldest then 'partial' else 'full' end,
+        -- none: no retained scan on or after this day. partial: some telemetry exists, but completeness can NOT be proven
+        -- (retention prunes old scans, the worker may have been off, telemetry writes are best-effort), so 'full' is never claimed.
+        'coverage', case when v_oldest is null or ((d.day + 1)::timestamp at time zone 'Asia/Dubai') <= v_oldest then 'none' else 'partial' end,
         'counters', (select coalesce(jsonb_object_agg(k.key, jsonb_build_object('sum', k.total, 'runs', k.runs)), '{}'::jsonb)
                        from keyed k where k.day = d.day)
       ) order by d.day desc) from d),

@@ -125,6 +125,48 @@ describe("runSportsNews semantic deduplication", () => {
     expect(db.send).not.toHaveBeenCalled();
   });
 
+  describe("FN12 image counters (imagesAccepted only on attestation === true)", () => {
+    const RUN = "99999999-9999-4999-8999-999999999999";
+    const PHOTO = () => ({ image: "aW1hZ2U=", metadata: { source: "test", sha256: createHash("sha256").update(Buffer.from("aW1hZ2U=", "base64")).digest("hex") } });
+    /** Last measured value per counter key, from the worker's real update_sports_run calls (none are invented here). */
+    const measured = () => {
+      const out: Record<string, number> = {};
+      for (const [n, a] of db.rpc.mock.calls) if (n === "update_sports_run") Object.assign(out, (a as { p_counters: Record<string, number> }).p_counters);
+      return out;
+    };
+    async function run(attest: (() => unknown) | null, withPhoto: boolean) {
+      db.photo = withPhoto ? PHOTO() : null;
+      const original = db.rpc.getMockImplementation()!;
+      db.rpc.mockImplementation(async (name: string, args: unknown) => {
+        if (name === "start_sports_run") return { data: RUN, error: null };
+        if (name === "update_sports_run" || name === "record_sports_run_event" || name === "record_sports_run_feed") return { data: null, error: null };
+        if (name === "attest_sports_image") return attest!();
+        return original(name, args);
+      });
+      feed(article("[9] Real Madrid thắng Barcelona 2-1 ở Siêu kinh điển", "Real Madrid thắng Barca.", "https://a.vn/c"));
+      await runSportsNews(readSportsNewsConfig());
+      return measured();
+    }
+
+    it("attested true => imagesAccepted 1, imagesRejected 0", async () => {
+      expect(await run(() => ({ data: true, error: null }), true)).toMatchObject({ drafted: 1, imagesAccepted: 1, imagesRejected: 0 });
+    });
+    it("attested false (duplicate / bytes mismatch) => not accepted, counted rejected", async () => {
+      expect(await run(() => ({ data: false, error: null }), true)).toMatchObject({ drafted: 1, imagesAccepted: 0, imagesRejected: 1 });
+    });
+    it("attestation error (rpc error) => not accepted", async () => {
+      expect(await run(() => ({ data: null, error: { message: "boom" } }), true)).toMatchObject({ imagesAccepted: 0, imagesRejected: 1 });
+    });
+    it("attestation throws => not accepted, the run still completes", async () => {
+      expect(await run(() => { throw new Error("network"); }, true)).toMatchObject({ drafted: 1, imagesAccepted: 0, imagesRejected: 1 });
+    });
+    it("missing image => no attestation call, rejected 1, accepted 0", async () => {
+      const m = await run(() => { throw new Error("must not be called"); }, false);
+      expect(m).toMatchObject({ imagesAccepted: 0, imagesRejected: 1 });
+      expect(db.rpc.mock.calls.some(([n]) => n === "attest_sports_image")).toBe(false);
+    });
+  });
+
   it("suppresses a rewrite (reversed team order, other source) of an accepted post and records evidence, before any AI assessment", async () => {
     seed("Lille hạ Bayern 1-0 ở Champions League", "Lille thắng Bayern Munich.", "https://a.vn/1");
     feed(article("[9] Bayern thua sốc Lille 0-1 tại C1", "Bayern Munich gục ngã. Champions League.", "https://b.vn/1"));

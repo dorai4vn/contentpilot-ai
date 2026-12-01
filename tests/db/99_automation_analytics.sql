@@ -134,8 +134,9 @@ select pg_temp.check_an((select sum((x->'outcomes'->>'completed')::int) = 2 and 
 -- coverage: telemetry exists only since the oldest retained scan (r1, 3h ago)
 select pg_temp.check_an((select bool_and(x->>'coverage' = case
       when (x->>'day')::date < (((:'a'::jsonb)->>'telemetry_since')::timestamptz at time zone 'Asia/Dubai')::date then 'none'
-      when (x->>'day')::date = (((:'a'::jsonb)->>'telemetry_since')::timestamptz at time zone 'Asia/Dubai')::date then 'partial' else 'full' end)
-  from jsonb_array_elements((:'a'::jsonb)->'days') x), 'coverage: none before the first retained scan, partial on its day, full after (history is never invented)');
+      else 'partial' end)
+  from jsonb_array_elements((:'a'::jsonb)->'days') x), 'coverage: none before the first retained scan, otherwise partial (full is never claimed from the oldest retained run alone)');
+select pg_temp.check_an(not exists (select 1 from jsonb_array_elements((:'a'::jsonb)->'days') x where x->>'coverage' = 'full'), 'coverage is never full');
 select pg_temp.check_an((select count(*) filter (where x->>'coverage' = 'none') >= 3 from jsonb_array_elements((:'a'::jsonb)->'days') x), 'days before telemetry started are labelled none (explicit, not zero)');
 
 -- retention: delivery-only ticks cannot push the newest scans out of the monitor's bounded history
