@@ -1,4 +1,4 @@
-import { AlertTriangle, Clock3, Power } from "lucide-react";
+import { AlertTriangle, ChartColumn, History, MonitorDot, SlidersHorizontal, Send } from "lucide-react";
 import type { Metadata } from "next";
 
 import { sportsControlTarget } from "@/lib/sports-news/control-target";
@@ -46,23 +46,30 @@ export default async function AutomationPage({ params, searchParams }: PageProps
 
   return (
     <div className="football-page space-y-6">
-      <div className="football-page-header"><div><p className="football-eyebrow">Social Automation</p><h1>Auto Post</h1><p>Tự động thu thập RSS, viết lại, tìm ảnh và đăng bài lên các kênh social của brand.</p></div></div>
+      <div className="football-page-header"><div><p className="football-eyebrow">Social Automation</p><h1>Auto Post</h1><p>Tự động thu thập RSS, viết lại, tìm ảnh và đăng bài lên các kênh social của brand.</p><p className="football-page-tagline">ContentPilot AI · Tự động đăng tin mỗi ngày trên các kênh social brand</p></div></div>
       {query.status ? <p role="status" className="football-feedback">{query.status === "mode-auto" ? "Đã chuyển sang Auto Publish. Chỉ áp dụng cho bài tạo từ bây giờ." : query.status === "mode-semi" ? "Đã chuyển sang Semi Publish. Bài mới chờ duyệt trước khi gửi." : query.status === "mode-off" ? "Đã tắt Auto Post. Không quét RSS, không gọi AI và không gửi bài." : query.status === "scoring" ? "Đã lưu tiêu chuẩn xuất bản. Áp dụng từ lượt quét tiếp theo." : "Đã lưu."}</p> : null}
       {query.error ? <p role="alert" className="football-feedback is-error">Không lưu được cấu hình. Kiểm tra quyền và giới hạn rồi thử lại.</p> : null}
-      <LiveMonitor monitor={monitorResult?.error ? null : parseMonitor(monitorResult?.data)} mode={mode} lastScanAt={current.last_scan_at} intervalHours={current.scan_interval_hours} dailyQuota={current.daily_quota} />
-      <PublicationAnalytics analytics={analyticsResult?.error ? null : parseAnalytics(analyticsResult?.data)} dailyQuota={current.daily_quota} />
-      <section className="football-panel p-6" aria-label="Chế độ Auto Post">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div><p className="football-eyebrow">Chế độ hiện tại</p><h2 className="text-xl font-bold">{mode === "auto" ? "Auto Publish" : mode === "semi" ? "Semi Publish" : "Off"}</h2><p className="mt-2 text-sm text-slate-600">ContentPilot AI · Tự động đăng tin mỗi ngày trên các kênh social brand</p></div>
-          <span className={`football-state ${mode === "auto" ? "is-on" : ""}`}><Power size={15} aria-hidden="true" />{mode === "auto" ? "Đang tự đăng" : mode === "semi" ? "Chờ duyệt trước khi gửi" : "Đã tắt"}</span>
-        </div>
-        <div className="football-control-details">
-          {mode === "auto" && active ? <p><Clock3 size={16} aria-hidden="true" /> Liên tục từ <time dateTime={active.starts_at}>{when(active.starts_at)}</time>, đến khi đổi chế độ</p> : null}
-          <p>Tối đa {current.posts_per_scan} bài mỗi lượt quét (mỗi {current.scan_interval_hours} giờ, gộp mọi nguồn RSS) · tối đa {current.daily_quota} bài mỗi ngày (giới hạn cứng, không phải mục tiêu)</p>
-        </div>
+      <section className="football-group" aria-labelledby="group-live-monitor">
+        <h2 id="group-live-monitor" className="football-group-title"><MonitorDot size={24} strokeWidth={2} aria-hidden="true" />Live Monitor</h2>
+      <LiveMonitor monitor={monitorResult?.error ? null : parseMonitor(monitorResult?.data)} mode={mode} lastScanAt={current.last_scan_at} intervalHours={current.scan_interval_hours} dailyQuota={current.daily_quota} postsPerScan={current.posts_per_scan} activeSince={mode === "auto" && active ? active.starts_at : null} />
+      <section className="football-panel p-6" aria-label="Cấu hình chấm điểm">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="football-feature-title"><SlidersHorizontal size={18} strokeWidth={2} aria-hidden="true" />Tiêu chuẩn xuất bản</h3><p className="mt-1 text-sm text-slate-600">Áp dụng từ lượt quét tiếp theo. Bài cũ giữ điểm và cấu hình lúc được chấm.</p></div><span className="text-xs text-slate-500">Phiên bản {scoring?.version ?? 0}</span></div>
+        {canManage ? <>
+          <form action={saveScoring} className="football-control-form" data-testid="scoring-form">
+            <input type="hidden" name="workspaceId" value={workspace.id} />
+            <label>Threshold (0–10)<input name="threshold" type="number" min="0" max="10" step="0.1" defaultValue={scoring?.threshold ?? 8} required /></label>
+            <label>Popularity (%)<input name="reach" type="number" min="0" max="100" step="1" defaultValue={scoring?.reach_weight ?? 30} required /></label>
+            <label>Importance (%)<input name="importance" type="number" min="0" max="100" step="1" defaultValue={scoring?.importance_weight ?? 25} required /></label>
+            <label>Recency (%)<input name="freshness" type="number" min="0" max="100" step="1" defaultValue={scoring?.freshness_weight ?? 25} required /></label>
+            <label>Engagement (%)<input name="engagement" type="number" min="0" max="100" step="1" defaultValue={scoring?.engagement_weight ?? 20} required /></label>
+            <label>Fallback mode<select name="fallback" defaultValue={scoring?.fallback_mode ?? "highest"}><option value="highest">Lấy tin điểm cao nhất</option><option value="strict">Không chọn tin</option></select></label>
+            <button type="submit" className="football-action">Lưu</button>
+          </form>
+          <form action={resetScoring} className="mt-4"><input type="hidden" name="workspaceId" value={workspace.id} /><button type="submit" className="football-reset">Đặt lại 8 điểm · 30/25/25/20</button></form>
+        </> : <p className="mt-4 text-sm text-slate-600">Ngưỡng {scoring?.threshold ?? 8}/10 · Trọng số {scoring?.reach_weight ?? 30}/{scoring?.importance_weight ?? 25}/{scoring?.freshness_weight ?? 25}/{scoring?.engagement_weight ?? 20} · {scoring?.fallback_mode === "strict" ? "Chỉ lấy tin đạt ngưỡng" : "Lấy tin điểm cao nhất nếu chưa đạt ngưỡng"}</p>}
       </section>
       {canManage ? <section className="football-panel p-6" aria-label="Phương thức xuất bản">
-        <h2 className="text-lg font-bold">Phương thức xuất bản</h2>
+        <h3 className="football-feature-title"><Send size={18} strokeWidth={2} aria-hidden="true" />Phương thức xuất bản</h3>
         <p className="mt-2 text-sm text-slate-600">Đổi chế độ không tự gửi lại bài cũ. Auto chỉ áp dụng cho bài tạo sau thời điểm bật.</p>
         <form action={setAutomationMode} className="football-mode-form" data-testid="mode-form">
           <input type="hidden" name="workspaceId" value={workspace.id} />
@@ -80,26 +87,15 @@ export default async function AutomationPage({ params, searchParams }: PageProps
           <button type="submit" className="football-action">Lưu</button>
         </form>
       </section> : null}
-      {canManage && mode === "auto" ? <section className="football-panel p-6" aria-label="Dừng khẩn cấp"><h2 className="flex items-center gap-2 text-lg font-bold"><AlertTriangle size={18} aria-hidden="true" /> Emergency Stop</h2><p className="mt-2 text-sm text-slate-600">Dừng tự đăng ngay và chuyển về Off: không quét RSS, không gọi AI, không gửi bài.</p><form action={emergencyStop} className="mt-4"><input type="hidden" name="workspaceId" value={workspace.id} /><input type="hidden" name="dailyQuota" value={current.daily_quota} /><input type="hidden" name="scanIntervalHours" value={current.scan_interval_hours} /><input type="hidden" name="postsPerScan" value={current.posts_per_scan} /><button type="submit" className="football-stop">Dừng khẩn cấp (Off)</button></form></section> : null}
+      {canManage && mode === "auto" ? <section className="football-panel p-6" aria-label="Dừng khẩn cấp"><h3 className="football-feature-title"><AlertTriangle size={18} strokeWidth={2} aria-hidden="true" /> Emergency Stop</h3><p className="mt-2 text-sm text-slate-600">Dừng tự đăng ngay và chuyển về Off: không quét RSS, không gọi AI, không gửi bài.</p><form action={emergencyStop} className="mt-4"><input type="hidden" name="workspaceId" value={workspace.id} /><input type="hidden" name="dailyQuota" value={current.daily_quota} /><input type="hidden" name="scanIntervalHours" value={current.scan_interval_hours} /><input type="hidden" name="postsPerScan" value={current.posts_per_scan} /><button type="submit" className="football-stop">Dừng khẩn cấp (Off)</button></form></section> : null}
+      </section>
+      <section className="football-group" aria-labelledby="group-analytics">
+        <h2 id="group-analytics" className="football-group-title"><ChartColumn size={24} strokeWidth={2} aria-hidden="true" />Analytics</h2>
+      <PublicationAnalytics analytics={analyticsResult?.error ? null : parseAnalytics(analyticsResult?.data)} dailyQuota={current.daily_quota} />
       <section className="football-panel p-6" aria-label="Nhật ký chế độ">
-        <h2 className="text-lg font-bold">Lịch sử thao tác</h2>
+        <h3 className="football-feature-title"><History size={18} strokeWidth={2} aria-hidden="true" />Lịch sử thao tác</h3>
         {events.length ? <ul className="football-mode-log">{events.map((event, index) => <li key={`${event.created_at}-${index}`}><time dateTime={event.created_at}>{when(event.created_at)}</time><span>{event.from_mode.toUpperCase()} → {event.to_mode.toUpperCase()} · {event.daily_quota}/ngày{event.scan_interval_hours ? ` · ${event.scan_interval_hours}h · ${event.posts_per_scan} bài/lượt` : ""}</span></li>)}</ul> : <p className="mt-2 text-sm text-slate-600">Chưa có thay đổi chế độ nào.</p>}
       </section>
-      <section className="football-panel p-6" aria-label="Cấu hình chấm điểm">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Tiêu chuẩn xuất bản</h2><p className="mt-1 text-sm text-slate-600">Áp dụng từ lượt quét tiếp theo. Bài cũ giữ điểm và cấu hình lúc được chấm.</p></div><span className="text-xs text-slate-500">Phiên bản {scoring?.version ?? 0}</span></div>
-        {canManage ? <>
-          <form action={saveScoring} className="football-control-form" data-testid="scoring-form">
-            <input type="hidden" name="workspaceId" value={workspace.id} />
-            <label>Threshold (0–10)<input name="threshold" type="number" min="0" max="10" step="0.1" defaultValue={scoring?.threshold ?? 8} required /></label>
-            <label>Popularity (%)<input name="reach" type="number" min="0" max="100" step="1" defaultValue={scoring?.reach_weight ?? 30} required /></label>
-            <label>Importance (%)<input name="importance" type="number" min="0" max="100" step="1" defaultValue={scoring?.importance_weight ?? 25} required /></label>
-            <label>Recency (%)<input name="freshness" type="number" min="0" max="100" step="1" defaultValue={scoring?.freshness_weight ?? 25} required /></label>
-            <label>Engagement (%)<input name="engagement" type="number" min="0" max="100" step="1" defaultValue={scoring?.engagement_weight ?? 20} required /></label>
-            <label>Fallback mode<select name="fallback" defaultValue={scoring?.fallback_mode ?? "highest"}><option value="highest">Lấy tin điểm cao nhất</option><option value="strict">Không chọn tin</option></select></label>
-            <button type="submit" className="football-action">Lưu</button>
-          </form>
-          <form action={resetScoring} className="mt-4"><input type="hidden" name="workspaceId" value={workspace.id} /><button type="submit" className="football-reset">Đặt lại 8 điểm · 30/25/25/20</button></form>
-        </> : <p className="mt-4 text-sm text-slate-600">Ngưỡng {scoring?.threshold ?? 8}/10 · Trọng số {scoring?.reach_weight ?? 30}/{scoring?.importance_weight ?? 25}/{scoring?.freshness_weight ?? 25}/{scoring?.engagement_weight ?? 20} · {scoring?.fallback_mode === "strict" ? "Chỉ lấy tin đạt ngưỡng" : "Lấy tin điểm cao nhất nếu chưa đạt ngưỡng"}</p>}
       </section>
     </div>
   );

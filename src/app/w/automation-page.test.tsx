@@ -159,11 +159,74 @@ it("FN12-D Publication Analytics: confirmed vs quota attempts, explicit unmeasur
   expect(html).toContain("không phải các nhóm loại trừ nhau");
   expect(html).toMatch(/data-scan="s1"[\s\S]*data-scan="s2"/); // chart is chronological, one bar per stored scan
   expect(html).toContain("2 thành công, 1 lỗi");
-  expect(html.indexOf("Thống kê xuất bản")).toBeLessThan(html.indexOf("Phương thức xuất bản"));
+  expect(html.indexOf("Phương thức xuất bản")).toBeLessThan(html.indexOf("Thống kê xuất bản")); // R3: Live Monitor group precedes Analytics group
   expect(html).toContain("Daily Limit"); expect(html).toContain("Emergency Stop");
 
   mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_publication_analytics" ? { data: null, error: { message: "x" } } : base(name));
   const broken = renderToStaticMarkup(await AutomationPage(input as never));
   expect(broken).toContain("Không đọc được dữ liệu thống kê");
   expect(broken).toContain("Phương thức xuất bản");
+});
+
+it("FN12-R3: two ordered groups with icon headings, no redundant current-mode card, mode/status truth, mobile CSS", async () => {
+  const NOW = "2026-11-29T10:00:00Z";
+  const input = { params: Promise.resolve({ workspaceId: "workspace-1" }), searchParams: Promise.resolve({}) };
+  mocks.from.mockImplementation(() => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "x" }, error: null }) }) }) }) }));
+  const scanRun = (over: Record<string, unknown>) => ({ id: "r1", kind: "scan", configured_mode: "auto", scan_seq: 1, is_retry: false, stage: "draft", started_at: "2026-11-29T09:58:00Z",
+    heartbeat_at: "2026-11-29T09:59:50Z", finished_at: null, outcome: null, reason: null, counters: {}, feeds: [], events: [], ...over });
+  const withMonitor = (mode: string, runs: unknown[]) => { const base = rpcFor(mode);
+    mocks.rpc.mockImplementation(async (name: string) => name === "get_sports_automation_monitor" ? { data: { server_now: NOW, confirmed_today: 1, attempts_today: 1, scan_status: "done", scan_retries: 0, runs }, error: null } : base(name)); };
+
+  mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Sports", role: "owner" } });
+  withMonitor("auto", []);
+  const html = renderToStaticMarkup(await AutomationPage(input as never));
+  const at = (text: string) => html.indexOf(text);
+  const order = ["Live Monitor", "Trạng thái vận hành", "Tiêu chuẩn xuất bản", "Phương thức xuất bản", "Analytics", "Thống kê xuất bản", "Lịch sử thao tác"].map((t) => at(`>${t}</h`) >= 0 ? at(`>${t}</h`) : at(`${t}</h`));
+  expect(order.every((n) => n > 0)).toBe(true);
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+  expect(html).not.toContain("Chế độ hiện tại");
+  expect(html).not.toContain("Cấu hình chấm điểm</h");
+  expect(html).toMatch(/<h2[^>]*id="group-live-monitor"[^>]*><svg[^>]*lucide-monitor-dot[^>]*aria-hidden="true"/);
+  expect(html).toMatch(/<h2[^>]*id="group-analytics"[^>]*><svg[^>]*lucide-chart-column[^>]*aria-hidden="true"/);
+  for (const [icon, title] of [["lucide-activity", "Trạng thái vận hành"], ["lucide-sliders-horizontal", "Tiêu chuẩn xuất bản"], ["lucide-send", "Phương thức xuất bản"], ["lucide-chart-no-axes-combined", "Thống kê xuất bản"], ["lucide-history", "Lịch sử thao tác"]])
+    expect(html).toMatch(new RegExp(`<h3[^>]*><svg[^>]*${icon}[^>]*aria-hidden="true"[^>]*>[\\s\\S]*?</svg>${title}</h3>`));
+  expect(html).not.toContain("Hiệu suất nguồn RSS"); expect(html).not.toContain("Chất lượng nội dung"); // deferred roadmap: no placeholders
+  // mode info now lives in the monitor; emergency stop stays next to the mode controls
+  expect(html).toContain("Đang tự đăng"); expect(html).toContain("liên tục từ");
+  expect(html).toContain("Tối đa 3 bài mỗi lượt quét"); expect(html).toContain("tối đa 25 bài mỗi ngày");
+  expect(html.indexOf("Dừng khẩn cấp (Off)")).toBeGreaterThan(at("Phương thức xuất bản</h3>"));
+  expect(html.indexOf("Dừng khẩn cấp (Off)")).toBeLessThan(at("id=\"group-analytics\""));
+  expect(html).toContain('data-status="no-data"'); expect(html).toContain("Chưa có dữ liệu chạy");
+
+  // configured mode differs from the last scan's mode: shown, never silently merged
+  withMonitor("semi", [scanRun({ finished_at: "2026-11-29T09:59:00Z", outcome: "completed" })]);
+  const mismatch = renderToStaticMarkup(await AutomationPage(input as never));
+  expect(mismatch).toContain('data-mismatch="yes"'); expect(mismatch).toContain("Khác cấu hình hiện tại");
+
+  // Off + unfinished heartbeating run: stop in progress, not a plain "Đã tắt"
+  withMonitor("off", [scanRun({})]);
+  const stopping = renderToStaticMarkup(await AutomationPage(input as never));
+  expect(stopping).toContain('data-status="stopping"'); expect(stopping).toContain("Đang dừng");
+  // Off + nothing running: one concise badge, no "Off — không chạy"
+  withMonitor("off", [scanRun({ finished_at: "2026-11-29T09:59:00Z", outcome: "completed", configured_mode: "off" })]);
+  const off = renderToStaticMarkup(await AutomationPage(input as never));
+  expect(off).toContain('data-status="off"'); expect(off).not.toContain("Off — không chạy");
+  // stale run while Auto stays truthful
+  withMonitor("auto", [scanRun({ heartbeat_at: "2026-11-29T09:00:00Z" })]);
+  expect(renderToStaticMarkup(await AutomationPage(input as never))).toContain("Mất heartbeat");
+
+  // roles: member sees monitor/analytics/history but no controls
+  mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Sports", role: "member" } });
+  withMonitor("auto", []);
+  const member = renderToStaticMarkup(await AutomationPage(input as never));
+  expect(member).toContain("Trạng thái vận hành"); expect(member).toContain("Lịch sử thao tác");
+  expect(member).not.toContain("Dừng khẩn cấp (Off)"); expect(member).not.toContain('data-testid="mode-form"');
+});
+
+it("FN12-R3: CSS keeps three equal desktop columns, stacks on mobile, and uses theme tokens for groups", async () => {
+  const css = (await import("node:fs")).readFileSync("src/app/globals.css", "utf8");
+  expect(css).toMatch(/\.football-mode-limits \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+  expect(css).toMatch(/@media \(max-width: \d+px\) \{[\s\S]*?\.football-mode-limits \{ grid-template-columns: 1fr; \}/);
+  expect(css).toMatch(/\.football-group \{[^}]*var\(--border\)/);
+  expect(css).not.toMatch(/\.football-group[^{]*\{[^}]*#[0-9a-f]{3,6}/i);
 });

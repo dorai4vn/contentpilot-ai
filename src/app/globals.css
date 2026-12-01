@@ -187,7 +187,7 @@ html.dark .hover\:bg-indigo-50:hover { background-color: var(--accent); }
 .football-monitor-runs { display: grid; gap: 8px; margin-top: 8px; }
 .football-monitor-runs details { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .football-monitor-runs summary { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 14px; cursor: pointer; font-size: 13px; }
-.football-monitor-detail { padding: 0 14px 14px; } .football-monitor-detail h4 { margin-top: 12px; font-size: 12px; font-weight: 700; }
+.football-monitor-detail { padding: 0 14px 14px; } .football-monitor-detail h5 { margin-top: 12px; font-size: 12px; font-weight: 700; }
 .football-monitor-feeds { display: grid; gap: 4px; margin-top: 6px; font-size: 12px; }
 .football-monitor-feeds li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
 .football-monitor-feeds li.is-failed { color: #a92b37; } html.dark .football-monitor-feeds li.is-failed { color: #fda4af; }
@@ -207,7 +207,7 @@ html.dark .football-monitor-failed, html.dark .football-monitor-stale { backgrou
 .football-analytics-table [role="row"]:first-child { border-top: 0; }
 .football-analytics-head { color: var(--muted); font-size: 11px; font-weight: 700; background: var(--surface); }
 .football-analytics-note { margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.football-monitor-detail h4 span { color: var(--muted); font-weight: 500; }
+.football-monitor-detail h5 span { color: var(--muted); font-weight: 500; }
 .football-analytics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 6px; }
 .football-analytics-grid > div { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .football-analytics-grid dt { color: var(--muted); font-size: 11px; } .football-analytics-grid dd { font-size: 16px; font-weight: 700; } .football-analytics-grid dd small { color: var(--muted); font-size: 10px; font-weight: 500; }
@@ -220,3 +220,14 @@ html.dark .football-analytics-bar .is-ok, html.dark .football-analytics-key.is-o
 .football-analytics-count { font-size: 11px; font-weight: 700; }
 .football-analytics-key { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 10px; border-radius: 2px; }
 @media (max-width: 640px) { .football-analytics-table [role="row"] { min-width: 560px; } }
+
+/* FN12-R3: Auto Post groups (Live Monitor / Analytics) and feature headings */
+.football-group { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--border); border-radius: 16px; background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.football-group-title { display: flex; align-items: center; gap: 10px; color: var(--foreground); font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
+.football-group-title svg { flex: none; color: var(--primary); }
+.football-feature-title { display: flex; align-items: center; gap: 8px; color: var(--foreground); font-size: 17px; font-weight: 700; }
+.football-feature-title svg { flex: none; color: var(--primary); }
+.football-page-header .football-page-tagline { margin-top: 4px; font-size: 13px; }
+.football-monitor-mismatch { color: #9f2330; font-weight: 700; }
+html.dark .football-monitor-mismatch { color: #fda4af; }
+@media (max-width: 520px) { .football-group { padding: 10px; } }
