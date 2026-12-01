@@ -31,7 +31,7 @@ vi.mock("@/lib/content/publish-requests", () => ({
 import { CONTENT_ERROR_MESSAGES, ContentError, type ContentErrorCode } from "@/lib/content/errors";
 
 import * as actions from "./publish";
-import { approvePublishAction, bulkApprovePublishAction, cancelPublishAction, rejectPublishAction, requestPublishAction } from "./publish";
+import { approvePublishAction, bulkApprovePublishAction, bulkRejectPublishAction, cancelPublishAction, rejectPublishAction, requestPublishAction } from "./publish";
 
 const USER = { id: "11111111-1111-4111-8111-111111111111", email: null };
 const WS = "22222222-2222-4222-8222-222222222222";
@@ -94,7 +94,7 @@ beforeEach(() => {
 describe("module surface", () => {
   it("exports exactly the human actions", () => {
     expect(Object.keys(actions).sort()).toEqual(
-      ["approvePublishAction", "bulkApprovePublishAction", "cancelPublishAction", "rejectPublishAction", "requestPublishAction"].sort(),
+      ["approvePublishAction", "bulkApprovePublishAction", "bulkRejectPublishAction", "cancelPublishAction", "rejectPublishAction", "requestPublishAction"].sort(),
     );
   });
 });
@@ -603,5 +603,97 @@ describe("bulkApprovePublishAction", () => {
       await approvePublishAction(null, approveForm());
       expect(mocks.dispatch).toHaveBeenCalledWith(WS);
     });
+  });
+});
+
+describe("bulkRejectPublishAction", () => {
+  const R2 = "77777777-7777-4777-8777-777777777777";
+  const R3 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const item = (requestId: string, v = 3) => ({ requestId, expectedPostVersion: v });
+  const input = (items: ReturnType<typeof item>[], extra: Record<string, unknown> = {}) => ({
+    workspaceId: WS,
+    confirm: "reject",
+    items,
+    ...extra,
+  });
+
+  it("requires a signed-in user", async () => {
+    mocks.requireUser.mockRejectedValue(new Error("NEXT_REDIRECT"));
+    await expect(bulkRejectPublishAction(input([item(REQUEST)]))).rejects.toThrow();
+    expect(mocks.rejectPublishRequest).not.toHaveBeenCalled();
+  });
+
+  it("rejects empty, oversized, duplicated, unconfirmed, approve-confirm and unknown-field input", async () => {
+    const many = Array.from({ length: 31 }, (_, i) => item(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`));
+    for (const bad of [
+      input([]),
+      input(many),
+      input([item(REQUEST), item(REQUEST)]),
+      input([item(REQUEST)], { confirm: "approve" }),
+      input([item(REQUEST)], { decidedBy: USER.id }),
+      input([item(REQUEST)], { note: "x".repeat(5000) }),
+      null,
+    ]) {
+      expect(await bulkRejectPublishAction(bad)).toEqual(failure("invalid_input"));
+    }
+    expect(mocks.rejectPublishRequest).not.toHaveBeenCalled();
+  });
+
+  it("rejects each item with the shared reason, never approves, dispatches or publishes", async () => {
+    mocks.rejectPublishRequest.mockResolvedValue({ ...pending, status: "rejected", displayStatus: "rejected" });
+    const result = await bulkRejectPublishAction(input([item(REQUEST), item(R2)], { note: " Sai nguồn " }));
+    expect(result).toEqual({
+      ok: true,
+      data: { workspaceId: WS, results: [{ requestId: REQUEST, ok: true }, { requestId: R2, ok: true }] },
+    });
+    expect(mocks.rejectPublishRequest).toHaveBeenNthCalledWith(1, { requestId: REQUEST, note: "Sai nguồn" });
+    expect(mocks.rejectPublishRequest).toHaveBeenNthCalledWith(2, { requestId: R2, note: "Sai nguồn" });
+    expect(mocks.approvePublishRequest).not.toHaveBeenCalled();
+    expect(mocks.cancelPublishRequest).not.toHaveBeenCalled();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("judges items individually: stale version, other workspace, expired, forbidden", async () => {
+    mocks.getPublishRequest.mockImplementation(async ({ requestId }: { requestId: string }) => ({
+      request: {
+        ...pending,
+        id: requestId,
+        workspaceId: requestId === R3 ? OTHER_WS : WS,
+        postVersion: requestId === R2 ? 4 : 3,
+      },
+      events: [],
+    }));
+    const calls: string[] = [];
+    mocks.rejectPublishRequest.mockImplementation(async ({ requestId }: { requestId: string }) => {
+      calls.push(requestId);
+      if (requestId === "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb") throw new ContentError("request_expired");
+      if (requestId === "cccccccc-cccc-4ccc-8ccc-cccccccccccc") throw new ContentError("forbidden");
+      return { ...pending, status: "rejected", displayStatus: "rejected" };
+    });
+    const result = await bulkRejectPublishAction(
+      input([
+        item(REQUEST),
+        item(R2),
+        item(R3),
+        item("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+        item("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
+      ]),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.results.map((r) => (r.ok ? "ok" : r.code))).toEqual([
+      "ok",
+      "version_conflict",
+      "not_found",
+      "request_expired",
+      "forbidden",
+    ]);
+    // Stale (R2) and cross-workspace (R3) never reach the reject RPC.
+    expect(calls).toEqual([
+      REQUEST,
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    ]);
+    expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 });

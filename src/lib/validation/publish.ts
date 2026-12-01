@@ -73,8 +73,8 @@ export const publishRequestListSchema = z.strictObject({
 });
 export type PublishRequestListInput = z.input<typeof publishRequestListSchema>;
 
-/** Display filters of the approval queue ("expired" = pending past expires_at). */
-export const PUBLISH_QUEUE_FILTERS = ["pending", "expired", "approved", "rejected", "cancelled", "all"] as const;
+/** Display filters of the approval queue ("expired" = pending past expires_at; "declined" = rejected + cancelled, "Không duyệt"). */
+export const PUBLISH_QUEUE_FILTERS = ["pending", "expired", "approved", "declined", "rejected", "cancelled", "all"] as const;
 export type PublishQueueFilter = (typeof PUBLISH_QUEUE_FILTERS)[number];
 
 /** Server-side pagination of the approval queue (stable order, exact totals). */

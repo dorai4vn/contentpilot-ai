@@ -72,3 +72,29 @@ export const bulkApprovePublishSchema = z
     },
   );
 export type BulkApprovePublishInput = z.input<typeof bulkApprovePublishSchema>;
+
+/**
+ * Bulk rejection ("Từ chối hàng loạt"): same bound and per-item evidence (request +
+ * version the reviewer saw) as bulk approval, plus one optional shared reason.
+ * Rejection never publishes or dispatches anything.
+ */
+export const bulkRejectPublishSchema = z
+  .strictObject({
+    workspaceId: uuidSchema,
+    confirm: z.literal("reject", { message: "Thiếu xác nhận từ chối." }),
+    note: publishRejectSchema.shape.note,
+    items: z
+      .array(
+        z.strictObject({
+          requestId: uuidSchema,
+          expectedPostVersion: publishApproveSchema.shape.expectedPostVersion,
+        }),
+      )
+      .min(1, "Chưa chọn yêu cầu nào.")
+      .max(BULK_APPROVE_MAX, `Mỗi lần chỉ từ chối tối đa ${BULK_APPROVE_MAX} yêu cầu.`),
+  })
+  .refine((v) => new Set(v.items.map((i) => i.requestId)).size === v.items.length, {
+    message: "Danh sách có yêu cầu bị trùng.",
+    path: ["items"],
+  });
+export type BulkRejectPublishInput = z.input<typeof bulkRejectPublishSchema>;

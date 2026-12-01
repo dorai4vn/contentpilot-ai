@@ -77,6 +77,12 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
   const stillCurrent = post.version === request.postVersion && post.status !== "published" && post.archivedAt === null;
   const stale = news !== null && !sportsArticleIsCurrent(news.assessment);
   const decidable = status === "pending" && stillCurrent && can.decidePublish && !stale;
+  // FN12-F: for an external (social) destination the server-side image gate never sends a story without
+  // an image, so approving it would only queue a delivery that is later refused. Measured fact only:
+  // sports_news_items.has_image (this exact version) is false. The precise reason (no_image /
+  // image_source_invalid / image_duplicate / evidence missing) lives in a private table with no
+  // authorized read, so it is not shown. Reject / cancel stay available; the gate itself is unchanged.
+  const imageBlocked = socialTarget !== undefined && socialTarget !== null && news !== null && !news.has_image;
   const cancellable =
     request.status === "pending" && (request.requestedBy === user.id || can.cancelAnyRequest);
 
@@ -193,6 +199,11 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
                 </pre>
                 {news && isSportsNewsSourceUrl(news.source_url) ? (
                   <figure className="space-y-2">
+                    {!news.has_image ? (
+                      <p className="text-sm text-amber-700" data-testid="review-no-image">
+                        Phiên bản này chưa có ảnh đạt chuẩn.
+                      </p>
+                    ) : null}
                     {news.has_image ? <Image
                       src={`/api/sports-news/image/${post.id}?version=${request.postVersion}`}
                       unoptimized
@@ -223,6 +234,15 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 Tin này đã qua ngày xuất bản hoặc thiếu thời điểm xuất bản.
               </p>
+            ) : decidable && requested && imageBlocked ? (
+              <div className="space-y-5" data-testid="decision-panel">
+                <Notice tone="warning" testId="review-image-blocked">
+                  Bản này chưa có ảnh đạt chuẩn nên hệ thống sẽ không gửi lên kênh ngoài. Không thể phê duyệt ở
+                  đây; bạn vẫn có thể từ chối hoặc hủy yêu cầu. Chưa có cách khôi phục ảnh cho phiên bản này trong
+                  giao diện.
+                </Notice>
+                <RejectForm workspaceId={workspace.id} requestId={request.id} />
+              </div>
             ) : decidable && requested ? (
               <div className="space-y-5" data-testid="decision-panel">
                 <ApproveForm

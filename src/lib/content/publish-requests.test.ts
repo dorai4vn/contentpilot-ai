@@ -673,6 +673,13 @@ describe("listPublishRequestsPage (server-side pagination)", () => {
     expect(page).toMatchObject({ total: 0, totalPages: 1, items: [] });
   });
 
+  it("'declined' (Không duyệt) is exactly rejected + cancelled in the database query", async () => {
+    const fake = setup([{ data: [], error: null, count: 6 }]);
+    const page = await publish.listPublishRequestsPage({ workspaceId: WS, filter: "declined" });
+    expect(fake.queries[0]!.calls).toContainEqual(["in", ["status", ["rejected", "cancelled"]]]);
+    expect(page).toMatchObject({ filter: "declined", total: 6 });
+  });
+
   it("'all' applies no status filter", async () => {
     const fake = setup([{ data: [], error: null, count: 0 }]);
     await publish.listPublishRequestsPage({ workspaceId: WS, filter: "all" });
@@ -719,7 +726,7 @@ describe("countPublishRequests", () => {
       { data: null, error: null, count: 4 },
     ] as FakeResult[]);
     const counts = await publish.countPublishRequests({ workspaceId: WS });
-    expect(counts).toEqual({ pending: 3, expired: 1, approved: 120, rejected: 2, cancelled: 4, all: 130 });
+    expect(counts).toEqual({ pending: 3, expired: 1, approved: 120, rejected: 2, cancelled: 4, declined: 6, all: 130 });
     expect(fake.queries).toHaveLength(5);
     for (const query of fake.queries) {
       expect(query.calls).toContainEqual(["select", ["id", { count: "exact", head: true }]]);

@@ -42,8 +42,20 @@ export const maxDuration = 60;
 
 export const metadata: Metadata = { title: "Phê duyệt xuất bản" };
 
-const FILTERS = PUBLISH_QUEUE_FILTERS;
 type Filter = PublishQueueFilter;
+// Top-level tabs: rejected + cancelled are combined under "Không duyệt" (declined);
+// their stored statuses stay distinct and are selectable as a sub-filter.
+const TABS = ["pending", "expired", "approved", "declined", "all"] as const;
+const FILTERS: readonly Filter[] = PUBLISH_QUEUE_FILTERS;
+const DECLINED_SUBFILTERS = [
+  ["declined", "Tất cả"],
+  ["rejected", "Từ chối"],
+  ["cancelled", "Hủy"],
+] as const;
+const isDeclinedScope = (f: Filter) =>
+  f === "declined" || f === "rejected" || f === "cancelled";
+const tabLabel = (f: (typeof TABS)[number]) =>
+  f === "all" ? "Tất cả" : f === "declined" ? "Không duyệt" : PUBLISH_STATUS_LABELS[f];
 const PAGE_SIZE = 20;
 
 /** Positive integer from the query string, else 1. */
@@ -150,18 +162,44 @@ export default async function ApprovalsPage({
           className="mb-4 flex max-w-full gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1"
           aria-label="Lọc yêu cầu"
         >
-          {FILTERS.map((f) => (
-            <Link
-              key={f}
-              href={href(f)}
-              className={tab(filter === f)}
-              aria-current={filter === f ? "page" : undefined}
-              data-testid={`approvals-tab-${f}`}
-            >
-              {f === "all" ? "Tất cả" : PUBLISH_STATUS_LABELS[f]} ({counts[f]})
-            </Link>
-          ))}
+          {TABS.map((f) => {
+            const active = f === "declined" ? isDeclinedScope(filter) : filter === f;
+            return (
+              <Link
+                key={f}
+                href={href(f)}
+                className={tab(active)}
+                aria-current={active ? "page" : undefined}
+                data-testid={`approvals-tab-${f}`}
+              >
+                {tabLabel(f)} ({counts[f]})
+              </Link>
+            );
+          })}
         </nav>
+        {isDeclinedScope(filter) ? (
+          <nav
+            className="mb-4 flex max-w-full items-center gap-2 overflow-x-auto text-sm"
+            aria-label="Lọc theo lý do không duyệt"
+            data-testid="approvals-declined-subfilter"
+          >
+            <span className="shrink-0 text-muted">Lý do:</span>
+            <span className="flex gap-1 rounded-lg bg-slate-100 p-1">
+              {DECLINED_SUBFILTERS.map(([f, label]) => (
+                <Link
+                  key={f}
+                  href={href(f)}
+                  className={tab(filter === f)}
+                  aria-current={filter === f ? "page" : undefined}
+                  data-testid={`approvals-sub-${f}`}
+                >
+                  {label} (
+                  {f === "declined" ? counts.declined : counts[f]})
+                </Link>
+              ))}
+            </span>
+          </nav>
+        ) : null}
 
         {/* Always mounted (keyed by scope) so the bulk result report survives the
             refresh that empties the queue; a new workspace/filter/page remounts

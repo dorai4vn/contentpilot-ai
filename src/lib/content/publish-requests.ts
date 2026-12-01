@@ -428,11 +428,13 @@ export type PublishRequestPage = {
   totalPages: number;
 };
 
+/** Exact counts per stored/display status; "declined" (rejected + cancelled) is derived, never double counted in "all". */
 export type PublishRequestCounts = Record<PublishQueueFilter, number>;
 
 /** The filter methods withFilter needs (structural, so it works for any select). */
 interface Filterable<Q> {
   eq(column: string, value: string): Q;
+  in(column: string, values: string[]): Q;
   gt(column: string, value: string): Q;
   lte(column: string, value: string): Q;
 }
@@ -450,6 +452,8 @@ function withFilter<Q extends Filterable<Q>>(query: Q, filter: PublishQueueFilte
       return query.eq("status", "pending").gt("expires_at", nowIso);
     case "expired":
       return query.eq("status", "pending").lte("expires_at", nowIso);
+    case "declined":
+      return query.in("status", ["rejected", "cancelled"]);
     default:
       return query.eq("status", filter);
   }
@@ -523,6 +527,10 @@ export async function countPublishRequests(input: unknown): Promise<PublishReque
       return [filter, count ?? 0] as const;
     }),
   );
-  const counts = Object.fromEntries(results) as Omit<PublishRequestCounts, "all">;
-  return { ...counts, all: COUNTED_FILTERS.reduce((sum, f) => sum + counts[f], 0) };
+  const counts = Object.fromEntries(results) as Omit<PublishRequestCounts, "all" | "declined">;
+  return {
+    ...counts,
+    declined: counts.rejected + counts.cancelled,
+    all: COUNTED_FILTERS.reduce((sum, f) => sum + counts[f], 0),
+  };
 }

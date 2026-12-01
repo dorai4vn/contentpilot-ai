@@ -19,6 +19,7 @@ import {
 import {
   approvePublishFormSchema,
   bulkApprovePublishSchema,
+  bulkRejectPublishSchema,
   cancelPublishFormSchema,
   rejectPublishFormSchema,
   requestPublishFormSchema,
@@ -244,5 +245,53 @@ export async function bulkApprovePublishAction(
     revalidatePublishPaths(post.workspaceId, post.id, post.projectId);
   revalidatePath(contentPaths.approvals(workspaceId));
   dispatchQueuedDeliveries(workspaceId, touched);
+  return { ok: true, data: { workspaceId, results } };
+}
+
+export type BulkRejectItemResult =
+  | { requestId: string; ok: true }
+  | { requestId: string; ok: false; code: ContentErrorCode; error: string };
+
+export type BulkRejectData = {
+  workspaceId: string;
+  results: BulkRejectItemResult[];
+};
+
+/**
+ * Bulk rejection by an owner/admin (FN12-F). Each item goes through the same
+ * data-layer call as rejectPublishAction (workspace scope, owner/admin role,
+ * pending + not expired, database RPC reject_publish_request) after one extra
+ * stale check: the post version the reviewer saw must still be the requested one.
+ * Items run sequentially and are judged individually. Rejection changes no post
+ * and never calls the delivery dispatcher: nothing is published or sent.
+ */
+export async function bulkRejectPublishAction(
+  input: unknown,
+): Promise<ActionResult<BulkRejectData>> {
+  await requireUser();
+  const parsed = bulkRejectPublishSchema.safeParse(input);
+  if (!parsed.success) return failure("invalid_input");
+  const { workspaceId, items, note } = parsed.data;
+
+  const results: BulkRejectItemResult[] = [];
+  for (const item of items) {
+    const outcome = await runAction(
+      async () => {
+        const request = await requestInWorkspace(item.requestId, workspaceId);
+        if (request.postVersion !== item.expectedPostVersion) {
+          throw new ContentError("version_conflict");
+        }
+        return rejectPublishRequest({ requestId: item.requestId, note });
+      },
+      (request: PublishRequest) => request,
+    );
+    results.push(
+      outcome.ok
+        ? { requestId: item.requestId, ok: true }
+        : { requestId: item.requestId, ok: false, code: outcome.code, error: outcome.error },
+    );
+  }
+  revalidatePath(contentPaths.approvals(workspaceId));
+  revalidatePath(contentPaths.workspace(workspaceId));
   return { ok: true, data: { workspaceId, results } };
 }
