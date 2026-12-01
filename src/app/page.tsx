@@ -21,11 +21,11 @@ export default async function Home() {
         <BrandMark className="text-lg" />
         <div>
           <p className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
-            Luồng vận hành tin bóng đá
+            Trung tâm điều khiển nội dung
           </p>
-          <h1 className="mt-4 max-w-3xl text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">Social Automation</h1>
+          <h1 className="mt-4 max-w-3xl text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">ContentPilot AI</h1>
           <p className="mt-4 max-w-2xl text-lg leading-8 text-slate-600">
-            Theo dõi tin bóng đá từ RSS, xem bài chờ duyệt và quản lý nội dung xuất bản trong một không gian làm việc.
+            Tổng quan vận hành, tự động hoá mạng xã hội và Content Studio trong một không gian làm việc.
           </p>
         </div>
 
@@ -35,7 +35,7 @@ export default async function Home() {
               href="/dashboard"
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-5 py-2.5 font-medium text-white hover:bg-emerald-800"
             >
-              Vào bảng điều khiển
+              Vào ứng dụng
               <ArrowRight className="h-4 w-4" aria-hidden />
             </Link>
           ) : (

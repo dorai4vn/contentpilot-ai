@@ -40,4 +40,15 @@ describe("WorkspaceNav", () => {
     expect(active).toMatch(/aria-current="page"[^>]*data-testid="nav-settings"/);
     expect(render("/w/ws1/news")).not.toMatch(/aria-current="page"[^>]*data-testid="nav-settings"/);
   });
+
+  it("shows roadmap items only as non-interactive 'Sắp có' text (no links, no fake data)", () => {
+    const html = render("/w/ws1");
+    for (const label of ["Social Channels", "Content Profiles", "Publishing Queue", "Analytics"]) {
+      expect(html).toContain(label);
+      expect(html).not.toMatch(new RegExp(`<a[^>]*>[^<]*(<[^>]+>)*[^<]*${label}`));
+    }
+    expect(html.match(/data-testid="nav-soon"/g)).toHaveLength(4);
+    expect(html).toContain("Football HUB");
+    expect(html).toContain('href="/dashboard?all=1"');
+  });
 });

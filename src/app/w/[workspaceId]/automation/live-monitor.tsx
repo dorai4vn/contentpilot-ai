@@ -4,12 +4,12 @@ import { COUNTER_LABELS, EVENT_LABELS, FAILURE_LABELS, REASON_LABELS, STAGES, is
 
 import { MonitorPoller } from "./monitor-poller";
 
-const STATUS_TEXT = {
+export const STATUS_TEXT = {
   "no-data": "Chưa có dữ liệu chạy", error: "Không đọc được dữ liệu giám sát", off: "Đã tắt", running: "Đang chạy", stale: "Mất heartbeat (có thể đã dừng)", idle: "Rảnh",
   completed: "Hoàn tất", partial: "Hoàn tất một phần", failed: "Thất bại", stopped: "Đã dừng",
 } as const;
-const KIND_TEXT = { scan: "Lượt quét RSS", tick_delivery: "Tick chỉ giao bài đã duyệt", delivery_only: "Giao bài đã duyệt" } as const;
-const MODE_TEXT = { off: "Off", semi: "Semi Publish", auto: "Auto Publish" } as const;
+export const KIND_TEXT = { scan: "Lượt quét RSS", tick_delivery: "Tick chỉ giao bài đã duyệt", delivery_only: "Giao bài đã duyệt" } as const;
+export const MODE_TEXT = { off: "Off", semi: "Semi Publish", auto: "Auto Publish" } as const;
 
 /** Same calendar as the quota/schedule rules and the rest of the app: Asia/Dubai. */
 export const MONITOR_TIME_ZONE = "Asia/Dubai";

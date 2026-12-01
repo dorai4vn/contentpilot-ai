@@ -231,3 +231,46 @@ html.dark .football-analytics-bar .is-ok, html.dark .football-analytics-key.is-o
 .football-monitor-mismatch { color: #9f2330; font-weight: 700; }
 html.dark .football-monitor-mismatch { color: #fda4af; }
 @media (max-width: 520px) { .football-group { padding: 10px; } }
+
+/* CP01 — compact sidebar + Operations Overview (flat surfaces, tokens only; Light/Dark via variables). */
+.football-sidebar { width: 232px; }
+.football-nav-group + .football-nav-group { margin-top: 0; }
+.football-nav-hub { margin-top: -2px; color: var(--foreground) !important; font-size: 12px !important; letter-spacing: 0 !important; text-transform: none !important; }
+.football-nav-soon { display: grid; gap: 2px; margin-top: 4px; }
+.football-nav-soon li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 6px 11px; border-radius: 9px; color: var(--muted); font-size: 12px; font-weight: 600; opacity: .8; cursor: default; }
+.football-nav-soon small { padding: 1px 6px; border: 1px solid var(--border); border-radius: 99px; font-size: 10px; }
+.cp-overview { max-width: 1280px; margin-inline: auto; }
+.cp-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+.cp-kpi { padding: 16px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); min-width: 0; }
+.cp-kpi-head { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; font-weight: 700; }
+.cp-kpi-head svg { color: var(--primary); }
+.cp-kpi-value { margin-top: 6px; font-size: 30px; line-height: 1.15; font-weight: 750; letter-spacing: -.03em; color: var(--foreground); }
+.cp-kpi[data-known="no"] .cp-kpi-value { color: var(--muted); }
+.cp-kpi-note { margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.cp-main-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 18px; margin-bottom: 18px; }
+.cp-lower-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+.cp-panel { min-width: 0; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.cp-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.cp-panel-head h2 { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.cp-panel-head a, .cp-foot a { color: var(--primary); font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.cp-sub, .cp-foot, .cp-empty { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.cp-foot { margin-top: 12px; }
+.cp-empty { display: flex; align-items: center; gap: 8px; padding: 14px 0; }
+.cp-dl { display: grid; gap: 10px; }
+.cp-dl div { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.cp-dl dt { color: var(--muted); } .cp-dl dd { font-weight: 650; text-align: right; }
+.cp-list { display: grid; gap: 0; }
+.cp-list li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.cp-list li:last-child { border-bottom: 0; }
+.cp-list-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cp-list time { flex: none; color: var(--muted); font-size: 11px; }
+.cp-list-events { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); }
+.cp-action { display: flex; align-items: flex-start; gap: 10px; width: 100%; color: var(--foreground); }
+.cp-action:hover strong { color: var(--primary); }
+.cp-action small { display: block; color: var(--muted); font-size: 11px; }
+.cp-action svg { margin-top: 2px; color: #b45309; flex: none; }
+html.dark .cp-action svg { color: #fbd38d; }
+.cp-overview :focus-visible, .football-nav-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 1100px) { .cp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .cp-main-grid, .cp-lower-grid { grid-template-columns: minmax(0, 1fr); } .football-nav-soon, .football-nav-hub { display: none; } }
+@media (max-width: 480px) { .cp-kpis { grid-template-columns: minmax(0, 1fr); } .cp-kpi-value { font-size: 26px; } }

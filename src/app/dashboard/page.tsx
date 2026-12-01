@@ -1,22 +1,38 @@
 import { ArrowRight, Building2, Crown, LayoutGrid, Plus, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
 import { AppHeader } from "@/app/_components/app-header";
 import { LocalDateTime } from "@/app/w/_components/client-ui";
 import { Badge, Card, EmptyState, PageHeader, StatCard } from "@/app/w/_components/ui";
 import { requireUser } from "@/lib/auth/dal";
 import { ROLE_LABELS } from "@/lib/workspaces/labels";
+import { DEFAULT_WORKSPACE_COOKIE, controlCenterEntryEnabled, resolveWorkspaceEntry, workspaceHomePath } from "@/lib/workspaces/entry";
 import { listMyWorkspaces } from "@/lib/workspaces/queries";
 
+import { rememberWorkspaceAction } from "./actions";
 import { CreateWorkspaceForm } from "./create-workspace-form";
 
 export const metadata: Metadata = { title: "Bảng điều khiển" };
 
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
   // Server-side protection: the proxy redirect is only an optimisation.
   const user = await requireUser("/dashboard");
   const workspaces = await listMyWorkspaces(user);
+
+  // CP01: enter the control center directly. Membership comes from the live RLS query above, so a revoked or forged
+  // default can never be entered. `?all=1` and CONTROL_CENTER_ENTRY=off keep this list reachable (reversible).
+  const query = await searchParams;
+  const remembered = (await cookies()).get(DEFAULT_WORKSPACE_COOKIE)?.value;
+  const entry = resolveWorkspaceEntry({
+    workspaces,
+    remembered,
+    enabled: controlCenterEntryEnabled(process.env.CONTROL_CENTER_ENTRY),
+    forcePicker: query.all === "1",
+  });
+  if (entry.kind === "enter") redirect(workspaceHomePath(entry.workspaceId));
   const owned = workspaces.filter((ws) => ws.role === "owner").length;
   const managed = workspaces.filter((ws) => ws.role === "owner" || ws.role === "admin").length;
 
@@ -96,6 +112,14 @@ export default async function DashboardPage() {
                         Mở
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                       </Link>
+                      {workspaces.length > 1 ? (
+                        <form action={rememberWorkspaceAction}>
+                          <input type="hidden" name="workspaceId" value={ws.id} />
+                          <button type="submit" className="rounded-lg px-2 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50">
+                            Đặt làm mặc định
+                          </button>
+                        </form>
+                      ) : null}
                     </div>
                   </li>
                 ))}

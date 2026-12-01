@@ -6,10 +6,9 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
 vi.mock("@/app/w/_lib/football-news", () => ({ recentFootballNews: mocks.recentFootballNews, recentEventDecisions: mocks.recentEventDecisions }));
 
-import FootballOverview from "./[workspaceId]/page";
 import NewsFeedPage from "./[workspaceId]/news/page";
 
-it("shows real workspace news in the new primary views", async () => {
+it("shows real workspace news and dedup evidence in the Newsroom view", async () => {
   mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Tin thể thao" } });
   mocks.recentFootballNews.mockResolvedValue([{
     source_url: "https://thanhnien.vn/fixture.htm", score: 8.6, has_image: true,
@@ -22,11 +21,9 @@ it("shows real workspace news in the new primary views", async () => {
     matchedSourceUrl: "https://a.vn/orig", matchedTitle: "Lille hạ Bayern 1-0",
   }]);
   const params = Promise.resolve({ workspaceId: "workspace-1" });
-  const overview = renderToStaticMarkup(await FootballOverview({ params } as never));
   const feed = renderToStaticMarkup(await NewsFeedPage({ params } as never));
 
-  expect(overview).toContain("Nam Định gặp CAHN");
-  expect(overview).toContain("8.6");
+  // CP01: the Overview page is covered by overview.test.tsx; this test keeps the Newsroom (news route) assertions.
   expect(feed).toContain("https://thanhnien.vn/fixture.htm");
   expect(mocks.recentFootballNews).toHaveBeenCalledWith("workspace-1", 30);
   expect(feed).toContain("Bỏ qua (trùng sự kiện)");
