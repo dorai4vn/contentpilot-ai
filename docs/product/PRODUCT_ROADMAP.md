@@ -1,0 +1,60 @@
+# ContentPilot AI 2.0 — Roadmap CP00–CP10
+
+ID milestone **giữ nguyên** theo Issue #63. Mỗi milestone cần: Owner phê duyệt riêng, một feature branch/PR, `npm run check` (+ `npm run test:db` khi đụng migration/RLS), QC độc lập, **không** merge/Production nếu chưa có Owner. Không bắt đầu milestone kế tiếp khi chưa có chỉ thị.
+
+## Bản đồ phụ thuộc
+```
+CP00 ─► CP01 ─► CP02
+  │       └──► CP03 ─► CP04 ─► CP05 ─► CP06 ─► CP07 ─► CP08 ─► CP09 ─► CP10
+  └────────────────────────────────────────────────────────────────────►(QC)
+```
+CP02 cần dữ liệu FN12 (đã có); CP03 trước CP04 (HUB registry); CP04 trước CP05 (kênh để gắn profile); CP06 cần CP05; CP07 cần CP04+CP06; CP08 cần CP07 + FN12 mode; CP09 cần CP07/CP08; CP10 cuối cùng.
+
+## Chiến lược rollout & rollback chung
+- **Incremental:** migration cộng thêm (additive), feature-flag theo HUB (mặc định tắt), expand→migrate→contract; backfill sau.
+- **Rollback:** mỗi milestone nêu cách tắt (flag/mode Off) mà không mất dữ liệu; migration không phá (không `drop`), có script down thủ công đã kiểm trên DB tạm; luồng cũ (FN12 một đích) vẫn hoạt động song song đến khi CP08 được Owner chấp nhận.
+- **Kiểm thử:** dry-run/mock publisher; **không gửi thật, không migration Production** nếu không có phê duyệt riêng.
+
+## CP00 — Product Reset & Scalable Architecture
+Phạm vi: audit, PRD, kiến trúc dữ liệu, UX, hosting, QC (bộ tài liệu này). Không runtime change.
+AC: 6 tài liệu + báo cáo audit + README; mỗi CR01–CR16 và CP00–CP10 có tiêu chí truy vết; không đổi file ngoài `docs/**`, `README.md`. Rollback: revert PR.
+
+## CP01 — Unified Control Center
+Landing tên **ContentPilot AI**; người dùng đã đăng nhập vào thẳng app; bỏ qua màn chọn workspace khi có workspace mặc định được phép; fallback an toàn cho 0/nhiều workspace; giữ Auth/RLS và dữ liệu; Overview toàn cục, sidebar HUB, light/dark/system/mobile.
+AC: (1) user 1 workspace → vào thẳng; (2) 0 workspace → màn tạo/hướng dẫn; (3) nhiều → chọn hoặc ghi nhớ mặc định hợp lệ (kiểm membership phía server, `safeRedirectPath`); (4) không lộ workspace khác (test RLS); (5) KPI Overview chỉ từ dữ liệu thật. Test: unit cho resolver mặc định, e2e `tests/e2e`, DB test RLS. Rollback: flag giữ `/dashboard` cũ. Phụ thuộc: CP00.
+
+## CP02 — Football HUB Newsroom
+Thumbnail từ asset thật truy cập được; tìm kiếm, lọc nguồn/ngày/điểm/trạng thái; phân trang server; bằng chứng điểm & lịch sử dedup; trạng thái xuất bản; tối ưu query/ảnh; múi giờ Dubai.
+AC: danh sách 10k hàng phân trang ≤ ngưỡng thời gian đặt ở QC (đo thật, không bịa); thumbnail nhỏ sinh từ asset có sẵn, không tải ảnh gốc 2 MB mỗi hàng; filter dùng index. Test: DB (index/EXPLAIN trong test), component, e2e. Phụ thuộc CP01.
+
+## CP03 — Settings & HUB Management
+Tạo/sửa/lưu trữ HUB registry, điều hướng, tuỳ chọn, cô lập. **HUB mới inert**: không credential kế thừa, mode Off, không auto publish.
+AC: tạo HUB → 0 kênh enabled, mode Off (DB test); archive không xoá dữ liệu; chỉ Owner/Admin. Migration đề xuất ở `SYSTEM_ARCHITECTURE.md` §6. Phụ thuộc CP01.
+
+## CP04 — Social Channels & Groups
+Kết nối động nhiều Telegram/Discord/Facebook Page, nhóm theo nền tảng/thương hiệu, bulk, phân trang, credential mã hoá có vòng đời (tạo/xoay/thu hồi), least privilege, **health-check không gửi tin**, thêm kênh không cần redeploy. Audit adapter hiện có so với tích hợp được hỗ trợ/xác minh thực tế.
+AC: thêm kênh qua UI không đổi ENV; credential không trả về client/log (test); health-check dùng endpoint đọc (vd. getMe/identity) — việc endpoint nào hợp lệ phải **xác minh từ tài liệu chính thức** ở milestone này [U]; Facebook: ghi rõ quyền/App Review còn thiếu thay vì giả định. Phụ thuộc CP03.
+
+## CP05 — Platform Intelligence & Content Profiles
+Kế thừa HUB → Platform → Brand → Channel, quy tắc biên tập có version, routing. Telegram: năng động/trực tiếp; Discord: cộng đồng/Markdown/không mass mention; Facebook: tiết chế/biên tập/QC thêm. Compliance bắt buộc không bị ghi đè.
+AC: resolver kế thừa thuần (pure function) có test property: rule `mandatory` luôn thắng; mỗi revision bất biến; xác minh chính sách chính thức tại thời điểm làm, mục chưa xác minh được gắn cờ [U]; không giả định quyền vô hạn. Phụ thuộc CP04.
+
+## CP06 — Content Variant Engine & Shared Images
+Canonical source/facts; batch theo nền tảng; biến thể phân biệt theo khán giả; QC/regenerate theo variant; ngân sách token; asset ảnh dùng chung. Không AI image.
+AC: xem CR03/05/07/08/11–16. Kiểm thử bằng LLM giả (test double chỉ trong unit test) + fixture; đo token thật chỉ khi Owner cho phép gọi AI. Phụ thuộc CP05.
+
+## CP07 — Publishing Queue & Delivery Workers
+Job bền vững có giới hạn, lease, concurrency, lập lịch công bằng, rate-limit theo nền tảng/bot/kênh, retry/backoff, đối soát kết quả không xác định (không retry mù), idempotency, DLQ, benchmark worker runtime; tách sinh nội dung và gửi.
+AC: test: 2 worker song song không claim trùng; lease hết hạn → `outcome_unknown` → reconcile, không resend; backoff có jitter; DLQ sau N lần. Benchmark runtime với publisher mock. Phụ thuộc CP04, CP06.
+
+## CP08 — Multi-Channel Auto Post
+Tích hợp FN12 Auto/Semi/Off; snapshot kênh đủ điều kiện đã chọn; kiểm lại enabled/stop **trước mỗi cuộc gọi ngoài**; quota source vs variant vs delivery; duyệt đúng version + đích; dedup từng kênh; image gate; Emergency Stop HUB/nhóm/kênh; giữ hành vi 1 kênh.
+AC: test hồi quy toàn bộ `worker-*.test.ts`, `tests/db/9x`; stop giữa chừng → 0 cuộc gọi ngoài sau thời điểm stop (mock đếm lời gọi); quota đồng thời không vượt (DB concurrency test). Phụ thuộc CP07.
+
+## CP09 — Multi-Channel Analytics
+Hiệu suất nguồn RSS, chất lượng, giao theo nền tảng/thương hiệu/kênh, chi phí AI, chỉ số hàng đợi/worker, chẩn đoán lỗi, unknown vs zero, nối tiếp telemetry FN12.
+AC: mỗi chỉ số nêu nguồn dữ liệu; thiếu dữ liệu = "unknown"; không KPI bịa; truy vấn tổng hợp dùng RPC/materialized rollup có index. Phụ thuộc CP08.
+
+## CP10 — Scale Testing & Production Hardening
+Mô phỏng 1/10/90/250/500 kênh (nghiệm thu & stress); lỗi/phục hồi; quota/bảo mật/cô lập; hosting/chi phí; rollout theo giai đoạn & rollback. **Không đăng hàng loạt thật**; các mức là mục tiêu benchmark.
+AC: báo cáo đo thật (ghi môi trường) hoặc ghi "chưa đo"; chaos tests; staged rollout checklist có rollback đã diễn tập trên môi trường tạm. Phụ thuộc CP09.

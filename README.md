@@ -3,7 +3,9 @@
 ContentPilot AI là ứng dụng quản lý nội dung tích hợp AI Agent, cho phép người dùng đăng nhập, quản lý dự án và bài viết trong workspace, giao nhiệm vụ thao tác dữ liệu thật cho AI và kiểm soát hành động xuất bản bằng cơ chế Human Approval (con người phê duyệt).
 Trạng thái: M1–M4 đã triển khai trên môi trường Production và được kiểm thử thực tế. M5 (xuất bản Telegram/Discord) là định hướng phát triển tiếp theo, chưa triển khai.
 
-Football News Control Center (tin bóng đá từ RSS, chấm điểm, chống trùng sự kiện, chế độ tự động Off/Semi/Auto) là hướng phát triển riêng, **chưa nằm trong phạm vi đã xác minh trên Production ở trên**. Phần chống trùng sự kiện theo ngữ nghĩa (FN05) đã được squash merge vào `main` (PR #34, commit `44ebaf37`); Owner xác nhận migration và triển khai Production cho FN05 đã được xác minh. Tuy nhiên **chưa có bằng chứng kiểm chứng ngữ nghĩa trên bài báo thật**, và FN08 (ba chế độ tự động) chưa được áp dụng migration Production. Thiếu cấu hình thì mặc định **Off** (an toàn); Semi yêu cầu Human Approval đúng phiên bản.
+Football News Control Center (tin bóng đá từ RSS, chấm điểm, chống trùng sự kiện, chế độ tự động Off/Semi/Auto, bằng chứng ảnh, Automation Live Monitor) là hướng phát triển chính của sản phẩm. **Trạng thái đã mã hóa trong `main` (base CP00 `456d618`, FN12 — PR #58):** worker RSS, chấm điểm `sports-v2`, chống trùng ngữ nghĩa (FN05), ba chế độ Off/Semi/Auto (FN08), cadence cấu hình được (FN09), retention lịch sử (FN10), gate bằng chứng ảnh RSS (FN11/IPL) và Live Monitor + analytics (FN12). Báo cáo Owner ghi FN12 **Production READY**; trạng thái migration/ENV/mode trên Production hiện tại là **không thể xác minh từ repository** và README này không khẳng định từng migration. Thiếu cấu hình thì mặc định **Off**; Semi yêu cầu Human Approval đúng phiên bản. Vẫn chưa có kiểm chứng giấy phép ảnh hay fact-check độc lập (ngoài phạm vi).
+
+**ContentPilot AI 2.0 — One RSS Story. N Channels. N Complete Posts. Fully Automated.** Lộ trình CP00–CP10 đã được Owner duyệt (chỉ là hướng phát triển, **chưa triển khai**; CP00 chỉ là tài liệu): xem [`docs/product/`](docs/product/).
 
 - Ứng dụng trực tuyến: https://contentpilot-social.vercel.app
 - Mã nguồn: https://github.com/dorai4vn/contentpilot-ai
@@ -21,7 +23,8 @@ Giai đoạn	Chức năng	Trạng thái
 - M3: AI Agent	AI đọc, tạo và cập nhật dữ liệu thật; ghi nhật ký hoạt động	✅ Hoàn thành
 - M4: Human Approval	Tạo yêu cầu xuất bản, phê duyệt bởi Owner/Admin, chặn AI tự duyệt, ghi nhận kết quả	✅ Hoàn thành, đã kiểm thử trên Production
 - M5: Xuất bản ra nền tảng ngoài	Telegram/Discord/Facebook/Instagram Publisher	📌 Định hướng tương lai, chưa nằm trong bài tập Capstone 2
-- Football News Control Center (RSS thể thao, chấm điểm, chế độ tự động Off/Semi/Auto)	Mã nguồn có trong repository; chưa được xác nhận độc lập là đã chạy gửi ngoài thật	🔧 Đang phát triển, không thuộc phần Production đã xác minh
+- Football News Control Center FN01–FN12 (RSS thể thao, chấm điểm, Off/Semi/Auto, Live Monitor)	Có trong `main` (FN12, PR #58); Owner báo Production READY cho FN12; chưa có xác nhận độc lập trong repo về từng lần gửi ngoài thật	✅ Đã merge; trạng thái Production = theo báo cáo Owner
+- ContentPilot AI 2.0 (CP00–CP10)	Reset sản phẩm & kiến trúc đa kênh: CP00 docs, CP01 Control Center, CP02 Newsroom, CP03 HUB, CP04 Kênh & nhóm, CP05 Profile, CP06 Variant & ảnh dùng chung, CP07 Queue & worker, CP08 Auto Post đa kênh, CP09 Analytics, CP10 Scale/Hardening	📌 Lộ trình đã duyệt, chưa triển khai (CP00 chỉ tài liệu)
 - FN05: Khử trùng sự kiện theo ngữ nghĩa	Danh tính sự kiện, bằng chứng, chỉ duyệt thủ công cho ca không chắc chắn	✅ Đã merge và triển khai (Owner xác nhận); ⏳ chưa có bằng chứng kiểm chứng trên bài báo thật
 
 
@@ -110,7 +113,7 @@ Nguyên tắc bảo mật: xác thực người dùng ở backend; RLS theo work
 
 **7. Chạy ứng dụng ở môi trường phát triển**
 
-Yêu cầu: Node.js 24 LTS trở lên (xem `.nvmrc`), npm và dự án Supabase (hoặc Docker để dùng Supabase Local).
+Yêu cầu: Node.js 24.x (`engines` trong `package.json`, xem `.nvmrc`), npm và dự án Supabase (hoặc Docker để dùng Supabase Local).
 npm install
 cp .env.example .env.local
 
@@ -147,9 +150,12 @@ Tính năng thử nghiệm RSS thể thao và xuất bản sau khi duyệt đư�
 
 - Mỗi lượt chỉ xét bài xuất bản cùng ngày Asia/Dubai (bài có timestamp tương lai bị loại); mốc 48 giờ chỉ dùng làm lịch sử chống trùng.
 - Điểm 0–10 theo barem `sports-v2` mặc định 30/25/25/20 (độ phổ biến / tầm quan trọng / độ mới / engagement), ngưỡng mặc định 8, cấu hình riêng theo workspace/dự án; quyết định cũ không bị chấm lại âm thầm khi đổi cấu hình.
-- Mỗi lượt quét chọn tối đa 3 bài phân biệt (`SPORTS_NEWS_OUTPUT_PER_SCAN = 3`; ngân sách ứng viên đánh giá `SPORTS_NEWS_DRAFT_CALL_BUDGET = 10` tách riêng); hạn mức ngày cấu hình được, mặc định 40.
+- Mỗi lượt quét chọn tối đa số bài phân biệt cấu hình được (Posts per Scan mặc định 2, 1–10; `SPORTS_NEWS_OUTPUT_PER_SCAN = 2`; ngân sách ứng viên đánh giá `SPORTS_NEWS_DRAFT_CALL_BUDGET = 10` tách riêng); hạn mức ngày (Asia/Dubai) cấu hình được, mặc định 20 (1–120); chu kỳ quét 2–24 giờ. Xem `docs/ops/auto-post-cadence.md`.
+- Giới hạn hiện tại (đã kiểm chứng trong mã): một workspace/dự án cho mỗi deployment worker, tối đa 12 token kênh trong ENV (`SPORTS_NEWS_SOCIAL_TOKENS`), Auto Post chỉ một đích Telegram. Đa kênh là mục tiêu CP04–CP08, **chưa có**.
 - Ba chế độ theo dự án: **Off** (mặc định khi thiếu cấu hình, dừng khẩn cấp → Off), **Semi** (tự động đến bản nháp, duyệt đúng phiên bản trước khi gửi), **Auto** (liên tục đến khi đổi chế độ; tin `unresolved_identity`/`uncertain_facts`/`follow_up`/`reconsidered` không cần duyệt thủ công, bản trùng đã xác nhận vẫn bị chặn).
 - Chế độ test có giới hạn riêng và không bao giờ vào Auto.
 - Chưa có xác nhận độc lập về việc gửi thật ra kênh ngoài hay kiểm chứng giấy phép ảnh; module kiểm chứng giấy phép ảnh và kiểm chứng sự thật của tin nằm ngoài phạm vi.
 
-M5 — Telegram/Discord/Facebook/Instagram Publisher: thêm điểm xuất bản bên ngoài, lưu thông tin kết nối an toàn, worker xử lý hàng đợi, retry có kiểm soát, chống gửi trùng ở mức khả thi và nhật ký lỗi. Mặc định mọi hoạt động gửi ra nền tảng ngoài đi qua Human Approval M4; ngoại lệ hiện có duy nhất là chế độ Auto của Football News (mục trên), M5 không mở rộng ngoại lệ này. Do bận đi kiếm tiền nên M5 tạm thời chưa thể triển khai trong phiên bản nộp bài này. Có thời gian em sẽ phát triển tiếp.
+Tài liệu định hướng 2.0 (CP00): [Yêu cầu sản phẩm](docs/product/PRODUCT_REQUIREMENTS.md) · [Roadmap CP00–CP10](docs/product/PRODUCT_ROADMAP.md) · [Kiến trúc](docs/product/SYSTEM_ARCHITECTURE.md) · [Design System](docs/product/DESIGN_SYSTEM.md) · [Scaling](docs/product/SCALING_STRATEGY.md) · [Chất lượng](docs/product/QUALITY_STANDARDS.md) · [Báo cáo audit](docs/product/CP00_AUDIT_AND_DECISIONS.md). Content Studio và AI Agent được đóng băng.
+
+M5 (ghi chú lịch sử) — Telegram/Discord/Facebook/Instagram Publisher: thêm điểm xuất bản bên ngoài, lưu thông tin kết nối an toàn, worker xử lý hàng đợi, retry có kiểm soát, chống gửi trùng ở mức khả thi và nhật ký lỗi. Mặc định mọi hoạt động gửi ra nền tảng ngoài đi qua Human Approval M4; ngoại lệ hiện có duy nhất là chế độ Auto của Football News (mục trên), M5 không mở rộng ngoại lệ này. Do bận đi kiếm tiền nên M5 tạm thời chưa thể triển khai trong phiên bản nộp bài này. Có thời gian em sẽ phát triển tiếp.
