@@ -1,7 +1,7 @@
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import he from "he";
 
-import { sportsFeeds, type SportsFeedSource } from "./sources";
+import { feedKey, sportsFeeds, type SportsFeedSource } from "./sources";
 
 export type SportsNewsItem = {
   source: string;
@@ -129,8 +129,37 @@ async function loadFeed(source: SportsFeedSource, now: number): Promise<SportsNe
   return parseSportsFeed(xml + decoder.decode(), source, now);
 }
 
-export async function collectSportsNews(now = Date.now()) {
-  const results = await Promise.allSettled(sportsFeeds.map((source) => loadFeed(source, now)));
+/** Real per-feed outcome, emitted the moment each (parallel) feed settles. accepted = items kept by the parser filters. */
+export type FeedFailure = "timeout" | "http" | "too_large" | "network" | "parse" | "other";
+export type FeedProgress = { index: number; key: string; ok: boolean; durationMs: number; accepted: number; failure?: FeedFailure };
+
+/** Maps a thrown error to a fixed code (never the raw message or URL). */
+export function classifyFeedFailure(error: unknown): FeedFailure {
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : "";
+  if (name === "TimeoutError" || name === "AbortError") return "timeout";
+  if (message === "sports_feed_unavailable") return "http";
+  if (message === "sports_feed_too_large") return "too_large";
+  if (message === "invalid_sports_feed") return "parse";
+  if (error instanceof TypeError) return "network";
+  return "other";
+}
+
+export async function collectSportsNews(now = Date.now(), onFeed?: (progress: FeedProgress) => void) {
+  const results = await Promise.allSettled(sportsFeeds.map(async (source, index) => {
+    const started = Date.now();
+    const report = (ok: boolean, accepted: number, failure?: FeedFailure) => {
+      try { onFeed?.({ index, key: feedKey(source.url), ok, durationMs: Date.now() - started, accepted, ...(failure ? { failure } : {}) }); } catch { /* observability never affects collection */ }
+    };
+    try {
+      const items = await loadFeed(source, now);
+      report(true, items.length);
+      return items;
+    } catch (error) {
+      report(false, 0, classifyFeedFailure(error));
+      throw error;
+    }
+  }));
   const available = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
   available.sort((first, second) => second.publishedAt - first.publishedAt);
   const seen = new Set<string>();

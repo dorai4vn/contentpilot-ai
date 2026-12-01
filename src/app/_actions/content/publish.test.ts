@@ -14,10 +14,16 @@ const mocks = vi.hoisted(() => ({
   getPublishRequest: vi.fn(),
   listPublishRequests: vi.fn(),
   dispatch: vi.fn(),
+  listImageGates: vi.fn(),
+  externalDestinationIds: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("next/server", () => ({ after: (fn: () => unknown) => { void fn(); } }));
 vi.mock("@/lib/sports-news/dispatch", () => ({ dispatchApprovedDeliveries: mocks.dispatch }));
+vi.mock("@/lib/content/image-gate", () => ({
+  listImageGates: mocks.listImageGates,
+  externalDestinationIds: mocks.externalDestinationIds,
+}));
 vi.mock("@/lib/auth/dal", () => ({ requireUser: mocks.requireUser }));
 vi.mock("@/lib/content/publish-requests", () => ({
   requestPostPublish: mocks.requestPostPublish,
@@ -31,7 +37,7 @@ vi.mock("@/lib/content/publish-requests", () => ({
 import { CONTENT_ERROR_MESSAGES, ContentError, type ContentErrorCode } from "@/lib/content/errors";
 
 import * as actions from "./publish";
-import { approvePublishAction, bulkApprovePublishAction, cancelPublishAction, rejectPublishAction, requestPublishAction } from "./publish";
+import { approvePublishAction, bulkApprovePublishAction, bulkRejectPublishAction, cancelPublishAction, rejectPublishAction, requestPublishAction } from "./publish";
 
 const USER = { id: "11111111-1111-4111-8111-111111111111", email: null };
 const WS = "22222222-2222-4222-8222-222222222222";
@@ -45,6 +51,7 @@ const pending = {
   id: REQUEST,
   workspaceId: WS,
   postId: POST,
+  destinationId: DEST,
   postVersion: 3,
   status: "pending" as const,
   displayStatus: "pending" as const,
@@ -89,12 +96,17 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireUser.mockResolvedValue(USER);
   mocks.getPublishRequest.mockResolvedValue({ request: pending, events: [] });
+  // Default: the image gate is open and the destination is external (the gate matters).
+  mocks.listImageGates.mockImplementation(async (_ws: string, items: { requestId: string }[]) =>
+    new Map(items.map((i) => [i.requestId, { status: "ok" }])),
+  );
+  mocks.externalDestinationIds.mockResolvedValue(new Set([DEST]));
 });
 
 describe("module surface", () => {
   it("exports exactly the human actions", () => {
     expect(Object.keys(actions).sort()).toEqual(
-      ["approvePublishAction", "bulkApprovePublishAction", "cancelPublishAction", "rejectPublishAction", "requestPublishAction"].sort(),
+      ["approvePublishAction", "bulkApprovePublishAction", "bulkRejectPublishAction", "cancelPublishAction", "rejectPublishAction", "requestPublishAction"].sort(),
     );
   });
 });
@@ -603,5 +615,177 @@ describe("bulkApprovePublishAction", () => {
       await approvePublishAction(null, approveForm());
       expect(mocks.dispatch).toHaveBeenCalledWith(WS);
     });
+  });
+});
+
+describe("bulkRejectPublishAction", () => {
+  const R2 = "77777777-7777-4777-8777-777777777777";
+  const R3 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const item = (requestId: string, v = 3) => ({ requestId, expectedPostVersion: v });
+  const input = (items: ReturnType<typeof item>[], extra: Record<string, unknown> = {}) => ({
+    workspaceId: WS,
+    confirm: "reject",
+    items,
+    ...extra,
+  });
+
+  it("requires a signed-in user", async () => {
+    mocks.requireUser.mockRejectedValue(new Error("NEXT_REDIRECT"));
+    await expect(bulkRejectPublishAction(input([item(REQUEST)]))).rejects.toThrow();
+    expect(mocks.rejectPublishRequest).not.toHaveBeenCalled();
+  });
+
+  it("rejects empty, oversized, duplicated, unconfirmed, approve-confirm and unknown-field input", async () => {
+    const many = Array.from({ length: 31 }, (_, i) => item(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`));
+    for (const bad of [
+      input([]),
+      input(many),
+      input([item(REQUEST), item(REQUEST)]),
+      input([item(REQUEST)], { confirm: "approve" }),
+      input([item(REQUEST)], { decidedBy: USER.id }),
+      input([item(REQUEST)], { note: "x".repeat(5000) }),
+      null,
+    ]) {
+      expect(await bulkRejectPublishAction(bad)).toEqual(failure("invalid_input"));
+    }
+    expect(mocks.rejectPublishRequest).not.toHaveBeenCalled();
+  });
+
+  it("rejects each item with the shared reason, never approves, dispatches or publishes", async () => {
+    mocks.rejectPublishRequest.mockResolvedValue({ ...pending, status: "rejected", displayStatus: "rejected" });
+    const result = await bulkRejectPublishAction(input([item(REQUEST), item(R2)], { note: " Sai nguồn " }));
+    expect(result).toEqual({
+      ok: true,
+      data: { workspaceId: WS, results: [{ requestId: REQUEST, ok: true }, { requestId: R2, ok: true }] },
+    });
+    expect(mocks.rejectPublishRequest).toHaveBeenNthCalledWith(1, { requestId: REQUEST, note: "Sai nguồn" });
+    expect(mocks.rejectPublishRequest).toHaveBeenNthCalledWith(2, { requestId: R2, note: "Sai nguồn" });
+    expect(mocks.approvePublishRequest).not.toHaveBeenCalled();
+    expect(mocks.cancelPublishRequest).not.toHaveBeenCalled();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("judges items individually: stale version, other workspace, expired, forbidden", async () => {
+    mocks.getPublishRequest.mockImplementation(async ({ requestId }: { requestId: string }) => ({
+      request: {
+        ...pending,
+        id: requestId,
+        workspaceId: requestId === R3 ? OTHER_WS : WS,
+        postVersion: requestId === R2 ? 4 : 3,
+      },
+      events: [],
+    }));
+    const calls: string[] = [];
+    mocks.rejectPublishRequest.mockImplementation(async ({ requestId }: { requestId: string }) => {
+      calls.push(requestId);
+      if (requestId === "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb") throw new ContentError("request_expired");
+      if (requestId === "cccccccc-cccc-4ccc-8ccc-cccccccccccc") throw new ContentError("forbidden");
+      return { ...pending, status: "rejected", displayStatus: "rejected" };
+    });
+    const result = await bulkRejectPublishAction(
+      input([
+        item(REQUEST),
+        item(R2),
+        item(R3),
+        item("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+        item("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
+      ]),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.results.map((r) => (r.ok ? "ok" : r.code))).toEqual([
+      "ok",
+      "version_conflict",
+      "not_found",
+      "request_expired",
+      "forbidden",
+    ]);
+    // Stale (R2) and cross-workspace (R3) never reach the reject RPC.
+    expect(calls).toEqual([
+      REQUEST,
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    ]);
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("image gate recheck at approval (FN12-R2.1)", () => {
+  const R2 = "77777777-7777-4777-8777-777777777777";
+  const gateMap = (entries: Record<string, unknown>) =>
+    mocks.listImageGates.mockImplementation(async (_ws: string, items: { requestId: string }[]) =>
+      new Map(items.map((i) => [i.requestId, entries[i.requestId] ?? { status: "unknown" }])),
+    );
+  const bulkItem = (requestId: string) => ({ requestId, expectedPostVersion: 3, expectedDestinationId: DEST });
+
+  it("single approval: a blocked image never reaches the approval RPC, with the measured reason", async () => {
+    gateMap({ [REQUEST]: { status: "blocked", reason: "image_duplicate" } });
+    const result = await approvePublishAction(null, approveForm());
+    expect(result).toMatchObject({ ok: false, code: "image_gate_blocked" });
+    expect(!result.ok && result.error).toMatch(/trùng/);
+    expect(mocks.approvePublishRequest).not.toHaveBeenCalled();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("single approval: unknown / read failure fails closed for an external destination", async () => {
+    gateMap({});
+    expect(await approvePublishAction(null, approveForm())).toMatchObject({ ok: false, code: "image_gate_blocked" });
+    mocks.externalDestinationIds.mockResolvedValue(null); // destinations unreadable -> treated as external
+    expect(await approvePublishAction(null, approveForm())).toMatchObject({ ok: false, code: "image_gate_blocked" });
+    expect(mocks.approvePublishRequest).not.toHaveBeenCalled();
+  });
+
+  it("single approval: unknown on an internal destination, not_applicable and ok proceed unchanged", async () => {
+    mocks.approvePublishRequest.mockResolvedValue(published);
+    gateMap({});
+    mocks.externalDestinationIds.mockResolvedValue(new Set()); // internal
+    expect((await approvePublishAction(null, approveForm())).ok).toBe(true);
+    gateMap({ [REQUEST]: { status: "not_applicable" } });
+    expect((await approvePublishAction(null, approveForm())).ok).toBe(true);
+    gateMap({ [REQUEST]: { status: "ok" } });
+    expect((await approvePublishAction(null, approveForm())).ok).toBe(true);
+    expect(mocks.approvePublishRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it("bulk approval: a mixed batch approves only gate-open rows; blocked rows get their own reason; none is silently approved", async () => {
+    mocks.getPublishRequest.mockImplementation(async ({ requestId }: { requestId: string }) => ({
+      request: { ...pending, id: requestId },
+      events: [],
+    }));
+    mocks.approvePublishRequest.mockResolvedValue(published);
+    gateMap({ [REQUEST]: { status: "ok" }, [R2]: { status: "blocked", reason: "no_image" } });
+    const res = await bulkApprovePublishAction({
+      workspaceId: WS,
+      confirm: "approve",
+      items: [bulkItem(REQUEST), bulkItem(R2)],
+    });
+    if (!res.ok) throw new Error("expected ok");
+    expect(res.data.results[0]).toMatchObject({ requestId: REQUEST, ok: true });
+    expect(res.data.results[1]).toMatchObject({ requestId: R2, ok: false, code: "image_gate_blocked" });
+    expect(mocks.approvePublishRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.approvePublishRequest).toHaveBeenCalledWith(expect.objectContaining({ requestId: REQUEST }));
+  });
+
+  it("bulk approval: an RPC read failure (unknown) blocks every external row", async () => {
+    mocks.approvePublishRequest.mockResolvedValue(published);
+    gateMap({});
+    const res = await bulkApprovePublishAction({ workspaceId: WS, confirm: "approve", items: [bulkItem(REQUEST)] });
+    if (!res.ok) throw new Error("expected ok");
+    expect(res.data.results[0]).toMatchObject({ ok: false, code: "image_gate_blocked" });
+    expect(mocks.approvePublishRequest).not.toHaveBeenCalled();
+  });
+
+  it("reject and cancel never consult the image gate and stay available for blocked rows", async () => {
+    gateMap({ [REQUEST]: { status: "blocked", reason: "no_image" } });
+    mocks.rejectPublishRequest.mockResolvedValue({ ...pending, status: "rejected", displayStatus: "rejected" });
+    mocks.cancelPublishRequest.mockResolvedValue({ ...pending, status: "cancelled", displayStatus: "cancelled" });
+    expect((await rejectPublishAction(null, rejectForm())).ok).toBe(true);
+    expect((await cancelPublishAction(null, cancelForm())).ok).toBe(true);
+    const bulk = await bulkRejectPublishAction({
+      workspaceId: WS, confirm: "reject", items: [{ requestId: REQUEST, expectedPostVersion: 3 }],
+    });
+    expect(bulk.ok && bulk.data.results[0].ok).toBe(true);
+    expect(mocks.listImageGates).not.toHaveBeenCalled();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 });

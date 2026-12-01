@@ -22,6 +22,9 @@ const m = vi.hoisted(() => ({
   listPublishingDestinations: vi.fn(),
   listPublishDeliveries: vi.fn(),
   listProjects: vi.fn(),
+  findSportsNewsReview: vi.fn(),
+  listImageGates: vi.fn(),
+  externalDestinationIds: vi.fn(),
   actions: {
     requestPublishAction: vi.fn(),
     approvePublishAction: vi.fn(),
@@ -35,6 +38,11 @@ vi.mock("next/navigation", () => ({
   },
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
+vi.mock("@/lib/content/image-gate", () => ({
+  listImageGates: m.listImageGates,
+  externalDestinationIds: m.externalDestinationIds,
+}));
+vi.mock("@/lib/sports-news/review", () => ({ findSportsNewsReview: m.findSportsNewsReview }));
 vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: m.loadWorkspace, routeId: (v: string) => v }));
 vi.mock("@/lib/content/publish-requests", () => ({
   getPublishRequest: m.getPublishRequest,
@@ -176,9 +184,14 @@ beforeEach(() => {
   m.listPublishingDestinations.mockResolvedValue([internalDestination]);
   m.listPublishDeliveries.mockResolvedValue([]);
   m.listPublishRequestsPage.mockResolvedValue({ items: [], filter: "pending", page: 1, pageSize: 20, total: 0, totalPages: 1 });
-  m.countPublishRequests.mockResolvedValue({ pending: 0, expired: 0, approved: 0, rejected: 0, cancelled: 0, all: 0 });
+  m.countPublishRequests.mockResolvedValue({ pending: 0, expired: 0, approved: 0, rejected: 0, cancelled: 0, declined: 0, all: 0 });
   m.listPostSummariesByIds.mockResolvedValue(new Map([[POST, post]]));
   m.listProjects.mockResolvedValue([]);
+  // Default: internal destination, gate not applicable (unchanged internal/manual path).
+  m.externalDestinationIds.mockResolvedValue(new Set());
+  m.listImageGates.mockImplementation(async (_ws: string, items: { requestId: string }[]) =>
+    new Map(items.map((i) => [i.requestId, { status: "not_applicable" }])),
+  );
 });
 
 describe("review page", () => {
@@ -226,6 +239,60 @@ describe("review page", () => {
     expect(markup).not.toContain('name="expectedDestinationId"');
     expect(markup).not.toContain('name="confirm"');
     for (const fn of Object.values(m.actions)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  describe.each(["owner", "admin"] as const)("image gate on a social destination (%s)", (role) => {
+    const social = { ...internalDestination, kind: "telegram", targetRef: "@kenh" };
+    const gate = (g: unknown) =>
+      m.listImageGates.mockImplementation(async (_ws: string, items: { requestId: string }[]) =>
+        new Map(items.map((i) => [i.requestId, g])),
+      );
+    const setup = (g: unknown, external = true) => {
+      asRole(role);
+      m.listPublishingDestinations.mockResolvedValue([social]);
+      m.externalDestinationIds.mockResolvedValue(external ? new Set([DEST]) : new Set());
+      gate(g);
+      m.findSportsNewsReview.mockResolvedValue({
+        source_url: "https://example.com/a",
+        score: 7,
+        has_image: true,
+        assessment: { publishedAt: new Date().toISOString() },
+      });
+    };
+    it.each([
+      ["no_image", /không có ảnh/],
+      ["image_source_invalid", /bài nguồn không hợp lệ/],
+      ["image_duplicate", /trùng/],
+      ["image_invalid", /không đọc được/],
+      ["evidence_missing", /chưa được xác minh/],
+    ])("blocked (%s): approve is withheld with the measured reason, reject stays", async (reason, text) => {
+      setup({ status: "blocked", reason });
+      const markup = await reviewPage();
+      expect(markup).toContain('data-testid="review-image-blocked"');
+      expect(markup).toMatch(text);
+      expect(markup).not.toContain('data-testid="approve-start"');
+      expect(markup).toContain('data-testid="reject-form"');
+    });
+    it("ok (legacy or IPL evidence): approval offered as before", async () => {
+      setup({ status: "ok" });
+      const markup = await reviewPage();
+      expect(markup).not.toContain("review-image-blocked");
+      expect(markup).toContain('data-testid="approve-start"');
+    });
+    it("unknown / read failure fails closed for an external destination but still allows reject", async () => {
+      setup({ status: "unknown" });
+      const markup = await reviewPage();
+      expect(markup).toContain('data-testid="review-image-blocked"');
+      expect(markup).toContain("Chưa xác minh được");
+      expect(markup).not.toContain('data-testid="approve-start"');
+      expect(markup).toContain('data-testid="reject-form"');
+    });
+    it("unknown on an internal destination does not block (internal path unchanged)", async () => {
+      setup({ status: "unknown" }, false);
+      const markup = await reviewPage();
+      expect(markup).not.toContain("review-image-blocked");
+      expect(markup).toContain('data-testid="approve-start"');
+    });
   });
 
   it("a member sees no approve or reject control", async () => {
@@ -317,7 +384,7 @@ describe("approvals list", () => {
     );
 
   it("shows one server page with exact tab counts and Vietnamese statuses", async () => {
-    m.countPublishRequests.mockResolvedValue({ pending: 1, expired: 1, approved: 0, rejected: 0, cancelled: 1, all: 3 });
+    m.countPublishRequests.mockResolvedValue({ pending: 1, expired: 1, approved: 0, rejected: 0, cancelled: 1, declined: 1, all: 3 });
     m.listPublishRequestsPage.mockResolvedValue({
       items: [request, { ...request, id: "r2", displayStatus: "expired" }, { ...request, id: "r3", status: "cancelled", displayStatus: "cancelled", cancelReason: "post_changed" }],
       filter: "all",
@@ -328,7 +395,7 @@ describe("approvals list", () => {
     });
     const all = await render({ status: "all" });
     expect(m.listPublishRequestsPage).toHaveBeenCalledWith({ workspaceId: WS, filter: "all", page: 1, pageSize: 20 });
-    for (const label of ["Chờ duyệt (1)", "Hết hạn (1)", "Đã hủy (1)", "Đã phê duyệt (0)", "Đã từ chối (0)", "Tất cả (3)"]) {
+    for (const label of ["Chờ duyệt (1)", "Hết hạn (1)", "Không duyệt (1)", "Đã phê duyệt (0)", "Tất cả (3)"]) {
       expect(all).toContain(label);
     }
     expect(all).toContain('data-testid="approval-item-stale"');
@@ -338,8 +405,42 @@ describe("approvals list", () => {
     expect(all).not.toContain("approvals-pagination");
   });
 
+  it("a pending row blocked by the image gate shows the reason, stays selectable (for reject) and is flagged", async () => {
+    m.externalDestinationIds.mockResolvedValue(new Set([DEST]));
+    m.listImageGates.mockResolvedValue(new Map([[REQUEST, { status: "blocked", reason: "image_duplicate" }]]));
+    m.countPublishRequests.mockResolvedValue({ pending: 1, expired: 0, approved: 0, rejected: 0, cancelled: 0, declined: 0, all: 1 });
+    m.listPublishRequestsPage.mockResolvedValue({ items: [request], filter: "pending", page: 1, pageSize: 20, total: 1, totalPages: 1 });
+    const markup = await render({});
+    expect(markup).toContain('data-testid="approval-item-image-blocked"');
+    expect(markup).toMatch(/trùng/);
+    expect(markup).toContain('data-testid="bulk-item-checkbox"'); // still selectable: it can be rejected
+  });
+
+  it("non-pending rows and members never trigger a gate read", async () => {
+    asRole("member");
+    m.listPublishRequestsPage.mockResolvedValue({ items: [request], filter: "pending", page: 1, pageSize: 20, total: 1, totalPages: 1 });
+    await render({});
+    expect(m.listImageGates).not.toHaveBeenCalled();
+  });
+
+  it("Không duyệt tab combines rejected + cancelled; sub-filter keeps the stored statuses", async () => {
+    m.countPublishRequests.mockResolvedValue({ pending: 0, expired: 0, approved: 0, rejected: 2, cancelled: 3, declined: 5, all: 5 });
+    m.listPublishRequestsPage.mockResolvedValue({ items: [], filter: "declined", page: 1, pageSize: 20, total: 5, totalPages: 1 });
+    const declined = await render({ status: "declined" });
+    expect(m.listPublishRequestsPage).toHaveBeenCalledWith({ workspaceId: WS, filter: "declined", page: 1, pageSize: 20 });
+    expect(declined).toContain("Không duyệt (5)");
+    expect(declined).not.toContain("Đã từ chối (");
+    expect(declined).toContain('data-testid="approvals-declined-subfilter"');
+    for (const label of ["Tất cả (5)", "Từ chối (2)", "Hủy (3)"]) expect(declined).toContain(label);
+    expect(declined).toMatch(/data-testid="approvals-tab-declined"[^>]*>|aria-current="page"[^>]*data-testid="approvals-tab-declined"/);
+    await render({ status: "cancelled" });
+    expect(m.listPublishRequestsPage).toHaveBeenLastCalledWith({ workspaceId: WS, filter: "cancelled", page: 1, pageSize: 20 });
+    const pending = await render({});
+    expect(pending).not.toContain("approvals-declined-subfilter");
+  });
+
   it("bulk selection: checkbox only on pending items for owner/admin; none for members, none when empty", async () => {
-    const counts = { pending: 1, expired: 1, approved: 0, rejected: 0, cancelled: 0, all: 2 };
+    const counts = { pending: 1, expired: 1, approved: 0, rejected: 0, cancelled: 0, declined: 0, all: 2 };
     const page = (items: unknown[]) => ({ items, filter: "all", page: 1, pageSize: 20, total: items.length, totalPages: 1 });
     m.countPublishRequests.mockResolvedValue(counts);
     m.listPublishRequestsPage.mockResolvedValue(page([request, { ...request, id: "r2", displayStatus: "expired" }]));
@@ -363,7 +464,7 @@ describe("approvals list", () => {
   });
 
   it("passes filter and page from the URL and links pages keeping the filter", async () => {
-    m.countPublishRequests.mockResolvedValue({ pending: 0, expired: 0, approved: 45, rejected: 0, cancelled: 0, all: 45 });
+    m.countPublishRequests.mockResolvedValue({ pending: 0, expired: 0, approved: 45, rejected: 0, cancelled: 0, declined: 0, all: 45 });
     m.listPublishRequestsPage.mockResolvedValue({
       items: [{ ...request, status: "approved", displayStatus: "approved" }],
       filter: "approved",
@@ -442,7 +543,7 @@ describe("post page", () => {
 
 describe("workspace navigation", () => {
   it("links to the approvals page with the pending count", async () => {
-    m.countPublishRequests.mockResolvedValue({ pending: 1, expired: 1, approved: 250, rejected: 0, cancelled: 0, all: 252 });
+    m.countPublishRequests.mockResolvedValue({ pending: 1, expired: 1, approved: 250, rejected: 0, cancelled: 0, declined: 0, all: 252 });
     const markup = renderToStaticMarkup(
       await WorkspacePage({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({}) } as never),
     );

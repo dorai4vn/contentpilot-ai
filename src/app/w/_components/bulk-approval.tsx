@@ -14,8 +14,11 @@ import {
 
 import {
   type BulkApproveItemResult,
+  type BulkRejectItemResult,
   bulkApprovePublishAction,
+  bulkRejectPublishAction,
 } from "@/app/_actions/content/publish";
+import { PUBLISH_LIMITS } from "@/lib/validation/publish";
 import { BULK_APPROVE_MAX } from "@/lib/validation/publish-actions";
 
 import { Notice, buttonClass } from "./ui";
@@ -33,8 +36,13 @@ export type BulkQueueItem = {
   postVersion: number;
   destinationId: string;
   destinationName: string;
-  /** Pending and decidable by the current user. */
+  /** Pending and decidable by the current user: may be selected (for approve AND reject). */
   eligible: boolean;
+  /**
+   * Why APPROVAL is refused for this row (image gate, FN12-R2.1), or null when approval is allowed. A blocked row stays
+   * selectable so it can still be rejected; it can never be approved from here (the server rechecks anyway).
+   */
+  approvalBlock: string | null;
   className: string;
   status: string;
   children: ReactNode;
@@ -45,8 +53,10 @@ type ReportRow = {
   requestId: string;
   title: string;
   destinationName: string;
-  result: BulkApproveItemResult;
+  result: BulkApproveItemResult | BulkRejectItemResult;
 };
+
+type BulkMode = "approve" | "reject";
 
 const CARD =
   "rounded-xl border border-border bg-surface shadow-card text-foreground";
@@ -73,11 +83,15 @@ export function BulkApprovalList({
   const [confirmation, setConfirmation] = useState<BulkQueueItem[] | null>(
     null,
   );
+  const [mode, setMode] = useState<BulkMode>("approve");
+  const [note, setNote] = useState("");
+  const [reportMode, setReportMode] = useState<BulkMode>("approve");
   const [report, setReport] = useState<ReportRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, startTransition] = useTransition();
   const inFlight = useRef(false);
   const startRef = useRef<HTMLButtonElement>(null);
+  const rejectStartRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
 
   const eligible = useMemo(() => items.filter((i) => i.eligible), [items]);
@@ -88,6 +102,7 @@ export function BulkApprovalList({
   // Only ids still on the page and eligible count.
   const chosen = eligible.filter((i) => selected.has(i.requestId));
   const tooMany = chosen.length > BULK_APPROVE_MAX;
+  const chosenBlocked = chosen.filter((i) => i.approvalBlock !== null);
   const allSelected = eligible.length > 0 && chosen.length === eligible.length;
 
   // The confirmation is valid only while every confirmed item is still on the
@@ -116,7 +131,10 @@ export function BulkApprovalList({
 
   const closeConfirm = (restoreFocus: boolean) => {
     setConfirmation(null);
-    if (restoreFocus) queueMicrotask(() => startRef.current?.focus());
+    if (restoreFocus)
+      queueMicrotask(() =>
+        (mode === "reject" ? rejectStartRef : startRef).current?.focus(),
+      );
   };
 
   const toggle = (id: string, on: boolean) => {
@@ -156,22 +174,35 @@ export function BulkApprovalList({
     inFlight.current = true;
     setError(null);
     const batch = confirming;
-    const payload = {
-      workspaceId,
-      confirm: "approve",
-      items: batch.map((i) => ({
-        requestId: i.requestId,
-        expectedPostVersion: i.postVersion,
-        expectedDestinationId: i.destinationId,
-      })),
-    };
+    const submitMode = mode;
+    const submitNote = note.trim();
     startTransition(async () => {
       try {
-        const res = await bulkApprovePublishAction(payload);
+        const res =
+          submitMode === "reject"
+            ? await bulkRejectPublishAction({
+                workspaceId,
+                confirm: "reject",
+                ...(submitNote ? { note: submitNote } : {}),
+                items: batch.map((i) => ({
+                  requestId: i.requestId,
+                  expectedPostVersion: i.postVersion,
+                })),
+              })
+            : await bulkApprovePublishAction({
+                workspaceId,
+                confirm: "approve",
+                items: batch.map((i) => ({
+                  requestId: i.requestId,
+                  expectedPostVersion: i.postVersion,
+                  expectedDestinationId: i.destinationId,
+                })),
+              });
         if (!res.ok) {
           setError(res.error);
           return;
         }
+        setReportMode(submitMode);
         const byId = new Map(batch.map((i) => [i.requestId, i]));
         setReport(
           res.data.results.map((r) => ({
@@ -189,6 +220,7 @@ export function BulkApprovalList({
           ),
         );
         setConfirmation(null);
+        setNote("");
         router.refresh();
       } catch {
         setError(
@@ -234,6 +266,17 @@ export function BulkApprovalList({
             Đã chọn {chosen.length}/{eligible.length}
             {tooMany ? ` — tối đa ${BULK_APPROVE_MAX} mỗi lần` : ""}
           </span>
+          {chosenBlocked.length > 0 ? (
+            <span
+              className="basis-full text-xs font-medium text-amber-700 dark:text-amber-400"
+              role="status"
+              data-testid="bulk-blocked-hint"
+            >
+              {chosenBlocked.length} yêu cầu đã chọn bị chặn phê duyệt vì ảnh
+              (không thể phê duyệt, vẫn có thể từ chối). Bỏ chọn chúng để phê
+              duyệt phần còn lại.
+            </span>
+          ) : null}
           <div className="ml-auto flex flex-wrap gap-2">
             <button
               type="button"
@@ -248,12 +291,36 @@ export function BulkApprovalList({
               ref={startRef}
               type="button"
               className={buttonClass.primary}
-              onClick={() => setConfirmation(chosen)}
-              disabled={busy || chosen.length === 0 || tooMany}
+              onClick={() => {
+                setMode("approve");
+                setConfirmation(chosen);
+              }}
+              disabled={
+                busy || chosen.length === 0 || tooMany || chosenBlocked.length > 0
+              }
+              title={
+                chosenBlocked.length > 0
+                  ? "Có yêu cầu bị chặn vì ảnh trong lựa chọn: bỏ chọn chúng hoặc dùng Từ chối."
+                  : undefined
+              }
               data-testid="bulk-approve-start"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden />
               Phê duyệt đã chọn ({chosen.length})
+            </button>
+            <button
+              ref={rejectStartRef}
+              type="button"
+              className={buttonClass.danger}
+              onClick={() => {
+                setMode("reject");
+                setConfirmation(chosen);
+              }}
+              disabled={busy || chosen.length === 0 || tooMany}
+              data-testid="bulk-reject-start"
+            >
+              <XCircle className="h-4 w-4" aria-hidden />
+              Từ chối đã chọn ({chosen.length})
             </button>
           </div>
         </div>
@@ -280,8 +347,25 @@ export function BulkApprovalList({
             className="flex items-center gap-2 font-semibold"
           >
             <ShieldCheck className="h-4 w-4 text-primary" aria-hidden />
-            Xác nhận phê duyệt hàng loạt
+            {mode === "reject"
+              ? "Xác nhận từ chối hàng loạt"
+              : "Xác nhận phê duyệt hàng loạt"}
           </p>
+          {mode === "reject" ? (
+            <p id={`${groupId}-summary`} data-testid="bulk-confirm-summary">
+              Bạn sắp từ chối <strong>{confirming.length}</strong> yêu cầu đúng
+              phiên bản đang hiển thị. Đích xuất bản:{" "}
+              {destinationSummary.map(([name, n], idx) => (
+                <span key={name}>
+                  {idx > 0 ? ", " : ""}
+                  <strong>{name}</strong> ({n})
+                </span>
+              ))}
+              . Từ chối không xuất bản và không gửi nội dung đi đâu; bài viết
+              giữ nguyên. Từng yêu cầu được kiểm tra riêng (phiên bản, hạn,
+              quyền); yêu cầu lỗi sẽ được giữ lại để bạn xem.
+            </p>
+          ) : (
           <p id={`${groupId}-summary`} data-testid="bulk-confirm-summary">
             Bạn sắp phê duyệt <strong>{confirming.length}</strong> yêu cầu đúng
             phiên bản đang hiển thị. Đích xuất bản:{" "}
@@ -295,18 +379,45 @@ export function BulkApprovalList({
             Từng yêu cầu được kiểm tra riêng; yêu cầu lỗi sẽ được giữ lại để bạn
             xem.
           </p>
+          )}
+          {mode === "reject" ? (
+            <div className="space-y-1">
+              <label
+                htmlFor={`${groupId}-note`}
+                className="block text-sm font-medium"
+              >
+                Lý do từ chối chung (không bắt buộc)
+              </label>
+              <textarea
+                id={`${groupId}-note`}
+                rows={2}
+                value={note}
+                maxLength={PUBLISH_LIMITS.noteMax}
+                onChange={(e) => setNote(e.target.value)}
+                disabled={busy}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                data-testid="bulk-reject-note"
+              />
+            </div>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className={buttonClass.primary}
+              className={
+                mode === "reject" ? buttonClass.danger : buttonClass.primary
+              }
               onClick={submit}
               disabled={busy}
               aria-busy={busy}
               data-testid="bulk-confirm-submit"
             >
-              {busy
-                ? "Đang phê duyệt…"
-                : `Xác nhận phê duyệt ${confirming.length} yêu cầu`}
+              {mode === "reject"
+                ? busy
+                  ? "Đang từ chối…"
+                  : `Xác nhận từ chối ${confirming.length} yêu cầu`
+                : busy
+                  ? "Đang phê duyệt…"
+                  : `Xác nhận phê duyệt ${confirming.length} yêu cầu`}
             </button>
             <button
               type="button"
@@ -341,7 +452,10 @@ export function BulkApprovalList({
               className="text-sm font-semibold"
               role="status"
             >
-              Kết quả phê duyệt hàng loạt: {okCount}/{report.length} thành công
+              {reportMode === "reject"
+                ? "Kết quả từ chối hàng loạt"
+                : "Kết quả phê duyệt hàng loạt"}
+              : {okCount}/{report.length} thành công
               {failCount > 0 ? `, ${failCount} lỗi` : ""}
             </h2>
             <button
@@ -389,10 +503,13 @@ export function BulkApprovalList({
                     className={`block text-xs ${r.result.ok ? "text-emerald-700" : "text-red-700"}`}
                   >
                     {r.result.ok
-                      ? r.result.postStatus === "published"
-                        ? "Đã phê duyệt và xuất bản."
-                        : "Đã phê duyệt, đang chờ gửi."
-                      : `Không phê duyệt được: ${r.result.error}${
+                      ? reportMode === "reject"
+                        ? "Đã từ chối. Bài viết không thay đổi, không gửi đi đâu."
+                        : "postStatus" in r.result &&
+                            r.result.postStatus === "published"
+                          ? "Đã phê duyệt và xuất bản."
+                          : "Đã phê duyệt, đang chờ gửi."
+                      : `${reportMode === "reject" ? "Không từ chối được" : "Không phê duyệt được"}: ${r.result.error}${
                           eligibleIds.has(r.requestId)
                             ? " (vẫn được chọn để xem lại)"
                             : " (không còn đủ điều kiện, đã bỏ chọn)"
@@ -443,13 +560,25 @@ export function BulkApprovalList({
                 ) : null}
                 <div className="min-w-0 flex-1">
                   {i.children}
+                  {i.approvalBlock !== null ? (
+                    <p
+                      className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-400"
+                      data-testid="approval-item-image-blocked"
+                    >
+                      Không thể phê duyệt: {i.approvalBlock} Vẫn có thể từ chối
+                      hoặc hủy.
+                    </p>
+                  ) : null}
                   {result && !result.ok ? (
                     <p
                       className="mt-2 text-xs font-medium text-red-700"
                       data-testid="bulk-item-result"
                       data-ok="false"
                     >
-                      Không phê duyệt được: {result.error}
+                      {reportMode === "reject"
+                        ? "Không từ chối được"
+                        : "Không phê duyệt được"}
+                      : {result.error}
                     </p>
                   ) : null}
                 </div>

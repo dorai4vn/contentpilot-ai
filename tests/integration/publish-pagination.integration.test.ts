@@ -130,6 +130,7 @@ describe("approval queue pagination (real Supabase)", () => {
       approved: 10,
       rejected: 0,
       cancelled: 0,
+      declined: 0,
       all: 45,
     });
   });
@@ -190,6 +191,7 @@ describe("approval queue pagination (real Supabase)", () => {
       approved: 0,
       rejected: 0,
       cancelled: 0,
+      declined: 0,
       all: 0,
     });
   });

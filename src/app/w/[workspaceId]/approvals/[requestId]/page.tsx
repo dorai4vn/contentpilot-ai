@@ -6,6 +6,8 @@ import { notFound } from "next/navigation";
 import { contentPaths } from "@/lib/content/paths";
 import { publishPermissions } from "@/lib/content/permissions";
 import { getPost, getPostHistory } from "@/lib/content/posts";
+import { externalDestinationIds, listImageGates } from "@/lib/content/image-gate";
+import { approvalBlockedByGate, imageGateMessage } from "@/lib/content/image-gate-status";
 import { getPublishRequest } from "@/lib/content/publish-requests";
 import { isSportsNewsSourceUrl } from "@/lib/sports-news/sources";
 import { sportsArticleIsCurrent } from "@/lib/sports-news/publication-day";
@@ -77,6 +79,16 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
   const stillCurrent = post.version === request.postVersion && post.status !== "published" && post.archivedAt === null;
   const stale = news !== null && !sportsArticleIsCurrent(news.assessment);
   const decidable = status === "pending" && stillCurrent && can.decidePublish && !stale;
+  // FN12-R2.1: same database-derived gate status as the list and the server recheck. Unknown / read errors fail
+  // closed for external destinations. Reject / cancel stay available; the delivery gate itself is unchanged.
+  const gateRows = await listImageGates(workspace.id, [
+    { requestId: request.id, postVersion: request.postVersion, destinationId: request.destinationId },
+  ]);
+  const externalIds = await externalDestinationIds(workspace.id);
+  const isExternal = externalIds === null ? true : externalIds.has(request.destinationId);
+  const gate = gateRows.get(request.id) ?? { status: "unknown" as const };
+  const imageBlocked = approvalBlockedByGate(gate, isExternal);
+  const imageBlockedMessage = imageGateMessage(gate, isExternal);
   const cancellable =
     request.status === "pending" && (request.requestedBy === user.id || can.cancelAnyRequest);
 
@@ -162,8 +174,8 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
                   testId: "review-current-version",
                 },
                 { label: "Người gửi", value: who(request.requestedBy), testId: "review-requester" },
-                { label: "Thời điểm gửi", value: <LocalDateTime iso={request.requestedAt} />, testId: "review-requested-at" },
-                { label: "Hạn duyệt", value: <LocalDateTime iso={request.expiresAt} />, testId: "review-expires-at" },
+                { label: "Gửi duyệt", value: <LocalDateTime iso={request.requestedAt} />, testId: "review-requested-at" },
+                { label: "Hết hạn", value: <LocalDateTime iso={request.expiresAt} />, testId: "review-expires-at" },
                 ...(request.reason ? [{ label: "Ghi chú của người gửi", value: `“${request.reason}”` }] : []),
                 ...(delivery
                   ? [{ label: "Thực thi xuất bản", value: delivery.status === "failed" && delivery.nextAttemptAt
@@ -193,6 +205,11 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
                 </pre>
                 {news && isSportsNewsSourceUrl(news.source_url) ? (
                   <figure className="space-y-2">
+                    {!news.has_image ? (
+                      <p className="text-sm text-amber-700" data-testid="review-no-image">
+                        Phiên bản này chưa có ảnh đạt chuẩn.
+                      </p>
+                    ) : null}
                     {news.has_image ? <Image
                       src={`/api/sports-news/image/${post.id}?version=${request.postVersion}`}
                       unoptimized
@@ -223,6 +240,15 @@ export default async function ApprovalReviewPage({ params }: PageProps<"/w/[work
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 Tin này đã qua ngày xuất bản hoặc thiếu thời điểm xuất bản.
               </p>
+            ) : decidable && requested && imageBlocked ? (
+              <div className="space-y-5" data-testid="decision-panel">
+                <Notice tone="warning" testId="review-image-blocked">
+                  {imageBlockedMessage} Hệ thống sẽ không gửi bản tin này lên kênh ngoài nên không thể phê duyệt ở đây;
+                  bạn vẫn có thể từ chối hoặc hủy yêu cầu. Chưa có cách khôi phục hay thay ảnh cho phiên bản này
+                  trong giao diện.
+                </Notice>
+                <RejectForm workspaceId={workspace.id} requestId={request.id} />
+              </div>
             ) : decidable && requested ? (
               <div className="space-y-5" data-testid="decision-panel">
                 <ApproveForm

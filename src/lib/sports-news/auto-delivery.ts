@@ -22,9 +22,13 @@ export async function getTemporaryAutoWindow(client: Client, target: Destination
   return data[0] ?? null;
 }
 
+/** FN12-D: the single measured fate of one attempted draft (mutually exclusive). A throw before any of these = unknown/pending. */
+export type AutoSendOutcome = "delivered" | "delivery_failed" | "image_rejected" | "claim_denied";
+
 export async function sendTemporarySportsPost(client: Client, target: Destination, token: string, post: {
   id: string; title: string; body: string; publishedAt: number;
-}) {
+}, onOutcome?: (outcome: AutoSendOutcome) => void) {
+  const note = (outcome: AutoSendOutcome) => { try { onOutcome?.(outcome); } catch { /* observability never affects delivery */ } };
   // Prepare bytes before reserving the send so a failed crop can still go through human review.
   await assertAutomationNotOff(client, target.workspaceId, target.projectId);
   const gate = await requireRssImage(client, post.id, 1, target.workspaceId);
@@ -33,6 +37,7 @@ export async function sendTemporarySportsPost(client: Client, target: Destinatio
     await client.rpc("record_sports_image_skip", {
       ...argsFor(target), p_post_id: post.id, p_post_version: 1, p_stage: "app_gate", p_reason: gate.code,
     }).then(() => undefined, () => undefined);
+    note("image_rejected");
     return false;
   }
   const image = gate.image;
@@ -41,7 +46,7 @@ export async function sendTemporarySportsPost(client: Client, target: Destinatio
   });
   if (error) throw new Error("sports_auto_claim_failed");
   const lease = data[0];
-  if (!lease) return false;
+  if (!lease) { note("claim_denied"); return false; }
 
   const now = Date.now();
   const window = { ...target, startsAt: lease.starts_at, endsAt: lease.ends_at, persistent: lease.persistent };
@@ -65,5 +70,6 @@ export async function sendTemporarySportsPost(client: Client, target: Destinatio
     p_external_id: result.ok ? result.externalId : null, p_error_code: result.ok ? null : result.code,
   });
   if (finish.error || !finish.data) throw new Error("sports_auto_finish_failed");
+  note(result.ok ? "delivered" : "delivery_failed");
   return result.ok;
 }

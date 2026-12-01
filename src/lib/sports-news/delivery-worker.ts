@@ -19,6 +19,7 @@ import { readAutomationMode } from "./automation-mode";
 import { getTemporaryAutoWindow } from "./auto-delivery";
 import { requireRssImage } from "./image-gate";
 import { readSportsPhoto } from "./photo-snapshot";
+import { createRunObserver, noopObserver } from "./run-monitor";
 import { readReviewNoticeConfig } from "./review-notices";
 import { sportsArticleIsCurrent } from "./publication-day";
 
@@ -146,7 +147,7 @@ export async function purgeAutomationHistory(client: Awaited<ReturnType<typeof c
 }
 
 export async function runSportsDelivery(
-  config: Config, now: () => number = Date.now, timeBudgetMs: number = DELIVERY_TIME_BUDGET_MS,
+  config: Config, now: () => number = Date.now, timeBudgetMs: number = DELIVERY_TIME_BUDGET_MS, observe = true,
 ) {
   const notices = readReviewNoticeConfig();
   const client = await connectWorker(config);
@@ -155,29 +156,40 @@ export async function runSportsDelivery(
   if (await readAutomationMode(client, config.workspaceId, config.projectId) === "off") {
     return { rounds: 0, claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0, truncated: false, autoPublishActive: false, mode: "off" as const, skipped: "automation_off" as const };
   }
-  const tokens = await resolveTokens(client, config, notices);
-  const telegramId = config.telegramDestinationId;
-  const autoTarget = telegramId && tokens[telegramId]
-    ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
-  const autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
-  const approvedTokens = { ...tokens };
-  if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
-
+  // FN12: a delivery-only run is recorded only when it is the whole run (not when a scan tick delegates to it).
+  const obs = observe ? await createRunObserver(client, config, "delivery_only") : noopObserver;
   const total = { rounds: 0, claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0, truncated: false };
-  const started = now();
-  for (;;) {
-    if (total.rounds >= DELIVERY_MAX_ROUNDS || now() - started >= timeBudgetMs) {
-      total.truncated = true;
-      break;
+  let autoWindow: Awaited<ReturnType<typeof getTemporaryAutoWindow>> | null = null;
+  try {
+    await obs.stage("deliver");
+    const tokens = await resolveTokens(client, config, notices);
+    const telegramId = config.telegramDestinationId;
+    const autoTarget = telegramId && tokens[telegramId]
+      ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
+    autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
+    const approvedTokens = { ...tokens };
+    if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
+
+    const started = now();
+    for (;;) {
+      if (total.rounds >= DELIVERY_MAX_ROUNDS || now() - started >= timeBudgetMs) {
+        total.truncated = true;
+        break;
+      }
+      const round = await sendApproved(client, config, approvedTokens);
+      total.rounds += 1;
+      total.claimed += round.claimed;
+      total.delivered += round.delivered;
+      total.deliveryFailures += round.deliveryFailures;
+      total.staleSkipped += round.staleSkipped;
+      if (round.claimed < DELIVERY_CLAIM_BATCH) break;
     }
-    const round = await sendApproved(client, config, approvedTokens);
-    total.rounds += 1;
-    total.claimed += round.claimed;
-    total.delivered += round.delivered;
-    total.deliveryFailures += round.deliveryFailures;
-    total.staleSkipped += round.staleSkipped;
-    if (round.claimed < DELIVERY_CLAIM_BATCH) break;
+  } catch (error) {
+    await obs.finish("failed", "delivery_error", { claimed: total.claimed, delivered: total.delivered, deliveryFailures: total.deliveryFailures, staleSkipped: total.staleSkipped });
+    throw error;
   }
+  await obs.finish(total.deliveryFailures > 0 || total.truncated ? "partial" : "completed", total.truncated ? "time_budget" : undefined,
+    { claimed: total.claimed, delivered: total.delivered, deliveryFailures: total.deliveryFailures, staleSkipped: total.staleSkipped });
   return { ...total, autoPublishActive: autoWindow !== null, mode: "on" as const, skipped: null };
 }
 

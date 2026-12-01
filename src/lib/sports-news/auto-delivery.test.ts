@@ -50,3 +50,19 @@ describe("FN11-B2 Auto pre-claim image gate", () => {
     expect(calls).not.toContain("claim_sports_auto_publish");
   });
 });
+
+describe("FN12-D measured send outcomes (observability only)", () => {
+  it("reports image_rejected before any claim, and a throwing observer never changes the result", async () => {
+    mocks.read.mockResolvedValue(null);
+    const seen: string[] = [];
+    expect(await sendTemporarySportsPost(client([]), target, "tok", post, (o) => seen.push(o))).toBe(false);
+    expect(seen).toEqual(["image_rejected"]);
+    expect(await sendTemporarySportsPost(client([]), target, "tok", post, () => { throw new Error("observer"); })).toBe(false);
+  });
+  it("reports claim_denied when the claim returns no lease", async () => {
+    mocks.read.mockResolvedValue(new Uint8Array([1]));
+    const seen: string[] = [];
+    expect(await sendTemporarySportsPost(client([]), target, "tok", post, (o) => seen.push(o))).toBe(false);
+    expect(seen).toEqual(["claim_denied"]);
+  });
+});

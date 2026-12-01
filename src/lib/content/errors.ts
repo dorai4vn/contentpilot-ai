@@ -30,6 +30,7 @@ export type ContentErrorCode =
   | "post_published"
   | "destination_disabled"
   | "destination_mismatch"
+  | "image_gate_blocked"
   | "unknown";
 
 export const CONTENT_ERROR_MESSAGES: Record<ContentErrorCode, string> = {
@@ -50,6 +51,8 @@ export const CONTENT_ERROR_MESSAGES: Record<ContentErrorCode, string> = {
   destination_disabled: "Đích xuất bản này đang tạm ngừng nên không thể gửi hoặc phê duyệt yêu cầu.",
   destination_mismatch:
     "Đích xuất bản không khớp với yêu cầu đang được duyệt. Hãy tải lại trang để xem thông tin mới nhất.",
+  image_gate_blocked:
+    "Bản tin này chưa có ảnh đạt chuẩn được xác minh nên hệ thống không thể phê duyệt để gửi lên kênh ngoài. Bạn vẫn có thể từ chối hoặc hủy yêu cầu.",
   unknown: "Đã có lỗi xảy ra. Vui lòng thử lại.",
 };
 
