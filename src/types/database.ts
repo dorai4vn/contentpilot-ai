@@ -476,6 +476,10 @@ export type Database = {
         Args: { p_workspace_id: string; p_project_id: string };
         Returns: Json;
       };
+      get_publish_request_image_gates: {
+        Args: { p_workspace_id: string; p_items: Json };
+        Returns: { request_id: string; gate: string; reason: string | null }[];
+      };
       get_sports_publication_analytics: {
         Args: { p_workspace_id: string; p_project_id: string; p_days?: number };
         Returns: Json;

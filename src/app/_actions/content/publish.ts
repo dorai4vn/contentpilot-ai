@@ -4,8 +4,10 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 
 import { requireUser } from "@/lib/auth/dal";
-import { ContentError, type ContentErrorCode } from "@/lib/content/errors";
+import { CONTENT_ERROR_MESSAGES, ContentError, type ContentErrorCode } from "@/lib/content/errors";
 import { contentPaths } from "@/lib/content/paths";
+import { externalDestinationIds, listImageGates } from "@/lib/content/image-gate";
+import { approvalBlockedByGate, imageGateMessage } from "@/lib/content/image-gate-status";
 import { dispatchApprovedDeliveries } from "@/lib/sports-news/dispatch";
 import {
   approvePublishRequest,
@@ -98,6 +100,34 @@ async function requestInWorkspace(requestId: string, workspaceId: string): Promi
   return detail.request;
 }
 
+/**
+ * Server-side recheck of the image gate (FN12-R2.1) BEFORE the existing approval RPC: never trusts what the client
+ * rendered. Returns the user-facing reason for every request whose approval the gate would refuse (external
+ * destination with a blocked/unverifiable image; unknown/read errors fail closed). The database delivery gate stays
+ * authoritative and unchanged; this only avoids approving what it would refuse. Reject/cancel never call this.
+ */
+async function approvalGateBlocks(
+  workspaceId: string,
+  requests: Pick<PublishRequest, "id" | "postVersion" | "destinationId">[],
+): Promise<Map<string, string>> {
+  const [gates, external] = await Promise.all([
+    listImageGates(
+      workspaceId,
+      requests.map((r) => ({ requestId: r.id, postVersion: r.postVersion, destinationId: r.destinationId })),
+    ),
+    externalDestinationIds(workspaceId),
+  ]);
+  const blocked = new Map<string, string>();
+  for (const r of requests) {
+    const isExternal = external === null ? true : external.has(r.destinationId);
+    const gate = gates.get(r.id) ?? { status: "unknown" as const };
+    if (approvalBlockedByGate(gate, isExternal)) {
+      blocked.set(r.id, imageGateMessage(gate, isExternal) ?? CONTENT_ERROR_MESSAGES.image_gate_blocked);
+    }
+  }
+  return blocked;
+}
+
 /** Fields: workspaceId, postId, expectedVersion, destinationId, reason? */
 export async function requestPublishAction(
   _prev: ActionState<PublishActionData>,
@@ -129,6 +159,10 @@ export async function approvePublishAction(
   const input = parseForm(approvePublishFormSchema, formData);
   if (!input.ok) return input.result;
   const { workspaceId, requestId, expectedPostVersion, expectedDestinationId } = input.data;
+  const stored = await runAction(() => requestInWorkspace(requestId, workspaceId), (r) => r);
+  if (!stored.ok) return stored;
+  const reason = (await approvalGateBlocks(workspaceId, [stored.data])).get(requestId);
+  if (reason !== undefined) return { ok: false, code: "image_gate_blocked", error: reason };
   return runAction(
     async () => {
       await requestInWorkspace(requestId, workspaceId);
@@ -212,7 +246,19 @@ export async function bulkApprovePublishAction(
 
   const results: BulkApproveItemResult[] = [];
   const touched: ApprovedPost[] = [];
+  // Recheck the image gate for the whole (bounded) batch from stored requests, not from the client's page.
+  const stored = new Map<string, PublishRequest>();
   for (const item of items) {
+    const found = await runAction(() => requestInWorkspace(item.requestId, workspaceId), (r) => r);
+    if (found.ok) stored.set(item.requestId, found.data);
+  }
+  const gateBlocked = await approvalGateBlocks(workspaceId, [...stored.values()]);
+  for (const item of items) {
+    const blockedReason = gateBlocked.get(item.requestId);
+    if (blockedReason !== undefined) {
+      results.push({ requestId: item.requestId, ok: false, code: "image_gate_blocked", error: blockedReason });
+      continue;
+    }
     const outcome = await runAction(
       async () => {
         await requestInWorkspace(item.requestId, workspaceId);

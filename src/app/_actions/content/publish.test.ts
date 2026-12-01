@@ -14,10 +14,16 @@ const mocks = vi.hoisted(() => ({
   getPublishRequest: vi.fn(),
   listPublishRequests: vi.fn(),
   dispatch: vi.fn(),
+  listImageGates: vi.fn(),
+  externalDestinationIds: vi.fn(),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("next/server", () => ({ after: (fn: () => unknown) => { void fn(); } }));
 vi.mock("@/lib/sports-news/dispatch", () => ({ dispatchApprovedDeliveries: mocks.dispatch }));
+vi.mock("@/lib/content/image-gate", () => ({
+  listImageGates: mocks.listImageGates,
+  externalDestinationIds: mocks.externalDestinationIds,
+}));
 vi.mock("@/lib/auth/dal", () => ({ requireUser: mocks.requireUser }));
 vi.mock("@/lib/content/publish-requests", () => ({
   requestPostPublish: mocks.requestPostPublish,
@@ -45,6 +51,7 @@ const pending = {
   id: REQUEST,
   workspaceId: WS,
   postId: POST,
+  destinationId: DEST,
   postVersion: 3,
   status: "pending" as const,
   displayStatus: "pending" as const,
@@ -89,6 +96,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireUser.mockResolvedValue(USER);
   mocks.getPublishRequest.mockResolvedValue({ request: pending, events: [] });
+  // Default: the image gate is open and the destination is external (the gate matters).
+  mocks.listImageGates.mockImplementation(async (_ws: string, items: { requestId: string }[]) =>
+    new Map(items.map((i) => [i.requestId, { status: "ok" }])),
+  );
+  mocks.externalDestinationIds.mockResolvedValue(new Set([DEST]));
 });
 
 describe("module surface", () => {
@@ -694,6 +706,86 @@ describe("bulkRejectPublishAction", () => {
       "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     ]);
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("image gate recheck at approval (FN12-R2.1)", () => {
+  const R2 = "77777777-7777-4777-8777-777777777777";
+  const gateMap = (entries: Record<string, unknown>) =>
+    mocks.listImageGates.mockImplementation(async (_ws: string, items: { requestId: string }[]) =>
+      new Map(items.map((i) => [i.requestId, entries[i.requestId] ?? { status: "unknown" }])),
+    );
+  const bulkItem = (requestId: string) => ({ requestId, expectedPostVersion: 3, expectedDestinationId: DEST });
+
+  it("single approval: a blocked image never reaches the approval RPC, with the measured reason", async () => {
+    gateMap({ [REQUEST]: { status: "blocked", reason: "image_duplicate" } });
+    const result = await approvePublishAction(null, approveForm());
+    expect(result).toMatchObject({ ok: false, code: "image_gate_blocked" });
+    expect(!result.ok && result.error).toMatch(/trùng/);
+    expect(mocks.approvePublishRequest).not.toHaveBeenCalled();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("single approval: unknown / read failure fails closed for an external destination", async () => {
+    gateMap({});
+    expect(await approvePublishAction(null, approveForm())).toMatchObject({ ok: false, code: "image_gate_blocked" });
+    mocks.externalDestinationIds.mockResolvedValue(null); // destinations unreadable -> treated as external
+    expect(await approvePublishAction(null, approveForm())).toMatchObject({ ok: false, code: "image_gate_blocked" });
+    expect(mocks.approvePublishRequest).not.toHaveBeenCalled();
+  });
+
+  it("single approval: unknown on an internal destination, not_applicable and ok proceed unchanged", async () => {
+    mocks.approvePublishRequest.mockResolvedValue(published);
+    gateMap({});
+    mocks.externalDestinationIds.mockResolvedValue(new Set()); // internal
+    expect((await approvePublishAction(null, approveForm())).ok).toBe(true);
+    gateMap({ [REQUEST]: { status: "not_applicable" } });
+    expect((await approvePublishAction(null, approveForm())).ok).toBe(true);
+    gateMap({ [REQUEST]: { status: "ok" } });
+    expect((await approvePublishAction(null, approveForm())).ok).toBe(true);
+    expect(mocks.approvePublishRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it("bulk approval: a mixed batch approves only gate-open rows; blocked rows get their own reason; none is silently approved", async () => {
+    mocks.getPublishRequest.mockImplementation(async ({ requestId }: { requestId: string }) => ({
+      request: { ...pending, id: requestId },
+      events: [],
+    }));
+    mocks.approvePublishRequest.mockResolvedValue(published);
+    gateMap({ [REQUEST]: { status: "ok" }, [R2]: { status: "blocked", reason: "no_image" } });
+    const res = await bulkApprovePublishAction({
+      workspaceId: WS,
+      confirm: "approve",
+      items: [bulkItem(REQUEST), bulkItem(R2)],
+    });
+    if (!res.ok) throw new Error("expected ok");
+    expect(res.data.results[0]).toMatchObject({ requestId: REQUEST, ok: true });
+    expect(res.data.results[1]).toMatchObject({ requestId: R2, ok: false, code: "image_gate_blocked" });
+    expect(mocks.approvePublishRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.approvePublishRequest).toHaveBeenCalledWith(expect.objectContaining({ requestId: REQUEST }));
+  });
+
+  it("bulk approval: an RPC read failure (unknown) blocks every external row", async () => {
+    mocks.approvePublishRequest.mockResolvedValue(published);
+    gateMap({});
+    const res = await bulkApprovePublishAction({ workspaceId: WS, confirm: "approve", items: [bulkItem(REQUEST)] });
+    if (!res.ok) throw new Error("expected ok");
+    expect(res.data.results[0]).toMatchObject({ ok: false, code: "image_gate_blocked" });
+    expect(mocks.approvePublishRequest).not.toHaveBeenCalled();
+  });
+
+  it("reject and cancel never consult the image gate and stay available for blocked rows", async () => {
+    gateMap({ [REQUEST]: { status: "blocked", reason: "no_image" } });
+    mocks.rejectPublishRequest.mockResolvedValue({ ...pending, status: "rejected", displayStatus: "rejected" });
+    mocks.cancelPublishRequest.mockResolvedValue({ ...pending, status: "cancelled", displayStatus: "cancelled" });
+    expect((await rejectPublishAction(null, rejectForm())).ok).toBe(true);
+    expect((await cancelPublishAction(null, cancelForm())).ok).toBe(true);
+    const bulk = await bulkRejectPublishAction({
+      workspaceId: WS, confirm: "reject", items: [{ requestId: REQUEST, expectedPostVersion: 3 }],
+    });
+    expect(bulk.ok && bulk.data.results[0].ok).toBe(true);
+    expect(mocks.listImageGates).not.toHaveBeenCalled();
     expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 });
