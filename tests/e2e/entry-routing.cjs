@@ -47,8 +47,12 @@ async function login(page, email, next) {
   await page.fill('input[name="email"]', email);
   await page.fill('input[name="password"]', PASSWORD);
   await page.click('button[type="submit"]');
-  await page.waitForURL(LANDING, { timeout: 20000 });
+  // Landing is /dashboard or /w/{id}; a safe deep link lands on its own sub-route. Callers assert the exact path.
+  await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 20000 });
+  await page.waitForLoadState("load"); // let the post-login redirect chain settle before the caller navigates (Firefox aborts it otherwise)
 }
+// The drawer hides via a 200ms visibility transition, so "closed" is awaited (bounded), not sampled instantly.
+const becomesHidden = (locator) => locator.waitFor({ state: "hidden", timeout: 3000 }).then(() => true, () => false);
 const path = (page) => new URL(page.url()).pathname + new URL(page.url()).search;
 
 (async () => {
@@ -83,6 +87,9 @@ const path = (page) => new URL(page.url()).pathname + new URL(page.url()).search
     check(path(user.page) === "/dashboard?all=1" && (await user.page.locator('[data-testid="workspace-link"]').count()) === 2, "explicit picker (?all=1) still shows the list");
 
     // Revoked default: membership removed -> default ignored, no access.
+    // DB invariant: a workspace must keep an owner, so a second user takes over w2 first, then the first user is removed.
+    const other = await signUp(browser, "other");
+    sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(w2)}, ${q(other.id)}, 'owner')`);
     sql(`delete from public.workspace_members where workspace_id = ${q(w2)} and user_id = ${q(user.id)}`);
     await user.page.goto(`${BASE_URL}/dashboard`);
     check(user.page.url().endsWith(`/w/${w1}`), "revoked default is ignored (falls back to the one remaining workspace)");
@@ -90,8 +97,7 @@ const path = (page) => new URL(page.url()).pathname + new URL(page.url()).search
     check(!(await user.page.locator('[data-testid="operations-overview"]').count()) && (denied?.status() === 404 || /\/(dashboard|login)/.test(user.page.url())), "revoked workspace Overview is not reachable");
 
     // Forged default: someone else's workspace id in the cookie.
-    const other = await signUp(browser, "other");
-    const otherWs = await createFirstWorkspace(other.page, `Entry Other ${stamp}`);
+    const otherWs = w2; // now owned by another tenant only
     await user.context.addCookies([{ name: COOKIE, value: otherWs, url: BASE_URL }]);
     await user.page.goto(`${BASE_URL}/dashboard`);
     check(user.page.url().endsWith(`/w/${w1}`), "forged default (other tenant's workspace) is ignored");
@@ -136,16 +142,16 @@ const path = (page) => new URL(page.url()).pathname + new URL(page.url()).search
     for (let i = 0; i < 30; i += 1) await page.keyboard.press("Tab");
     check(await page.evaluate(() => document.querySelector("#cp-nav-drawer").contains(document.activeElement)), "mobile: Tab is trapped inside the drawer");
     await page.keyboard.press("Escape");
-    check(!(await page.locator('[data-testid="nav-overview"]').isVisible()), "mobile: Escape closes the drawer");
+    check(await becomesHidden(page.locator('[data-testid="nav-overview"]')), "mobile: Escape closes the drawer");
     check(await page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "nav-menu-button"), "mobile: focus returns to the Menu button");
     check((await page.evaluate(() => document.body.style.overflow)) !== "hidden", "mobile: scroll lock released");
     await page.click('[data-testid="nav-menu-button"]');
     await page.locator('[data-testid="nav-backdrop"]').click({ position: { x: 360, y: 300 } });
-    check(!(await page.locator('[data-testid="nav-overview"]').isVisible()), "mobile: backdrop click closes the drawer");
+    check(await becomesHidden(page.locator('[data-testid="nav-overview"]')), "mobile: backdrop click closes the drawer");
     await page.click('[data-testid="nav-menu-button"]');
     await page.click('[data-testid="nav-approvals"]');
     await page.waitForURL(new RegExp(`/w/${w1}/approvals`), { timeout: 15000 });
-    check(!(await page.locator('[data-testid="nav-approvals"]').isVisible()), "mobile: navigating closes the drawer");
+    check(await becomesHidden(page.locator('[data-testid="nav-approvals"]')), "mobile: navigating closes the drawer");
     await page.click('[data-testid="nav-menu-button"]');
     check((await page.getAttribute('[data-testid="nav-approvals"]', "aria-current")) === "page", "mobile: active route is marked aria-current=page");
     check((await overflow()) <= 0, "mobile: no horizontal overflow with the drawer open");
@@ -166,5 +172,8 @@ async function signUpPhone(browser, user) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await login(page, user.email);
+  // This user now has exactly one workspace, so smart entry ends on /w/{id}; wait for that final hop before navigating.
+  await page.waitForURL(WORKSPACE_HOME, { timeout: 20000 });
+  await page.waitForLoadState("load");
   return { context, page };
 }
