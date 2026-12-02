@@ -16,6 +16,7 @@
 const { execFileSync } = require("node:child_process");
 const { chromium, devices } = require("playwright");
 const { shown, editorReady } = require("./lib/wait.cjs");
+const { LANDING, createFirstWorkspace } = require("./lib/workspace.cjs");
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const DB_URL = process.env.LOCAL_DB_URL || "";
@@ -119,11 +120,7 @@ async function requestPublish(user, reason) {
 
     // Setup: workspace and project through the UI, memberships in the LOCAL database.
     const wsName = `E2E Approval ${stamp}`;
-    await owner.page.fill('input[name="name"]', wsName);
-    await owner.page.click('button:has-text("Tạo không gian làm việc")');
-    const wsLink = owner.page.locator(`[data-testid="workspace-link"]:has-text("${wsName}")`);
-    await wsLink.waitFor({ timeout: 15000 });
-    const workspaceId = (await wsLink.getAttribute("href")).split("/").pop();
+    const workspaceId = await createFirstWorkspace(owner.page, wsName);
     sql(`insert into public.workspace_members (workspace_id, user_id, role) values
          (${q(workspaceId)}, ${q(admin.id)}, 'admin'), (${q(workspaceId)}, ${q(member.id)}, 'member')`);
     await owner.page.goto(`${BASE_URL}/w/${workspaceId}/studio`);
@@ -298,7 +295,8 @@ async function requestPublish(user, reason) {
     await mobile.fill('input[name="email"]', owner.email);
     await mobile.fill('input[name="password"]', PASSWORD);
     await mobile.click('button[type="submit"]');
-    await mobile.waitForURL(/\/dashboard/, { timeout: 20000 });
+    // CP01: an owner with one workspace lands on its Overview, not on /dashboard.
+    await mobile.waitForURL(LANDING, { timeout: 20000 });
     const p7 = await createPost(member, projectUrl, "Bài xem trên điện thoại", "Nội dung dài để kiểm tra bố cục trên màn hình hẹp.");
     await requestPublish(member);
     await mobile.goto(`${approvalsUrl}/${req(p7.id).id}`);

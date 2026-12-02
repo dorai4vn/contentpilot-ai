@@ -13,6 +13,7 @@
     "test:db": "bash scripts/test-db.sh",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
     "test:e2e": "node tests/e2e/smoke.cjs",
+    "test:e2e:entry": "node tests/e2e/entry-routing.cjs",
     "test:e2e:content": "node tests/e2e/content.cjs",
     "test:e2e:agent": "node tests/e2e/agent-ui.cjs",
     "test:e2e:approval": "node tests/e2e/approval-ui.cjs",

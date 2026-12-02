@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildActionItems, buildKpis, dubaiDateOf, dubaiDayStartIso } from "./overview-model";
+import { buildActionPanel, buildKpis, dubaiDateOf, dubaiDayStartIso, parseMode } from "./overview-model";
 import type { Analytics, Monitor } from "./monitor-view";
 
 const monitor = { server_now: "2026-12-01T10:00:00Z", confirmed_today: 3, attempts_today: 4, scan_status: null, scan_retries: null, runs: [] } as Monitor;
@@ -35,10 +35,41 @@ describe("buildKpis", () => {
   });
 });
 
-describe("buildActionItems", () => {
+describe("buildActionPanel (QC02 partial data)", () => {
+  const panel = (pending: number | null, failed: number | null, uncertain: number | null, autoApplicable = true) =>
+    buildActionPanel({ workspaceId: "w1", pending, failed, uncertain, autoApplicable });
   it("lists only real actionable items with workspace-scoped links", () => {
-    const items = buildActionItems({ workspaceId: "w1", pending: 2, failed: 1, uncertain: 0 });
-    expect(items.map((i) => [i.key, i.href])).toEqual([["pending", "/w/w1/approvals"], ["failed", "/w/w1/automation"]]);
-    expect(buildActionItems({ workspaceId: "w1", pending: 0, failed: null, uncertain: null })).toEqual([]);
+    const result = panel(2, 1, 0);
+    expect(result.items.map((i) => [i.key, i.href])).toEqual([["pending", "/w/w1/approvals"], ["failed", "/w/w1/automation"]]);
+    expect(result.state).toBe("actionable");
+  });
+  it("is clear only when every relevant source is known and zero", () => {
+    expect(panel(0, 0, 0).state).toBe("clear");
+    expect(panel(0, null, null, false).state).toBe("clear"); // Auto not configured: failed/uncertain are not relevant
+  });
+  it("never claims clear when any source is unknown (all combinations)", () => {
+    for (const pending of [0, null]) for (const failed of [0, null]) for (const uncertain of [0, null]) {
+      const result = panel(pending, failed, uncertain);
+      const anyUnknown = pending === null || failed === null || uncertain === null;
+      expect(result.state === "clear").toBe(!anyUnknown);
+      expect(result.unknown.length).toBe([pending, failed, uncertain].filter((v) => v === null).length);
+    }
+    expect(panel(null, null, null).state).toBe("unknown");
+    expect(panel(0, null, 0).state).toBe("partial");
+  });
+  it("keeps known actionable items and flags partial data", () => {
+    const result = panel(3, null, null);
+    expect(result.items.map((i) => i.key)).toEqual(["pending"]);
+    expect(result.state).toBe("partial");
+    expect(result.unknown).toEqual(["failed", "uncertain"]);
+    expect(panel(null, 2, 0).state).toBe("partial");
+    expect(panel(null, 0, 0, false).state).toBe("unknown");
+  });
+});
+
+describe("parseMode (QC01)", () => {
+  it("accepts only the three real modes; anything else is unknown, never off", () => {
+    expect(["off", "semi", "auto"].map(parseMode)).toEqual(["off", "semi", "auto"]);
+    for (const bad of [undefined, null, "", "AUTO", "paused", 0, {}]) expect(parseMode(bad)).toBeNull();
   });
 });

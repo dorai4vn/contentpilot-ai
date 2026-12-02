@@ -14,6 +14,7 @@
  * Requires Playwright (`npx playwright@1.63.0 install chromium` if not present).
  */
 const { chromium } = require("playwright");
+const { LANDING, WORKSPACE_HOME } = require("./lib/workspace.cjs");
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const stamp = Date.now();
@@ -40,7 +41,8 @@ async function signUpOrIn(page, email, password, existing) {
     await page.fill('input[name="password"]', password);
     await page.click('button[type="submit"]');
   }
-  await page.waitForURL(/\/dashboard/, { timeout: 15000 });
+  // CP01 smart entry: new users (0 workspaces) stay on /dashboard; returning users with one workspace land on its Overview.
+  await page.waitForURL(LANDING, { timeout: 15000 });
 }
 
 async function signOut(page) {
@@ -87,13 +89,21 @@ async function signOut(page) {
 
     // 4. Sign up / sign in lands on the dashboard showing the user.
     await signUpOrIn(page, userA.email, userA.password, userA.existing);
-    const shownEmail = await page.locator("main").textContent();
-    check(shownEmail.includes(userA.email.toLowerCase()), "dashboard shows the signed-in email");
+    if (!userA.existing) {
+      check(/\/dashboard/.test(page.url()), "a brand-new user (0 workspaces) lands on /dashboard with creation help");
+      const shownEmail = await page.locator("main").textContent();
+      check(shownEmail.includes(userA.email.toLowerCase()), "dashboard shows the signed-in email");
+    } else {
+      await page.goto(`${BASE_URL}/dashboard?all=1`); // explicit picker for an account that may already have workspaces
+    }
 
     // 5. Create a workspace (real INSERT through RLS) and read it back.
     const wsName = `Smoke workspace ${stamp}`;
     await page.fill('input[name="name"]', wsName);
     await page.click('button:has-text("Tạo không gian làm việc")');
+    // CP01: creating the first workspace enters its Overview; the picker still lists it with the owner role.
+    if (!userA.existing) check(await page.waitForURL(WORKSPACE_HOME, { timeout: 15000 }).then(() => true, () => false), "first workspace is entered directly after creation");
+    await page.goto(`${BASE_URL}/dashboard?all=1`);
     const item = page.locator('[data-testid="workspace-list"] li', { hasText: wsName });
     await item.waitFor({ timeout: 15000 });
     check((await item.textContent()).includes("Chủ sở hữu"), "new workspace is listed with the owner role (Chủ sở hữu)");
@@ -108,6 +118,7 @@ async function signOut(page) {
 
     // 7. Sign back in: data persisted in Postgres.
     await signUpOrIn(page, userA.email, userA.password, true);
+    await page.goto(`${BASE_URL}/dashboard?all=1`);
     check(await page.locator('[data-testid="workspace-list"] li', { hasText: wsName }).count() === 1, "workspace persisted after re-login");
     await ctxA.close();
 
@@ -116,6 +127,7 @@ async function signOut(page) {
       const ctxB = await browser.newContext();
       const pageB = await ctxB.newPage();
       await signUpOrIn(pageB, userB.email, userB.password, userB.existing);
+      await pageB.goto(`${BASE_URL}/dashboard?all=1`);
       const text = await pageB.locator("main").textContent();
       check(!text.includes(wsName), "a second user does not see the first user's workspace");
       await ctxB.close();

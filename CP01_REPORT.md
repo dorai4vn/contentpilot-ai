@@ -6,9 +6,9 @@ Baseline: `main` 4150dcc. Nhánh: `claude/issue-65-20261201-2000`. Phạm vi: Is
 **A — Landing/Auth/workspace**
 - Landing và header đổi tên **ContentPilot AI** (dùng lại BrandMark cũ).
 - `/dashboard` là resolver (`src/lib/workspaces/entry.ts`): 1 workspace → vào thẳng `/w/{id}`; 0 → màn tạo; N → vào workspace mặc định hợp lệ, nếu không có thì hiện danh sách chọn. Mặc định lưu bằng cookie httpOnly `cp_default_workspace` (không đổi schema); mỗi lần vào đều kiểm membership bằng truy vấn RLS trực tiếp, cookie hỏng/bị thu hồi bị bỏ qua. Deep link `?next=` vẫn qua `safeRedirectPath`.
-- Rollback/cờ: `CONTROL_CENTER_ENTRY=off` (env) hoặc `/dashboard?all=1` giữ danh sách `/dashboard` cũ. Đặt biến này trên Vercel là việc của Owner (tôi không đổi cấu hình).
+- Rollback/cờ: xem mục R1-QC07 bên dưới (phạm vi đã mở rộng sang toàn bộ shell + Overview).
 
-**B — Shell**: sidebar 232px; Overview, Social Automation › Football HUB (Newsroom, Chờ duyệt, Auto Post), Content Studio (Nội dung, AI Agent), Settings. Social Channels / Content Profiles / Publishing Queue / Analytics chỉ là chữ “Sắp có” không click được (ẩn trên mobile). Header có tên workspace, theme control, tài khoản; không có thông báo/badge live giả. Mobile dùng thanh điều hướng cuộn ngang sẵn có (không phải drawer). Analytics FN12 vẫn nằm trong trang Auto Post.
+**B — Shell**: sidebar 232px; Overview, Social Automation › Football HUB (Newsroom, Chờ duyệt, Auto Post), Content Studio (Nội dung, AI Agent), Settings. Social Channels / Content Profiles / Publishing Queue / Analytics chỉ là chữ “Sắp có” không click được (ẩn trên mobile). Header có tên workspace, theme control, tài khoản; không có thông báo/badge live giả. Mobile: xem R1-QC05 (drawer truy cập được; bản đầu tiên chỉ là thanh cuộn ngang). Analytics FN12 vẫn nằm trong trang Auto Post.
 
 **C — Overview** (`/w/{id}`, chỉ đọc, không form/toggle chế độ): 4 KPI — Tin thu thập (đếm `sports_news_items` từ 00:00 Dubai), Chờ duyệt (`countPublishRequests.pending`), Đã xuất bản (`confirmed_today` của monitor FN12), Lỗi xuất bản (`failed` của ngày Dubai hôm nay trong analytics FN12). Dữ liệu thiếu/lỗi đọc/chưa cấu hình = “—/Chưa có dữ liệu”, không bao giờ là 0. Live Monitor thật (stage + nguồn RSS từ `get_sports_automation_monitor`), Trạng thái hệ thống (chế độ, lượt quét gần nhất, số nguồn RSS cấu hình), Hoạt động gần đây, Cần xử lý (link duyệt/lỗi). Không có % tiến độ, ETA, biểu đồ, xu hướng, trạng thái kênh. Số 38/12/24/0 không xuất hiện trong code. Truy vấn có số lượng cố định (Promise.all), không N+1. Không hiển thị trạng thái image gate/Emergency Stop vì Overview không xác minh riêng chúng (hiển thị ở Auto Post).
 
@@ -25,3 +25,42 @@ Baseline: `main` 4150dcc. Nhánh: `claude/issue-65-20261201-2000`. Phạm vi: Is
 - QC độc lập bắt buộc: xác minh diff, CI thật, ảnh chụp và nguồn dữ liệu trước khi Owner duyệt merge.
 - Cần chạy e2e + chụp ảnh 3 trình duyệt trên môi trường có Supabase (CI/preview do Owner cho phép).
 - E2E hiện có (`smoke`, `content`…) giả định đăng nhập → `/dashboard`; với tài khoản đã có 1 workspace nay sẽ tới `/w/{id}` (tài khoản mới 0 workspace vẫn ở `/dashboard`). Chưa chạy để xác nhận.
+
+
+---
+
+# CP01-R1 — Logic & UX Remediation (Branch Recovery)
+
+## Bằng chứng phục hồi nhánh
+- Nhánh gốc `claude/issue-65-20261201-2000` giữ nguyên làm checkpoint (không force-push/xoá), head thực tế = `702e514ad7b8dcff3a6cdb044a7019defb49603a`.
+- Nhánh mới của phiên này `claude/issue-65-20261202-1957` được fast-forward từ `main` 4150dcc lên đúng 702e514 (`git merge --ff-only`), rồi commit R1 chồng lên. `git merge-base --is-ancestor 702e514… HEAD` = đạt (trước khi sửa). Kiểm lại sau push: xem mục “SHA” ở comment Issue.
+- Commit `a79a59c` **không truy cập được** (`git cat-file`: không có object; GitHub API: “No commit found”). Vì vậy QC01–QC07 được **cài lại** từ đầu trên 702e514.
+- Không có PR CP01 nào khác đang mở (chỉ PR #40 không liên quan). Không có agent khác trên cùng task.
+
+## Trước → Sau
+| QC | Trước (702e514) | Sau (R1) |
+|---|---|---|
+| QC01 | Đọc mode lỗi/giá trị lạ → mặc định `"off"`, trông như “Đã tắt”; poll dựa trên mode giả | `parseMode` chỉ nhận off/semi/auto, còn lại = `null` (không xác định). Monitor hiển thị “Chưa xác định chế độ” + cảnh báo; “Đã tắt” chỉ khi mode đọc được = off. Trạng thái tách biệt: `unconfigured` / `mode-unknown` / `error` / `no-data` / `stale` / `running` / `off`. Chỉ tự làm mới khi mode ≠ off (xác nhận); nhãn “không tự làm mới” chỉ hiện khi Off thật |
+| QC02 | “Không có mục nào cần xử lý” khi thiếu dữ liệu một nguồn | `buildActionPanel`: `clear` chỉ khi mọi nguồn liên quan **biết và = 0**; còn lại `partial`/`unknown` + cảnh báo “Dữ liệu chưa đầy đủ”, vẫn liệt kê mục đã biết. Auto chưa cấu hình → failed/uncertain không liên quan (không tính unknown) |
+| QC03 | “Nguồn RSS cấu hình: N” luôn hiện kể cả chưa cấu hình | Kiểm tra mã nguồn: worker đọc danh mục tĩnh `sportsFeeds` (src/lib/sports-news/sources.ts), không có cấu hình feed theo workspace trong DB. Chỉ hiện khi target FN12 được xác minh; nhãn “Danh mục nguồn RSS của worker: N nguồn (cố định trong mã)”; thêm “nguồn đọc được ở lượt quét gần nhất x/y” từ run thật; chưa cấu hình → “Chưa cấu hình” |
+| QC04 | Nhãn KPI mơ hồ; `accepted_count=null` hiện “0 bài hợp lệ” | Audit RPC (`20261130210000/210100`): `confirmed_today`/`days[].failed` đếm **deliveries** của bảng `sports_auto_publish_deliveries` (chỉ Auto, gồm cả cửa sổ tạm cũ), cửa sổ ngày Dubai (`started_at at time zone 'Asia/Dubai'`). Nhãn KPI ghi rõ “chỉ chế độ Auto, chưa gồm Semi”, đơn vị deliveries, cửa sổ; “Lỗi” không gồm “chưa rõ kết quả” (nằm ở Cần xử lý). `accepted=null` → “chưa ghi nhận số bài”. **Gap tài liệu:** không có nguồn đọc hiện có đáng tin cho số bài Semi *đã gửi* (Semi dùng `content_publish_requests`, trạng thái approved ≠ đã giao), nên không thêm chỉ số Semi/tổng hợp; cần quyết định riêng nếu muốn. Chờ duyệt = `status=pending AND expires_at > now` (đã xác minh trong `withFilter`) |
+| QC05 | Mobile: thanh ngang | Drawer (`workspace-nav.tsx`): nút Menu `aria-expanded/aria-controls`, `role=dialog aria-modal` khi mở, focus vào drawer, khoá Tab (`trapIndex`), Escape, backdrop, đóng khi điều hướng/bấm link, khoá scroll body, trả focus về nút, `aria-current` route hiện tại, `prefers-reduced-motion`. Chỉ ≤767px; desktop giữ sidebar cố định 248px |
+| QC06 | E2E giả định đăng nhập/tạo workspace ở `/dashboard` | Helper `tests/e2e/lib/workspace.cjs` (`LANDING`, `createFirstWorkspace`); cập nhật smoke/content/agent-ui/approval-ui/bulk-approval/profiles (đích đến sau login = `/dashboard` hoặc `/w/{id}`; tạo workspace đầu tiên vào thẳng `/w/{id}`; picker qua `?all=1`). Không bỏ/nới assertion nghiệp vụ. Thêm `tests/e2e/entry-routing.cjs` (0/1/N, default hợp lệ, default bị thu hồi, cookie giả/hỏng, picker, deep link, `next=` độc hại, cô lập tenant/role, drawer). Thêm vào `scripts/e2e-local.sh` và `npm run test:e2e:entry` |
+| QC07 | Cờ chỉ ảnh hưởng `/dashboard`; shell + Overview mới vẫn bật | `CONTROL_CENTER_ENTRY=off` nay khôi phục **toàn bộ**: `/dashboard` hiện danh sách cũ; `layout.tsx` render shell cũ (nhãn “Tổng quan/Luồng tin/Trợ lý AI”, nhóm “Bóng đá”, không drawer/“Sắp có”, header không có workspace); `page.tsx` render Overview cũ nguyên văn (`data-testid=legacy-overview`, không gọi `loadOverview`). Đọc ở thời điểm request (trang dynamic) nên chỉ cần đổi biến môi trường + redeploy theo quy trình của Owner (tôi không đổi cấu hình thật). Test: `rollback.test.tsx`, `workspace-nav.test.tsx` |
+
+**Kế hoạch revert chính xác nếu cần:** (1) nhanh, không đổi code: đặt `CONTROL_CENTER_ENTRY=off` trên Vercel (Owner) + redeploy → hành vi trước CP01 cho entry/shell/Overview; (2) đầy đủ: `git revert` commit R1 rồi commit CP01 (702e514) của PR (hoặc revert PR merge). Landing đổi tên “ContentPilot AI” là chuỗi văn bản, chỉ revert được bằng (2). Route/RPC/approval/mode/image gate/Auto Post/analytics FN12 không bị sửa nên không cần rollback dữ liệu.
+
+## Kết quả kiểm thử thực tế (R1)
+- `npm run check` (lint + typecheck + vitest + build, Node v24.22.3): **đạt** — 79 file test đạt, 2 skipped; **1427 test đạt**, 2 skipped (tăng từ 1409; các skipped có sẵn từ trước). Lint không cảnh báo mới; build thành công.
+- Test mới/đổi: `overview-model.test.ts` (tổ hợp 2×2×2 nguồn pending/failed/uncertain, `parseMode` giá trị lạ), `overview.test.tsx` (unknown ≠ Off, Off xác nhận, đọc lỗi, no-data, stale, running, chưa cấu hình, RSS scope, accepted null, nhãn KPI, panel hành động clear/partial/unknown), `workspace-nav.test.tsx` (drawer markup, `trapIndex`, legacy), `rollback.test.tsx` (cờ off/on, không gọi `loadOverview` khi off). Không yếu hoá/xoá test cũ; test cũ vẫn xanh.
+- Hồi quy FN12 (worker, RSS, Auto/Semi/Off, exact-version approval, Emergency Stop, image evidence, Live Monitor, import boundary) nằm trong cùng 1427 test và đạt; không file FN12 nào bị sửa.
+- **KHÔNG chạy được:** Playwright E2E (smoke, entry-routing và các suite khác) — môi trường này không cài `playwright`, không có Supabase/Docker cục bộ; chỉ chạy `node --check` cú pháp trên mọi file e2e (đạt). `npm run test:db`: không chạy ở R1 (không đổi DB; QC08 baseline lỗi 23503/23001 thuộc R2). Ảnh chụp Light/Dark/mobile 1440/1280/390 và Chromium/Firefox/WebKit: chưa có (R2/R3). **Không** tuyên bố E2E/drawer đã pass trên trình duyệt; hành vi drawer mới được xác minh ở mức markup/logic thuần (unit) và script e2e chưa chạy.
+- Không đụng workflow, migration, worker/cron/publisher, credential; không RSS thật, không gửi social, không gọi AI trả phí, không deploy.
+
+## Danh sách file R1
+`CP01_REPORT.md`, `package.json` (script `test:e2e:entry`), `scripts/e2e-local.sh`, `src/app/globals.css`, `src/app/w/[workspaceId]/layout.tsx`, `src/app/w/[workspaceId]/page.tsx`, `src/app/w/_components/operations-overview.tsx`, `src/app/w/_components/workspace-nav.tsx`, `src/app/w/_components/workspace-nav.test.tsx`, `src/app/w/_lib/overview.ts`, `src/app/w/overview.test.tsx`, `src/app/w/rollback.test.tsx` (mới), `src/lib/sports-news/overview-model.ts`, `src/lib/sports-news/overview-model.test.ts`, `tests/e2e/{smoke,content,agent-ui,approval-ui,bulk-approval,profiles}.cjs`, `tests/e2e/entry-routing.cjs` (mới), `tests/e2e/lib/workspace.cjs` (mới).
+
+## Còn lại / blocker
+- Chưa chạy E2E trình duyệt, chưa có screenshot (R2/R3); QC08 (baseline DB) chưa xử lý.
+- Số liệu Semi “đã gửi” chưa có nguồn đáng tin → Overview chỉ nêu KPI Auto và ghi rõ (cần quyết định Owner nếu muốn bổ sung).
+- Quá trình QC độc lập (ChatGPT) bắt buộc trước R2/R3 và trước khi Owner duyệt merge.

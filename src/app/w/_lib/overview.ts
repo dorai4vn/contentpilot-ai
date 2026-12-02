@@ -5,7 +5,7 @@ import { cache } from "react";
 import { countPublishRequests } from "@/lib/content/publish-requests";
 import { parseAnalytics, parseMonitor } from "@/lib/sports-news/monitor-view";
 import { sportsControlTarget } from "@/lib/sports-news/control-target";
-import { dubaiDayStartIso } from "@/lib/sports-news/overview-model";
+import { dubaiDayStartIso, parseMode } from "@/lib/sports-news/overview-model";
 import { createClient } from "@/lib/supabase/server";
 
 import { recentFootballNews } from "./football-news";
@@ -42,16 +42,18 @@ export async function loadOverview(workspaceId: string) {
     target ? settle(() => client.rpc("list_sports_automation_events", { p_workspace_id: workspaceId, p_project_id: target.projectId })) : null,
   ]);
 
-  const modeRow = mode && !mode.error ? mode.data?.[0] ?? null : null;
+  // An unexpected/missing mode value is unknown (null), never silently "off".
+  const modeRaw = mode && !mode.error ? mode.data?.[0] ?? null : null;
+  const parsedMode = modeRaw ? parseMode(modeRaw.mode) : null;
+  const modeRow = modeRaw && parsedMode ? {
+    mode: parsedMode, lastScanAt: modeRaw.last_scan_at ?? null, intervalHours: modeRaw.scan_interval_hours, dailyQuota: modeRaw.daily_quota, postsPerScan: modeRaw.posts_per_scan,
+  } : null;
   return {
     fn12Configured: target !== null,
     collectedToday: collected && !collected.error ? collected.count ?? null : null,
     pending,
     news,
-    modeRow: modeRow ? {
-      mode: (modeRow.mode === "auto" || modeRow.mode === "semi" ? modeRow.mode : "off") as "off" | "semi" | "auto",
-      lastScanAt: modeRow.last_scan_at ?? null, intervalHours: modeRow.scan_interval_hours, dailyQuota: modeRow.daily_quota, postsPerScan: modeRow.posts_per_scan,
-    } : null,
+    modeRow,
     monitor: monitor && !monitor.error ? parseMonitor(monitor.data) : null,
     analytics: analytics && !analytics.error ? parseAnalytics(analytics.data) : null,
     events: events && !events.error ? (events.data ?? []).slice(0, 5) : null,

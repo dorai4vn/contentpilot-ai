@@ -272,5 +272,25 @@ html.dark .football-monitor-mismatch { color: #fda4af; }
 html.dark .cp-action svg { color: #fbd38d; }
 .cp-overview :focus-visible, .football-nav-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 @media (max-width: 1100px) { .cp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 900px) { .cp-main-grid, .cp-lower-grid { grid-template-columns: minmax(0, 1fr); } .football-nav-soon, .football-nav-hub { display: none; } }
+@media (max-width: 900px) { .cp-main-grid, .cp-lower-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) { .cp-kpis { grid-template-columns: minmax(0, 1fr); } .cp-kpi-value { font-size: 26px; } }
+
+/* CP01 mobile drawer (v2 shell only; the legacy shell keeps the old horizontal bar). */
+.cp-mobilebar, .cp-backdrop, .cp-drawer-close { display: none; }
+@media (max-width: 767px) {
+  .cp-mobilebar { position: sticky; top: 64px; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .cp-menu-button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--background); color: var(--foreground); font-size: 13px; font-weight: 650; }
+  .cp-mobilebar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+  .cp-backdrop { position: fixed; inset: 0; z-index: 40; display: block; background: rgb(15 23 42 / 0.5); }
+  .cp-v2 .football-sidebar { position: fixed; inset: 0 auto 0 0; z-index: 50; width: min(86vw, 300px); height: 100dvh; border-right: 1px solid var(--border); border-bottom: 0; transform: translateX(-100%); visibility: hidden; transition: transform 200ms ease, visibility 0s linear 200ms; }
+  .cp-v2 .football-sidebar.is-open { transform: none; visibility: visible; transition: transform 200ms ease; }
+  .cp-v2 .football-sidebar-inner { position: static; flex-direction: column; align-items: stretch; gap: 0; height: 100%; min-height: 0; max-height: none; overflow-y: auto; padding: 14px; }
+  .cp-v2 .football-sidebar-footer { margin-top: auto; padding: 12px 0 0; border-top: 1px solid var(--border); border-left: 0; }
+  .cp-v2 .football-back, .cp-v2 .football-workspace { display: flex; }
+  .cp-v2 .football-nav-group p { display: block; }
+  .cp-v2 .football-nav-group, .cp-v2 .football-navigation { display: grid; overflow: visible; }
+  .cp-v2 .football-navigation { gap: 24px; }
+  .cp-v2 .football-nav-link { white-space: normal; }
+  .cp-drawer-close { display: inline-flex; align-items: center; gap: 6px; align-self: flex-end; min-height: 40px; padding: 8px 12px; border-radius: 9px; color: var(--muted); font-size: 13px; font-weight: 650; }
+}
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) { .cp-v2 .football-sidebar, .cp-v2 .football-sidebar.is-open { transition: none; } }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { MonitorPoller } from "@/app/w/[workspaceId]/automation/monitor-poller";
 import { KIND_TEXT, MODE_TEXT, STATUS_TEXT } from "@/app/w/[workspaceId]/automation/live-monitor";
 import { isStale, liveStatus, sourceRows, splitRuns, stageStates, STAGES, FAILURE_LABELS, type Analytics, type Monitor } from "@/lib/sports-news/monitor-view";
-import { buildActionItems, buildKpis, dubaiDateOf } from "@/lib/sports-news/overview-model";
+import { buildActionPanel, buildKpis, dubaiDateOf } from "@/lib/sports-news/overview-model";
 import { sportsFeeds } from "@/lib/sports-news/sources";
 
 import type { loadOverview } from "../_lib/overview";
@@ -25,19 +25,25 @@ function KpiCard({ label, kpi, icon: Icon, testId }: { label: string; kpi: { val
 }
 
 function MonitorPanel({ data, workspaceId }: { data: Data; workspaceId: string }) {
-  const mode = data.modeRow?.mode ?? "off";
+  const mode = data.modeRow?.mode ?? null; // null = unknown (read failed / unexpected value), never "off"
   const monitor: Monitor | null = data.monitor;
-  const { status, run } = liveStatus(monitor, mode);
+  const modeUnknown = data.fn12Configured && mode === null;
+  const { status, run } = liveStatus(monitor, mode ?? "auto");
   const { scan } = splitRuns(monitor);
   const stale = Boolean(scan && monitor && isStale(scan, monitor.server_now));
-  const live = mode !== "off" && status === "running";
+  const polling = data.fn12Configured && mode !== "off";
+  const live = mode !== null && mode !== "off" && status === "running";
+  const badge = !data.fn12Configured ? "Chưa cấu hình"
+    : modeUnknown ? `Chưa xác định chế độ${monitor ? ` · ${STATUS_TEXT[status]}` : ""}`
+    : `${STATUS_TEXT[status]}${run && status === "running" ? ` · ${KIND_TEXT[run.kind]}` : ""}`;
   return (
-    <section className="cp-panel" aria-labelledby="ov-monitor" data-testid="overview-monitor" data-status={status}>
-      {mode !== "off" ? <MonitorPoller /> : null}
+    <section className="cp-panel" aria-labelledby="ov-monitor" data-testid="overview-monitor" data-status={!data.fn12Configured ? "unconfigured" : modeUnknown ? "mode-unknown" : status} data-polling={polling ? "yes" : "no"}>
+      {polling ? <MonitorPoller /> : null}
       <div className="cp-panel-head">
         <h2 id="ov-monitor"><Activity size={16} aria-hidden="true" /> Automation Live Monitor</h2>
-        <span className={`football-state ${live ? "is-on" : ""}`} role="status">{STATUS_TEXT[status]}{run && status === "running" ? ` · ${KIND_TEXT[run.kind]}` : ""}</span>
+        <span className={`football-state ${live ? "is-on" : ""}`} role="status">{badge}</span>
       </div>
+      {modeUnknown ? <p className="cp-empty" role="alert"><TriangleAlert size={16} aria-hidden="true" /> Không xác định được chế độ tự động (không đọc được hoặc giá trị không hợp lệ). Đây không phải trạng thái Off; kiểm tra ở Auto Post.</p> : null}
       {!data.fn12Configured ? <p className="cp-empty">Auto Post chưa được cấu hình cho không gian này nên chưa có dữ liệu giám sát.</p>
         : !monitor ? <p className="cp-empty" role="alert">Không đọc được dữ liệu giám sát. Bạn vẫn có thể dùng Auto Post để điều khiển.</p>
         : !scan ? <p className="cp-empty">Chưa có lượt quét RSS nào được ghi nhận. Dữ liệu chỉ xuất hiện sau lượt quét thật đầu tiên.</p>
@@ -49,22 +55,27 @@ function MonitorPanel({ data, workspaceId }: { data: Data; workspaceId: string }
           <ul className="football-monitor-feeds" aria-label="Nguồn RSS">
             {sourceRows(scan, stale).map((row) => <li key={row.id} data-source={row.id} data-state={row.state} className={row.state === "failed" ? "is-failed" : ""}>
               <span>{row.label}</span>
-              <span>{row.state === "ok" ? `${row.accepted ?? 0} bài hợp lệ` : row.state === "failed" ? `Lỗi: ${FAILURE_LABELS[row.failure ?? ""] ?? "không rõ"}` : row.state === "fetching" ? "Đang tải…" : row.state === "retired" ? "Đã đổi cấu hình" : "Chưa ghi nhận"}</span>
+              <span>{row.state === "ok" ? (row.accepted === null ? "Đọc được · chưa ghi nhận số bài" : `${row.accepted} bài hợp lệ`) : row.state === "failed" ? `Lỗi: ${FAILURE_LABELS[row.failure ?? ""] ?? "không rõ"}` : row.state === "fetching" ? "Đang tải…" : row.state === "retired" ? "Đã đổi cấu hình" : "Chưa ghi nhận"}</span>
             </li>)}
           </ul>
         </>}
-      {monitor ? <p className="cp-foot">Cập nhật <time dateTime={monitor.server_now}>{when(monitor.server_now)}</time> · tự làm mới ~10 giây khi tab hiển thị · <Link href={`/w/${workspaceId}/automation`}>Mở Auto Post</Link></p> : null}
+      {monitor ? <p className="cp-foot">Cập nhật <time dateTime={monitor.server_now}>{when(monitor.server_now)}</time> · {polling ? "tự làm mới ~10 giây khi tab hiển thị" : "không tự làm mới (Auto Post đang tắt)"} · <Link href={`/w/${workspaceId}/automation`}>Mở Auto Post</Link></p> : null}
     </section>
   );
 }
 
 function SystemPanel({ data, workspaceId }: { data: Data; workspaceId: string }) {
   const row = data.modeRow;
-  const items: [string, string][] = [
-    ["Chế độ", row ? MODE_TEXT[row.mode] : "Chưa có dữ liệu"],
-    ["Lượt quét gần nhất", row?.lastScanAt ? when(row.lastScanAt) + " (Dubai)" : row ? "Chưa có lượt quét" : "Chưa có dữ liệu"],
-    ["Nguồn RSS cấu hình", String(sportsFeeds.length)],
-  ];
+  const { scan } = splitRuns(data.monitor);
+  const items: [string, string][] = !data.fn12Configured
+    ? [["Chế độ", "Chưa cấu hình Auto Post"], ["Lượt quét gần nhất", "Chưa có dữ liệu"], ["Nguồn RSS", "Chưa cấu hình"]]
+    : [
+      ["Chế độ", row ? MODE_TEXT[row.mode] : "Không xác định"],
+      ["Lượt quét gần nhất", row?.lastScanAt ? when(row.lastScanAt) + " (Dubai)" : row ? "Chưa có lượt quét" : "Chưa có dữ liệu"],
+      // The worker reads the static catalog in code (sources.ts); the count is shown only because the FN12 target is verified.
+      ["Danh mục nguồn RSS của worker", `${sportsFeeds.length} nguồn (cố định trong mã)`],
+      ["Nguồn đọc được ở lượt quét gần nhất", scan ? `${scan.feeds.filter((feed) => feed.state === "ok").length}/${scan.feeds.length} nguồn đã ghi nhận` : "Chưa có lượt quét ghi nhận"],
+    ];
   return (
     <section className="cp-panel" aria-labelledby="ov-system" data-testid="overview-system">
       <div className="cp-panel-head"><h2 id="ov-system">Trạng thái hệ thống</h2></div>
@@ -80,7 +91,7 @@ export function OperationsOverview({ data, workspaceId }: { data: Data; workspac
   const kpis = buildKpis({ collectedToday: data.collectedToday, pending: data.pending, monitor: data.monitor, analytics: data.analytics, fn12Configured: data.fn12Configured });
   const todayRow = (analytics: Analytics | null) => analytics?.days.find((day) => day.day === dubaiDateOf(analytics.server_now)) ?? null;
   const today = todayRow(data.analytics);
-  const actions = buildActionItems({ workspaceId, pending: data.pending, failed: today?.failed ?? null, uncertain: today?.uncertain ?? null });
+  const panel = buildActionPanel({ workspaceId, pending: data.pending, failed: today?.failed ?? null, uncertain: today?.uncertain ?? null, autoApplicable: data.fn12Configured });
   const readFailed = data.fn12Configured && (!data.monitor || !data.analytics);
 
   return (
@@ -109,9 +120,9 @@ export function OperationsOverview({ data, workspaceId }: { data: Data; workspac
         </section>
         <section className="cp-panel" aria-labelledby="ov-actions" data-testid="overview-actions">
           <div className="cp-panel-head"><h2 id="ov-actions">Cần xử lý</h2></div>
-          {actions.length === 0
-            ? <p className="cp-empty"><CheckCircle2 size={16} aria-hidden="true" /> {data.pending === null && !today ? "Chưa có dữ liệu để xác định việc cần xử lý." : "Không có mục nào cần xử lý."}</p>
-            : <ul className="cp-list">{actions.map((a) => <li key={a.key}><Link href={a.href} className="cp-action"><TriangleAlert size={16} aria-hidden="true" /><span><strong>{a.label}</strong><small>{a.detail}</small></span></Link></li>)}</ul>}
+          {panel.items.length ? <ul className="cp-list">{panel.items.map((a) => <li key={a.key}><Link href={a.href} className="cp-action"><TriangleAlert size={16} aria-hidden="true" /><span><strong>{a.label}</strong><small>{a.detail}</small></span></Link></li>)}</ul> : null}
+          {panel.state === "clear" ? <p className="cp-empty" data-testid="actions-clear"><CheckCircle2 size={16} aria-hidden="true" /> Không có mục nào cần xử lý (mọi nguồn đã đọc được và bằng 0).</p> : null}
+          {panel.unknown.length ? <p className="cp-empty" role="alert" data-testid="actions-partial"><TriangleAlert size={16} aria-hidden="true" /> {panel.state === "unknown" ? "Chưa có dữ liệu để xác định việc cần xử lý" : "Dữ liệu chưa đầy đủ — danh sách trên có thể thiếu mục"}: không đọc được {panel.unknown.map((k) => ({ pending: "yêu cầu chờ duyệt", failed: "lượt gửi lỗi", uncertain: "lượt gửi chưa rõ kết quả" })[k]).join(", ")}.</p> : null}
         </section>
       </div>
     </div>

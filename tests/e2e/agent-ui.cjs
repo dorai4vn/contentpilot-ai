@@ -22,6 +22,7 @@ const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { chromium, devices } = require("playwright");
 const { shown } = require("./lib/wait.cjs");
+const { createFirstWorkspace } = require("./lib/workspace.cjs");
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const DB_URL = process.env.LOCAL_DB_URL || "";
@@ -124,11 +125,7 @@ async function ask(page, text) {
     await page.fill('input[name="password"]', PASSWORD);
     await page.click('button[type="submit"]');
     await page.waitForURL(/\/dashboard/, { timeout: 20000 });
-    await page.fill('input[name="name"]', "Studio Nội dung");
-    await page.click('button:has-text("Tạo không gian làm việc")');
-    const wsLink = page.locator('[data-testid="workspace-link"]').first();
-    await wsLink.waitFor({ timeout: 15000 });
-    const ws = (await wsLink.getAttribute("href")).split("/").pop();
+    const ws = await createFirstWorkspace(page, "Studio Nội dung");
     const uid = sql(`select id from auth.users where email = '${email}'`);
 
     const project = randomUUID();

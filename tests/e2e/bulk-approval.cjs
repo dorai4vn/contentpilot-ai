@@ -14,6 +14,7 @@
 const { execFileSync } = require("node:child_process");
 const { chromium, devices } = require("playwright");
 const { shown } = require("./lib/wait.cjs");
+const { LANDING, createFirstWorkspace } = require("./lib/workspace.cjs");
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const DB_URL = process.env.LOCAL_DB_URL || "";
@@ -89,11 +90,7 @@ const rows = (page) => page.locator(tid("approval-item"));
     const outsider = await newUser(browser, "outsider");
 
     const wsName = `E2E Bulk ${stamp}`;
-    await owner.page.fill('input[name="name"]', wsName);
-    await owner.page.click('button:has-text("Tạo không gian làm việc")');
-    const wsLink = owner.page.locator(`[data-testid="workspace-link"]:has-text("${wsName}")`);
-    await wsLink.waitFor({ timeout: 15000 });
-    const workspaceId = (await wsLink.getAttribute("href")).split("/").pop();
+    const workspaceId = await createFirstWorkspace(owner.page, wsName);
     sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(workspaceId)}, ${q(member.id)}, 'member')`);
     await owner.page.goto(`${BASE_URL}/w/${workspaceId}/studio`);
     await owner.page.fill("#new-project-name", "Bulk");
@@ -248,7 +245,7 @@ const rows = (page) => page.locator(tid("approval-item"));
     await m.fill('input[name="email"]', owner.email);
     await m.fill('input[name="password"]', PASSWORD);
     await m.click('button[type="submit"]');
-    await m.waitForURL(/\/dashboard/, { timeout: 20000 });
+    await m.waitForURL(LANDING, { timeout: 20000 }); // CP01 smart entry
     await m.goto(queue);
     await m.locator(tid("bulk-toolbar")).waitFor({ timeout: 10000 });
     check(await m.evaluate(() => document.documentElement.classList.contains("dark")), "System theme + OS dark scheme resolves to dark on mobile");
