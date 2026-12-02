@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildActionPanel, buildKpis, dubaiDateOf, dubaiDayStartIso, parseMode } from "./overview-model";
+import { buildActionPanel, buildKpis, dubaiDateOf, dubaiDayStartIso, dubaiTodayRow, guardAnalytics, guardMonitor, parseMode } from "./overview-model";
 import type { Analytics, Monitor } from "./monitor-view";
 
 const monitor = { server_now: "2026-12-01T10:00:00Z", confirmed_today: 3, attempts_today: 4, scan_status: null, scan_retries: null, runs: [] } as Monitor;
@@ -71,5 +71,39 @@ describe("parseMode (QC01)", () => {
   it("accepts only the three real modes; anything else is unknown, never off", () => {
     expect(["off", "semi", "auto"].map(parseMode)).toEqual(["off", "semi", "auto"]);
     for (const bad of [undefined, null, "", "AUTO", "paused", 0, {}]) expect(parseMode(bad)).toBeNull();
+  });
+});
+
+describe("R2-A timezone/timestamp guards", () => {
+  const kpis = (a: unknown, m: unknown = monitor) => buildKpis({ collectedToday: 1, pending: 1, monitor: m as Monitor, analytics: a as Analytics, fn12Configured: true });
+  it("rejects wrong or missing time_zone: failed KPI and today row become unknown", () => {
+    for (const time_zone of ["UTC", "Asia/Kolkata", "", undefined]) {
+      const bad = { ...analytics, time_zone };
+      expect(guardAnalytics(bad as Analytics)).toBeNull();
+      expect(kpis(bad).failed.value).toBeNull();
+      expect(dubaiTodayRow(bad as Analytics)).toBeNull();
+    }
+  });
+  it("wrong timezone => action panel inputs unknown => never clear, known pending preserved", () => {
+    const row = dubaiTodayRow({ ...analytics, time_zone: "UTC" });
+    const panel = buildActionPanel({ workspaceId: "w1", pending: 4, failed: row?.failed ?? null, uncertain: row?.uncertain ?? null });
+    expect(panel.state).toBe("partial");
+    expect(panel.items.map((i) => i.key)).toEqual(["pending"]);
+    expect(buildActionPanel({ workspaceId: "w1", pending: 0, failed: row?.failed ?? null, uncertain: row?.uncertain ?? null }).state).toBe("partial"); // pending known=0 but failed/uncertain unknown: never "clear"
+  });
+  it("rejects invalid server_now / day strings and negative or non-finite confirmed_today", () => {
+    expect(guardAnalytics({ ...analytics, server_now: "not-a-date" })).toBeNull();
+    expect(guardAnalytics({ ...analytics, days: [day("12/01/2026", 0)] })).toBeNull();
+    expect(guardMonitor({ ...monitor, server_now: "" })).toBeNull();
+    expect(guardMonitor({ ...monitor, confirmed_today: -1 })).toBeNull();
+    expect(guardMonitor({ ...monitor, confirmed_today: Number.NaN })).toBeNull();
+    expect(kpis(analytics, { ...monitor, server_now: "garbage" }).published.value).toBeNull();
+  });
+  it("Dubai midnight boundary selects the right day; valid zero stays 0", () => {
+    const at = (server_now: string) => ({ ...analytics, server_now, days: [day("2026-12-01", 5), day("2026-12-02", 0)] });
+    expect(dubaiTodayRow(at("2026-12-01T19:59:59Z"))?.day).toBe("2026-12-01");
+    expect(dubaiTodayRow(at("2026-12-01T20:00:00Z"))?.day).toBe("2026-12-02");
+    expect(kpis(at("2026-12-01T20:00:00Z")).failed.value).toBe(0);
+    expect(kpis(at("2026-12-01T19:59:59Z")).failed.value).toBe(5);
   });
 });

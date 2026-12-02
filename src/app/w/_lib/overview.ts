@@ -5,7 +5,7 @@ import { cache } from "react";
 import { countPublishRequests } from "@/lib/content/publish-requests";
 import { parseAnalytics, parseMonitor } from "@/lib/sports-news/monitor-view";
 import { sportsControlTarget } from "@/lib/sports-news/control-target";
-import { dubaiDayStartIso, parseMode } from "@/lib/sports-news/overview-model";
+import { dubaiDayStartIso, guardAnalytics, guardMonitor, parseMode } from "@/lib/sports-news/overview-model";
 import { createClient } from "@/lib/supabase/server";
 
 import { recentFootballNews } from "./football-news";
@@ -54,8 +54,8 @@ export async function loadOverview(workspaceId: string) {
     pending,
     news,
     modeRow,
-    monitor: monitor && !monitor.error ? parseMonitor(monitor.data) : null,
-    analytics: analytics && !analytics.error ? parseAnalytics(analytics.data) : null,
+    monitor: monitor && !monitor.error ? guardMonitor(parseMonitor(monitor.data)) : null,
+    analytics: analytics && !analytics.error ? guardAnalytics(parseAnalytics(analytics.data)) : null,
     events: events && !events.error ? (events.data ?? []).slice(0, 5) : null,
   };
 }

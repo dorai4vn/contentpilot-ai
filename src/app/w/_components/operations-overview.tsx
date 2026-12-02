@@ -3,8 +3,8 @@ import Link from "next/link";
 
 import { MonitorPoller } from "@/app/w/[workspaceId]/automation/monitor-poller";
 import { KIND_TEXT, MODE_TEXT, STATUS_TEXT } from "@/app/w/[workspaceId]/automation/live-monitor";
-import { isStale, liveStatus, sourceRows, splitRuns, stageStates, STAGES, FAILURE_LABELS, type Analytics, type Monitor } from "@/lib/sports-news/monitor-view";
-import { buildActionPanel, buildKpis, dubaiDateOf } from "@/lib/sports-news/overview-model";
+import { isStale, liveStatus, sourceRows, splitRuns, stageStates, STAGES, FAILURE_LABELS, type Monitor } from "@/lib/sports-news/monitor-view";
+import { buildActionPanel, buildKpis, dubaiTodayRow } from "@/lib/sports-news/overview-model";
 import { sportsFeeds } from "@/lib/sports-news/sources";
 
 import type { loadOverview } from "../_lib/overview";
@@ -89,8 +89,7 @@ function SystemPanel({ data, workspaceId }: { data: Data; workspaceId: string })
 
 export function OperationsOverview({ data, workspaceId }: { data: Data; workspaceId: string }) {
   const kpis = buildKpis({ collectedToday: data.collectedToday, pending: data.pending, monitor: data.monitor, analytics: data.analytics, fn12Configured: data.fn12Configured });
-  const todayRow = (analytics: Analytics | null) => analytics?.days.find((day) => day.day === dubaiDateOf(analytics.server_now)) ?? null;
-  const today = todayRow(data.analytics);
+  const today = dubaiTodayRow(data.analytics);
   const panel = buildActionPanel({ workspaceId, pending: data.pending, failed: today?.failed ?? null, uncertain: today?.uncertain ?? null, autoApplicable: data.fn12Configured });
   const readFailed = data.fn12Configured && (!data.monitor || !data.analytics);
 

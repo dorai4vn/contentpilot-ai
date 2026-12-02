@@ -1,4 +1,4 @@
-import type { Analytics, Monitor } from "./monitor-view";
+import type { Analytics, AnalyticsDay, Monitor } from "./monitor-view";
 
 /** Asia/Dubai has no DST (UTC+4): start of the current Dubai calendar day as an ISO instant. */
 export function dubaiDayStartIso(now: number): string {
@@ -12,6 +12,31 @@ export type Kpi = { value: number | null; source: string; window: string };
 
 export type OverviewKpis = { collected: Kpi; pending: Kpi; published: Kpi; failed: Kpi };
 
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const validInstant = (iso: unknown): iso is string => typeof iso === "string" && Number.isFinite(Date.parse(iso));
+
+/**
+ * CP01 read-boundary guard (the shared FN12 parser is deliberately left unchanged). Analytics are trusted only when they
+ * declare the Asia/Dubai window and carry a parseable server clock; anything else is unknown (null), never a number.
+ */
+export function guardAnalytics(analytics: Analytics | null): Analytics | null {
+  if (!analytics || analytics.time_zone !== "Asia/Dubai" || !validInstant(analytics.server_now)) return null;
+  if (analytics.days.some((day) => !DAY_RE.test(day.day))) return null;
+  return analytics;
+}
+
+/** confirmed_today = SUCCEEDED Auto deliveries whose started_at falls on the Asia/Dubai day (SQL: get_sports_automation_monitor). */
+export function guardMonitor(monitor: Monitor | null): Monitor | null {
+  if (!monitor || !validInstant(monitor.server_now) || !Number.isFinite(monitor.confirmed_today) || monitor.confirmed_today < 0) return null;
+  return monitor;
+}
+
+/** The Dubai-today analytics row, or null when analytics are untrusted or the row is absent (the RPC emits every day, so absent = unknown). */
+export function dubaiTodayRow(analytics: Analytics | null): AnalyticsDay | null {
+  const safe = guardAnalytics(analytics);
+  return safe ? safe.days.find((day) => day.day === dubaiDateOf(safe.server_now)) ?? null : null;
+}
+
 export function buildKpis(input: {
   collectedToday: number | null;
   pending: number | null;
@@ -19,12 +44,13 @@ export function buildKpis(input: {
   analytics: Analytics | null;
   fn12Configured: boolean;
 }): OverviewKpis {
-  const dubaiToday = input.analytics ? input.analytics.days.find((day) => day.day === dubaiDateOf(input.analytics!.server_now)) ?? null : null;
+  const dubaiToday = dubaiTodayRow(input.analytics);
+  const monitor = guardMonitor(input.monitor);
   return {
     collected: { value: input.collectedToday, source: "Tin RSS đã ghi nhận (stories)", window: "Hôm nay, giờ Dubai" },
     pending: { value: input.pending, source: "Yêu cầu duyệt đang chờ (posts)", window: "Hiện tại, chưa hết hạn" },
     published: {
-      value: input.fn12Configured && input.monitor ? input.monitor.confirmed_today : null,
+      value: input.fn12Configured && monitor ? monitor.confirmed_today : null,
       source: "Lượt gửi thành công của Auto Post (deliveries, chỉ chế độ Auto, chưa gồm Semi)", window: "Hôm nay, giờ Dubai",
     },
     failed: {
