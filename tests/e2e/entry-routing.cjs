@@ -9,7 +9,7 @@
  */
 const { execFileSync } = require("node:child_process");
 const playwright = require("playwright");
-const { LANDING, WORKSPACE_HOME, createFirstWorkspace } = require("./lib/workspace.cjs");
+const { WORKSPACE_HOME, createFirstWorkspace } = require("./lib/workspace.cjs");
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const DB_URL = process.env.LOCAL_DB_URL || "";
