@@ -7,6 +7,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }), use
 vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
 vi.mock("@/app/w/_lib/overview", () => ({ loadOverview: mocks.loadOverview }));
 
+import { sportsFeeds } from "@/lib/sports-news/sources";
 import Overview from "./[workspaceId]/page";
 
 const base = { fn12Configured: true, collectedToday: 5, pending: 2, news: [], modeRow: { mode: "semi", lastScanAt: "2026-12-01T08:00:00Z", intervalHours: 2, dailyQuota: 20, postsPerScan: 2 }, monitor: null, analytics: null, events: [] };
@@ -80,16 +81,15 @@ describe("Operations Overview", () => {
   it("QC01: FN12 not configured is its own state and shows no operational RSS count", async () => {
     const html = await render({ ...base, fn12Configured: false, modeRow: null });
     expect(html).toMatch(/data-status="unconfigured" data-polling="no"/);
-    expect(html).not.toContain("cố định trong mã");
-    expect(html).not.toContain("Danh mục nguồn RSS");
+    expect(html).not.toMatch(/\d+ nguồn/);
     expect(html).toMatch(/Nguồn RSS<\/dt><dd>Chưa cấu hình/);
   });
   it("QC03: RSS catalog size is shown only when the FN12 target is verified, labelled as the static worker catalog", async () => {
     const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]) });
-    expect(html).toMatch(/Danh mục nguồn RSS của worker<\/dt><dd>\d+ nguồn \(cố định trong mã\)/);
+    expect(html).toContain(`Nguồn RSS</dt><dd>${sportsFeeds.length} nguồn<`);
     expect(html).toContain("Chưa có lượt quét ghi nhận");
     const scanned = await render({ ...base, modeRow: autoRow, monitor: monitorWith([run({ finished_at: "2026-12-01T09:55:00Z", stage: "done", outcome: "completed", feeds: [{ feed_index: 0, state: "ok", duration_ms: 10, accepted_count: 2, feed_key: null, failure_code: null }, { feed_index: 1, state: "failed", duration_ms: 10, accepted_count: null, feed_key: null, failure_code: "timeout" }] })]) });
-    expect(scanned).toContain("1/2 nguồn đã ghi nhận");
+    expect(scanned).toContain("1/2 nguồn");
   });
   it("QC04: a feed with null accepted_count is not shown as 0", async () => {
     const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([run({ finished_at: "2026-12-01T09:55:00Z", stage: "done", outcome: "completed", feeds: [{ feed_index: 0, state: "ok", duration_ms: 10, accepted_count: null, feed_key: null, failure_code: null }] })]) });
@@ -98,9 +98,10 @@ describe("Operations Overview", () => {
   });
   it("QC04: KPI cards label Auto-only deliveries, the window and the unit", async () => {
     const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]), analytics: { server_now: "2026-12-01T10:00:00Z", time_zone: "Asia/Dubai", telemetry_since: null, days: [{ day: "2026-12-01", confirmed: 1, attempts: 1, failed: 0, uncertain: 0, sending: 0, scans: 0, scans_finished: 0, outcomes: {}, coverage: "none", counters: {} }], scans: [] } });
-    expect(html).toContain("chỉ chế độ Auto, chưa gồm Semi");
+    expect(html).toContain("chỉ Auto, chưa gồm Semi");
     expect(html).toContain("deliveries");
-    expect(html).toContain("Hôm nay, giờ Dubai");
+    expect(html).toContain("Hôm nay");
+    expect(html).not.toContain("giờ Dubai");
   });
   it("QC02: the action panel never says 'nothing to do' when a source is unknown", async () => {
     const unknown = await render({ ...base, pending: null, modeRow: autoRow, monitor: monitorWith([]), analytics: null });
@@ -113,5 +114,30 @@ describe("Operations Overview", () => {
     const clear = await render({ ...base, pending: 0, modeRow: autoRow, monitor: monitorWith([]), analytics: { server_now: "2026-12-01T10:00:00Z", time_zone: "Asia/Dubai", telemetry_since: null, days: [clearDay], scans: [] } });
     expect(clear).toContain('data-testid="actions-clear"');
     expect(clear).not.toContain('data-testid="actions-partial"');
+  });
+
+  it("CP01 hotfix: single H1 Overview, no eyebrow/description, no repeated Dubai labels", async () => {
+    const html = await render(base);
+    expect(html.match(/<h1/g)).toHaveLength(1);
+    expect(html).toContain("<h1>Overview</h1>");
+    expect(html).not.toContain("football-eyebrow");
+    expect(html).not.toContain("Tổng quan vận hành");
+    expect(html).not.toContain("Dubai");
+  });
+  it("CP01 hotfix: news and mode events share one newest-first timeline, DD/MM HH:mm Dubai, invalid last", async () => {
+    const html = await render({ ...base,
+      news: [{ source_url: "https://a/1", title: "Tin cũ", created_at: "2026-12-01T01:00:00Z" }, { source_url: "https://a/2", title: "Tin hỏng", created_at: "not-a-date" }],
+      events: [{ from_mode: "off", to_mode: "auto", created_at: "2026-12-01T03:30:00Z" }] });
+    const order = ["Chế độ OFF → AUTO", "Tin cũ", "Tin hỏng"].map((t) => html.indexOf(t));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html).toContain("01/12 07:30");
+    expect(html).toContain("01/12 05:00");
+    expect(html).toContain("Không rõ thời gian");
+  });
+  it("CP01 hotfix: empty and unreadable timeline states stay distinct", async () => {
+    expect(await render(base)).toContain("Chưa có hoạt động nào");
+    expect(await render({ ...base, news: null, events: null })).toContain("Không đọc được hoạt động gần đây");
+    expect(await render({ ...base, news: null, events: [{ from_mode: "off", to_mode: "semi", created_at: "2026-12-01T03:30:00Z" }] })).toContain("Không đọc được danh sách tin");
   });
 });

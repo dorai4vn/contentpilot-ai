@@ -47,15 +47,15 @@ export function buildKpis(input: {
   const dubaiToday = dubaiTodayRow(input.analytics);
   const monitor = guardMonitor(input.monitor);
   return {
-    collected: { value: input.collectedToday, source: "Tin RSS đã ghi nhận (stories)", window: "Hôm nay, giờ Dubai" },
-    pending: { value: input.pending, source: "Yêu cầu duyệt đang chờ (posts)", window: "Hiện tại, chưa hết hạn" },
+    collected: { value: input.collectedToday, source: "Tin RSS (stories)", window: "Hôm nay" },
+    pending: { value: input.pending, source: "Yêu cầu chờ (posts)", window: "Hiện tại" },
     published: {
       value: input.fn12Configured && monitor ? monitor.confirmed_today : null,
-      source: "Lượt gửi thành công của Auto Post (deliveries, chỉ chế độ Auto, chưa gồm Semi)", window: "Hôm nay, giờ Dubai",
+      source: "Auto thành công (deliveries, chỉ Auto, chưa gồm Semi)", window: "Hôm nay",
     },
     failed: {
       value: input.fn12Configured && dubaiToday ? dubaiToday.failed : null,
-      source: "Lượt gửi lỗi của Auto Post (deliveries, chỉ chế độ Auto; chưa gồm lượt chưa rõ kết quả)", window: "Hôm nay, giờ Dubai",
+      source: "Auto lỗi (deliveries, chỉ Auto, chưa gồm chưa rõ kết quả)", window: "Hôm nay",
     },
   };
 }

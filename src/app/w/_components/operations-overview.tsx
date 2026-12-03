@@ -4,6 +4,7 @@ import Link from "next/link";
 import { MonitorPoller } from "@/app/w/[workspaceId]/automation/monitor-poller";
 import { KIND_TEXT, MODE_TEXT, STATUS_TEXT } from "@/app/w/[workspaceId]/automation/live-monitor";
 import { isStale, liveStatus, sourceRows, splitRuns, stageStates, STAGES, FAILURE_LABELS, type Monitor } from "@/lib/sports-news/monitor-view";
+import { buildActivity, formatDubaiStamp, epochOf } from "@/lib/sports-news/dubai-time";
 import { buildActionPanel, buildKpis, dubaiTodayRow } from "@/lib/sports-news/overview-model";
 import { sportsFeeds } from "@/lib/sports-news/sources";
 
@@ -11,8 +12,7 @@ import type { loadOverview } from "../_lib/overview";
 
 type Data = Awaited<ReturnType<typeof loadOverview>>;
 
-const TZ = "Asia/Dubai";
-const when = (iso: string) => new Date(iso).toLocaleString("vi-VN", { timeZone: TZ, dateStyle: "short", timeStyle: "short" });
+const when = (iso: string) => formatDubaiStamp(epochOf(iso)) ?? "Không rõ thời gian";
 
 function KpiCard({ label, kpi, icon: Icon, testId }: { label: string; kpi: { value: number | null; source: string; window: string }; icon: typeof Newspaper; testId: string }) {
   return (
@@ -48,7 +48,7 @@ function MonitorPanel({ data, workspaceId }: { data: Data; workspaceId: string }
         : !monitor ? <p className="cp-empty" role="alert">Không đọc được dữ liệu giám sát. Bạn vẫn có thể dùng Auto Post để điều khiển.</p>
         : !scan ? <p className="cp-empty">Chưa có lượt quét RSS nào được ghi nhận. Dữ liệu chỉ xuất hiện sau lượt quét thật đầu tiên.</p>
         : <>
-          <p className="cp-sub">{scan.finished_at ? "Lượt quét RSS gần nhất" : stale ? "Lượt quét RSS gần nhất (mất heartbeat — có thể đã dừng)" : "Lượt quét RSS đang chạy"} · bắt đầu <time dateTime={scan.started_at}>{when(scan.started_at)}</time> (giờ Dubai)</p>
+          <p className="cp-sub">{scan.finished_at ? "Lượt quét RSS gần nhất" : stale ? "Lượt quét RSS gần nhất (mất heartbeat — có thể đã dừng)" : "Lượt quét RSS đang chạy"} · bắt đầu <time dateTime={scan.started_at}>{when(scan.started_at)}</time></p>
           <ol className="football-monitor-stages" aria-label="Các bước pipeline">
             {STAGES.map(([key, label]) => { const state = stageStates(scan, stale)[key] ?? "pending"; return <li key={key} data-stage={key} data-state={state} aria-current={state === "active" ? "step" : undefined}>{label}<span className="sr-only"> — {state === "done" ? "đã chạy" : state === "active" ? "đang chạy" : state === "interrupted" ? "dừng tại đây" : state === "skipped" ? "không chạy / không ghi nhận" : "chưa tới"}</span></li>; })}
           </ol>
@@ -68,13 +68,13 @@ function SystemPanel({ data, workspaceId }: { data: Data; workspaceId: string })
   const row = data.modeRow;
   const { scan } = splitRuns(data.monitor);
   const items: [string, string][] = !data.fn12Configured
-    ? [["Chế độ", "Chưa cấu hình Auto Post"], ["Lượt quét gần nhất", "Chưa có dữ liệu"], ["Nguồn RSS", "Chưa cấu hình"]]
+    ? [["Chế độ", "Chưa cấu hình Auto Post"], ["Quét gần nhất", "Chưa có dữ liệu"], ["Nguồn RSS", "Chưa cấu hình"]]
     : [
       ["Chế độ", row ? MODE_TEXT[row.mode] : "Không xác định"],
-      ["Lượt quét gần nhất", row?.lastScanAt ? when(row.lastScanAt) + " (Dubai)" : row ? "Chưa có lượt quét" : "Chưa có dữ liệu"],
-      // The worker reads the static catalog in code (sources.ts); the count is shown only because the FN12 target is verified.
-      ["Danh mục nguồn RSS của worker", `${sportsFeeds.length} nguồn (cố định trong mã)`],
-      ["Nguồn đọc được ở lượt quét gần nhất", scan ? `${scan.feeds.filter((feed) => feed.state === "ok").length}/${scan.feeds.length} nguồn đã ghi nhận` : "Chưa có lượt quét ghi nhận"],
+      ["Quét gần nhất", row?.lastScanAt ? when(row.lastScanAt) : row ? "Chưa có lượt quét" : "Chưa có dữ liệu"],
+      // Count derived from the static sportsFeeds catalog; shown only because the FN12 target is configured. Not a claim that all are active.
+      ["Nguồn RSS", `${sportsFeeds.length} nguồn`],
+      ["Đọc được ở lượt quét đó", scan ? `${scan.feeds.filter((feed) => feed.state === "ok").length}/${scan.feeds.length} nguồn` : "Chưa có lượt quét ghi nhận"],
     ];
   return (
     <section className="cp-panel" aria-labelledby="ov-system" data-testid="overview-system">
@@ -91,12 +91,13 @@ export function OperationsOverview({ data, workspaceId }: { data: Data; workspac
   const kpis = buildKpis({ collectedToday: data.collectedToday, pending: data.pending, monitor: data.monitor, analytics: data.analytics, fn12Configured: data.fn12Configured });
   const today = dubaiTodayRow(data.analytics);
   const panel = buildActionPanel({ workspaceId, pending: data.pending, failed: today?.failed ?? null, uncertain: today?.uncertain ?? null, autoApplicable: data.fn12Configured });
+  const activity = buildActivity(data.news, data.events);
   const readFailed = data.fn12Configured && (!data.monitor || !data.analytics);
 
   return (
     <div className="cp-overview" data-testid="operations-overview">
       <div className="football-page-header">
-        <div><p className="football-eyebrow">Overview</p><h1>Tổng quan vận hành</h1><p>Số liệu thật của không gian này, tính theo ngày Dubai (Asia/Dubai).</p></div>
+        <h1>Overview</h1>
       </div>
       {readFailed ? <p role="alert" className="football-feedback is-error">Một số số liệu Auto Post chưa đọc được và được hiển thị là “Chưa có dữ liệu”, không phải 0.</p> : null}
       <section className="cp-kpis" aria-label="Chỉ số chính">
@@ -112,10 +113,11 @@ export function OperationsOverview({ data, workspaceId }: { data: Data; workspac
       <div className="cp-lower-grid">
         <section className="cp-panel" aria-labelledby="ov-recent" data-testid="overview-recent">
           <div className="cp-panel-head"><h2 id="ov-recent">Hoạt động gần đây</h2><Link href={`/w/${workspaceId}/news`}>Newsroom</Link></div>
-          {data.news === null ? <p className="cp-empty" role="alert">Không đọc được danh sách tin.</p>
-            : data.news.length === 0 ? <p className="cp-empty">Chưa có tin RSS nào được ghi nhận.</p>
-            : <ul className="cp-list">{data.news.map((item) => <li key={item.source_url}><span className="cp-list-title">{item.title}</span><time dateTime={item.created_at}>{when(item.created_at)}</time></li>)}</ul>}
-          {data.events && data.events.length ? <ul className="cp-list cp-list-events" aria-label="Thay đổi chế độ gần đây">{data.events.map((e, i) => <li key={`${e.created_at}-${i}`}><span>{e.from_mode.toUpperCase()} → {e.to_mode.toUpperCase()}</span><time dateTime={e.created_at}>{when(e.created_at)}</time></li>)}</ul> : null}
+          {activity === null ? <p className="cp-empty" role="alert">Không đọc được hoạt động gần đây.</p>
+            : activity.length === 0 ? <p className="cp-empty">Chưa có hoạt động nào được ghi nhận.</p>
+            : <ul className="cp-list" aria-label="Dòng thời gian hoạt động">{activity.map((e) => <li key={e.key} data-kind={e.kind}><span className="cp-list-title">{e.label}</span>{e.epoch === null ? <span>Không rõ thời gian</span> : <time dateTime={e.at}>{when(e.at)}</time>}</li>)}</ul>}
+          {data.news === null && activity ? <p className="cp-empty" role="alert">Không đọc được danh sách tin.</p> : null}
+          {data.events === null && activity ? <p className="cp-empty" role="alert">Không đọc được lịch sử đổi chế độ.</p> : null}
         </section>
         <section className="cp-panel" aria-labelledby="ov-actions" data-testid="overview-actions">
           <div className="cp-panel-head"><h2 id="ov-actions">Cần xử lý</h2></div>
