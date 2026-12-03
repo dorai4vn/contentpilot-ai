@@ -94,3 +94,12 @@ Baseline: `main` 4150dcc. Nhánh: `claude/issue-65-20261201-2000`. Phạm vi: Is
 
 ## Blocker R2 còn lại
 WebKit (thiếu thư viện hệ thống); `automation-qa` selector cũ (có sẵn từ trước); `smoke`/suite khác chỉ Chromium; chưa có screenshot (R3); chưa kiểm chứng CI trên SHA mới (chưa chạy CI cho nhánh này). Không có thay đổi workflow/migration/worker/publisher.
+
+## Final QC (session `claude/issue-65-20261203-2012`, fast-forward từ `26cb661`, hậu duệ của `702e514`)
+- **automation-qa "default mode shown is Off":** tái hiện trên **baseline sạch `4150dcc`** (worktree, `supabase db reset --local` trước khi chạy): cùng 1 FAIL → lỗi có sẵn, không do CP01 (trang automation không đổi so với main). Nguyên nhân: section `aria-label="Chế độ Auto Post"` không còn; chế độ cấu hình hiển thị trong Live Monitor ("Chế độ cấu hình" = "Off"). Đã sửa **chỉ selector** trong `tests/e2e/automation-qa.cjs` sang `[data-testid="live-monitor"] … strong:text-is("Off")`; vẫn khẳng định trạng thái Off thực tế (assertion "Off radio preselected" giữ nguyên).
+- **Chromium (Supabase local, DB reset sạch):** cả 8 suite đạt (smoke, entry-routing, content, agent-ui, approval-ui, bulk-approval, profiles, automation-qa). **Firefox:** entry-routing đạt. **WebKit: BLOCKED** — binary tải được nhưng host thiếu thư viện hệ thống (cần `sudo playwright install-deps`); không cài đặc quyền.
+- Playwright cài ngoài repo (`/tmp/pw`, `NODE_PATH`), không đổi package.json/workflow.
+- **Screenshot thật (Chromium local):** `docs/product/cp01-screenshots/` — overview 1440/1280/390 × light/dark, drawer 390 × light/dark. Đo: overflow ngang = 0 ở cả 6 tổ hợp; sidebar desktop 232px; drawer: body `overflow:hidden` khi mở, Escape trả focus về nút "Menu", overflow 0. Workspace chụp là workspace mới chưa cấu hình Auto Post nên KPI hiển thị "Chưa có dữ liệu"/"Chưa cấu hình" (unknown ≠ 0), "Chờ duyệt = 0" là dữ liệu thật.
+- Quan sát (chưa sửa, ngoài phạm vi): khi Auto Post chưa cấu hình, panel "Cần xử lý" hiện "không có mục nào cần xử lý (mọi nguồn đã đọc được và bằng 0)" — đúng theo nguồn pending đã đọc, nhưng reviewer có thể cân nhắc thêm ghi chú "Auto Post chưa cấu hình".
+- `npm run check` (Node v24.22.3) trên cây trước commit test/docs: đạt, 1431 test đạt/2 skipped (79 file). Import boundary & FN12 regression: nằm trong suite unit này (đạt) + e2e ở trên.
+- Chưa làm: WebKit; kiểm tra tương phản tự động (axe) chưa chạy; chỉ kiểm tra thủ công qua ảnh.
