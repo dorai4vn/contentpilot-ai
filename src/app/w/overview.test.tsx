@@ -98,10 +98,19 @@ describe("Operations Overview", () => {
   });
   it("QC04: KPI cards label Auto-only deliveries, the window and the unit", async () => {
     const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]), analytics: { server_now: "2026-12-01T10:00:00Z", time_zone: "Asia/Dubai", telemetry_since: null, days: [{ day: "2026-12-01", confirmed: 1, attempts: 1, failed: 0, uncertain: 0, sending: 0, scans: 0, scans_finished: 0, outcomes: {}, coverage: "none", counters: {} }], scans: [] } });
-    expect(html).toContain("chỉ Auto, chưa gồm Semi");
-    expect(html).toContain("deliveries");
-    expect(html).toContain("Hôm nay");
+    for (const caption of ["Tin RSS hôm nay", "Đang chờ duyệt", "Auto Post · Hôm nay"]) expect(html).toContain(caption);
+    expect(html).toContain("không gồm Semi"); // metric definition stays in the accessible detail
+    const visible = html.replace(/<span class="sr-only">.*?<\/span>/g, "").replace(/ title="[^"]*"/g, "");
+    expect(visible).not.toMatch(/stories|posts|deliveries/i);
+    expect(visible).not.toContain("Chưa có dữ liệu ·");
+    expect(visible).not.toContain("Dubai");
     expect(html).not.toContain("giờ Dubai");
+  });
+  it("CP01 hotfix: unknown KPI shows a dash and a short visible 'Chưa có dữ liệu', never 0", async () => {
+    const html = await render({ ...base, modeRow: autoRow, monitor: null, analytics: null });
+    expect(html).toContain('data-testid="kpi-published" data-known="no"');
+    expect(html).toContain('<span class="cp-kpi-unknown">Chưa có dữ liệu</span>');
+    expect(html).toContain("Auto Post · Hôm nay");
   });
   it("QC02: the action panel never says 'nothing to do' when a source is unknown", async () => {
     const unknown = await render({ ...base, pending: null, modeRow: autoRow, monitor: monitorWith([]), analytics: null });

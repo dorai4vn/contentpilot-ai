@@ -14,12 +14,12 @@ type Data = Awaited<ReturnType<typeof loadOverview>>;
 
 const when = (iso: string) => formatDubaiStamp(epochOf(iso)) ?? "Không rõ thời gian";
 
-function KpiCard({ label, kpi, icon: Icon, testId }: { label: string; kpi: { value: number | null; source: string; window: string }; icon: typeof Newspaper; testId: string }) {
+function KpiCard({ label, kpi, icon: Icon, testId }: { label: string; kpi: { value: number | null; caption: string; detail: string }; icon: typeof Newspaper; testId: string }) {
   return (
-    <article className="cp-kpi" data-testid={testId} data-known={kpi.value === null ? "no" : "yes"}>
+    <article className="cp-kpi" title={kpi.detail} data-testid={testId} data-known={kpi.value === null ? "no" : "yes"}>
       <div className="cp-kpi-head"><span>{label}</span><Icon size={16} aria-hidden="true" /></div>
-      <p className="cp-kpi-value">{kpi.value === null ? <><span aria-hidden="true">—</span><span className="sr-only">Chưa có dữ liệu</span></> : kpi.value.toLocaleString("vi-VN")}</p>
-      <p className="cp-kpi-note">{kpi.value === null ? "Chưa có dữ liệu · " : ""}{kpi.source} · {kpi.window}</p>
+      <p className="cp-kpi-value">{kpi.value === null ? <><span aria-hidden="true">—</span><span className="cp-kpi-unknown">Chưa có dữ liệu</span></> : kpi.value.toLocaleString("vi-VN")}</p>
+      <p className="cp-kpi-note">{kpi.caption}<span className="sr-only"> — {kpi.detail}</span></p>
     </article>
   );
 }

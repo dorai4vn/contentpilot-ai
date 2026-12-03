@@ -8,7 +8,8 @@ export function dubaiDayStartIso(now: number): string {
 }
 
 /** A KPI value is either a real measured number or unknown (null). Unknown is never rendered as 0. */
-export type Kpi = { value: number | null; source: string; window: string };
+/** `caption` is the short visible line; `detail` is the full metric definition, exposed via title/sr-only only. */
+export type Kpi = { value: number | null; caption: string; detail: string };
 
 export type OverviewKpis = { collected: Kpi; pending: Kpi; published: Kpi; failed: Kpi };
 
@@ -47,15 +48,15 @@ export function buildKpis(input: {
   const dubaiToday = dubaiTodayRow(input.analytics);
   const monitor = guardMonitor(input.monitor);
   return {
-    collected: { value: input.collectedToday, source: "Tin RSS (stories)", window: "Hôm nay" },
-    pending: { value: input.pending, source: "Yêu cầu chờ (posts)", window: "Hiện tại" },
+    collected: { value: input.collectedToday, caption: "Tin RSS hôm nay", detail: "Số tin RSS được thu thập trong ngày hôm nay." },
+    pending: { value: input.pending, caption: "Đang chờ duyệt", detail: "Số yêu cầu đang chờ duyệt tại thời điểm hiện tại, chưa hết hạn." },
     published: {
       value: input.fn12Configured && monitor ? monitor.confirmed_today : null,
-      source: "Auto thành công (deliveries, chỉ Auto, chưa gồm Semi)", window: "Hôm nay",
+      caption: "Auto Post · Hôm nay", detail: "Chỉ tính lượt Auto Post xuất bản thành công trong ngày hôm nay; không gồm Semi.",
     },
     failed: {
       value: input.fn12Configured && dubaiToday ? dubaiToday.failed : null,
-      source: "Auto lỗi (deliveries, chỉ Auto, chưa gồm chưa rõ kết quả)", window: "Hôm nay",
+      caption: "Auto Post · Hôm nay", detail: "Chỉ tính lượt Auto Post xuất bản lỗi trong ngày hôm nay; không gồm Semi và các lượt chưa rõ kết quả.",
     },
   };
 }
