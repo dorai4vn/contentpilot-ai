@@ -2,6 +2,7 @@ import { LogOut, Trophy, UserRound } from "lucide-react";
 import Link from "next/link";
 
 import { signOut } from "@/app/(auth)/actions";
+import { DubaiClock } from "./dubai-clock";
 import { ThemeControl } from "./theme-control";
 
 /** Brand mark used by the top bar, the auth pages and the home page. */
@@ -32,6 +33,7 @@ export function AppHeader({ email, workspaceName }: { email: string | null; work
           </p>
         ) : null}
         <div className="flex items-center gap-1.5 text-sm sm:gap-2">
+          <DubaiClock />
           <ThemeControl />
           <span className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1 pr-3 md:inline-flex">
             <span
