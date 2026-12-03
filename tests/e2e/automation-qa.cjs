@@ -88,7 +88,8 @@ async function pickMode(page, value, quota, interval, posts) {
     check(await shown(page.locator(tid("nav-automation"))), "nav shows 'Auto Post' for the configured workspace");
     await page.click(tid("nav-automation"));
     await page.waitForURL(/\/automation$/);
-    check(await shown(page.locator('section[aria-label="Chế độ Auto Post"] h2:text-is("Off")')), "default mode shown is Off");
+    // The configured mode is shown in the Live Monitor ("Chế độ cấu hình"); the old "Chế độ Auto Post" section no longer exists.
+    check(await shown(page.locator('[data-testid="live-monitor"] div:has(> span:text-is("Chế độ cấu hình")) > strong:text-is("Off")')), "default mode shown is Off");
     check(await page.locator('input[name="mode"][value="off"]').isChecked(), "Off radio preselected");
     check((await page.locator('button:has-text("Dừng khẩn cấp")').count()) === 0, "no Emergency Stop while Off");
     check(await page.locator('[data-testid="mode-form"] input[name="dailyQuota"]').inputValue() === "20", "default daily limit 20");

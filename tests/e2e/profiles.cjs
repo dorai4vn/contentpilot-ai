@@ -13,6 +13,7 @@
 const { execFileSync } = require("node:child_process");
 const { chromium } = require("playwright");
 const { shown } = require("./lib/wait.cjs");
+const { LANDING, WORKSPACE_HOME, createFirstWorkspace } = require("./lib/workspace.cjs");
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const DB_URL = process.env.LOCAL_DB_URL || "";
@@ -93,8 +94,9 @@ async function createPost(user, projectUrl, title) {
     await loginPage.fill('input[name="email"]', owner.email);
     await loginPage.fill('input[name="password"]', PASSWORD);
     await loginPage.click('button[type="submit"]');
-    await loginPage.waitForURL(/\/dashboard/, { timeout: 20000 });
-    check(true, "login still works for a user with a profile");
+    await loginPage.waitForURL(LANDING, { timeout: 20000 });
+    // CP01: the owner has no workspace yet at this point, so the creation form on /dashboard is expected.
+    check(/\/dashboard/.test(loginPage.url()) || WORKSPACE_HOME.test(loginPage.url()), "login still works for a user with a profile");
     await relogin.close();
 
     // 2. Account page --------------------------------------------------------------------------
@@ -112,11 +114,7 @@ async function createPost(user, projectUrl, title) {
 
     // 3. Names in the approval history ---------------------------------------------------------
     const wsName = `E2E Profiles ${stamp}`;
-    await owner.page.fill('input[name="name"]', wsName);
-    await owner.page.click('button:has-text("Tạo không gian làm việc")');
-    const wsLink = owner.page.locator(`[data-testid="workspace-link"]:has-text("${wsName}")`);
-    await wsLink.waitFor({ timeout: 15000 });
-    const workspaceId = (await wsLink.getAttribute("href")).split("/").pop();
+    const workspaceId = await createFirstWorkspace(owner.page, wsName);
     sql(`insert into public.workspace_members (workspace_id, user_id, role) values
          (${q(workspaceId)}, ${q(admin.id)}, 'admin'), (${q(workspaceId)}, ${q(member.id)}, 'member')`);
     await owner.page.goto(`${BASE_URL}/w/${workspaceId}/studio`);

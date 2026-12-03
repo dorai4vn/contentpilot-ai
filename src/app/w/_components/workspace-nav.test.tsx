@@ -4,12 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 let mockPath = "/w/ws1";
 vi.mock("next/navigation", () => ({ usePathname: () => mockPath }));
 
-import { WorkspaceNav } from "./workspace-nav";
+import { WorkspaceNav, trapIndex } from "./workspace-nav";
 
-function render(path: string, automationAvailable = true) {
+function render(path: string, automationAvailable = true, legacy = false) {
   mockPath = path;
   return renderToStaticMarkup(
-    <WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Owner" pendingCount={2} automationAvailable={automationAvailable} />,
+    <WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Owner" pendingCount={2} automationAvailable={automationAvailable} legacy={legacy} />,
   );
 }
 
@@ -39,5 +39,45 @@ describe("WorkspaceNav", () => {
     const active = render("/w/ws1/settings");
     expect(active).toMatch(/aria-current="page"[^>]*data-testid="nav-settings"/);
     expect(render("/w/ws1/news")).not.toMatch(/aria-current="page"[^>]*data-testid="nav-settings"/);
+  });
+
+  it("shows roadmap items only as non-interactive 'Sắp có' text (no links, no fake data)", () => {
+    const html = render("/w/ws1");
+    for (const label of ["Social Channels", "Content Profiles", "Publishing Queue", "Analytics"]) {
+      expect(html).toContain(label);
+      expect(html).not.toMatch(new RegExp(`<a[^>]*>[^<]*(<[^>]+>)*[^<]*${label}`));
+    }
+    expect(html.match(/data-testid="nav-soon"/g)).toHaveLength(4);
+    expect(html).toContain("Football HUB");
+    expect(html).toContain('href="/dashboard?all=1"');
+  });
+
+  it("QC05: renders a closed, labelled drawer toggle and keeps the desktop sidebar markup", () => {
+    const html = render("/w/ws1/news");
+    expect(html).toMatch(/data-testid="nav-menu-button"/);
+    expect(html).toContain('aria-controls="cp-nav-drawer"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('id="cp-nav-drawer"');
+    expect(html).not.toContain('role="dialog"'); // dialog semantics only while the drawer is open on mobile
+    expect(html).not.toContain("nav-backdrop");
+    expect(html).toMatch(/aria-current="page"[^>]*data-testid="nav-news"/);
+  });
+
+  it("QC05: focus trap wraps in both directions", () => {
+    expect(trapIndex(4, 3, false)).toBe(0);
+    expect(trapIndex(4, 0, true)).toBe(3);
+    expect(trapIndex(4, 1, false)).toBe(2);
+    expect(trapIndex(4, 2, true)).toBe(1);
+    expect(trapIndex(4, -1, false)).toBe(0);
+    expect(trapIndex(4, -1, true)).toBe(3);
+    expect(trapIndex(0, 0, false)).toBe(-1);
+  });
+
+  it("QC07: legacy (rollback) restores the pre-CP01 navigation without the drawer or roadmap items", () => {
+    const html = render("/w/ws1", true, true);
+    for (const text of ["Tổng quan", "Luồng tin", "Trợ lý AI", "Bóng đá"]) expect(html).toContain(text);
+    for (const text of ["Newsroom", "Football HUB", "Sắp có", "nav-menu-button", "Social Automation"]) expect(html).not.toContain(text);
+    expect(html).toContain('href="/dashboard"');
+    expect(html).not.toContain("dashboard?all=1");
   });
 });

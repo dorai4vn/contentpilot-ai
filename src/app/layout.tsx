@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Social Automation", template: "%s · Social Automation" },
+  title: { default: "ContentPilot AI", template: "%s · ContentPilot AI" },
   description: "Điều hành luồng tin bóng đá, biên tập nội dung và quản lý xuất bản.",
 };
 

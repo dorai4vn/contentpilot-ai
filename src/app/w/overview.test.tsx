@@ -1,0 +1,117 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), loadOverview: vi.fn() }));
+vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }), usePathname: () => "/w/workspace-1" }));
+vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
+vi.mock("@/app/w/_lib/overview", () => ({ loadOverview: mocks.loadOverview }));
+
+import Overview from "./[workspaceId]/page";
+
+const base = { fn12Configured: true, collectedToday: 5, pending: 2, news: [], modeRow: { mode: "semi", lastScanAt: "2026-12-01T08:00:00Z", intervalHours: 2, dailyQuota: 20, postsPerScan: 2 }, monitor: null, analytics: null, events: [] };
+
+async function render(data: unknown) {
+  mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Tin" } });
+  mocks.loadOverview.mockResolvedValue(data);
+  return renderToStaticMarkup(await Overview({ params: Promise.resolve({ workspaceId: "workspace-1" }) } as never));
+}
+
+describe("Operations Overview", () => {
+  it("renders the four KPIs and never turns unknown into 0", async () => {
+    const html = await render(base);
+    for (const id of ["kpi-collected", "kpi-pending", "kpi-published", "kpi-failed"]) expect(html).toContain(`data-testid="${id}"`);
+    expect(html).toMatch(/data-testid="kpi-published" data-known="no"/);
+    expect(html).toMatch(/data-testid="kpi-failed" data-known="no"/);
+    expect(html).toMatch(/data-testid="kpi-collected" data-known="yes"/);
+    expect(html).toContain("Chưa có dữ liệu");
+    expect(html).not.toContain("38");
+  });
+  it("shows a real zero as 0 and links pending approvals", async () => {
+    const html = await render({ ...base, collectedToday: 0, pending: 3 });
+    expect(html).toMatch(/data-testid="kpi-collected" data-known="yes"[\s\S]*?cp-kpi-value">0</);
+    expect(html).toContain('href="/w/workspace-1/approvals"');
+  });
+  it("handles an unconfigured Auto Post and does not offer mode toggles", async () => {
+    const html = await render({ ...base, fn12Configured: false, modeRow: null });
+    expect(html).toContain("chưa được cấu hình");
+    expect(html).not.toContain('name="mode"');
+    expect(html).not.toContain("<form");
+  });
+  it("shows an error state when monitor reads fail and an empty state without data", async () => {
+    expect(await render(base)).toContain("Không đọc được dữ liệu giám sát");
+    const html = await render({ ...base, news: null });
+    expect(html).toContain("Không đọc được danh sách tin");
+  });
+  it("lists recent news from real rows", async () => {
+    const html = await render({ ...base, news: [{ source_url: "https://a.vn/x", title: "Tin thật", created_at: "2026-12-01T01:00:00Z", score: 8, has_image: false, assessment: null, post_id: null }] });
+    expect(html).toContain("Tin thật");
+  });
+
+  // --- CP01-R1 ---
+  const run = (over: Record<string, unknown> = {}) => ({ id: "r1", kind: "scan", configured_mode: "auto", scan_seq: 1, is_retry: false, stage: "collect", started_at: "2026-12-01T09:50:00Z", heartbeat_at: "2026-12-01T09:59:00Z", finished_at: null, outcome: null, reason: null, counters: {}, feeds: [], events: [], ...over });
+  const monitorWith = (runs: unknown[]) => ({ server_now: "2026-12-01T10:00:00Z", confirmed_today: 0, attempts_today: 0, scan_status: null, scan_retries: null, runs });
+  const autoRow = { mode: "auto", lastScanAt: null, intervalHours: 2, dailyQuota: 20, postsPerScan: 2 };
+
+  it("QC01: unknown mode is explicit and never shown as Off", async () => {
+    const html = await render({ ...base, modeRow: null });
+    expect(html).toMatch(/data-testid="overview-monitor" data-status="mode-unknown" data-polling="yes"/);
+    expect(html).toContain("Chưa xác định chế độ");
+    expect(html).toContain("Không xác định được chế độ tự động");
+    expect(html).not.toContain("Đã tắt");
+    expect(html).not.toMatch(/Chế độ<\/dt><dd>Off/);
+    expect(html).toMatch(/Chế độ<\/dt><dd>Không xác định/);
+  });
+  it("QC01: confirmed Off is distinct, does not poll and is not an error", async () => {
+    const html = await render({ ...base, modeRow: { ...autoRow, mode: "off" }, monitor: monitorWith([]), analytics: null });
+    expect(html).toMatch(/data-status="off" data-polling="no"/);
+    expect(html).toContain("Đã tắt");
+    expect(html).not.toContain("Chưa xác định chế độ");
+    expect(html).toContain("không tự làm mới");
+  });
+  it("QC01: a failed monitor read is an error, not healthy/idle; missing runs and stale heartbeats are labelled", async () => {
+    expect(await render({ ...base, modeRow: autoRow, monitor: null })).toMatch(/data-status="error"/);
+    expect(await render({ ...base, modeRow: autoRow, monitor: monitorWith([]) })).toMatch(/data-status="no-data"/);
+    const stale = await render({ ...base, modeRow: autoRow, monitor: monitorWith([run({ heartbeat_at: "2026-12-01T09:00:00Z" })]) });
+    expect(stale).toMatch(/data-status="stale"/);
+    expect(stale).toContain("Mất heartbeat");
+    expect(await render({ ...base, modeRow: autoRow, monitor: monitorWith([run()]) })).toMatch(/data-status="running"/);
+  });
+  it("QC01: FN12 not configured is its own state and shows no operational RSS count", async () => {
+    const html = await render({ ...base, fn12Configured: false, modeRow: null });
+    expect(html).toMatch(/data-status="unconfigured" data-polling="no"/);
+    expect(html).not.toContain("cố định trong mã");
+    expect(html).not.toContain("Danh mục nguồn RSS");
+    expect(html).toMatch(/Nguồn RSS<\/dt><dd>Chưa cấu hình/);
+  });
+  it("QC03: RSS catalog size is shown only when the FN12 target is verified, labelled as the static worker catalog", async () => {
+    const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]) });
+    expect(html).toMatch(/Danh mục nguồn RSS của worker<\/dt><dd>\d+ nguồn \(cố định trong mã\)/);
+    expect(html).toContain("Chưa có lượt quét ghi nhận");
+    const scanned = await render({ ...base, modeRow: autoRow, monitor: monitorWith([run({ finished_at: "2026-12-01T09:55:00Z", stage: "done", outcome: "completed", feeds: [{ feed_index: 0, state: "ok", duration_ms: 10, accepted_count: 2, feed_key: null, failure_code: null }, { feed_index: 1, state: "failed", duration_ms: 10, accepted_count: null, feed_key: null, failure_code: "timeout" }] })]) });
+    expect(scanned).toContain("1/2 nguồn đã ghi nhận");
+  });
+  it("QC04: a feed with null accepted_count is not shown as 0", async () => {
+    const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([run({ finished_at: "2026-12-01T09:55:00Z", stage: "done", outcome: "completed", feeds: [{ feed_index: 0, state: "ok", duration_ms: 10, accepted_count: null, feed_key: null, failure_code: null }] })]) });
+    expect(html).toContain("chưa ghi nhận số bài");
+    expect(html).not.toContain("0 bài hợp lệ");
+  });
+  it("QC04: KPI cards label Auto-only deliveries, the window and the unit", async () => {
+    const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]), analytics: { server_now: "2026-12-01T10:00:00Z", time_zone: "Asia/Dubai", telemetry_since: null, days: [{ day: "2026-12-01", confirmed: 1, attempts: 1, failed: 0, uncertain: 0, sending: 0, scans: 0, scans_finished: 0, outcomes: {}, coverage: "none", counters: {} }], scans: [] } });
+    expect(html).toContain("chỉ chế độ Auto, chưa gồm Semi");
+    expect(html).toContain("deliveries");
+    expect(html).toContain("Hôm nay, giờ Dubai");
+  });
+  it("QC02: the action panel never says 'nothing to do' when a source is unknown", async () => {
+    const unknown = await render({ ...base, pending: null, modeRow: autoRow, monitor: monitorWith([]), analytics: null });
+    expect(unknown).toContain('data-testid="actions-partial"');
+    expect(unknown).not.toContain('data-testid="actions-clear"');
+    const partial = await render({ ...base, pending: 4, modeRow: autoRow, monitor: monitorWith([]), analytics: null });
+    expect(partial).toContain('href="/w/workspace-1/approvals"');
+    expect(partial).toContain("Dữ liệu chưa đầy đủ");
+    const clearDay = { day: "2026-12-01", confirmed: 0, attempts: 0, failed: 0, uncertain: 0, sending: 0, scans: 0, scans_finished: 0, outcomes: {}, coverage: "none", counters: {} };
+    const clear = await render({ ...base, pending: 0, modeRow: autoRow, monitor: monitorWith([]), analytics: { server_now: "2026-12-01T10:00:00Z", time_zone: "Asia/Dubai", telemetry_since: null, days: [clearDay], scans: [] } });
+    expect(clear).toContain('data-testid="actions-clear"');
+    expect(clear).not.toContain('data-testid="actions-partial"');
+  });
+});

@@ -17,6 +17,7 @@
 const { execFileSync } = require("node:child_process");
 const { chromium } = require("playwright");
 const { shown, editorReady } = require("./lib/wait.cjs");
+const { createFirstWorkspace } = require("./lib/workspace.cjs");
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const DB_URL = process.env.LOCAL_DB_URL || "";
@@ -99,13 +100,13 @@ function postRow(id) {
 
     // Owner creates a workspace on the dashboard and opens it.
     const wsName = `E2E Workspace ${stamp}`;
-    await owner.page.fill('input[name="name"]', wsName);
-    await owner.page.click('button:has-text("Tạo không gian làm việc")');
+    // CP01: creating the first workspace enters it directly (/w/[workspaceId]); the picker stays at /dashboard?all=1.
+    const workspaceId = await createFirstWorkspace(owner.page, wsName);
+    check(/^\/w\/[0-9a-f-]{36}$/.test(new URL(owner.page.url()).pathname), "creating the first workspace enters /w/[workspaceId]");
+    await owner.page.goto(`${BASE_URL}/dashboard?all=1`);
     const wsLink = owner.page.locator(`[data-testid="workspace-link"]:has-text("${wsName}")`);
     await wsLink.waitFor({ timeout: 15000 });
-    const wsHref = await wsLink.getAttribute("href");
-    const workspaceId = wsHref.split("/").pop();
-    check(/^\/w\/[0-9a-f-]{36}$/.test(wsHref), "dashboard links each workspace to /w/[workspaceId]");
+    check((await wsLink.getAttribute("href")) === `/w/${workspaceId}`, "the workspace picker links each workspace to /w/[workspaceId]");
 
     // Memberships (no invitation UI yet): set up directly in the LOCAL database.
     sql(`insert into public.workspace_members (workspace_id, user_id, role) values

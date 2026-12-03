@@ -1,29 +1,80 @@
 "use client";
 
-import { ArrowLeft, Bot, ClipboardCheck, LayoutDashboard, Newspaper, PanelsTopLeft, Settings, Settings2, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, ClipboardCheck, LayoutDashboard, Menu, Newspaper, PanelsTopLeft, Settings, Settings2, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+const MOBILE_QUERY = "(max-width: 767px)";
+const subscribeMobile = (notify: () => void) => {
+  const query = window.matchMedia(MOBILE_QUERY);
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+};
+const mobileNow = () => window.matchMedia(MOBILE_QUERY).matches;
+
+/** Focus trap helper (pure, unit tested): index to focus when Tab / Shift+Tab is pressed inside the drawer. */
+export function trapIndex(count: number, current: number, shift: boolean): number {
+  if (count <= 0) return -1;
+  if (current < 0) return shift ? count - 1 : 0;
+  return shift ? (current === 0 ? count - 1 : current - 1) : (current === count - 1 ? 0 : current + 1);
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Roadmap items without a backend yet: shown as non-interactive text, never as links (no fake data). */
+const COMING_SOON = ["Social Channels", "Content Profiles", "Publishing Queue", "Analytics"];
 
 type NavItem = { href: string; label: string; icon: LucideIcon; testId: string; match: (path: string) => boolean };
 
-export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCount, automationAvailable }: {
+export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCount, automationAvailable, legacy = false }: {
   workspaceId: string;
   workspaceName: string;
   roleLabel: string;
   pendingCount: number | null;
   automationAvailable: boolean;
+  /** Rollback: CONTROL_CENTER_ENTRY=off renders the pre-CP01 navigation (old labels/groups, no drawer, no roadmap items). */
+  legacy?: boolean;
 }) {
   const pathname = usePathname() ?? "";
   const base = `/w/${workspaceId}`;
+  const isMobile = useSyncExternalStore(subscribeMobile, mobileNow, () => false);
+  // Open state is tied to the path it was opened on, so navigating anywhere closes the drawer without an effect.
+  const [openPath, setOpenPath] = useState<string | null>(null);
+  const drawerOpen = !legacy && isMobile && openPath === pathname;
+  const asideRef = useRef<HTMLElement>(null);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const close = () => setOpenPath(null);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const aside = asideRef.current;
+    const opener = menuRef.current;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden"; // scroll lock
+    aside?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setOpenPath(null); return; }
+      if (event.key !== "Tab" || !aside) return;
+      const items = [...aside.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const target = trapIndex(items.length, items.indexOf(document.activeElement as HTMLElement), event.shiftKey);
+      if (target >= 0) { event.preventDefault(); items[target].focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = previousOverflow; opener?.focus(); };
+  }, [drawerOpen]);
+  const globalItems: NavItem[] = legacy ? [] : [
+    { href: base, label: "Overview", icon: LayoutDashboard, testId: "nav-overview", match: (path) => path === base },
+  ];
   const newsItems: NavItem[] = [
-    { href: base, label: "Tổng quan", icon: LayoutDashboard, testId: "nav-overview", match: (path) => path === base },
-    { href: `${base}/news`, label: "Luồng tin", icon: Newspaper, testId: "nav-news", match: (path) => path.startsWith(`${base}/news`) },
+    ...(legacy ? [{ href: base, label: "Tổng quan", icon: LayoutDashboard, testId: "nav-overview", match: (path: string) => path === base }] : []),
+    { href: `${base}/news`, label: legacy ? "Luồng tin" : "Newsroom", icon: Newspaper, testId: "nav-news", match: (path) => path.startsWith(`${base}/news`) },
     { href: `${base}/approvals`, label: "Chờ duyệt", icon: ClipboardCheck, testId: "nav-approvals", match: (path) => path.startsWith(`${base}/approvals`) },
     ...(automationAvailable ? [{ href: `${base}/automation`, label: "Auto Post", icon: Settings2, testId: "nav-automation", match: (path: string) => path.startsWith(`${base}/automation`) }] : []),
   ];
   const studioItems: NavItem[] = [
     { href: `${base}/studio`, label: "Nội dung", icon: PanelsTopLeft, testId: "nav-studio", match: (path) => path.startsWith(`${base}/studio`) || path.startsWith(`${base}/p/`) || path.startsWith(`${base}/posts/`) },
-    { href: `${base}/agent`, label: "Trợ lý AI", icon: Bot, testId: "nav-agent", match: (path) => path.startsWith(`${base}/agent`) },
+    { href: `${base}/agent`, label: legacy ? "Trợ lý AI" : "AI Agent", icon: Bot, testId: "nav-agent", match: (path) => path.startsWith(`${base}/agent`) },
   ];
   const footerItems: NavItem[] = [
     { href: `${base}/settings`, label: "Cài đặt", icon: Settings, testId: "nav-settings", match: (path) => path.startsWith(`${base}/settings`) },
@@ -42,17 +93,41 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
     });
   }
 
-  return (
-    <aside className="football-sidebar">
-      <div className="football-sidebar-inner">
-        <Link href="/dashboard" className="football-back"><ArrowLeft size={15} aria-hidden="true" /> Không gian làm việc</Link>
-        <div className="football-workspace"><span className="football-workspace-mark" aria-hidden="true">{workspaceName.trim().charAt(0).toUpperCase() || "W"}</span><span><strong>{workspaceName}</strong><small>{roleLabel}</small></span></div>
-        <nav aria-label="Điều hướng chính" className="football-navigation">
-          <div className="football-nav-group"><p>Bóng đá</p>{links(newsItems)}</div>
-          <div className="football-nav-group"><p>Content Studio</p>{links(studioItems)}</div>
-        </nav>
-        <nav aria-label="Cài đặt không gian làm việc" className="football-sidebar-footer" data-testid="sidebar-footer">{links(footerItems)}</nav>
+  const groups = (
+    <nav aria-label="Điều hướng chính" className="football-navigation">
+      {legacy ? null : <div className="football-nav-group">{links(globalItems)}</div>}
+      <div className="football-nav-group">
+        <p>{legacy ? "Bóng đá" : "Social Automation"}</p>{legacy ? null : <p className="football-nav-hub">Football HUB</p>}{links(newsItems)}
+        {legacy ? null : <ul className="football-nav-soon" aria-label="Sắp có">
+          {COMING_SOON.map((label) => <li key={label} data-testid="nav-soon"><span>{label}</span><small>Sắp có</small></li>)}
+        </ul>}
       </div>
-    </aside>
+      <div className="football-nav-group"><p>Content Studio</p>{links(studioItems)}</div>
+    </nav>
+  );
+
+  return (
+    <>
+      {legacy ? null : (
+        <div className="cp-mobilebar">
+          <button ref={menuRef} type="button" className="cp-menu-button" aria-expanded={drawerOpen} aria-controls="cp-nav-drawer" data-testid="nav-menu-button" onClick={() => setOpenPath(pathname)}>
+            <Menu size={18} aria-hidden="true" /><span>Menu</span>
+          </button>
+          <span className="cp-mobilebar-name">{workspaceName}</span>
+        </div>
+      )}
+      {drawerOpen ? <div className="cp-backdrop" data-testid="nav-backdrop" aria-hidden="true" onClick={close} /> : null}
+      <aside id="cp-nav-drawer" ref={asideRef} className={`football-sidebar ${drawerOpen ? "is-open" : ""}`}
+        {...(drawerOpen ? { role: "dialog", "aria-modal": true, "aria-label": "Menu điều hướng" } : {})}
+        onClick={(event) => { if ((event.target as HTMLElement).closest("a")) close(); }}>
+        <div className="football-sidebar-inner">
+          {drawerOpen ? <button type="button" className="cp-drawer-close" onClick={close} data-testid="nav-close"><X size={16} aria-hidden="true" /> Đóng menu</button> : null}
+          <Link href={legacy ? "/dashboard" : "/dashboard?all=1"} className="football-back"><ArrowLeft size={15} aria-hidden="true" /> Không gian làm việc</Link>
+          <div className="football-workspace"><span className="football-workspace-mark" aria-hidden="true">{workspaceName.trim().charAt(0).toUpperCase() || "W"}</span><span><strong>{workspaceName}</strong><small>{roleLabel}</small></span></div>
+          {groups}
+          <nav aria-label="Cài đặt không gian làm việc" className="football-sidebar-footer" data-testid="sidebar-footer">{links(footerItems)}</nav>
+        </div>
+      </aside>
+    </>
   );
 }
