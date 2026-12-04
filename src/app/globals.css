@@ -299,3 +299,30 @@ html.dark .cp-action svg { color: #fbd38d; }
   .cp-drawer-close { display: inline-flex; align-items: center; gap: 6px; align-self: flex-end; min-height: 40px; padding: 8px 12px; border-radius: 9px; color: var(--muted); font-size: 13px; font-weight: 650; }
 }
 @media (max-width: 767px) and (prefers-reduced-motion: reduce) { .cp-v2 .football-sidebar, .cp-v2 .football-sidebar.is-open { transition: none; } }
+
+/* CP02 Newsroom */
+.cp-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--border); }
+.cp-field { display: grid; gap: 4px; min-width: 130px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.cp-field-wide { flex: 1 1 220px; } .cp-field-narrow { min-width: 84px; max-width: 100px; }
+.cp-field :is(input, select) { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--foreground); font-size: 13px; }
+.cp-search { display: flex; align-items: center; gap: 6px; padding-left: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.cp-search input { border: 0 !important; background: transparent !important; }
+.cp-filter-actions { display: flex; align-items: center; gap: 12px; } .cp-clear { color: var(--primary); font-size: 12px; font-weight: 650; }
+.cp-filters :is(input, select, button, a):focus-visible, .cp-pager a:focus-visible, .cp-evidence summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.cp-notice { padding: 10px 24px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.cp-news-row { display: flex; gap: 16px; padding: 16px 24px; border-bottom: 1px solid var(--border); }
+.cp-news-row:last-child { border-bottom: 0; } .cp-news-row .football-news-main { flex: 1; } .cp-news-row h2 { margin-top: 6px; font-size: 15px; line-height: 1.45; font-weight: 650; overflow-wrap: anywhere; }
+.cp-thumb { flex: none; width: 72px; height: 72px; border-radius: 8px; object-fit: cover; background: var(--accent); border: 1px solid var(--border); }
+.cp-thumb-empty { display: grid; place-items: center; color: var(--muted); }
+.cp-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.cp-badge { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.cp-badge-sent { background: var(--accent); color: var(--primary); border-color: var(--primary); }
+.cp-badge-failed, .cp-badge-rejected { color: #b42318; border-color: #b42318; } html.dark :is(.cp-badge-failed, .cp-badge-rejected) { color: #fda29b; border-color: #fda29b; }
+.cp-badge-pending, .cp-badge-sending { color: #8a5a00; border-color: #8a5a00; } html.dark :is(.cp-badge-pending, .cp-badge-sending) { color: #fdd069; border-color: #fdd069; }
+.cp-evidence { margin-top: 8px; font-size: 12px; } .cp-evidence summary { cursor: pointer; color: var(--primary); font-weight: 650; }
+.cp-evidence-body { display: grid; gap: 6px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--foreground); }
+.cp-evidence-body h3 { margin-top: 4px; font-size: 12px; font-weight: 700; } .cp-evidence-body ul { display: grid; gap: 4px; padding-left: 16px; list-style: disc; }
+.cp-components { display: flex; flex-wrap: wrap; gap: 6px 14px; } .cp-components div { display: flex; gap: 4px; } .cp-components dt { color: var(--muted); } .cp-components dd { font-weight: 700; }
+.cp-pager { display: flex; justify-content: center; align-items: center; gap: 20px; padding: 14px; border-top: 1px solid var(--border); font-size: 13px; }
+.cp-pager a { display: inline-flex; align-items: center; gap: 2px; color: var(--primary); font-weight: 650; } .cp-pager [aria-disabled="true"] { color: var(--muted); }
+@media (max-width: 767px) { .cp-filters, .cp-news-row, .cp-notice { padding-inline: 16px; } .cp-field { flex: 1 1 140px; } .cp-news-row { flex-wrap: wrap; } .cp-thumb { width: 56px; height: 56px; } .cp-news-row .football-news-main { flex-basis: calc(100% - 140px); } }
