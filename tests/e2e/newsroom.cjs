@@ -60,8 +60,11 @@ async function signUp(browser, label) {
   for (let i = 0; i < (await thumbs.count()); i++) await thumbs.nth(i).scrollIntoViewIfNeeded();
   await a.page.waitForFunction(() => [...document.querySelectorAll("img.cp-thumb")].every((e) => e.complete), null, { timeout: 15000 }).catch(() => {});
   const imgs = await thumbs.evaluateAll((els) => els.map((e) => [e.naturalWidth, e.naturalHeight]));
-  check(imgs.length > 0 && imgs.every(([w, h]) => w === 96 && h === 96), `all ${imgs.length} thumbnails load at 96x96`);
-  check((await a.page.locator(".cp-thumb-empty").count()) > 0, "rows without a stored photo show the honest fallback");
+  check(imgs.length > 0 && imgs.every(([w, h]) => w === 96 && h === 96), `all ${imgs.length} thumbnails load (96x96 JPEG shown at 48px)`);
+  check((await a.page.locator(".cp-noimg").count()) > 0 && (await a.page.locator(".cp-thumb-empty").count()) === 0, "rows without a stored photo show the compact honest indicator (no empty thumbnail box)");
+  const heights = await a.page.locator(".cp-news-row").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  console.log(`row height px: min ${Math.min(...heights)} max ${Math.max(...heights)}`);
+  check(heights.filter((h) => h <= 110).length >= heights.length * 0.8, "typical collapsed desktop row is compact (<=110px incl. 2-line titles)");
   check(a.errors.length === 0, "no page errors");
 
   // visible window + keyset pagination (Older / Newer) + filters in the URL

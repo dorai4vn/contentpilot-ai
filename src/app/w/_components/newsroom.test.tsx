@@ -21,7 +21,7 @@ it("renders thumbnail URL (small route, lazy), Dubai time, score evidence, dedup
   expect(html).toContain('src="/api/sports-news/thumb/11111111-1111-4111-8111-111111111111"');
   expect(html).toContain('loading="lazy"');
   expect(html).not.toContain("/api/sports-news/image/");
-  expect(html).toContain("04/12 01:30 (Dubai)");
+  expect(html).toContain("04/12 01:30");
   expect(html).toContain("Đã gửi");
   expect(html).toContain("Giải đấu");
   expect(html).toContain("Cùng cặp đội");
@@ -30,8 +30,9 @@ it("renders thumbnail URL (small route, lazy), Dubai time, score evidence, dedup
 
 it("honest fallbacks: no image, no assessment, no request, no dedup", () => {
   const html = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ atFirstPage: true, hasOlder: false, hasNewer: false, rows: [row({ has_image: false, evidence: null, publication: [], dedup: [], dedupTotal: 0 })] }} />);
-  expect(html).toContain('aria-label="Không có ảnh"');
+  expect(html).toContain("Không ảnh");
   expect(html).not.toContain("<img");
+  expect(html).not.toContain("cp-thumb");
   expect(html).toContain("Chưa có dữ liệu chấm điểm");
   expect(html).toContain("Chưa có yêu cầu xuất bản");
   expect(html).toContain("Không có bản ghi trùng/nối tiếp");
@@ -76,4 +77,22 @@ it("never shows truncated batches as complete", () => {
   expect(html).not.toContain("Không có bản ghi trùng/nối tiếp");
   const more = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ atFirstPage: true, hasOlder: false, hasNewer: false, rows: [row({ dedupTotal: 9 })] }} />);
   expect(more).toContain("Hiển thị 1/9 bản ghi mới nhất");
+});
+
+it("compact row: one Dubai label in the list header, short accessible actions, thumbnail only for stored assets", () => {
+  const rows = [
+    row(),
+    row({ source_url: "https://tuoitre.vn/b.htm", has_image: false }), // draft exists, no stored asset
+    row({ source_url: "https://tuoitre.vn/c.htm", post_id: null, has_image: false, publication: [] }), // no draft, no asset
+    row({ source_url: "https://tuoitre.vn/d.htm", post_id: null, has_image: true, publication: [] }), // inconsistent: asset flag without post id => no request
+  ];
+  const html = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ rows, hasOlder: false, hasNewer: false, atFirstPage: true }} />);
+  expect(html.match(/\(Dubai\)/g) ?? []).toHaveLength(0);
+  expect(html.match(/Giờ hiển thị: Dubai/g)).toHaveLength(1);
+  expect(html.match(/<img/g)).toHaveLength(1);
+  expect(html).toContain('width="48"');
+  expect(html.match(/>Chi tiết</g)).toHaveLength(2);
+  expect(html.match(/>Bài gốc/g)).toHaveLength(4);
+  expect(html).toContain('aria-label="Chi tiết: Tin A"');
+  expect(html).toContain("Chưa tạo bản nháp");
 });

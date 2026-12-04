@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, ImageOff, Search } from "lucide-react";
 import Link from "next/link";
 
 import { DEDUP_REASON_LABELS, decisionLabel } from "@/lib/sports-news/newsroom-model";
@@ -11,7 +11,7 @@ import { NewsroomThumb } from "./newsroom-thumb";
 
 const stamp = (iso: string) => {
   const t = Date.parse(iso);
-  return Number.isFinite(t) ? `${formatDubaiStamp(t)} (Dubai)` : "—";
+  return Number.isFinite(t) ? formatDubaiStamp(t) : "—";
 };
 
 const dayLabel = (day: string) => day.split("-").reverse().slice(0, 2).join("/");
@@ -50,31 +50,38 @@ export function NewsroomList({ page, workspaceId }: { page: NewsroomPage; worksp
     return <div className="football-empty">{page.atFirstPage ? "Không có tin nào khớp bộ lọc trong phạm vi đang xem." : "Không còn tin ở trang này."}</div>;
   }
   return (
-    <ul className="football-news-list" aria-label="Danh sách tin">
-      {page.rows.map((row) => (
-        <li key={row.source_url} className="cp-news-row">
-          <NewsroomThumb postId={row.post_id} hasImage={row.has_image} title={row.title} />
-          <div className="football-news-main">
-            <div className="football-news-meta">
-              <time dateTime={row.created_at}>{stamp(row.created_at)}</time><span aria-hidden="true">·</span><span>{row.host}</span>
+    <>
+      <p className="cp-list-tz">Giờ hiển thị: Dubai (UTC+4)</p>
+      <ul className="football-news-list" aria-label="Danh sách tin">
+        {page.rows.map((row) => (
+          <li key={row.source_url} className="cp-news-row">
+            {row.has_image && row.post_id ? <NewsroomThumb postId={row.post_id} title={row.title} /> : null}
+            <div className="football-news-main">
+              <h2>{row.post_id ? <Link href={`/w/${workspaceId}/posts/${row.post_id}`}>{row.title}</Link> : row.title}</h2>
+              <div className="cp-row-meta">
+                <time dateTime={row.created_at}>{stamp(row.created_at)}</time><span aria-hidden="true">·</span><span>{row.host}</span>
+                {!row.has_image ? <span className="cp-noimg" title="Bài này chưa có ảnh được lưu"><ImageOff size={12} aria-hidden="true" /> Không ảnh</span> : null}
+                <span className="cp-badges" aria-label="Trạng thái xuất bản">
+                  {row.post_id === null ? <span className="cp-badge">Chưa tạo bản nháp</span>
+                    : row.publication.length ? row.publication.map((b) => <span key={b.key} className={`cp-badge cp-badge-${b.key}`}>{b.label}</span>)
+                      : row.publicationComplete ? <span className="cp-badge">Chưa có yêu cầu xuất bản</span> : null}
+                  {row.post_id !== null && !row.publicationComplete ? <span className="cp-badge cp-badge-warn" title="Trang này có quá nhiều bản ghi xuất bản; trạng thái hiển thị có thể thiếu.">Trạng thái chưa đầy đủ</span> : null}
+                </span>
+                <span className="cp-row-actions">
+                  {row.post_id ? <Link href={`/w/${workspaceId}/posts/${row.post_id}`} aria-label={`Chi tiết: ${row.title}`}>Chi tiết</Link> : null}
+                  <a href={row.source_url} target="_blank" rel="noopener noreferrer" className="football-source-link" aria-label={`Bài gốc (mở tab mới): ${row.title}`}>Bài gốc <ArrowUpRight size={12} aria-hidden="true" /></a>
+                </span>
+                <details className="cp-evidence">
+                  <summary>Bằng chứng điểm &amp; trùng{row.dedupTotal ? ` (${row.dedupTotal})` : ""}{row.dedupComplete ? "" : " — chưa đầy đủ"}</summary>
+                  <Evidence row={row} />
+                </details>
+              </div>
             </div>
-            <h2>{row.post_id ? <Link href={`/w/${workspaceId}/posts/${row.post_id}`}>{row.title}</Link> : row.title}</h2>
-            <div className="cp-badges" aria-label="Trạng thái xuất bản">
-              {row.post_id === null ? <span className="cp-badge">Chưa tạo bản nháp</span>
-                : row.publication.length ? row.publication.map((b) => <span key={b.key} className={`cp-badge cp-badge-${b.key}`}>{b.label}</span>)
-                  : row.publicationComplete ? <span className="cp-badge">Chưa có yêu cầu xuất bản</span> : null}
-              {row.post_id !== null && !row.publicationComplete ? <span className="cp-badge cp-badge-warn" title="Trang này có quá nhiều bản ghi xuất bản; trạng thái hiển thị có thể thiếu.">Trạng thái chưa đầy đủ</span> : null}
-            </div>
-            <details className="cp-evidence">
-              <summary>Bằng chứng điểm &amp; lịch sử trùng{row.dedupTotal ? ` (${row.dedupTotal})` : ""}{row.dedupComplete ? "" : " — chưa đầy đủ"}</summary>
-              <Evidence row={row} />
-            </details>
-            <a href={row.source_url} target="_blank" rel="noopener noreferrer" className="football-source-link">Bài gốc <ArrowUpRight size={14} aria-hidden="true" /></a>
-          </div>
-          <div className="football-score" aria-label={`Điểm ${row.score} trên 10`}><strong>{row.score}</strong><span>/10</span></div>
-        </li>
-      ))}
-    </ul>
+            <div className="football-score" aria-label={`Điểm ${row.score} trên 10`}><strong>{row.score}</strong><span>/10</span></div>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
