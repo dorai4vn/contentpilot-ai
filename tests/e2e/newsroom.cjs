@@ -107,7 +107,10 @@ async function signUp(browser, label) {
       const p = await ctx.newPage(); await p.addInitScript((s) => localStorage.setItem("football-news-theme", s), scheme);
       await p.goto(url); await p.waitForSelector("tr.cp-trow");
       if (vp === "mobile") {
-        // The list itself must fit. (The app shell's sign-out button overhangs by ~3px at 390px — pre-existing, outside the Newsroom.)
+        // Whole page (app shell included) must fit at 390px; offenders are logged to make a failure diagnosable.
+        const page = await p.evaluate(() => { const cw = document.documentElement.clientWidth; return { cw, sw: document.documentElement.scrollWidth, off: [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > cw + 0.5).slice(0, 6).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 40)} right=${e.getBoundingClientRect().right.toFixed(1)}`) }; });
+        console.log(`mobile ${scheme}: clientWidth=${page.cw} scrollWidth=${page.sw} offenders=${JSON.stringify(page.off)}`);
+        check(page.sw <= page.cw, `whole page has no horizontal overflow on mobile (${scheme})`);
         const fit = await p.evaluate(() => { const t = document.querySelector("table.cp-table"), r = t.getBoundingClientRect(); return { listRight: r.right, cw: document.documentElement.clientWidth, rows: [...t.querySelectorAll("tbody tr")].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= document.documentElement.clientWidth) }; });
         check(fit.listRight <= fit.cw && fit.rows, `list has no horizontal overflow on mobile (${scheme})`);
       }

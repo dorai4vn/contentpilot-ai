@@ -76,6 +76,8 @@ async function walk(user: TestUser, workspaceId: string, filter: "pending" | "ex
   return { ids, total, totalPages };
 }
 
+// Shared identical-timestamp fixture value (set in beforeAll, 1 day ago).
+const tieRequestedAt = new Date(Date.now() - 24 * 3600_000).toISOString();
 let owner: TestUser;
 let member: TestUser;
 let outsider: TestUser;
@@ -106,10 +108,13 @@ beforeAll(async () => {
   }
   // 5 expired; and 6 pending requests sharing one identical requested_at (tie-breaker test).
   const list = (ids: string[]) => ids.map((id) => `'${id}'`).join(",");
+  // The tie-break timestamps are derived from "now" (not a hard-coded calendar date) so the 6 requests
+  // stay pending: a fixed 2026-11-27 expiry silently became "expired" once the wall clock passed it.
+  const tieExpiresAt = new Date(Date.parse(tieRequestedAt) + 7 * 24 * 3600_000).toISOString(); // check constraint: exactly +7d
   psql(`set session_replication_role = replica;
         update public.content_publish_requests set requested_at = requested_at - interval '8 days', expires_at = expires_at - interval '8 days'
          where id in (${list(requestIds.slice(10, 15))});
-        update public.content_publish_requests set requested_at = timestamptz '2026-11-20 08:00:00+00', expires_at = timestamptz '2026-11-27 08:00:00+00'
+        update public.content_publish_requests set requested_at = timestamptz '${tieRequestedAt}', expires_at = timestamptz '${tieExpiresAt}'
          where id in (${list(requestIds.slice(15, 21))});`);
 
   await must(outsider.client.from("workspaces").insert({ id: W2, name: "IT pagination 2" }), "W2");
@@ -157,7 +162,7 @@ describe("approval queue pagination (real Supabase)", () => {
     expect(ids).toHaveLength(45);
     expect(new Set(ids).size).toBe(45);
     const tied = psql(
-      `select count(*) from public.content_publish_requests where workspace_id = '${W1}' and requested_at = timestamptz '2026-11-20 08:00:00+00'`,
+      `select count(*) from public.content_publish_requests where workspace_id = '${W1}' and requested_at = timestamptz '${tieRequestedAt}'`,
     );
     expect(tied).toBe("6");
   });
