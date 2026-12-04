@@ -16,22 +16,22 @@ const row = (over = {}) => ({
   ...over,
 });
 
-it("renders thumbnail URL (small route, lazy), Dubai time, score evidence, dedup history and publication status", () => {
+it("renders Dubai time, score evidence, dedup history and publication status; no image request", () => {
   const html = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ rows: [row()], hasOlder: false, hasNewer: false, atFirstPage: true }} />);
-  expect(html).toContain('src="/api/sports-news/thumb/11111111-1111-4111-8111-111111111111"');
-  expect(html).toContain('loading="lazy"');
-  expect(html).not.toContain("/api/sports-news/image/");
-  expect(html).toContain("04/12 01:30 (Dubai)");
+  expect(html).not.toContain("/api/sports-news/");
+  expect(html).not.toContain("<img");
+  expect(html).toContain("04/12 01:30");
   expect(html).toContain("Đã gửi");
   expect(html).toContain("Giải đấu");
   expect(html).toContain("Cùng cặp đội");
   expect(html).toContain("Tin trùng đã bỏ qua");
 });
 
-it("honest fallbacks: no image, no assessment, no request, no dedup", () => {
+it("honest fallbacks: no assessment, no request, no dedup", () => {
   const html = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ atFirstPage: true, hasOlder: false, hasNewer: false, rows: [row({ has_image: false, evidence: null, publication: [], dedup: [], dedupTotal: 0 })] }} />);
-  expect(html).toContain('aria-label="Không có ảnh"');
+  expect(html).not.toContain("Không ảnh");
   expect(html).not.toContain("<img");
+  expect(html).not.toContain("cp-thumb");
   expect(html).toContain("Chưa có dữ liệu chấm điểm");
   expect(html).toContain("Chưa có yêu cầu xuất bản");
   expect(html).toContain("Không có bản ghi trùng/nối tiếp");
@@ -76,4 +76,23 @@ it("never shows truncated batches as complete", () => {
   expect(html).not.toContain("Không có bản ghi trùng/nối tiếp");
   const more = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ atFirstPage: true, hasOlder: false, hasNewer: false, rows: [row({ dedupTotal: 9 })] }} />);
   expect(more).toContain("Hiển thị 1/9 bản ghi mới nhất");
+});
+
+it("semantic table: one Dubai label in the header, short accessible actions, zero image requests even with stored assets", () => {
+  const rows = [
+    row(), // draft + stored asset
+    row({ source_url: "https://tuoitre.vn/b.htm", has_image: false }),
+    row({ source_url: "https://tuoitre.vn/c.htm", post_id: null, has_image: false, publication: [] }),
+    row({ source_url: "https://tuoitre.vn/d.htm", post_id: null, has_image: true, publication: [] }),
+  ];
+  const html = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ rows, hasOlder: false, hasNewer: false, atFirstPage: true }} />);
+  expect(html).toContain("<table");
+  expect(html.match(/<th scope="col"/g)).toHaveLength(6);
+  expect(html.match(/Dubai/g)).toHaveLength(1);
+  expect(html).toContain("Thu thập lúc");
+  expect(html).not.toMatch(/<img|thumb|\/api\/sports-news|srcSet|Xem ảnh/i);
+  expect(html.match(/>Chi tiết</g)).toHaveLength(2);
+  expect(html.match(/>Bài gốc/g)).toHaveLength(4);
+  expect(html).toContain('aria-label="Chi tiết: Tin A"');
+  expect(html).toContain("Chưa tạo bản nháp");
 });

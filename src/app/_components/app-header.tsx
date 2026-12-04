@@ -22,7 +22,7 @@ export function AppHeader({ email, workspaceName }: { email: string | null; work
   const initial = (email ?? "?").trim().charAt(0).toUpperCase() || "?";
   return (
     <header className="football-topbar sticky top-0 z-30 border-b border-slate-200 bg-white">
-      <div className="mx-auto flex h-16 max-w-screen-2xl items-center justify-between gap-4 px-4 sm:px-6">
+      <div className="mx-auto flex h-16 max-w-screen-2xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
         <Link href="/dashboard" className="rounded-lg" aria-label="ContentPilot AI — Trang chủ">
           <BrandMark />
         </Link>
