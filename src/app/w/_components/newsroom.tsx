@@ -56,10 +56,11 @@ export function NewsroomList({ page, workspaceId }: { page: NewsroomPage; worksp
             <div className="cp-badges" aria-label="Trạng thái xuất bản">
               {row.post_id === null ? <span className="cp-badge">Chưa tạo bản nháp</span>
                 : row.publication.length ? row.publication.map((b) => <span key={b.key} className={`cp-badge cp-badge-${b.key}`}>{b.label}</span>)
-                  : <span className="cp-badge">Chưa có yêu cầu xuất bản</span>}
+                  : row.publicationComplete ? <span className="cp-badge">Chưa có yêu cầu xuất bản</span> : null}
+              {row.post_id !== null && !row.publicationComplete ? <span className="cp-badge cp-badge-warn" title="Trang này có quá nhiều bản ghi xuất bản; trạng thái hiển thị có thể thiếu.">Trạng thái chưa đầy đủ</span> : null}
             </div>
             <details className="cp-evidence">
-              <summary>Bằng chứng điểm &amp; lịch sử trùng{row.dedup.length ? ` (${row.dedup.length})` : ""}</summary>
+              <summary>Bằng chứng điểm &amp; lịch sử trùng{row.dedupTotal ? ` (${row.dedupTotal})` : ""}{row.dedupComplete ? "" : " — chưa đầy đủ"}</summary>
               <Evidence row={row} />
             </details>
             <a href={row.source_url} target="_blank" rel="noopener noreferrer" className="football-source-link">Bài gốc <ArrowUpRight size={14} aria-hidden="true" /></a>
@@ -97,7 +98,9 @@ function Evidence({ row }: { row: NewsroomPage["rows"][number] }) {
             {d.role === "skipped_duplicate" ? <> · <a href={d.source_url} target="_blank" rel="noopener noreferrer">{(() => { try { return new URL(d.source_url).hostname; } catch { return "nguồn"; } })()}</a></> : null}
           </li>
         ))}</ul>
-      ) : <p>Không có bản ghi trùng/nối tiếp cho tin này.</p>}
+      ) : row.dedupComplete ? <p>Không có bản ghi trùng/nối tiếp cho tin này.</p> : <p>Chưa tải được đầy đủ lịch sử trùng của trang này.</p>}
+      {row.dedupTotal > row.dedup.length ? <p className="football-news-meta">Hiển thị {row.dedup.length}/{row.dedupTotal} bản ghi mới nhất.</p> : null}
+      {row.dedup.length && !row.dedupComplete ? <p className="football-news-meta">Danh sách có thể thiếu bản ghi (giới hạn truy vấn).</p> : null}
     </div>
   );
 }

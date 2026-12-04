@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { sportsControlTarget } from "@/lib/sports-news/control-target";
 import { parseNewsroomQuery } from "@/lib/sports-news/newsroom-query";
 import { NewsroomFilters, NewsroomList, NewsroomPager } from "../../_components/newsroom";
 import { SemanticEventLog } from "../../_components/semantic-event-log";
@@ -13,7 +14,7 @@ export default async function NewsFeedPage({ params, searchParams }: PageProps<"
   const { workspace } = await loadWorkspace(workspaceId, `/w/${workspaceId}/news`);
   const { query, rejected } = parseNewsroomQuery(await searchParams);
   const base = `/w/${workspace.id}/news`;
-  const [page, decisions] = await Promise.all([listNewsroom(workspace.id, query), recentEventDecisions(workspace.id, 20)]);
+  const [page, decisions] = await Promise.all([listNewsroom(workspace.id, query, { projectId: sportsControlTarget(workspace.id)?.projectId ?? null }), recentEventDecisions(workspace.id, 20)]);
   return (
     <div className="football-page">
       <div className="football-page-header">

@@ -9,11 +9,11 @@ describe("publicationBadges", () => {
   it("is empty when no request exists (never implies published)", () => {
     expect(publicationBadges([], [], NOW)).toEqual([]);
   });
-  it("orders most advanced first and hides the implied approval once sent", () => {
+  it("orders most advanced first and keeps every real state (so badges match the status filter)", () => {
     const b = publicationBadges(
       [{ post_id: "p", status: "approved", expires_at: future }, { post_id: "p", status: "pending", expires_at: future }],
       [{ post_id: "p", status: "succeeded" }], NOW);
-    expect(b.map((x) => x.key)).toEqual(["sent", "pending"]);
+    expect(b.map((x) => x.key)).toEqual(["sent", "pending", "approved"]);
   });
   it("marks a pending request past expiry as expired, not pending", () => {
     expect(publicationBadges([{ post_id: "p", status: "pending", expires_at: past }], [], NOW).map((x) => x.key)).toEqual(["expired"]);

@@ -13,7 +13,7 @@ it("shows real workspace news and dedup evidence in the Newsroom view", async ()
   // CP02: the Newsroom page now reads one server page via listNewsroom (replaces the fixed "30 recent" list).
   mocks.listNewsroom.mockResolvedValue({ page: 1, hasNext: false, rows: [{
     source_url: "https://thanhnien.vn/fixture.htm", host: "thanhnien.vn", title: "Nam Định gặp CAHN", score: 8.6,
-    created_at: "2026-11-27T01:00:00Z", post_id: null, has_image: false, event_key: null, evidence: null, publication: [], dedup: [],
+    created_at: "2026-11-27T01:00:00Z", post_id: null, has_image: false, event_key: null, evidence: null, publication: [], dedup: [], publicationComplete: true, dedupTotal: 0, dedupComplete: true,
   }] });
   mocks.recentEventDecisions.mockResolvedValue([{
     source_url: "https://b.vn/dup", decision: "duplicate", created_at: "2026-11-27T02:00:00Z",
@@ -25,7 +25,7 @@ it("shows real workspace news and dedup evidence in the Newsroom view", async ()
 
   // CP01: the Overview page is covered by overview.test.tsx; this test keeps the Newsroom (news route) assertions.
   expect(feed).toContain("https://thanhnien.vn/fixture.htm");
-  expect(mocks.listNewsroom).toHaveBeenCalledWith("workspace-1", expect.objectContaining({ page: 1, sort: "newest" }));
+  expect(mocks.listNewsroom).toHaveBeenCalledWith("workspace-1", expect.objectContaining({ page: 1, sort: "newest" }), { projectId: null });
   expect(feed).toContain("Bỏ qua (trùng sự kiện)");
   expect(feed).toContain("Cùng cặp đội");
   expect(feed).toContain("Lille hạ Bayern 1-0");

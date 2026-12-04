@@ -12,6 +12,7 @@ const row = (over = {}) => ({
   evidence: { reason: "Trận lớn", decision: "threshold_met", rubricVersion: "sports-v2", threshold: 7, components: [{ label: "Giải đấu", value: 9 }], freshness: 6, publishedAt: null },
   publication: [{ key: "sent" as const, label: "Đã gửi" }],
   dedup: [{ decision: "duplicate" as const, source_url: "https://thanhnien.vn/b.htm", created_at: "2026-12-03T22:00:00Z", reasons: [{ code: "same_team_pair" }], role: "skipped_duplicate" as const }],
+  publicationComplete: true, dedupTotal: 1, dedupComplete: true,
   ...over,
 });
 
@@ -28,7 +29,7 @@ it("renders thumbnail URL (small route, lazy), Dubai time, score evidence, dedup
 });
 
 it("honest fallbacks: no image, no assessment, no request, no dedup", () => {
-  const html = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ page: 1, hasNext: false, rows: [row({ has_image: false, evidence: null, publication: [], dedup: [] })] }} />);
+  const html = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ page: 1, hasNext: false, rows: [row({ has_image: false, evidence: null, publication: [], dedup: [], dedupTotal: 0 })] }} />);
   expect(html).toContain('aria-label="Không có ảnh"');
   expect(html).not.toContain("<img");
   expect(html).toContain("Chưa có dữ liệu chấm điểm");
@@ -56,4 +57,14 @@ it("filter form is a labelled GET form that shows current values and a clear lin
   expect(active).toContain('value="x"');
   expect(active).toContain("Xoá lọc");
   expect(renderToStaticMarkup(<NewsroomFilters action="/n" query={parseNewsroomQuery({}).query} />)).not.toContain("Xoá lọc");
+});
+
+it("never shows truncated batches as complete", () => {
+  const html = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ page: 1, hasNext: false, rows: [row({ publication: [], publicationComplete: false, dedup: [], dedupTotal: 0, dedupComplete: false })] }} />);
+  expect(html).toContain("Trạng thái chưa đầy đủ");
+  expect(html).not.toContain("Chưa có yêu cầu xuất bản");
+  expect(html).toContain("Chưa tải được đầy đủ lịch sử trùng");
+  expect(html).not.toContain("Không có bản ghi trùng/nối tiếp");
+  const more = renderToStaticMarkup(<NewsroomList workspaceId="w" page={{ page: 1, hasNext: false, rows: [row({ dedupTotal: 9 })] }} />);
+  expect(more).toContain("Hiển thị 1/9 bản ghi mới nhất");
 });

@@ -318,6 +318,7 @@ html.dark .cp-action svg { color: #fbd38d; }
 .cp-badge { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 650; }
 .cp-badge-sent { background: var(--accent); color: var(--primary); border-color: var(--primary); }
 .cp-badge-failed, .cp-badge-rejected { color: #b42318; border-color: #b42318; } html.dark :is(.cp-badge-failed, .cp-badge-rejected) { color: #fda29b; border-color: #fda29b; }
+.cp-badge-warn { color: #8a5a00; border-color: #8a5a00; border-style: dashed; } html.dark .cp-badge-warn { color: #fdd069; border-color: #fdd069; }
 .cp-badge-pending, .cp-badge-sending { color: #8a5a00; border-color: #8a5a00; } html.dark :is(.cp-badge-pending, .cp-badge-sending) { color: #fdd069; border-color: #fdd069; }
 .cp-evidence { margin-top: 8px; font-size: 12px; } .cp-evidence summary { cursor: pointer; color: var(--primary); font-weight: 650; }
 .cp-evidence-body { display: grid; gap: 6px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--foreground); }

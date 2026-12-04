@@ -32,8 +32,6 @@ export function publicationBadges(requests: RequestRow[], deliveries: DeliveryRo
     else if (d.status === "failed") present.add("failed");
     else if (d.status === "queued" || d.status === "sending") present.add("sending");
   }
-  // Once a delivery succeeded, the "approved" request that produced it is implied; keep the list short.
-  if (present.has("sent")) present.delete("approved");
   return PRECEDENCE.filter((b) => present.has(b.key));
 }
 
