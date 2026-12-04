@@ -96,9 +96,7 @@ export function OperationsOverview({ data, workspaceId }: { data: Data; workspac
 
   return (
     <div className="cp-overview" data-testid="operations-overview">
-      <div className="football-page-header">
-        <h1>Overview</h1>
-      </div>
+      <h1 className="sr-only">Overview</h1>
       {readFailed ? <p role="alert" className="football-feedback is-error">Một số số liệu Auto Post chưa đọc được và được hiển thị là “Chưa có dữ liệu”, không phải 0.</p> : null}
       <section className="cp-kpis" aria-label="Chỉ số chính">
         <KpiCard label="Tin thu thập" kpi={kpis.collected} icon={Newspaper} testId="kpi-collected" />

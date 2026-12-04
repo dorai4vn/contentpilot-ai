@@ -128,7 +128,8 @@ describe("Operations Overview", () => {
   it("CP01 hotfix: single H1 Overview, no eyebrow/description, no repeated Dubai labels", async () => {
     const html = await render(base);
     expect(html.match(/<h1/g)).toHaveLength(1);
-    expect(html).toContain("<h1>Overview</h1>");
+    expect(html).toContain('<h1 class="sr-only">Overview</h1>');
+    expect(html).not.toContain("football-page-header");
     expect(html).not.toContain("football-eyebrow");
     expect(html).not.toContain("Tổng quan vận hành");
     expect(html).not.toContain("Dubai");
