@@ -20,9 +20,13 @@ Q = {
  "filter_status_pending": f"select {COLS} {BASE} and exists (select 1 from public.content_posts p join public.content_publish_requests r on r.post_id = p.id where p.workspace_id = n.workspace_id and p.id = n.post_id and r.status = 'pending' and r.expires_at > now()) {ORDER} limit 26",
  "filter_status_sent": f"select {COLS} {BASE} and exists (select 1 from public.content_posts p join public.publish_deliveries d on d.post_id = p.id where p.workspace_id = n.workspace_id and p.id = n.post_id and d.status = 'succeeded') {ORDER} limit 26",
 }
-IDS = f"array(select post_id from public.sports_news_items where workspace_id = '{WS}' and post_id is not null order by created_at desc limit 25)"
-KEYS = f"array(select event_key from public.sports_news_items where workspace_id = '{WS}' and event_key is not null order by created_at desc limit 25)"
-URLS = f"array(select source_url from public.sports_news_items where workspace_id = '{WS}' order by created_at desc limit 25)"
+# v3: LITERAL ids/keys/urls of the real first page (v1/v2 used subqueries over sports_news_items under RLS, which added ~40 ms of unrelated cost).
+def _lit(col, where=""):
+    out = subprocess.run(["psql", url, "-X", "-q", "-At", "-c", f"select {col} from public.sports_news_items where workspace_id='{WS}' and project_id='{P1}' {where} order by created_at desc, project_id desc, source_url desc limit 25"], capture_output=True, text=True).stdout.split()
+    return "array[" + ",".join("'" + v + "'" for v in out) + "]"
+IDS = _lit("post_id", "and post_id is not null") + "::uuid[]"
+KEYS = _lit("event_key", "and event_key is not null") + "::text[]"
+URLS = _lit("source_url") + "::text[]"
 BATCH = {
  "batch_requests_by_post": f"select post_id,status,expires_at from public.content_publish_requests where workspace_id='{WS}' and post_id = any({IDS}) limit 500",
  "batch_deliveries_by_post": f"select post_id,status from public.publish_deliveries where workspace_id='{WS}' and post_id = any({IDS}) limit 500",

@@ -1,0 +1,367 @@
+{
+ "rows_in_benchmark_workspace": 12000,
+ "postgres": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+ "runs_per_query": 20,
+ "warmup_runs": 3,
+ "list_query_selects_image_base64": false,
+ "scope": "project",
+ "current_indexes": [
+  {
+   "page1_newest": {
+    "query": "page1_newest",
+    "median_ms": 0.61,
+    "p95_ms": 0.63,
+    "max_ms": 0.63,
+    "scans": [
+     "Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 155,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "deep_offset_4975": {
+    "query": "deep_offset_4975",
+    "median_ms": 65.58,
+    "p95_ms": 75.42,
+    "max_ms": 96.58,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 11939,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_score_7_9": {
+    "query": "filter_score_7_9",
+    "median_ms": 52.88,
+    "p95_ms": 53.67,
+    "max_ms": 54.07,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 11939,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_date_1day_dubai": {
+    "query": "filter_date_1day_dubai",
+    "median_ms": 0.61,
+    "p95_ms": 0.65,
+    "max_ms": 0.66,
+    "scans": [
+     "Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 154,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_source_tuoitre": {
+    "query": "filter_source_tuoitre",
+    "median_ms": 1.01,
+    "p95_ms": 1.06,
+    "max_ms": 1.06,
+    "scans": [
+     "Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 251,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "search_title_ilike": {
+    "query": "search_title_ilike",
+    "median_ms": 62.15,
+    "p95_ms": 62.53,
+    "max_ms": 62.95,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 11923,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "sort_score_page1": {
+    "query": "sort_score_page1",
+    "median_ms": 55.68,
+    "p95_ms": 56.25,
+    "max_ms": 56.84,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 11942,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_status_pending": {
+    "query": "filter_status_pending",
+    "median_ms": 3.63,
+    "p95_ms": 3.69,
+    "max_ms": 3.7,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on content_publish_requests_one_pending",
+     "Index Only Scan on content_posts_workspace_id_id_key",
+     "Index Scan on sports_news_items_post_id_key"
+    ],
+    "shared_hit_blocks": 1286,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_status_sent": {
+    "query": "filter_status_sent",
+    "median_ms": 35.49,
+    "p95_ms": 35.98,
+    "max_ms": 36.71,
+    "scans": [
+     "Index Only Scan on content_posts_workspace_id_id_key",
+     "Index Scan on sports_news_items_post_id_key",
+     "Seq Scan"
+    ],
+    "shared_hit_blocks": 16814,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "batch_requests_by_post": {
+    "query": "batch_requests_by_post",
+    "median_ms": 0.92,
+    "p95_ms": 0.94,
+    "max_ms": 1.03,
+    "scans": [
+     "Seq Scan"
+    ],
+    "shared_hit_blocks": 202,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "batch_deliveries_by_post": {
+    "query": "batch_deliveries_by_post",
+    "median_ms": 0.68,
+    "p95_ms": 0.7,
+    "max_ms": 0.72,
+    "scans": [
+     "Seq Scan"
+    ],
+    "shared_hit_blocks": 177,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "batch_matches_by_event_key": {
+    "query": "batch_matches_by_event_key",
+    "median_ms": 1.45,
+    "p95_ms": 1.48,
+    "max_ms": 1.51,
+    "scans": [
+     "Seq Scan"
+    ],
+    "shared_hit_blocks": 348,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "batch_matches_by_source_url": {
+    "query": "batch_matches_by_source_url",
+    "median_ms": 2.36,
+    "p95_ms": 2.41,
+    "max_ms": 2.42,
+    "scans": [
+     "Index Scan on sports_news_event_matches_project_id_source_url_decision_key"
+    ],
+    "shared_hit_blocks": 65,
+    "shared_read_blocks": 0
+   }
+  }
+ ],
+ "with_proposed_indexes": [
+  {
+   "page1_newest": {
+    "query": "page1_newest",
+    "median_ms": 0.6,
+    "p95_ms": 0.64,
+    "max_ms": 0.64,
+    "scans": [
+     "Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 155,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "deep_offset_4975": {
+    "query": "deep_offset_4975",
+    "median_ms": 65.3,
+    "p95_ms": 65.73,
+    "max_ms": 65.77,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 11939,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_score_7_9": {
+    "query": "filter_score_7_9",
+    "median_ms": 52.18,
+    "p95_ms": 52.81,
+    "max_ms": 53.09,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 11939,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_date_1day_dubai": {
+    "query": "filter_date_1day_dubai",
+    "median_ms": 0.6,
+    "p95_ms": 0.89,
+    "max_ms": 0.92,
+    "scans": [
+     "Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 154,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_source_tuoitre": {
+    "query": "filter_source_tuoitre",
+    "median_ms": 0.97,
+    "p95_ms": 1.02,
+    "max_ms": 1.05,
+    "scans": [
+     "Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 251,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "search_title_ilike": {
+    "query": "search_title_ilike",
+    "median_ms": 61.87,
+    "p95_ms": 62.54,
+    "max_ms": 64.68,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on sports_news_items_project_recent"
+    ],
+    "shared_hit_blocks": 11923,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "sort_score_page1": {
+    "query": "sort_score_page1",
+    "median_ms": 0.58,
+    "p95_ms": 0.62,
+    "max_ms": 0.62,
+    "scans": [
+     "Index Scan on sports_news_items_project_score"
+    ],
+    "shared_hit_blocks": 165,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_status_pending": {
+    "query": "filter_status_pending",
+    "median_ms": 3.57,
+    "p95_ms": 3.64,
+    "max_ms": 3.65,
+    "scans": [
+     "Bitmap Heap Scan",
+     "Bitmap Index Scan on content_publish_requests_one_pending",
+     "Index Only Scan on content_posts_workspace_id_id_key",
+     "Index Scan on sports_news_items_post_id_key"
+    ],
+    "shared_hit_blocks": 1286,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "filter_status_sent": {
+    "query": "filter_status_sent",
+    "median_ms": 35.67,
+    "p95_ms": 36.13,
+    "max_ms": 36.23,
+    "scans": [
+     "Index Only Scan on content_posts_workspace_id_id_key",
+     "Index Scan on sports_news_items_post_id_key",
+     "Seq Scan"
+    ],
+    "shared_hit_blocks": 16814,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "batch_requests_by_post": {
+    "query": "batch_requests_by_post",
+    "median_ms": 0.94,
+    "p95_ms": 1.01,
+    "max_ms": 1.44,
+    "scans": [
+     "Seq Scan"
+    ],
+    "shared_hit_blocks": 202,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "batch_deliveries_by_post": {
+    "query": "batch_deliveries_by_post",
+    "median_ms": 0.69,
+    "p95_ms": 0.73,
+    "max_ms": 0.75,
+    "scans": [
+     "Seq Scan"
+    ],
+    "shared_hit_blocks": 177,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "batch_matches_by_event_key": {
+    "query": "batch_matches_by_event_key",
+    "median_ms": 1.47,
+    "p95_ms": 1.53,
+    "max_ms": 1.53,
+    "scans": [
+     "Seq Scan"
+    ],
+    "shared_hit_blocks": 348,
+    "shared_read_blocks": 0
+   }
+  },
+  {
+   "batch_matches_by_source_url": {
+    "query": "batch_matches_by_source_url",
+    "median_ms": 2.37,
+    "p95_ms": 2.51,
+    "max_ms": 2.55,
+    "scans": [
+     "Index Scan on sports_news_event_matches_project_id_source_url_decision_key"
+    ],
+    "shared_hit_blocks": 65,
+    "shared_read_blocks": 0
+   }
+  }
+ ]
+}

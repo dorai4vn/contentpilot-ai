@@ -57,3 +57,44 @@
 - Các truy vấn batch (`content_publish_requests` / `publish_deliveries` theo `post_id`, `sports_news_event_matches` theo `source_url`/`matched_event_key`) vẫn Seq Scan ≈ 41–42 ms mỗi truy vấn khi không có index đề xuất (chạy song song; không có ngưỡng riêng) và ≈ 0,6–0,9 ms khi có index. Không có cách nào trong schema hiện tại để dùng index cho các tra cứu này (index duy nhất hiện có là partial theo `(post_id, destination_id)` chỉ cho pending/approved, không phủ rejected/cancelled/mọi trạng thái).
 - Trang sâu/lọc điểm/ILIKE ở Production lớn hơn 12k hàng sẽ tăng tuyến tính; index đề xuất không giúp chúng (planner vẫn Bitmap/Seq). Giữ giới hạn trang ≤ 200 (offset ≤ 5.000); keyset pagination là follow-up cần quyết định sản phẩm.
 - Đo **thực tế PostgREST** (không chỉ SQL) chưa có timing: Supabase local chạy được, nhưng chỉ kiểm tính đúng (test tích hợp `tests/integration/newsroom.integration.test.ts`, 18 test), không đo thời gian end-to-end.
+
+
+---
+
+## v3 — khắc phục hiệu năng cuối (cùng fixture 12k, **cùng ngưỡng**, không migration)
+
+**Môi trường:** GitHub Actions runner (4 vCPU Linux), Docker local. (a) **PostgREST thật** v12.2.12 + **PostgreSQL 17.12** (khớp Production) trong container tạm (`scripts/cp02-bench-http.sh`, JWT secret ngẫu nhiên, không dịch vụ ngoài); (b) SQL `EXPLAIN (ANALYZE)` dưới role `authenticated` trên PG 17.12 và PG 18.7 (`bench.py`). `shared_buffers=128MB`, `work_mem=4MB`, 12.000 hàng workspace đo (+2.000 tenant khác), heap 8,6 MB / tổng 216 MB (ảnh ~24 KB nằm TOAST). 3 lần làm nóng + 20 lần đo, median/p95. Thô: `v3/`. `page` = riêng truy vấn trang; `flow` = trang + 4 truy vấn batch song song (đúng `listNewsroom`). Lưu ý: runner khác lần v2 nên số tuyệt đối chậm hơn v2 (cùng truy vấn deep offset 44 ms → 66 ms); chỉ so sánh trong cùng lần chạy.
+
+### Nguyên nhân thật (từ EXPLAIN BUFFERS, không phải heap/TOAST)
+- Danh sách **không đọc TOAST** (không chọn `image_base64`; 923 trang heap ≈ 7 MB). Thời gian 55–65 ms **không** đến từ heap/ảnh.
+- Nó đến từ **RLS `is_workspace_member(workspace_id)` chạy trên MỌI hàng của project (10.800 lần ≈ 5 µs/lần, ≈ 11.900 buffer hit)**. Postgres chạy điều kiện RLS **trước** mọi điều kiện người dùng không "leakproof": toán tử `numeric` (`score >= 9`) **không leakproof** (`pg_proc.proleakproof = false`; catalog PG17 không có hàm leakproof nào nhận `numeric`), `ILIKE` cũng không. Chỉ `uuid =`, `texteq`, so sánh `timestamptz` là leakproof → lọc `project_id`/`created_at` được đẩy trước RLS (vì thế trang "mới nhất" + lọc ngày dừng sớm ở index, ≈ 0,6 ms). Chạy cùng truy vấn không RLS: 9,5 ms.
+
+### Các thí nghiệm bạn yêu cầu (kết quả thật)
+1. **Bucket điểm (miền rời rạc):** schema chứng minh `score numeric(3,1) CHECK (0..10)` → 101 giá trị rời rạc, nên về lý thuyết duyệt được. **Nhưng không giảm chi phí:** vì RLS chạy trước `score = s`, mỗi lần thăm dò `score = s` / `score >= t` vẫn gọi hàm RLS trên toàn bộ ~10.800 hàng (đã đo: `score >= 9` → 1.482 hàng kết quả nhưng vẫn 10.800 lần RLS, 52 ms; `score >= 5`, `>= 8` cũng ≈ 53 ms). Thang ngưỡng k bước = k × ~55 ms ⇒ **tệ hơn** (nhiều round trip, chậm hơn hiện tại). Từ chối.
+2. **Chiếu hẹp khoá trước rồi hydrate trang:** đo `select source_url,project_id` + cùng ORDER BY: 53,8–55,5 ms so với 55,8 ms cột đầy đủ (kế hoạch Bitmap Heap Scan + RLS 10.800 hàng như cũ). Không cải thiện, thêm 1 round trip. Từ chối.
+3. **Tra cứu batch bằng index/FK hiện có + ID literal:** các truy vấn batch dùng subquery `array(select … from sports_news_items …)` ở v1/v2 **tự chịu ~40 ms RLS không liên quan** (đây là lỗi phương pháp đo của chính tôi, không phải thiếu index). Với ID literal của trang thật: `batch_requests` 0,9 ms, `batch_deliveries` 0,7 ms, `batch_matches_by_event_key` 1,5 ms, `by_source_url` 2,4 ms (PG17, schema hiện tại, Seq Scan trên bảng ≤ 5k hàng). **⇒ Rút lại phụ thuộc index cho 4 truy vấn batch (PROPOSAL cũ).** Qua PostgREST thật, 4 batch song song cộng ≈ 6 ms vào `flow`.
+4. **Sắp xếp theo điểm không có lời giải đúng-tuyệt-đối không cần index:** top-K theo `score` cần xét mọi hàng; mọi hàng đều bị RLS gọi hàm (leakproof ở trên). Chia cửa sổ thời gian song song chỉ chia nhỏ cùng CPU (không giảm tổng, tăng round trip) → từ chối.
+
+### Số liệu PostgREST thật, PG 17.12 — schema hiện tại (trước) vs **một** index đề xuất (sau; chưa migrate)
+| Kịch bản | Ngưỡng median/p95 | Trước: page / flow (median / p95) | Sau: page / flow (median / p95) |
+|---|---|---|---|
+| page1_newest | 20 / 50 | 1,61 / 2,17 · 7,23 / 8,14 ✅ | 1,56 / 1,66 · 7,53 / 8,30 ✅ |
+| **sort_score_page1** | **20 / 50** | **62,0 / 63,6 · 68,6 / 70,4 ❌** | **1,52 / 1,66 · 7,56 / 8,03 ✅** |
+| sort_score_deep_offset_1000 | (không có ngưỡng riêng) | 65,6 / 66,1 · 72,0 / 72,4 | 7,13 / 7,31 · 13,2 / 13,8 |
+| deep_offset_4975 | 50 / 100 | 30,2 / 69,4 · 36,9 / 76,4 ✅ (không ổn định, xem dưới) | 29,7 / 30,5 · 36,5 / 37,3 ✅ |
+| filter_score_7_9 | 50 / 100 | 59,6 / 60,7 · 66,1 / 67,4 ❌ (median) | 1,77 / 2,05 · 8,08 / 9,05 ✅ (*) |
+| filter_date_1day_dubai | 50 / 100 | 1,68 / 1,81 ✅ | 1,54 / 1,67 ✅ |
+| filter_source_tuoitre | 50 / 100 | 2,12 / 2,25 ✅ | 2,19 / 2,28 ✅ |
+| search_title_ilike | 100 / 200 | 68,7 / 69,9 ✅ | 2,56 / 2,76 ✅ (*) |
+| filter_status_pending | 50 / 100 | 8,61 / 9,32 ✅ | 8,76 / 9,15 ✅ |
+| filter_status_sent | 50 / 100 | 37,5 / 38,3 ✅ | 38,0 / 39,2 ✅ |
+
+(*) Hai dòng này được planner chuyển sang quét theo index mới ở lần chạy này; **không dựa vào** đó (ở bench SQL `filter_score_7_9` vẫn ≈ 52 ms sau index; planner không ổn định giữa 2 kế hoạch). `deep_offset_4975` trước index có p95 69 ms vì planner luân phiên Bitmap+Sort (≈ 55–66 ms) và Index Scan (≈ 30 ms): median đạt nhưng p95/biên mỏng; bench SQL cùng runner cho 65–66 ms median (PG17 **và** PG18) — **vượt ngưỡng 50 ms** ở cách đo SQL này; index không giúp. Đây là chi phí RLS trên ~10.800 hàng, tăng tuyến tính theo kích thước project.
+
+**SQL (EXPLAIN, `bench.py`, project-scope, literal ID) — sort_score_page1:** PG17 55,68 / 56,25 → **0,58 / 0,62 ms**; PG18 57,30 / 58,17 → **0,81 / 0,86 ms** (ngưỡng 20/50 ✅). Thô: `v3/raw-v3-pg17-sql.json`, `v3/raw-v3-pg18-sql.json`.
+
+### Kết luận trung thực v3
+- **Không có giải pháp đúng-tuyệt-đối, không-schema** đạt ngưỡng `sort_score_page1 ≤ 20/50 ms`: đã thử cả 3 hướng; nguyên nhân là RLS per-row (không leakproof với numeric). Ngưỡng **không** bị nới, sort theo điểm **không** bị bỏ.
+- **Giải pháp tối thiểu (1 index, chưa migrate):** `proposal-min.sql` → `sports_news_items_project_score (project_id, score desc, created_at desc, source_url desc)`. 12k hàng: 1.312 kB (≈ 109 B/hàng, ngoại suy tuyến tính — **chưa đo** ở quy mô lớn hơn), tạo ≈ 21 ms. Kết quả trang giống hệt không-index (so md5 5 offset: 0, 25, 1000, 5000, 10775, nhiều hòa điểm) ⇒ thứ tự, tie-break, RLS, lọc không đổi.
+- **Còn lại không đạt/sát ngưỡng ở cách đo SQL trên runner này, không có index đề xuất nào giải quyết:** `deep_offset_4975` (65 ms > 50), `filter_score_7_9` (≈ 53 ms > 50). Cần quyết định sản phẩm (keyset pagination / giới hạn trang sâu) hoặc đổi hàm RLS (thay đổi bảo mật — ngoài phạm vi, không làm).
+- **Hạn chế:** không có Supabase thật/RTT mạng; PostgREST 12.2.12 (Production có thể khác phiên bản); PostgREST thật chỉ chạy với PG17 (PG18 chỉ bench SQL); một runner, cache nóng; seed ngẫu nhiên; ảnh gốc ~24 KB (Production tới 2 MB, không đọc ở danh sách; thumbnail route đọc 1 hàng, ≈ 0,8 ms với 24 KB). Chưa chạy lại `npm run check`/e2e vì **không có thay đổi mã ứng dụng** ở lần này (chỉ docs/benchmark).
