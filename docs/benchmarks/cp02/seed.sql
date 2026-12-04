@@ -1,5 +1,10 @@
 -- Synthetic, deterministic-shape data (disposable DB only). Triggers/FKs bypassed for speed (replica role, postgres superuser).
 set session_replication_role = replica;
+-- v4: minutes between consecutive rows (default 7 = sparse, ~58 days for 12k rows; use 3 for the dense ~25-day variant).
+\if :{?step}
+\else
+\set step 7
+\endif
 \set ws '7c000000-0000-0000-0000-000000000001'
 \set ws2 '7c000000-0000-0000-0000-000000000002'
 \set user '7c000000-0000-0000-0000-0000000000a1'
@@ -22,7 +27,7 @@ create temp table src as
          case when g > 12000 then :'p3'::uuid when g % 10 = 0 then :'p2'::uuid else :'p1'::uuid end as project,
          (array['https://bongda24h.vn','https://bongda.com.vn','https://thethao247.vn','https://tuoitre.vn','https://thanhnien.vn'])[1 + g % 5] as origin,
          gen_random_uuid() as post_id,
-         now() - (g * interval '7 minutes') - (random() * interval '5 minutes') as created_at,
+         now() - (g * :step * interval '1 minute') - (random() * interval '5 minutes') as created_at,
          round((3 + random() * 6.9)::numeric, 1) as score,
          (g % 10 < 6) as with_image
   from generate_series(1, 14000) g;

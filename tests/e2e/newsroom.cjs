@@ -78,7 +78,8 @@ async function signUp(browser, label) {
   await a.page.goto(`${url}?q=${encodeURIComponent("Tin bóng đá 7")}&days=30`);
   check((await a.page.locator(".cp-news-row").count()) === 1, "search within a 30-day window");
   await a.page.goto(`${url}?days=90&cursor=garbage&status=bogus`);
-  check(await a.page.getByText("Một số tham số lọc không hợp lệ").isVisible(), "invalid params are reported, not trusted");
+  const notice = a.page.locator("p.cp-notice");
+  check((await notice.count()) === 1 && (await notice.isVisible()) && /days, status, cursor/.test(await notice.innerText()), "invalid params are reported, not trusted");
   check((await a.page.locator(".cp-news-row").count()) === 25, "invalid params fall back to the default window");
 
   // cross-workspace denial

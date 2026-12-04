@@ -98,3 +98,39 @@
 - **Giải pháp tối thiểu (1 index, chưa migrate):** `proposal-min.sql` → `sports_news_items_project_score (project_id, score desc, created_at desc, source_url desc)`. 12k hàng: 1.312 kB (≈ 109 B/hàng, ngoại suy tuyến tính — **chưa đo** ở quy mô lớn hơn), tạo ≈ 21 ms. Kết quả trang giống hệt không-index (so md5 5 offset: 0, 25, 1000, 5000, 10775, nhiều hòa điểm) ⇒ thứ tự, tie-break, RLS, lọc không đổi.
 - **Còn lại không đạt/sát ngưỡng ở cách đo SQL trên runner này, không có index đề xuất nào giải quyết:** `deep_offset_4975` (65 ms > 50), `filter_score_7_9` (≈ 53 ms > 50). Cần quyết định sản phẩm (keyset pagination / giới hạn trang sâu) hoặc đổi hàm RLS (thay đổi bảo mật — ngoài phạm vi, không làm).
 - **Hạn chế:** không có Supabase thật/RTT mạng; PostgREST 12.2.12 (Production có thể khác phiên bản); PostgREST thật chỉ chạy với PG17 (PG18 chỉ bench SQL); một runner, cache nóng; seed ngẫu nhiên; ảnh gốc ~24 KB (Production tới 2 MB, không đọc ở danh sách; thumbnail route đọc 1 hàng, ≈ 0,8 ms với 24 KB). Chưa chạy lại `npm run check`/e2e vì **không có thay đổi mã ứng dụng** ở lần này (chỉ docs/benchmark).
+
+
+---
+
+## v4 — sau scope reset của Owner (2026-12-04): cửa sổ 7/30 ngày + keyset cursor, **ngưỡng giữ nguyên**, không migration
+
+Phạm vi sản phẩm: xem `docs/product/PRODUCT_ROADMAP.md` (CP02) và phần "Cập nhật theo quyết định Owner" trong `THRESHOLD.md` (ghi và commit **trước** khi đo). Các kịch bản bị bỏ khỏi sản phẩm (`sort_score_*`, `filter_score_*`, `deep_offset_*`) **không** được đo lại; số đo lịch sử ở trên giữ nguyên, không xoá. Đề xuất index (`PROPOSAL.md`) **hoãn**, không cần cho phạm vi mới.
+
+**Môi trường:** GitHub Actions runner (Linux 4 vCPU), Docker local; **PostgREST thật v12.2.12 + PostgreSQL 17.12** (khớp Production) trong container tạm (`scripts/cp02-bench-http.sh`, JWT secret ngẫu nhiên, role `authenticated` ⇒ RLS áp dụng); `shared_buffers=128MB`, `work_mem=4MB`; 12.000 hàng workspace đo (+2.000 tenant khác), heap 8,6 MB / tổng 216 MB (ảnh ~24 KB trong TOAST, không đọc ở danh sách); schema hiện tại, **không index mới**. 3 lần làm nóng + 20 lần đo, median/p95; `page` = truy vấn trang, `flow` = trang + các truy vấn batch song song (đúng `listNewsroom`). Thô: `v4/`. Hai phân bố: **thưa** (`SEED_STEP=7`: 7 phút/hàng ⇒ ~58 ngày; cửa sổ 7 ngày ≈ 1.300 hàng, 30 ngày ≈ 5.500 hàng của project) và **mật độ cao** (`SEED_STEP=3`: ~25 ngày ⇒ cửa sổ 30 ngày chứa **toàn bộ ~10.800 hàng của project**, 7 ngày ≈ 3.000).
+
+### Kết quả (median / p95, ms; ngưỡng ở cột 2)
+| Kịch bản | Ngưỡng | Thưa: page | Thưa: flow | Dày: page | Dày: flow | Kết quả |
+|---|---|---|---|---|---|---|
+| page1_7d (mặc định) | 20 / 50 | 1,63 / 1,94 | 7,07 / 7,69 | 1,64 / 2,14 | 7,2 / 8,01 | ✅ |
+| page1_30d | 20 / 50 | 1,59 / 1,76 | 7,27 / 8,01 | 1,55 / 1,69 | 7,37 / 8,01 | ✅ |
+| cursor_older_7d | 20 / 50 | 1,91 / 2,2 | 8,04 / 8,93 | 1,9 / 2,1 | 8,04 / 8,46 | ✅ |
+| cursor_older_30d | 20 / 50 | 1,81 / 2,12 | 8,35 / 8,98 | 1,76 / 1,9 | 8,1 / 8,69 | ✅ |
+| cursor_older_30d, cursor ở hàng #5000 | 20 / 50 | 1,8 / 1,88 | 7,97 / 8,28 | 1,76 / 1,89 | 8,01 / 8,66 | ✅ |
+| cursor_newer_30d (Mới hơn), hàng #5000 | 20 / 50 | 2,01 / 2,22 | 7,83 / 8,63 | 2,06 / 2,18 | 8,3 / 9,0 | ✅ |
+| filter_date_1day | 50 / 100 | 1,65 / 1,82 | 8,01 / 8,61 | 1,63 / 1,72 | 7,43 / 7,76 | ✅ |
+| filter_range_30d | 50 / 100 | 1,52 / 1,65 | 7,17 / 8,18 | 1,5 / 1,62 | 7,24 / 8,08 | ✅ |
+| filter_source_7d / 30d | 50 / 100 | 2,14 / 2,27 · 2,12 / 2,22 | 7,78 · 7,89 | 2,2 / 2,31 · 2,14 / 2,3 | 8,04 · 7,88 | ✅ |
+| status_pending_7d / 30d | 50 / 100 | 8,61 / 9,71 · 8,46 / 8,58 | 14,88 · 14,42 | 8,42 / 8,81 · 8,38 / 8,95 | 14,55 · 14,66 | ✅ |
+| status_sent_7d / 30d | 50 / 100 | 34,46 / 35,37 · 34,64 / 35,16 | 39,89 · 40,25 | 37,93 / 38,57 · 37,64 / 38,3 | 43,24 · 43,53 | ✅ (sát: ≈ 75 % ngưỡng median) |
+| search_7d (ILIKE) | 100 / 200 | 9,49 / 9,85 | 15,65 / 16,03 | 20,35 / 20,75 | 26,76 / 27,45 | ✅ |
+| search_30d (ILIKE) | 100 / 200 | 35,85 / 36,41 | 42,39 / 43,09 | **69,02 / 70,78** | 75,8 / 77,47 | ✅ (≈ 69 % ngưỡng median; quét toàn cửa sổ, tăng tuyến tính theo mật độ) |
+
+Thumbnail (đọc nguồn): ảnh gốc ~24 KB của đúng 1 hàng 0,88 ms; revalidate chỉ đọc cờ `has_image` 0,77 ms (20 byte). Phản hồi mỗi lượt tải trang (trang + batch) ≈ 17–35 KB.
+
+### Lỗi thật phát hiện khi đo và đã sửa (không phải nới ngưỡng)
+Lần đo đầu (`v4/http-pg17-sparse-BEFORE-cursor-range-fix.json`) cho `cursor_older_30d` **32,2 / 32,65 ms ❌ (> 20/50)** dù `EXPLAIN` với literal chỉ 0,3 ms. Nguyên nhân (log `auto_explain` trên PostgREST thật): PostgREST dùng prepared statement; sau 5 lần thực thi trên một kết nối Postgres chuyển sang **generic plan**, và với predicate keyset dạng `OR` thuần planner chọn `BitmapOr` + sort quét **cả cửa sổ 30 ngày (~5.500 hàng) kèm RLS từng hàng** ≈ 35 ms (luân phiên 2 ms ↔ 36 ms giữa các kết nối). Sửa trong code (`listNewsroom`): thêm điều kiện khoảng thừa-về-logic `created_at <= cursor` (hướng cũ hơn) / `>= cursor` (hướng mới hơn) cùng với `OR` keyset ⇒ planner giữ Index Scan có thứ tự (`Incremental Sort` chỉ trên các hàng cùng timestamp): generic plan 29,9 ms → **0,26 ms**; đo lại như bảng trên. Kết quả hàng không đổi (test tích hợp so thứ tự với `ORDER BY` của DB).
+
+### Hạn chế / không kết luận quá mức
+- Chỉ PG 17.12 + PostgREST 12.2.12 cục bộ; không có RTT mạng/Supabase thật/pooler (hành vi prepared statement ở Production có thể khác — sửa trên là vô hại cả hai cách); một runner, cache nóng, seed ngẫu nhiên không phản ánh phân bố Production, ảnh gốc 24 KB (Production tới 2 MB; danh sách không đọc ảnh).
+- `status_sent` (≈ 35–38 ms) và `search_30d` mật độ cao (≈ 69 ms) vẫn đạt nhưng sát; chúng quét cả cửa sổ (RLS từng hàng, xem v3) nên tăng tuyến tính theo mật độ: nếu Production dày hơn fixture (> ~12k hàng/30 ngày) cần đo lại — cửa sổ ≤ 30 ngày là giới hạn cứng của sản phẩm nên chi phí bị chặn nhưng không bằng 0.
+- Không đo PG 18 ở v4 (PostgREST chỉ chạy với PG 17 trong stack này).

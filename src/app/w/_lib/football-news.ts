@@ -122,6 +122,9 @@ export async function listNewsroom(workspaceId: string, query: NewsroomQuery, op
   if (cur) {
     // Row-value comparison on the sort key (created_at, project_id, source_url); `o`lder = after the cursor, `n`ewer = before it.
     const op = cur.dir === "older" ? "lt" : "gt", t = quoteValue(cur.createdAt), p = quoteValue(cur.projectId), u = quoteValue(cur.sourceUrl);
+    // The plain `created_at <=/>= cursor` range is redundant for correctness but is what lets Postgres keep an ordered index scan
+    // under PostgREST's prepared (generic) plans; the OR below alone degrades to a bitmap scan of the whole window (measured 35 ms vs 0.3 ms).
+    q = cur.dir === "older" ? q.lte("created_at", cur.createdAt) : q.gte("created_at", cur.createdAt);
     q = q.or(`created_at.${op}.${t},and(created_at.eq.${t},project_id.${op}.${p}),and(created_at.eq.${t},project_id.eq.${p},source_url.${op}.${u})`);
   }
   if (query.q) q = q.or(`assessment->>title.ilike.*${query.q}*,source_url.ilike.*${query.q}*`);

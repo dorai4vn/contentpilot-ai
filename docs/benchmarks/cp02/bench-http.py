@@ -19,18 +19,42 @@ def page(order, extra="", offset=0, select=COLS):
 
 EMB_REQ = ",content_posts!inner(content_publish_requests!inner(status,expires_at))"
 EMB_DEL = ",content_posts!inner(publish_deliveries!inner(status))"
-SC = {
- "page1_newest": page(NEWEST),
- "deep_offset_4975": page(NEWEST, offset=4975),
- "filter_score_7_9": page(NEWEST, "&score=gte.7&score=lte.9"),
- "filter_date_1day_dubai": page(NEWEST, "&created_at=gte." + q("2026-12-01T00:00:00+00:00") + "&created_at=lt." + q("2026-12-02T00:00:00+00:00")),
- "filter_source_tuoitre": page(NEWEST, "&source_url=like." + q("https://tuoitre.vn/%")),
- "search_title_ilike": page(NEWEST, "&or=" + q("(assessment->>title.ilike.*Nam Định*,source_url.ilike.*Nam Định*)")),
- "sort_score_page1": page(SCORE),
- "sort_score_deep_offset_1000": page(SCORE, offset=1000),
- "filter_status_pending": page(NEWEST, "&content_posts.content_publish_requests.status=eq.pending&content_posts.content_publish_requests.expires_at=gt." + q("2026-11-01T00:00:00Z"), select=COLS + EMB_REQ),
- "filter_status_sent": page(NEWEST, "&content_posts.publish_deliveries.status=eq.succeeded", select=COLS + EMB_DEL),
-}
+import datetime
+NOW = datetime.datetime.now(datetime.timezone.utc)
+iso = lambda d: q((NOW - datetime.timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%S+00:00"))
+def win(days): return "&created_at=gte." + iso(days)
+quote_v = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+def keyset(row, direction):  # same predicate as listNewsroom (row-value comparison on created_at, project_id, source_url)
+    op = "lt" if direction == "older" else "gt"
+    t, p, u = quote_v(row["created_at"]), quote_v(row["project_id"]), quote_v(row["source_url"])
+    rng = ("&created_at=lte." if direction == "older" else "&created_at=gte.") + q(row["created_at"])
+    return rng + "&or=" + q(f"(created_at.{op}.{t},and(created_at.eq.{t},project_id.{op}.{p}),and(created_at.eq.{t},project_id.eq.{p},source_url.{op}.{u}))")
+
+def nth_row(days, n):  # the n-th row (1-based) of the newest-first list inside a window: cursor source
+    c = conn(); r, _ = get(c, page(NEWEST, win(days), offset=n - 1)); return r[0]
+
+def build():
+    r25_7, r25_30, r5000_30 = nth_row(7, 25), nth_row(30, 25), nth_row(30, 5000)
+    asc = "created_at.asc,project_id.asc,source_url.asc"
+    return {
+     "page1_7d": page(NEWEST, win(7)),
+     "page1_30d": page(NEWEST, win(30)),
+     "cursor_older_7d": page(NEWEST, win(7) + keyset(r25_7, "older")),
+     "cursor_older_30d": page(NEWEST, win(30) + keyset(r25_30, "older")),
+     "cursor_older_30d_row5000": page(NEWEST, win(30) + keyset(r5000_30, "older")),
+     "cursor_newer_30d_row5000": page(asc, win(30) + keyset(r5000_30, "newer")),
+     "filter_date_1day": page(NEWEST, "&created_at=gte." + iso(3) + "&created_at=lt." + iso(2)),
+     "filter_range_30d": page(NEWEST, "&created_at=gte." + iso(40) + "&created_at=lt." + iso(10)),
+     "filter_source_7d": page(NEWEST, win(7) + "&source_url=like." + q("https://tuoitre.vn/%")),
+     "filter_source_30d": page(NEWEST, win(30) + "&source_url=like." + q("https://tuoitre.vn/%")),
+     "search_7d": page(NEWEST, win(7) + "&or=" + q("(assessment->>title.ilike.*Nam Định*,source_url.ilike.*Nam Định*)")),
+     "search_30d": page(NEWEST, win(30) + "&or=" + q("(assessment->>title.ilike.*Nam Định*,source_url.ilike.*Nam Định*)")),
+     "status_pending_7d": page(NEWEST, win(7) + "&content_posts.content_publish_requests.status=eq.pending&content_posts.content_publish_requests.expires_at=gt." + iso(-1), select=COLS + EMB_REQ),
+     "status_pending_30d": page(NEWEST, win(30) + "&content_posts.content_publish_requests.status=eq.pending&content_posts.content_publish_requests.expires_at=gt." + iso(-1), select=COLS + EMB_REQ),
+     "status_sent_7d": page(NEWEST, win(7) + "&content_posts.publish_deliveries.status=eq.succeeded", select=COLS + EMB_DEL),
+     "status_sent_30d": page(NEWEST, win(30) + "&content_posts.publish_deliveries.status=eq.succeeded", select=COLS + EMB_DEL),
+    }
 
 def conn(): return http.client.HTTPConnection(base.hostname, base.port)
 def get(c, path):
@@ -63,6 +87,7 @@ def stat(xs):
     s = sorted(xs); return {"median_ms": round(statistics.median(xs), 2), "p95_ms": round(s[max(0, int(len(s) * .95) - 1)], 2), "max_ms": round(max(xs), 2)}
 
 out = {"label": label, "runs": 20, "warmup": 3, "scenarios": {}}
+SC = build()
 c = conn()
 for name, path in SC.items():
     for _ in range(3): flow(c, path)
