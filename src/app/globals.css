@@ -239,7 +239,6 @@ html.dark .football-monitor-mismatch { color: #fda4af; }
 /* CP01 — compact sidebar + Operations Overview (flat surfaces, tokens only; Light/Dark via variables). */
 .football-sidebar { width: 232px; }
 .football-nav-group + .football-nav-group { margin-top: 0; }
-.football-nav-hub { margin-top: -2px; color: var(--foreground) !important; font-size: 12px !important; letter-spacing: 0 !important; text-transform: none !important; }
 .football-nav-soon { display: grid; gap: 2px; margin-top: 4px; }
 .football-nav-soon li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 6px 11px; border-radius: 9px; color: var(--muted); font-size: 12px; font-weight: 600; opacity: .8; cursor: default; }
 .football-nav-soon small { padding: 1px 6px; border: 1px solid var(--border); border-radius: 99px; font-size: 10px; }
@@ -371,3 +370,15 @@ html.dark .cp-action svg { color: #fbd38d; }
   .cp-dedup td { padding: 1px 0; border: 0; white-space: normal; }
   .cp-dedup-time, .cp-dedup-decision { display: inline-block; margin-right: 8px; }
 }
+
+/* CP02 RSS Sources tab: compact table-first. */
+.cp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.cp-tabs a { padding: 8px 14px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); font-size: 13px; font-weight: 650; }
+.cp-tabs a.is-active { border-bottom-color: var(--primary); color: var(--primary); }
+.cp-tabs a:focus-visible, .cp-sources-search input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.cp-sources-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.cp-sources-search { flex: 1 1 200px; max-width: 320px; } .cp-sources-search input { width: 100%; padding: 6px 8px; font-size: 13px; color: var(--foreground); }
+.cp-sources td, .cp-sources th { height: 40px; }
+.cp-source-host { display: block; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.cp-sources-foot { padding: 8px 16px; }
+@media (max-width: 720px) { .cp-sources th:nth-child(4), .cp-sources td:nth-child(4) { display: none; } }

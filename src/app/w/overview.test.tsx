@@ -86,7 +86,7 @@ describe("Operations Overview", () => {
   });
   it("QC03: RSS catalog size is shown only when the FN12 target is verified, labelled as the static worker catalog", async () => {
     const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]) });
-    expect(html).toContain(`Nguồn RSS</dt><dd>${sportsFeeds.length} nguồn<`);
+    expect(html).toContain(`Nguồn RSS</dt><dd><a href="/w/workspace-1/news?tab=sources">${sportsFeeds.length} nguồn</a>`);
     expect(html).toContain("Chưa có lượt quét ghi nhận");
     const scanned = await render({ ...base, modeRow: autoRow, monitor: monitorWith([run({ finished_at: "2026-12-01T09:55:00Z", stage: "done", outcome: "completed", feeds: [{ feed_index: 0, state: "ok", duration_ms: 10, accepted_count: 2, feed_key: null, failure_code: null }, { feed_index: 1, state: "failed", duration_ms: 10, accepted_count: null, feed_key: null, failure_code: "timeout" }] })]) });
     expect(scanned).toContain("1/2 nguồn");

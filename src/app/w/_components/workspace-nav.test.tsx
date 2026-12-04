@@ -48,7 +48,8 @@ describe("WorkspaceNav", () => {
       expect(html).not.toMatch(new RegExp(`<a[^>]*>[^<]*(<[^>]+>)*[^<]*${label}`));
     }
     expect(html.match(/data-testid="nav-soon"/g)).toHaveLength(4);
-    expect(html).toContain("Football HUB");
+    expect(html).not.toContain("Football HUB");
+    expect(html).toContain("Social Automation");
     expect(html).toContain('href="/dashboard?all=1"');
   });
 

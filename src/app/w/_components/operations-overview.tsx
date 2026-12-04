@@ -1,5 +1,6 @@
 import { Activity, AlertTriangle, CheckCircle2, ClipboardCheck, Newspaper, Send, TriangleAlert } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { MonitorPoller } from "@/app/w/[workspaceId]/automation/monitor-poller";
 import { KIND_TEXT, MODE_TEXT, STATUS_TEXT } from "@/app/w/[workspaceId]/automation/live-monitor";
@@ -67,13 +68,13 @@ function MonitorPanel({ data, workspaceId }: { data: Data; workspaceId: string }
 function SystemPanel({ data, workspaceId }: { data: Data; workspaceId: string }) {
   const row = data.modeRow;
   const { scan } = splitRuns(data.monitor);
-  const items: [string, string][] = !data.fn12Configured
+  const items: [string, ReactNode][] = !data.fn12Configured
     ? [["Chế độ", "Chưa cấu hình Auto Post"], ["Quét gần nhất", "Chưa có dữ liệu"], ["Nguồn RSS", "Chưa cấu hình"]]
     : [
       ["Chế độ", row ? MODE_TEXT[row.mode] : "Không xác định"],
       ["Quét gần nhất", row?.lastScanAt ? when(row.lastScanAt) : row ? "Chưa có lượt quét" : "Chưa có dữ liệu"],
       // Count derived from the static sportsFeeds catalog; shown only because the FN12 target is configured. Not a claim that all are active.
-      ["Nguồn RSS", `${sportsFeeds.length} nguồn`],
+      ["Nguồn RSS", <Link key="src" href={`/w/${workspaceId}/news?tab=sources`}>{sportsFeeds.length} nguồn</Link>],
       ["Đọc được ở lượt quét đó", scan ? `${scan.feeds.filter((feed) => feed.state === "ok").length}/${scan.feeds.length} nguồn` : "Chưa có lượt quét ghi nhận"],
     ];
   return (
