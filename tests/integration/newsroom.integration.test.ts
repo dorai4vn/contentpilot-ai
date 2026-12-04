@@ -27,7 +27,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { GET as thumbGet } from "@/app/api/sports-news/thumb/[postId]/route";
 import { listNewsroom } from "@/app/w/_lib/football-news";
-import { parseNewsroomQuery } from "@/lib/sports-news/newsroom-query";
+import { encodeCursor, parseNewsroomQuery } from "@/lib/sports-news/newsroom-query";
 
 type Client = SupabaseClient;
 type TestUser = { id: string; client: Client };
@@ -86,6 +86,12 @@ beforeAll(async () => {
     const id = randomUUID();
     posts.push(`('${id}','${W1}','${P1}','Long ${i}','')`);
     rows.push(`('${W1}','${P1}','https://tuoitre.vn/long-${i}-${"x".repeat(990)}','${hex(2000 + i)}',9.${i % 10},'${id}','${png}',now() - interval '1 day','{"title":"Long ${i}"}'::jsonb)`);
+  }
+  // Window fixtures (relative to now): 20 and 40 days old, plus a tie row straddling a Dubai midnight boundary.
+  for (const [name, days] of [["old20", 20], ["old40", 40]] as const) {
+    const id = randomUUID();
+    posts.push(`('${id}','${W1}','${P1}','Tin ${name}','')`);
+    rows.push(`('${W1}','${P1}','https://tuoitre.vn/${name}.htm','${hex(3000 + days)}',7,'${id}','${png}',now() - interval '${days} days','{"title":"Tin ${name}"}'::jsonb)`);
   }
   const w2 = post("w2img");
   posts.push(`('${w2}','${W2}','${P2}','W2 post','')`);
@@ -146,32 +152,67 @@ describe("status filters on real PostgREST (nested embeds)", () => {
   });
 });
 
-describe("pagination and ordering", () => {
-  it("walks identical-timestamp rows without gaps or duplicates and matches the database's key order", async () => {
-    const seen: string[] = [];
-    for (let page = 1; page <= 4; page++) {
-      const r = await list(owner, W1, { page: String(page), from: "2026-11-20", to: "2026-11-20" });
-      seen.push(...r.rows.map((x) => x.source_url));
-      if (!r.hasNext) break;
+describe("keyset pagination and the bounded window", () => {
+  const RANGE = { from: "2026-11-20", to: "2026-11-20" };
+  const cursorOf = (row: { created_at: string; project_id: string; source_url: string }, dir: "older" | "newer") =>
+    encodeCursor({ dir, createdAt: row.created_at, projectId: row.project_id, sourceUrl: row.source_url });
+  const expectedOrder = () => psql(`select source_url from public.sports_news_items where workspace_id='${W1}' and created_at >= '2026-11-20T00:00:00+04' and created_at < '2026-11-21T00:00:00+04' order by created_at desc, project_id desc, source_url desc`).split("\n");
+
+  it("walks 60 identical-timestamp rows 25/25/10 with no gaps or duplicates, in exactly the database's key order", async () => {
+    const seen: string[] = [], sizes: number[] = [];
+    let params: Record<string, string> = { ...RANGE };
+    for (let i = 0; i < 5; i++) {
+      const r = await list(owner, W1, params);
+      sizes.push(r.rows.length); seen.push(...r.rows.map((x) => x.source_url));
+      expect(r.atFirstPage).toBe(i === 0);
+      expect(r.hasNewer).toBe(i > 0);
+      if (!r.hasOlder) break;
+      params = { ...RANGE, cursor: cursorOf(r.rows[r.rows.length - 1], "older") };
     }
-    expect(seen).toHaveLength(60);
+    expect(sizes).toEqual([25, 25, 10]);
     expect(new Set(seen).size).toBe(60);
-    const expected = psql(`select source_url from public.sports_news_items where workspace_id='${W1}' and created_at >= '2026-11-20T00:00:00+04' and created_at < '2026-11-21T00:00:00+04' order by created_at desc, project_id desc, source_url desc`).split("\n");
-    expect(seen).toEqual(expected); // exactly the database's total order, page after page
+    expect(seen).toEqual(expectedOrder());
   });
-  it("is stable across repeated reads (same page twice)", async () => {
-    const a = await list(owner, W1, { page: "2", sort: "score" }), b = await list(owner, W1, { page: "2", sort: "score" });
+  it("walking back with the newer cursor returns the same pages in the same order", async () => {
+    const expected = expectedOrder();
+    const last = await list(owner, W1, { ...RANGE, cursor: cursorOf({ ...(await list(owner, W1, RANGE)).rows[24] }, "older") });
+    const mid = await list(owner, W1, { ...RANGE, cursor: cursorOf(last.rows[last.rows.length - 1], "older") }); // rows 50..59
+    expect(mid.rows.map((r) => r.source_url)).toEqual(expected.slice(50, 60));
+    const back = await list(owner, W1, { ...RANGE, cursor: cursorOf(mid.rows[0], "newer") });
+    expect(back.rows.map((r) => r.source_url)).toEqual(expected.slice(25, 50));
+    expect(back.hasNewer && back.hasOlder).toBe(true);
+    const first = await list(owner, W1, { ...RANGE, cursor: cursorOf(back.rows[0], "newer") });
+    expect(first.rows.map((r) => r.source_url)).toEqual(expected.slice(0, 25));
+    expect(first.hasNewer).toBe(false); // nothing newer than the very first row
+  });
+  it("cursor URLs with commas, parentheses and quotes cannot alter the filter (long-URL rows page correctly)", async () => {
+    const odd = { created_at: "2026-11-20T10:00:00+00:00", project_id: P1, source_url: 'https://tuoitre.vn/a,b)(c"d\\e.htm' };
+    const r = await list(owner, W1, { ...RANGE, cursor: cursorOf(odd, "older") });
+    expect(r.rows.length).toBeGreaterThan(0);
+    for (const row of r.rows) expect(row.source_url < odd.source_url).toBe(true);
+  });
+  it("is stable across repeated reads (same cursor twice)", async () => {
+    const c = cursorOf((await list(owner, W1, RANGE)).rows[24], "older");
+    const a = await list(owner, W1, { ...RANGE, cursor: c }), b = await list(owner, W1, { ...RANGE, cursor: c });
     expect(a.rows.map((r) => r.source_url)).toEqual(b.rows.map((r) => r.source_url));
   });
-  it("score sort is non-increasing", async () => {
-    const r = await list(owner, W1, { sort: "score" });
-    const s = r.rows.map((x) => x.score);
-    expect(s).toEqual([...s].sort((x, y) => y - x));
+  it("default window is 7 days, 30 days shows the 20-day-old row, older rows stay stored and reachable by an explicit range", async () => {
+    const has = async (params: Record<string, string>, title: string) => (await list(owner, W1, { q: title, ...params })).rows.some((r) => r.title === title);
+    expect(await has({}, "Tin old20")).toBe(false);
+    expect(await has({ days: "30" }, "Tin old20")).toBe(true);
+    expect(await has({ days: "30" }, "Tin old40")).toBe(false);
+    const day = (n: number) => new Date(Date.now() - n * 86_400_000 + 4 * 3_600_000).toISOString().slice(0, 10);
+    expect(await has({ from: day(41), to: day(39) }, "Tin old40")).toBe(true);
+    expect(psql(`select count(*) from public.sports_news_items where workspace_id='${W1}' and source_url like '%old40.htm'`)).toBe("1");
   });
   it("project scope returns the same rows as workspace scope for the football project", async () => {
     const a = await list(owner, W1, {}), b = await list(owner, W1, {}, P1);
     expect(b.rows.map((r) => r.source_url)).toEqual(a.rows.map((r) => r.source_url));
     expect((await list(owner, W1, {}, P2)).rows).toHaveLength(0);
+  });
+  it("a filtered, cursor-paged status walk shows each matching post once", async () => {
+    const r = await list(owner, W1, { status: "rejected" });
+    expect(r.rows.filter((x) => x.title === "Tin rejected")).toHaveLength(1);
   });
 });
 

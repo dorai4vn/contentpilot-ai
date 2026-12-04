@@ -1,51 +1,61 @@
 import { describe, expect, it } from "vitest";
 
-import { newsroomHref, parseDubaiDay, parseNewsroomQuery, sanitizeSearch } from "./newsroom-query";
+import { decodeCursor, encodeCursor, newsroomHref, parseDubaiDay, parseNewsroomQuery, sanitizeSearch } from "./newsroom-query";
 
-const parse = (raw: Record<string, string | string[] | undefined>) => parseNewsroomQuery(raw);
+// 2026-12-04 10:00 Dubai = 06:00 UTC
+const NOW = Date.parse("2026-12-04T06:00:00Z");
+const parse = (raw: Record<string, string | string[] | undefined>) => parseNewsroomQuery(raw, NOW);
+const CURSOR = { dir: "older" as const, createdAt: "2026-12-03T21:30:00.123456+00:00", projectId: "7c100000-0000-0000-0000-000000000001", sourceUrl: "https://tuoitre.vn/a,b(c).htm" };
 
 describe("parseNewsroomQuery", () => {
-  it("defaults: newest, page 1, no filters, nothing rejected", () => {
+  it("defaults to the visible 7 Dubai-day window, open-ended, no cursor, nothing rejected", () => {
     const { query, rejected } = parse({});
     expect(rejected).toEqual([]);
-    expect(query).toMatchObject({ q: null, source: null, status: null, sort: "newest", page: 1, minScore: null, maxScore: null, fromInstant: null });
+    expect(query).toMatchObject({ q: null, source: null, status: null, cursor: null, days: 7, from: "2026-11-28", to: null, toInstant: null });
+    expect(query.fromInstant).toBe("2026-11-27T20:00:00.000Z");
   });
 
-  it("converts Dubai calendar days to UTC instants (UTC+4, end exclusive)", () => {
+  it("uses the Dubai calendar day, not UTC, around midnight", () => {
+    // 2026-12-03 21:00 UTC is already 04/12 01:00 in Dubai
+    expect(parseNewsroomQuery({}, Date.parse("2026-12-03T21:00:00Z")).query.from).toBe("2026-11-28");
+    expect(parseNewsroomQuery({}, Date.parse("2026-12-03T19:00:00Z")).query.from).toBe("2026-11-27");
+  });
+
+  it("accepts the 30 day preset and rejects other day counts", () => {
+    expect(parse({ days: "30" }).query).toMatchObject({ days: 30, from: "2026-11-05" });
+    expect(parse({ days: "90" })).toMatchObject({ rejected: ["days"], query: { days: 7 } });
+    expect(parse({ days: "7abc" }).rejected).toEqual(["days"]);
+  });
+
+  it("converts an explicit Dubai range to UTC instants (UTC+4, end exclusive)", () => {
     const { query } = parse({ from: "2026-12-03", to: "2026-12-03" });
+    expect(query).toMatchObject({ days: null, from: "2026-12-03", to: "2026-12-03" });
     expect(query.fromInstant).toBe("2026-12-02T20:00:00.000Z");
     expect(query.toInstant).toBe("2026-12-03T20:00:00.000Z");
   });
 
-  it("rejects impossible dates, reversed and over-long ranges", () => {
+  it("allows exactly 30 days and rejects 31, reversed and impossible dates (falls back to the default window)", () => {
+    expect(parse({ from: "2026-11-01", to: "2026-11-30" }).rejected).toEqual([]);
+    for (const raw of [{ from: "2026-11-01", to: "2026-12-01" }, { from: "2026-12-05", to: "2026-12-01" }, { from: "2024-01-01", to: "2026-01-01" }]) {
+      const r = parse(raw);
+      expect(r.rejected).toEqual(["from", "to"]);
+      expect(r.query).toMatchObject({ days: 7, to: null });
+    }
     expect(parseDubaiDay("2026-02-31")).toBeNull();
-    expect(parseDubaiDay("2026-13-01")).toBeNull();
     expect(parse({ from: "2026-02-31" }).rejected).toEqual(["from"]);
-    const reversed = parse({ from: "2026-12-05", to: "2026-12-01" });
-    expect(reversed.rejected).toEqual(["from", "to"]);
-    expect(reversed.query.fromInstant).toBeNull();
-    expect(parse({ from: "2024-01-01", to: "2026-01-01" }).rejected).toEqual(["from", "to"]);
   });
 
-  it("validates score range and rejects out-of-range, malformed and reversed", () => {
-    expect(parse({ min: "7.5", max: "9" }).query).toMatchObject({ minScore: 7.5, maxScore: 9 });
-    expect(parse({ min: "11" }).rejected).toEqual(["min"]);
-    expect(parse({ max: "abc" }).rejected).toEqual(["max"]);
-    expect(parse({ min: "8", max: "3" }).rejected).toEqual(["min", "max"]);
+  it("derives the missing bound so the window stays bounded to 30 days", () => {
+    expect(parse({ from: "2026-11-01" }).query).toMatchObject({ days: null, from: "2026-11-01", to: "2026-11-30" });
+    expect(parse({ to: "2026-11-30" }).query).toMatchObject({ days: null, from: "2026-11-01", to: "2026-11-30" });
   });
 
-  it("only accepts catalogue sources, known statuses and sorts", () => {
+  it("only accepts catalogue sources and known statuses; removed params (sort/min/max/page) are ignored", () => {
     expect(parse({ source: "tuoitre.vn" }).query.source).toBe("tuoitre.vn");
     expect(parse({ source: "evil.example" }).rejected).toEqual(["source"]);
     expect(parse({ status: "pending" }).query.status).toBe("pending");
     expect(parse({ status: "pending);drop" }).rejected).toEqual(["status"]);
-    expect(parse({ sort: "random" }).rejected).toEqual(["sort"]);
-  });
-
-  it("bounds the page number", () => {
-    expect(parse({ page: "3" }).query.page).toBe(3);
-    for (const bad of ["0", "-1", "1.5", "201", "99999999", "x"]) expect(parse({ page: bad }).rejected).toEqual(["page"]);
-    expect(parse({ page: ["2", "9"] }).query.page).toBe(2);
+    expect(parse({ sort: "score", min: "9", page: "7" }).rejected).toEqual([]);
   });
 
   it("strips filter/LIKE syntax from search text and caps its length", () => {
@@ -55,10 +65,24 @@ describe("parseNewsroomQuery", () => {
     expect(parse({ q: "%%__" }).query.q).toBeNull();
   });
 
-  it("builds stable links that drop defaults", () => {
-    const { query } = parse({ q: "salah", status: "sent", page: "2" });
-    expect(newsroomHref("/n", query)).toBe("/n?q=salah&status=sent&page=2");
-    expect(newsroomHref("/n", query, { page: 1 })).toBe("/n?q=salah&status=sent");
+  it("round-trips a cursor and rejects anything malformed", () => {
+    const enc = encodeCursor(CURSOR);
+    expect(decodeCursor(enc)).toEqual(CURSOR);
+    expect(parse({ cursor: enc }).query.cursor).toEqual(CURSOR);
+    const bad = (v: unknown) => `o.${Buffer.from(JSON.stringify(v)).toString("base64url")}`;
+    for (const c of ["", "x", "o.", "o.!!", "z.AAAA", bad(["nope", CURSOR.projectId, CURSOR.sourceUrl]), bad([CURSOR.createdAt, "not-a-uuid", CURSOR.sourceUrl]),
+      bad([CURSOR.createdAt, CURSOR.projectId, "javascript:alert(1)"]), bad([CURSOR.createdAt, CURSOR.projectId]), bad({}), "o." + "A".repeat(4000)]) {
+      expect(decodeCursor(c)).toBeNull();
+    }
+    expect(parse({ cursor: "garbage" })).toMatchObject({ rejected: ["cursor"], query: { cursor: null } });
+  });
+
+  it("builds stable links that drop defaults and drop the cursor when a filter changes", () => {
+    const { query } = parse({ q: "salah", status: "sent", cursor: encodeCursor(CURSOR) });
+    expect(newsroomHref("/n", query)).toBe("/n?q=salah&status=sent");
+    expect(newsroomHref("/n", query, { cursor: CURSOR })).toBe(`/n?q=salah&status=sent&cursor=${encodeURIComponent(encodeCursor(CURSOR))}`);
     expect(newsroomHref("/n", parse({}).query)).toBe("/n");
+    expect(newsroomHref("/n", parse({ days: "30" }).query)).toBe("/n?days=30");
+    expect(newsroomHref("/n", parse({ from: "2026-11-01", to: "2026-11-10" }).query)).toBe("/n?from=2026-11-01&to=2026-11-10");
   });
 });

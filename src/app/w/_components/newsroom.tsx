@@ -3,10 +3,10 @@ import Link from "next/link";
 
 import { DEDUP_REASON_LABELS, decisionLabel } from "@/lib/sports-news/newsroom-model";
 import {
-  NEWSROOM_SOURCES, NEWSROOM_STATUSES, STATUS_LABELS, newsroomHref, type NewsroomQuery,
+  NEWSROOM_DAY_OPTIONS, NEWSROOM_DEFAULT_DAYS, NEWSROOM_MAX_RANGE_DAYS, NEWSROOM_SOURCES, NEWSROOM_STATUSES, STATUS_LABELS, newsroomHref, type NewsroomQuery,
 } from "@/lib/sports-news/newsroom-query";
 import { formatDubaiStamp } from "@/lib/sports-news/dubai-time";
-import type { NewsroomPage } from "../_lib/football-news";
+import type { NewsroomPage, NewsroomRow } from "../_lib/football-news";
 import { NewsroomThumb } from "./newsroom-thumb";
 
 const stamp = (iso: string) => {
@@ -14,23 +14,29 @@ const stamp = (iso: string) => {
   return Number.isFinite(t) ? `${formatDubaiStamp(t)} (Dubai)` : "—";
 };
 
-/** GET form: filters live in the URL, work without JS, and every submit resets to page 1. */
+const dayLabel = (day: string) => day.split("-").reverse().slice(0, 2).join("/");
+/** The visible window, spelled out so nobody mistakes it for the whole archive. */
+export function newsroomScope(query: NewsroomQuery): string {
+  return query.days !== null
+    ? `${query.days} ngày gần nhất (từ ${dayLabel(query.from)}, giờ Dubai)`
+    : `${dayLabel(query.from)} → ${dayLabel(query.to ?? query.from)} (giờ Dubai)`;
+}
+
+/** GET form: filters live in the URL, work without JS, and every submit drops the cursor (back to the newest page). */
 export function NewsroomFilters({ query, action }: { query: NewsroomQuery; action: string }) {
-  const active = query.q || query.source || query.from || query.to || query.minScore !== null || query.maxScore !== null || query.status || query.sort !== "newest";
+  const active = query.q || query.source || query.days !== NEWSROOM_DEFAULT_DAYS || query.status;
   return (
     <form method="get" action={action} className="cp-filters" role="search" aria-label="Lọc tin">
       <label className="cp-field cp-field-wide"><span>Tìm kiếm</span>
         <span className="cp-search"><Search size={14} aria-hidden="true" /><input type="search" name="q" defaultValue={query.q ?? ""} maxLength={80} placeholder="Tiêu đề hoặc liên kết" /></span></label>
       <label className="cp-field"><span>Nguồn</span>
         <select name="source" defaultValue={query.source ?? ""}><option value="">Tất cả</option>{NEWSROOM_SOURCES.map((s) => <option key={s.host} value={s.host}>{s.name} ({s.host})</option>)}</select></label>
-      <label className="cp-field"><span>Từ ngày (Dubai)</span><input type="date" name="from" defaultValue={query.from ?? ""} /></label>
-      <label className="cp-field"><span>Đến ngày (Dubai)</span><input type="date" name="to" defaultValue={query.to ?? ""} /></label>
-      <label className="cp-field cp-field-narrow"><span>Điểm từ</span><input type="number" name="min" min={0} max={10} step={0.1} defaultValue={query.minScore ?? ""} /></label>
-      <label className="cp-field cp-field-narrow"><span>Điểm đến</span><input type="number" name="max" min={0} max={10} step={0.1} defaultValue={query.maxScore ?? ""} /></label>
+      <label className="cp-field"><span>Phạm vi</span>
+        <select name="days" defaultValue={String(query.days ?? NEWSROOM_DEFAULT_DAYS)}>{NEWSROOM_DAY_OPTIONS.map((d) => <option key={d} value={d}>{d} ngày gần nhất</option>)}</select></label>
+      <label className="cp-field"><span>Hoặc từ ngày (Dubai)</span><input type="date" name="from" defaultValue={query.days === null ? query.from : ""} /></label>
+      <label className="cp-field"><span>Đến ngày (tối đa {NEWSROOM_MAX_RANGE_DAYS} ngày)</span><input type="date" name="to" defaultValue={query.days === null ? query.to ?? "" : ""} /></label>
       <label className="cp-field"><span>Xuất bản</span>
         <select name="status" defaultValue={query.status ?? ""}><option value="">Tất cả</option>{NEWSROOM_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}</select></label>
-      <label className="cp-field"><span>Sắp xếp</span>
-        <select name="sort" defaultValue={query.sort}><option value="newest">Mới nhất</option><option value="score">Điểm cao nhất</option></select></label>
       <div className="cp-filter-actions">
         <button type="submit" className="football-action">Lọc</button>
         {active ? <Link href={action} className="cp-clear">Xoá lọc</Link> : null}
@@ -41,7 +47,7 @@ export function NewsroomFilters({ query, action }: { query: NewsroomQuery; actio
 
 export function NewsroomList({ page, workspaceId }: { page: NewsroomPage; workspaceId: string }) {
   if (!page.rows.length) {
-    return <div className="football-empty">{page.page > 1 ? "Không còn tin ở trang này." : "Không có tin nào khớp bộ lọc."}</div>;
+    return <div className="football-empty">{page.atFirstPage ? "Không có tin nào khớp bộ lọc trong phạm vi đang xem." : "Không còn tin ở trang này."}</div>;
   }
   return (
     <ul className="football-news-list" aria-label="Danh sách tin">
@@ -106,12 +112,15 @@ function Evidence({ row }: { row: NewsroomPage["rows"][number] }) {
 }
 
 export function NewsroomPager({ page, query, base }: { page: NewsroomPage; query: NewsroomQuery; base: string }) {
-  if (page.page === 1 && !page.hasNext) return null;
+  const first = page.rows[0], last = page.rows[page.rows.length - 1];
+  const cursor = (row: NewsroomRow, dir: "older" | "newer") => ({ dir, createdAt: row.created_at, projectId: row.project_id, sourceUrl: row.source_url });
+  const newer = page.hasNewer ? (first ? newsroomHref(base, query, { cursor: cursor(first, "newer") }) : newsroomHref(base, query)) : null;
+  const older = page.hasOlder && last ? newsroomHref(base, query, { cursor: cursor(last, "older") }) : null;
+  if (!newer && !older) return null;
   return (
     <nav className="cp-pager" aria-label="Phân trang">
-      {page.page > 1 ? <Link rel="prev" href={newsroomHref(base, query, { page: page.page - 1 })}><ChevronLeft size={14} aria-hidden="true" /> Trước</Link> : <span aria-disabled="true">Trước</span>}
-      <span aria-current="page">Trang {page.page}</span>
-      {page.hasNext ? <Link rel="next" href={newsroomHref(base, query, { page: page.page + 1 })}>Sau <ChevronRight size={14} aria-hidden="true" /></Link> : <span aria-disabled="true">Sau</span>}
+      {newer ? <Link rel="prev" href={newer}><ChevronLeft size={14} aria-hidden="true" /> Mới hơn</Link> : <span aria-disabled="true">Mới hơn</span>}
+      {older ? <Link rel="next" href={older}>Cũ hơn <ChevronRight size={14} aria-hidden="true" /></Link> : <span aria-disabled="true">Cũ hơn</span>}
     </nav>
   );
 }

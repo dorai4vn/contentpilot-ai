@@ -54,7 +54,7 @@ export async function recentEventDecisions(workspaceId: string, limit: number) {
 /* ------------------------------------------------------------------ CP02 Newsroom ------------------------------------------------------------------ */
 
 export type NewsroomRow = {
-  source_url: string; host: string; title: string; score: number; created_at: string;
+  source_url: string; project_id: string; host: string; title: string; score: number; created_at: string;
   post_id: string | null; has_image: boolean; event_key: string | null;
   evidence: ScoreEvidence | null; publication: PublicationBadge[]; dedup: DedupEntry[];
   /** false when the request/delivery batch hit its cap: the badges may be missing states (never shown as complete). */
@@ -62,7 +62,8 @@ export type NewsroomRow = {
   /** Total dedup records found (the list shows at most DEDUP_SHOWN); dedupComplete=false when a batch hit its cap. */
   dedupTotal: number; dedupComplete: boolean;
 };
-export type NewsroomPage = { rows: NewsroomRow[]; hasNext: boolean; page: number };
+/** `hasOlder`/`hasNewer`: whether rows exist beyond this page in the visible window (newest-first order). */
+export type NewsroomPage = { rows: NewsroomRow[]; hasOlder: boolean; hasNewer: boolean; atFirstPage: boolean };
 
 export const DEDUP_SHOWN = 5;
 const PUBLICATION_BATCH_CAP = 500;
@@ -71,6 +72,8 @@ const DEDUP_BATCH_CAP = 200;
 const URL_CHUNK_CHARS = 6000;
 
 const LIST_COLUMNS = "source_url,project_id,score,has_image,assessment,created_at,post_id,event_key";
+/** PostgREST filter value in double quotes, so commas/parentheses in URLs cannot change the filter structure. */
+const quoteValue = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 const hostOf = (url: string) => { try { return new URL(url).hostname; } catch { return "—"; } };
 const asObject = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
@@ -96,9 +99,9 @@ export function sortDedup(entries: DedupEntry[]): DedupEntry[] {
 }
 
 /**
- * One page of the Newsroom, newest first (or by score), deterministic: the order always ends with the primary key.
- * Never selects `image_base64` (only the generated `has_image` flag). Page size + 1 rows tell whether a next page exists
- * without a COUNT. Publication state and dedup history for the page are read with batched queries (bounded count, no N+1).
+ * One page of the Newsroom, newest first inside a bounded Dubai-day window, keyset-paginated (no offsets): the order always ends with the primary key.
+ * Never selects `image_base64` (only the generated `has_image` flag). Page size + 1 rows tell whether more rows exist
+ * in the reading direction without a COUNT. Publication state and dedup history for the page are read with batched queries (bounded count, no N+1).
  * A batch that hits its cap is reported as incomplete instead of being shown as complete.
  * `projectId` (the configured Football HUB project, when known) lets Postgres use the existing (project_id, created_at) index.
  * RLS applies (user client). Throws a generic error on any read failure.
@@ -113,10 +116,14 @@ export async function listNewsroom(workspaceId: string, query: NewsroomQuery, op
   if (projectId) q = q.eq("project_id", projectId);
 
   if (query.source) { const s = NEWSROOM_SOURCES.find((x) => x.host === query.source); if (s) q = q.like("source_url", `${s.origin}/%`); }
-  if (query.fromInstant) q = q.gte("created_at", query.fromInstant);
+  q = q.gte("created_at", query.fromInstant);
   if (query.toInstant) q = q.lt("created_at", query.toInstant);
-  if (query.minScore !== null) q = q.gte("score", query.minScore);
-  if (query.maxScore !== null) q = q.lte("score", query.maxScore);
+  const cur = query.cursor;
+  if (cur) {
+    // Row-value comparison on the sort key (created_at, project_id, source_url); `o`lder = after the cursor, `n`ewer = before it.
+    const op = cur.dir === "older" ? "lt" : "gt", t = quoteValue(cur.createdAt), p = quoteValue(cur.projectId), u = quoteValue(cur.sourceUrl);
+    q = q.or(`created_at.${op}.${t},and(created_at.eq.${t},project_id.${op}.${p}),and(created_at.eq.${t},project_id.eq.${p},source_url.${op}.${u})`);
+  }
   if (query.q) q = q.or(`assessment->>title.ilike.*${query.q}*,source_url.ilike.*${query.q}*`);
   if (query.status === "sent") q = q.eq("content_posts.publish_deliveries.status", "succeeded");
   else if (query.status === "failed") q = q.eq("content_posts.publish_deliveries.status", "failed");
@@ -125,16 +132,15 @@ export async function listNewsroom(workspaceId: string, query: NewsroomQuery, op
     if (query.status === "pending") q = q.gt("content_posts.content_publish_requests.expires_at", new Date(now).toISOString());
   }
 
-  q = query.sort === "score"
-    ? q.order("score", { ascending: false }).order("created_at", { ascending: false })
-    : q.order("created_at", { ascending: false });
-  q = q.order("project_id", { ascending: false }).order("source_url", { ascending: false });
+  const asc = cur?.dir === "newer"; // reading backwards: fetch the nearest newer rows, then flip to newest-first
+  q = q.order("created_at", { ascending: asc }).order("project_id", { ascending: asc }).order("source_url", { ascending: asc });
 
-  const offset = (query.page - 1) * NEWSROOM_PAGE_SIZE;
-  const { data, error } = await q.range(offset, offset + NEWSROOM_PAGE_SIZE);
+  const { data, error } = await q.limit(NEWSROOM_PAGE_SIZE + 1);
   if (error || !data) throw new Error("newsroom_read_failed");
-  const items = data as unknown as Record<string, unknown>[];
-  const pageItems = items.slice(0, NEWSROOM_PAGE_SIZE);
+  const fetched = data as unknown as Record<string, unknown>[];
+  const more = fetched.length > NEWSROOM_PAGE_SIZE;
+  const pageItems = fetched.slice(0, NEWSROOM_PAGE_SIZE);
+  if (asc) pageItems.reverse();
 
   const postIds = pageItems.flatMap((i) => (typeof i.post_id === "string" ? [i.post_id] : []));
   const urls = pageItems.map((i) => String(i.source_url));
@@ -167,14 +173,15 @@ export async function listNewsroom(workspaceId: string, query: NewsroomQuery, op
       ...(eventKey ? (matchesByKey.get(eventKey) ?? []) : []).filter((m) => m.source_url !== url).map((m) => ({ decision: m.decision, source_url: m.source_url, created_at: m.created_at, reasons: parseReasonCodes(m.reasons), role: "skipped_duplicate" as const })),
     ]);
     return {
-      source_url: url, host: hostOf(url), title: typeof a.title === "string" && a.title.trim() ? a.title : url, score: Number(i.score),
+      source_url: url, project_id: String(i.project_id), host: hostOf(url), title: typeof a.title === "string" && a.title.trim() ? a.title : url, score: Number(i.score),
       created_at: String(i.created_at), post_id: postId, has_image: i.has_image === true && postId !== null, event_key: eventKey,
       evidence: scoreEvidence(i.assessment), publication: postId ? publicationBadges(reqBy.get(postId) ?? [], delBy.get(postId) ?? [], now) : [],
       publicationComplete: postId ? publicationComplete : true,
       dedup: all.slice(0, DEDUP_SHOWN), dedupTotal: all.length, dedupComplete: urlComplete && (eventKey ? keyComplete : true),
     };
   });
-  return { rows, hasNext: items.length > NEWSROOM_PAGE_SIZE, page: query.page };
+  // The cursor row itself exists on the other side (it was on the page the reader came from), unless it was deleted meanwhile.
+  return { rows, hasOlder: asc ? cur !== null : more, hasNewer: asc ? more : cur !== null, atFirstPage: cur === null };
 }
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {

@@ -5,9 +5,11 @@
 import { sportsFeeds } from "./sources";
 
 export const NEWSROOM_PAGE_SIZE = 25;
-export const NEWSROOM_MAX_PAGE = 200;
 export const NEWSROOM_MAX_SEARCH = 80;
-export const NEWSROOM_MAX_RANGE_DAYS = 366;
+/** Owner-approved scope (CP02 reset): a bounded operational window, never the whole archive. */
+export const NEWSROOM_DAY_OPTIONS = [7, 30] as const;
+export const NEWSROOM_DEFAULT_DAYS = 7;
+export const NEWSROOM_MAX_RANGE_DAYS = 30;
 
 const DUBAI_OFFSET_MS = 4 * 3_600_000;
 const DAY_MS = 86_400_000;
@@ -15,8 +17,6 @@ const DAY_MS = 86_400_000;
 /** Publication status filter values; each maps to REAL rows (content_publish_requests / publish_deliveries). */
 export const NEWSROOM_STATUSES = ["pending", "approved", "rejected", "cancelled", "sent", "failed"] as const;
 export type NewsroomStatus = (typeof NEWSROOM_STATUSES)[number];
-export const NEWSROOM_SORTS = ["newest", "score"] as const;
-export type NewsroomSort = (typeof NEWSROOM_SORTS)[number];
 
 /** Source options come from the fixed RSS catalogue; the stored `source_url` is matched by origin prefix. */
 export const NEWSROOM_SOURCES = [...new Map(sportsFeeds.map((feed) => {
@@ -24,18 +24,20 @@ export const NEWSROOM_SOURCES = [...new Map(sportsFeeds.map((feed) => {
   return [new URL(feed.url).hostname, { host: new URL(feed.url).hostname, origin, name: feed.name }] as const;
 })).values()];
 
+/** Keyset position: the last row the reader saw. `older` = rows after it (newest-first order), `newer` = rows before it. */
+export type NewsroomCursor = { dir: "older" | "newer"; createdAt: string; projectId: string; sourceUrl: string };
+
 export type NewsroomQuery = {
   q: string | null;
   source: string | null; // host
-  from: string | null; // YYYY-MM-DD (Dubai)
-  to: string | null;
-  fromInstant: string | null; // inclusive UTC ISO
+  /** Visible window, Asia/Dubai calendar days. `days` is set for the rolling presets, null for an explicit range. */
+  days: number | null;
+  from: string; // YYYY-MM-DD (Dubai), always resolved
+  to: string | null; // null = open-ended (presets)
+  fromInstant: string; // inclusive UTC ISO
   toInstant: string | null; // exclusive UTC ISO
-  minScore: number | null;
-  maxScore: number | null;
   status: NewsroomStatus | null;
-  sort: NewsroomSort;
-  page: number;
+  cursor: NewsroomCursor | null;
 };
 
 type Raw = Record<string, string | string[] | undefined>;
@@ -59,19 +61,32 @@ export function dubaiDayOf(epoch: number): string {
   return new Date(epoch + DUBAI_OFFSET_MS).toISOString().slice(0, 10);
 }
 
-function parseScore(value: string | undefined): number | null | undefined {
-  if (value === undefined) return undefined;
-  if (!/^\d{1,2}(\.\d)?$/.test(value)) return null;
-  const n = Number(value);
-  return n >= 0 && n <= 10 ? n : null;
-}
-
 /** Characters that would be syntax in a PostgREST filter or a LIKE pattern are removed from free text. */
 export function sanitizeSearch(value: string): string {
   return value.normalize("NFC").replace(/[\u0000-\u001f\u007f%_\\*,()"'`:;<>=&|]/g, " ").replace(/\s+/g, " ").trim().slice(0, NEWSROOM_MAX_SEARCH);
 }
 
-export function parseNewsroomQuery(raw: Raw): { query: NewsroomQuery; rejected: string[] } {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PG_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/;
+
+export function encodeCursor(c: NewsroomCursor): string {
+  return `${c.dir === "older" ? "o" : "n"}.${Buffer.from(JSON.stringify([c.createdAt, c.projectId, c.sourceUrl])).toString("base64url")}`;
+}
+
+/** Strictly validated: anything unexpected is null (the caller reports it and shows the first page). */
+export function decodeCursor(value: string): NewsroomCursor | null {
+  const m = /^([on])\.([A-Za-z0-9_-]{1,3000})$/.exec(value);
+  if (!m) return null;
+  try {
+    const [createdAt, projectId, sourceUrl] = JSON.parse(Buffer.from(m[2], "base64url").toString("utf8")) as unknown[];
+    if (typeof createdAt !== "string" || !PG_TIMESTAMP.test(createdAt) || !Number.isFinite(Date.parse(createdAt))) return null;
+    if (typeof projectId !== "string" || !UUID.test(projectId)) return null;
+    if (typeof sourceUrl !== "string" || sourceUrl.length > 2048 || !/^https?:\/\//.test(sourceUrl)) return null;
+    return { dir: m[1] === "o" ? "older" : "newer", createdAt, projectId, sourceUrl };
+  } catch { return null; }
+}
+
+export function parseNewsroomQuery(raw: Raw, now: number = Date.now()): { query: NewsroomQuery; rejected: string[] } {
   const rejected: string[] = [];
   const reject = (name: string) => { rejected.push(name); return null; };
 
@@ -81,59 +96,59 @@ export function parseNewsroomQuery(raw: Raw): { query: NewsroomQuery; rejected: 
   const rawSource = first(raw.source);
   const source = rawSource === undefined ? null : NEWSROOM_SOURCES.some((s) => s.host === rawSource) ? rawSource : reject("source");
 
-  const rawFrom = first(raw.from), rawTo = first(raw.to);
+  // Window: explicit range (<= 30 Dubai days) wins; otherwise a rolling 7 / 30 day preset (default 7).
+  const rawFrom = first(raw.from), rawTo = first(raw.to), rawDays = first(raw.days);
   let fromDay = rawFrom === undefined ? null : parseDubaiDay(rawFrom);
   let toDay = rawTo === undefined ? null : parseDubaiDay(rawTo);
   if (rawFrom !== undefined && fromDay === null) reject("from");
   if (rawTo !== undefined && toDay === null) reject("to");
-  if (fromDay !== null && toDay !== null && (toDay < fromDay || (toDay - fromDay) / DAY_MS >= NEWSROOM_MAX_RANGE_DAYS)) {
-    reject("from"); reject("to"); fromDay = null; toDay = null;
-  }
+  const maxSpan = (NEWSROOM_MAX_RANGE_DAYS - 1) * DAY_MS;
+  if (fromDay !== null && toDay !== null && (toDay < fromDay || toDay - fromDay > maxSpan)) { reject("from"); reject("to"); fromDay = null; toDay = null; }
+  // One bound only: the other is derived so the visible window is always bounded and shown.
+  if (fromDay !== null && toDay === null && rawTo === undefined) toDay = fromDay + maxSpan;
+  if (toDay !== null && fromDay === null && rawFrom === undefined) fromDay = toDay - maxSpan;
 
-  const rawMin = parseScore(first(raw.min)), rawMax = parseScore(first(raw.max));
-  if (rawMin === null) reject("min");
-  if (rawMax === null) reject("max");
-  let minScore = rawMin ?? null, maxScore = rawMax ?? null;
-  if (minScore !== null && maxScore !== null && minScore > maxScore) { reject("min"); reject("max"); minScore = null; maxScore = null; }
+  let days: number | null = null;
+  if (fromDay === null || toDay === null) {
+    fromDay = toDay = null;
+    days = NEWSROOM_DEFAULT_DAYS;
+    if (rawDays !== undefined) {
+      const n = Number(rawDays);
+      if ((NEWSROOM_DAY_OPTIONS as readonly number[]).includes(n) && /^\d+$/.test(rawDays)) days = n; else reject("days");
+    }
+    fromDay = Date.UTC(...ymd(dubaiDayOf(now))) - (days - 1) * DAY_MS;
+  }
 
   const rawStatus = first(raw.status);
   const status = rawStatus === undefined ? null : (NEWSROOM_STATUSES as readonly string[]).includes(rawStatus) ? (rawStatus as NewsroomStatus) : reject("status");
 
-  const rawSort = first(raw.sort);
-  const sort: NewsroomSort = rawSort === undefined ? "newest" : (NEWSROOM_SORTS as readonly string[]).includes(rawSort) ? (rawSort as NewsroomSort) : (reject("sort"), "newest");
-
-  const rawPage = first(raw.page);
-  let page = 1;
-  if (rawPage !== undefined) {
-    const n = /^\d{1,4}$/.test(rawPage) ? Number(rawPage) : 0;
-    if (n >= 1 && n <= NEWSROOM_MAX_PAGE) page = n; else reject("page");
-  }
+  const rawCursor = first(raw.cursor);
+  const cursor = rawCursor === undefined ? null : decodeCursor(rawCursor) ?? reject("cursor");
 
   return {
     rejected,
     query: {
-      q, source,
-      from: fromDay === null ? null : rawFrom!, to: toDay === null ? null : rawTo!,
-      fromInstant: fromDay === null ? null : new Date(dubaiDayStartUtc(fromDay)).toISOString(),
+      q, source, days, status, cursor,
+      from: dubaiDayOf(dubaiDayStartUtc(fromDay)),
+      to: toDay === null ? null : dubaiDayOf(dubaiDayStartUtc(toDay)),
+      fromInstant: new Date(dubaiDayStartUtc(fromDay)).toISOString(),
       toInstant: toDay === null ? null : new Date(dubaiDayStartUtc(toDay) + DAY_MS).toISOString(),
-      minScore, maxScore, status, sort, page,
     },
   };
 }
 
-/** Query string for links (drops defaults), so pagination/filter links are stable. */
+const ymd = (day: string): [number, number, number] => { const [y, m, d] = day.split("-").map(Number); return [y, m - 1, d]; };
+
+/** Query string for links (drops defaults), so filter/cursor links are stable. Changing any filter drops the cursor. */
 export function newsroomHref(base: string, query: NewsroomQuery, patch: Partial<NewsroomQuery> = {}): string {
-  const next = { ...query, ...patch };
+  const next = { ...query, cursor: null, ...patch };
   const p = new URLSearchParams();
   if (next.q) p.set("q", next.q);
   if (next.source) p.set("source", next.source);
-  if (next.from) p.set("from", next.from);
-  if (next.to) p.set("to", next.to);
-  if (next.minScore !== null) p.set("min", String(next.minScore));
-  if (next.maxScore !== null) p.set("max", String(next.maxScore));
+  if (next.days === null) { p.set("from", next.from); if (next.to) p.set("to", next.to); }
+  else if (next.days !== NEWSROOM_DEFAULT_DAYS) p.set("days", String(next.days));
   if (next.status) p.set("status", next.status);
-  if (next.sort !== "newest") p.set("sort", next.sort);
-  if (next.page > 1) p.set("page", String(next.page));
+  if (next.cursor) p.set("cursor", encodeCursor(next.cursor));
   const s = p.toString();
   return s ? `${base}?${s}` : base;
 }

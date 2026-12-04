@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { sportsControlTarget } from "@/lib/sports-news/control-target";
 import { parseNewsroomQuery } from "@/lib/sports-news/newsroom-query";
-import { NewsroomFilters, NewsroomList, NewsroomPager } from "../../_components/newsroom";
+import { NewsroomFilters, NewsroomList, NewsroomPager, newsroomScope } from "../../_components/newsroom";
 import { SemanticEventLog } from "../../_components/semantic-event-log";
 import { listNewsroom, recentEventDecisions } from "../../_lib/football-news";
 import { loadWorkspace } from "../../_lib/load";
@@ -18,7 +18,7 @@ export default async function NewsFeedPage({ params, searchParams }: PageProps<"
   return (
     <div className="football-page">
       <div className="football-page-header">
-        <div><p className="football-eyebrow">Football HUB</p><h1>Newsroom</h1><p>Tin RSS đã ghi nhận, mới nhất trước. Ngày giờ theo múi giờ Dubai.</p></div>
+        <div><p className="football-eyebrow">Football HUB</p><h1>Newsroom</h1><p>Tin RSS đã ghi nhận, mới nhất trước, {newsroomScope(query)}. Tin cũ hơn vẫn được lưu — chọn khoảng ngày (tối đa 30 ngày) để xem.</p></div>
       </div>
       <section className="football-panel" aria-label="Tin RSS">
         <NewsroomFilters query={query} action={base} />

@@ -64,14 +64,22 @@ async function signUp(browser, label) {
   check((await a.page.locator(".cp-thumb-empty").count()) > 0, "rows without a stored photo show the honest fallback");
   check(a.errors.length === 0, "no page errors");
 
-  // filters + pagination in the URL
-  await a.page.goto(`${url}?min=9&sort=score`);
-  const scores = await a.page.locator(".football-score strong").allTextContents();
-  check(scores.length > 0 && scores.every((s) => Number(s) >= 9), "score filter + sort");
-  await a.page.goto(`${url}?page=2`);
-  check((await a.page.locator(".cp-news-row").count()) === 5, "page 2 shows the remaining 5 rows");
-  await a.page.goto(`${url}?page=999&status=bogus`);
+  // visible window + keyset pagination (Older / Newer) + filters in the URL
+  check(await a.page.getByText("7 ngày gần nhất (từ").first().isVisible(), "the visible 7-day window is stated");
+  check((await a.page.locator('input[name="min"], select[name="sort"]').count()) === 0, "no score filter / sort controls");
+  const firstTitle = (await a.page.locator(".cp-news-row h2").first().textContent()).trim();
+  await a.page.getByRole("link", { name: /Cũ hơn/ }).click();
+  await a.page.waitForURL(/cursor=o\./);
+  check((await a.page.locator(".cp-news-row").count()) === 5, "Older shows the remaining 5 rows");
+  check((await a.page.getByRole("link", { name: /Cũ hơn/ }).count()) === 0, "no Older link on the last page");
+  await a.page.getByRole("link", { name: /Mới hơn/ }).click();
+  await a.page.waitForURL((u) => !/cursor=/.test(u.search) || /cursor=n\./.test(u.search));
+  check((await a.page.locator(".cp-news-row").count()) === 25 && (await a.page.locator(".cp-news-row h2").first().textContent()).trim() === firstTitle, "Newer returns the same first page");
+  await a.page.goto(`${url}?q=${encodeURIComponent("Tin bóng đá 7")}&days=30`);
+  check((await a.page.locator(".cp-news-row").count()) === 1, "search within a 30-day window");
+  await a.page.goto(`${url}?days=90&cursor=garbage&status=bogus`);
   check(await a.page.getByText("Một số tham số lọc không hợp lệ").isVisible(), "invalid params are reported, not trusted");
+  check((await a.page.locator(".cp-news-row").count()) === 25, "invalid params fall back to the default window");
 
   // cross-workspace denial
   const postId = sql(`select post_id from public.sports_news_items where workspace_id='${a.wid}' and has_image order by created_at desc limit 1`);
