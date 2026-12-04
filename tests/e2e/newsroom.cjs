@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 /**
- * CP02 Newsroom browser test against the LOCAL stack (scripts/e2e-local.sh): real sign-up, real thumbnails from stored
- * photos, filters, cross-workspace denial, and thumbnail behaviour after sign-out (no cached image shown without auth).
+ * CP02 Newsroom browser test against the LOCAL stack (scripts/e2e-local.sh): real sign-up, text-only list with zero image requests, filters, cross-workspace denial, and the (unused-by-UI) thumb endpoint still isolating tenants and after sign-out.
  * Usage: BASE_URL=http://127.0.0.1:3100 LOCAL_DB_URL=postgres://... node tests/e2e/newsroom.cjs
  * Optional: CHROMIUM_PATH (system Chromium) and SHOT_DIR (screenshots, desktop/mobile × light/dark).
  */
@@ -52,38 +51,41 @@ async function signUp(browser, label) {
        insert into public.sports_news_items (workspace_id, project_id, source_url, headline_key, score, post_id, image_base64, created_at, assessment) values ${rows.join(",")};`);
 
   const url = `${BASE_URL}/w/${a.wid}/news`;
+  const imageRequests = [];
+  a.page.on("request", (r) => { if (r.url().includes("/api/sports-news/")) imageRequests.push(r.url()); });
   await a.page.goto(url);
-  await a.page.waitForSelector(".cp-news-row");
-  check((await a.page.locator(".cp-news-row").count()) === 25, "page 1 shows 25 rows");
-  // Thumbnails are lazy: scroll every one into view, then wait until each has decoded (or failed).
-  const thumbs = a.page.locator("img.cp-thumb");
-  for (let i = 0; i < (await thumbs.count()); i++) await thumbs.nth(i).scrollIntoViewIfNeeded();
-  await a.page.waitForFunction(() => [...document.querySelectorAll("img.cp-thumb")].every((e) => e.complete), null, { timeout: 15000 }).catch(() => {});
-  const imgs = await thumbs.evaluateAll((els) => els.map((e) => [e.naturalWidth, e.naturalHeight]));
-  check(imgs.length > 0 && imgs.every(([w, h]) => w === 96 && h === 96), `all ${imgs.length} thumbnails load (96x96 JPEG shown at 48px)`);
-  check((await a.page.locator(".cp-noimg").count()) > 0 && (await a.page.locator(".cp-thumb-empty").count()) === 0, "rows without a stored photo show the compact honest indicator (no empty thumbnail box)");
-  const heights = await a.page.locator(".cp-news-row").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
-  console.log(`row height px: min ${Math.min(...heights)} max ${Math.max(...heights)}`);
-  check(heights.filter((h) => h <= 110).length >= heights.length * 0.8, "typical collapsed desktop row is compact (<=110px incl. 2-line titles)");
+  await a.page.waitForSelector("tr.cp-trow");
+  check((await a.page.locator("tr.cp-trow").count()) === 25, "page 1 shows 25 rows");
+  // Text-only list: no image request of any kind may fire while loading and scrolling the list, though 3/4 of rows have stored photos.
+  await a.page.waitForLoadState("networkidle");
+  check((await a.page.locator("img").evaluateAll((els) => els.filter((e) => e.closest("table")).length)) === 0, "no <img> inside the list");
+  check(imageRequests.length === 0, `zero /api/sports-news requests while loading the default list (${imageRequests.length})`);
+  check((await a.page.locator("table.cp-table thead th").count()) === 6, "semantic table with 6 column headers");
+  const heights = await a.page.locator("tr.cp-trow").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  const sorted = [...heights].sort((x, y) => x - y);
+  console.log(`row height px: min ${sorted[0]} median ${sorted[Math.floor(sorted.length / 2)]} max ${sorted[sorted.length - 1]}`);
+  check(heights.filter((h) => h <= 48).length >= heights.length * 0.8, "typical desktop row <=48px");
+  const overflow = await a.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  check(!overflow, "no horizontal overflow on desktop");
   check(a.errors.length === 0, "no page errors");
 
   // visible window + keyset pagination (Older / Newer) + filters in the URL
   check(await a.page.getByText("7 ngày gần nhất (từ").first().isVisible(), "the visible 7-day window is stated");
   check((await a.page.locator('input[name="min"], select[name="sort"]').count()) === 0, "no score filter / sort controls");
-  const firstTitle = (await a.page.locator(".cp-news-row h2").first().textContent()).trim();
+  const firstTitle = (await a.page.locator("tr.cp-trow h2").first().textContent()).trim();
   await a.page.getByRole("link", { name: /Cũ hơn/ }).click();
   await a.page.waitForURL(/cursor=o\./);
-  check((await a.page.locator(".cp-news-row").count()) === 5, "Older shows the remaining 5 rows");
+  check((await a.page.locator("tr.cp-trow").count()) === 5, "Older shows the remaining 5 rows");
   check((await a.page.getByRole("link", { name: /Cũ hơn/ }).count()) === 0, "no Older link on the last page");
   await a.page.getByRole("link", { name: /Mới hơn/ }).click();
   await a.page.waitForURL((u) => !/cursor=/.test(u.search) || /cursor=n\./.test(u.search));
-  check((await a.page.locator(".cp-news-row").count()) === 25 && (await a.page.locator(".cp-news-row h2").first().textContent()).trim() === firstTitle, "Newer returns the same first page");
+  check((await a.page.locator("tr.cp-trow").count()) === 25 && (await a.page.locator("tr.cp-trow h2").first().textContent()).trim() === firstTitle, "Newer returns the same first page");
   await a.page.goto(`${url}?q=${encodeURIComponent("Tin bóng đá 7")}&days=30`);
-  check((await a.page.locator(".cp-news-row").count()) === 1, "search within a 30-day window");
+  check((await a.page.locator("tr.cp-trow").count()) === 1, "search within a 30-day window");
   await a.page.goto(`${url}?days=90&cursor=garbage&status=bogus`);
   const notice = a.page.locator("p.cp-notice");
   check((await notice.count()) === 1 && (await notice.isVisible()) && /days, status, cursor/.test(await notice.innerText()), "invalid params are reported, not trusted");
-  check((await a.page.locator(".cp-news-row").count()) === 25, "invalid params fall back to the default window");
+  check((await a.page.locator("tr.cp-trow").count()) === 25, "invalid params fall back to the default window");
 
   // cross-workspace denial
   const postId = sql(`select post_id from public.sports_news_items where workspace_id='${a.wid}' and has_image order by created_at desc limit 1`);
@@ -95,7 +97,7 @@ async function signUp(browser, label) {
   check((await b.context.request.get(thumb)).status() === 404, "member of ANOTHER workspace gets 404");
   check((await b.context.request.get(thumb, { headers: { "If-None-Match": own.headers().etag } })).status() === 404, "other workspace gets 404 even with a matching ETag");
   const other = await b.page.goto(`${url}`);
-  check(other.status() !== 200 || !(await b.page.locator(".cp-news-row").count()), "other workspace cannot read the Newsroom");
+  check(other.status() !== 200 || !(await b.page.locator("tr.cp-trow").count()), "other workspace cannot read the Newsroom");
 
   // screenshots
   if (SHOT_DIR) {
@@ -103,10 +105,12 @@ async function signUp(browser, label) {
     for (const [vp, w, h] of [["desktop", 1280, 900], ["mobile", 390, 844]]) for (const scheme of ["light", "dark"]) {
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, storageState: await a.context.storageState() });
       const p = await ctx.newPage(); await p.addInitScript((s) => localStorage.setItem("football-news-theme", s), scheme);
-      await p.goto(url); await p.waitForSelector(".cp-news-row");
-      const n = await p.locator("img.cp-thumb").count(); for (let i = 0; i < n; i++) await p.locator("img.cp-thumb").nth(i).scrollIntoViewIfNeeded();
-      await p.waitForFunction(() => [...document.querySelectorAll("img.cp-thumb")].every((e) => e.complete), null, { timeout: 15000 }).catch(() => {});
-      await p.evaluate(() => window.scrollTo(0, 0));
+      await p.goto(url); await p.waitForSelector("tr.cp-trow");
+      if (vp === "mobile") {
+        // The list itself must fit. (The app shell's sign-out button overhangs by ~3px at 390px — pre-existing, outside the Newsroom.)
+        const fit = await p.evaluate(() => { const t = document.querySelector("table.cp-table"), r = t.getBoundingClientRect(); return { listRight: r.right, cw: document.documentElement.clientWidth, rows: [...t.querySelectorAll("tbody tr")].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= document.documentElement.clientWidth) }; });
+        check(fit.listRight <= fit.cw && fit.rows, `list has no horizontal overflow on mobile (${scheme})`);
+      }
       await p.locator(".cp-evidence summary").first().click();
       await p.screenshot({ path: `${SHOT_DIR}/newsroom-${vp}-${scheme}.png` });
       await ctx.close();
@@ -114,7 +118,7 @@ async function signUp(browser, label) {
   }
 
   // after sign-out the same cookies jar must not get the image (browser cache must revalidate, server must refuse)
-  await a.page.goto(url); await a.page.waitForSelector("img.cp-thumb");
+  await a.page.goto(url); await a.page.waitForSelector("tr.cp-trow");
   const etag = own.headers().etag;
   await a.page.click('button:has-text("Đăng xuất")');
   await a.page.waitForURL(/\/login/, { timeout: 20000 });

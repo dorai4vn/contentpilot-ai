@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronLeft, ChevronRight, ImageOff, Search } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import Link from "next/link";
 
 import { DEDUP_REASON_LABELS, decisionLabel } from "@/lib/sports-news/newsroom-model";
@@ -7,7 +7,6 @@ import {
 } from "@/lib/sports-news/newsroom-query";
 import { formatDubaiStamp } from "@/lib/sports-news/dubai-time";
 import type { NewsroomPage, NewsroomRow } from "../_lib/football-news";
-import { NewsroomThumb } from "./newsroom-thumb";
 
 const stamp = (iso: string) => {
   const t = Date.parse(iso);
@@ -49,39 +48,51 @@ export function NewsroomList({ page, workspaceId }: { page: NewsroomPage; worksp
   if (!page.rows.length) {
     return <div className="football-empty">{page.atFirstPage ? "Không có tin nào khớp bộ lọc trong phạm vi đang xem." : "Không còn tin ở trang này."}</div>;
   }
+  // Text-only dense table: no image of any kind is requested by the list. The time shown is when the pipeline collected
+  // the item (created_at), not the source's publication time (that, when known, is inside the evidence panel).
   return (
-    <>
-      <p className="cp-list-tz">Giờ hiển thị: Dubai (UTC+4)</p>
-      <ul className="football-news-list" aria-label="Danh sách tin">
+    <table className="cp-table" aria-label="Danh sách tin">
+      <thead>
+        <tr>
+          <th scope="col" className="cp-col-time">Thu thập lúc (giờ Dubai, UTC+4)</th>
+          <th scope="col" className="cp-col-title">Tiêu đề</th>
+          <th scope="col" className="cp-col-source">Nguồn</th>
+          <th scope="col" className="cp-col-score">Điểm</th>
+          <th scope="col" className="cp-col-status">Xuất bản</th>
+          <th scope="col" className="cp-col-actions">Thao tác</th>
+        </tr>
+      </thead>
+      <tbody>
         {page.rows.map((row) => (
-          <li key={row.source_url} className="cp-news-row">
-            {row.has_image && row.post_id ? <NewsroomThumb postId={row.post_id} title={row.title} /> : null}
-            <div className="football-news-main">
+          <tr key={row.source_url} className="cp-trow">
+            <td className="cp-col-time"><time dateTime={row.created_at}>{stamp(row.created_at)}</time></td>
+            <td className="cp-col-title">
               <h2>{row.post_id ? <Link href={`/w/${workspaceId}/posts/${row.post_id}`}>{row.title}</Link> : row.title}</h2>
-              <div className="cp-row-meta">
-                <time dateTime={row.created_at}>{stamp(row.created_at)}</time><span aria-hidden="true">·</span><span>{row.host}</span>
-                {!row.has_image ? <span className="cp-noimg" title="Bài này chưa có ảnh được lưu"><ImageOff size={12} aria-hidden="true" /> Không ảnh</span> : null}
-                <span className="cp-badges" aria-label="Trạng thái xuất bản">
-                  {row.post_id === null ? <span className="cp-badge">Chưa tạo bản nháp</span>
-                    : row.publication.length ? row.publication.map((b) => <span key={b.key} className={`cp-badge cp-badge-${b.key}`}>{b.label}</span>)
-                      : row.publicationComplete ? <span className="cp-badge">Chưa có yêu cầu xuất bản</span> : null}
-                  {row.post_id !== null && !row.publicationComplete ? <span className="cp-badge cp-badge-warn" title="Trang này có quá nhiều bản ghi xuất bản; trạng thái hiển thị có thể thiếu.">Trạng thái chưa đầy đủ</span> : null}
-                </span>
-                <span className="cp-row-actions">
-                  {row.post_id ? <Link href={`/w/${workspaceId}/posts/${row.post_id}`} aria-label={`Chi tiết: ${row.title}`}>Chi tiết</Link> : null}
-                  <a href={row.source_url} target="_blank" rel="noopener noreferrer" className="football-source-link" aria-label={`Bài gốc (mở tab mới): ${row.title}`}>Bài gốc <ArrowUpRight size={12} aria-hidden="true" /></a>
-                </span>
-                <details className="cp-evidence">
-                  <summary>Bằng chứng điểm &amp; trùng{row.dedupTotal ? ` (${row.dedupTotal})` : ""}{row.dedupComplete ? "" : " — chưa đầy đủ"}</summary>
-                  <Evidence row={row} />
-                </details>
-              </div>
-            </div>
-            <div className="football-score" aria-label={`Điểm ${row.score} trên 10`}><strong>{row.score}</strong><span>/10</span></div>
-          </li>
+            </td>
+            <td className="cp-col-source">{row.host}</td>
+            <td className="cp-col-score"><span className="football-score" aria-label={`Điểm ${row.score} trên 10`}><strong>{row.score}</strong><span>/10</span></span></td>
+            <td className="cp-col-status">
+              <span className="cp-badges" aria-label="Trạng thái xuất bản">
+                {row.post_id === null ? <span className="cp-badge">Chưa tạo bản nháp</span>
+                  : row.publication.length ? row.publication.map((b) => <span key={b.key} className={`cp-badge cp-badge-${b.key}`}>{b.label}</span>)
+                    : row.publicationComplete ? <span className="cp-badge">Chưa có yêu cầu xuất bản</span> : null}
+                {row.post_id !== null && !row.publicationComplete ? <span className="cp-badge cp-badge-warn" title="Trang này có quá nhiều bản ghi xuất bản; trạng thái hiển thị có thể thiếu.">Trạng thái chưa đầy đủ</span> : null}
+              </span>
+            </td>
+            <td className="cp-col-actions">
+              <span className="cp-row-actions">
+                {row.post_id ? <Link href={`/w/${workspaceId}/posts/${row.post_id}`} aria-label={`Chi tiết: ${row.title}`}>Chi tiết</Link> : null}
+                <a href={row.source_url} target="_blank" rel="noopener noreferrer" className="football-source-link" aria-label={`Bài gốc (mở tab mới): ${row.title}`}>Bài gốc <ArrowUpRight size={12} aria-hidden="true" /></a>
+              </span>
+              <details className="cp-evidence">
+                <summary>Bằng chứng{row.dedupTotal ? ` (${row.dedupTotal})` : ""}{row.dedupComplete ? "" : " — chưa đầy đủ"}</summary>
+                <Evidence row={row} />
+              </details>
+            </td>
+          </tr>
         ))}
-      </ul>
-    </>
+      </tbody>
+    </table>
   );
 }
 
