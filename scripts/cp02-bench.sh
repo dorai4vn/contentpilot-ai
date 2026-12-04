@@ -19,4 +19,4 @@ P=(psql "$URL" -X -q -v ON_ERROR_STOP=1)
 for f in "$ROOT"/supabase/migrations/*.sql; do "${P[@]}" -f "$f" >&2; done
 "${P[@]}" -f "$BENCH/seed.sql" >&2
 "${P[@]}" -At -c "select 'env', version(), current_setting('shared_buffers'), current_setting('work_mem'), (select count(*) from public.sports_news_items), pg_size_pretty(pg_table_size('public.sports_news_items')), pg_size_pretty(pg_total_relation_size('public.sports_news_items')) " >&2
-python3 -I "$BENCH/bench.py" "$URL" "$BENCH/proposal.sql"
+python3 -I "$BENCH/bench.py" "$URL" "$BENCH/proposal.sql" "${CP02_SCOPE:-workspace}"

@@ -6,7 +6,9 @@ WS = "7c000000-0000-0000-0000-000000000001"
 USER = "7c000000-0000-0000-0000-0000000000a1"
 COLS = "source_url,project_id,score,has_image,assessment,created_at,post_id,event_key"
 ORDER = "order by created_at desc, project_id desc, source_url desc"
-BASE = f"from public.sports_news_items n where n.workspace_id = '{WS}'"
+P1 = "7c100000-0000-0000-0000-000000000001"
+SCOPE = sys.argv[3] if len(sys.argv) > 3 else "workspace"  # "workspace" (v1) or "project" (v2: listNewsroom also filters project_id)
+BASE = f"from public.sports_news_items n where n.workspace_id = '{WS}'" + (f" and n.project_id = '{P1}'" if SCOPE == "project" else "")
 Q = {
  "page1_newest": f"select {COLS} {BASE} {ORDER} limit 26",
  "deep_offset_4975": f"select {COLS} {BASE} {ORDER} limit 26 offset 4975",
@@ -56,6 +58,7 @@ def measure(name, sql, runs=20):
 result = {"rows_in_benchmark_workspace": int(psql(f"select count(*) from public.sports_news_items where workspace_id='{WS}'")),
           "postgres": psql("select version()").strip(), "runs_per_query": 20, "warmup_runs": 3}
 result["list_query_selects_image_base64"] = "image_base64" in COLS
+result["scope"] = SCOPE
 result["current_indexes"] = [{n: measure(n, s)} for n, s in Q.items()]
 psql(open(proposal).read())
 result["with_proposed_indexes"] = [{n: measure(n, s)} for n, s in Q.items()]

@@ -25,3 +25,35 @@
 - **Với index đề xuất** (`proposal.sql`, **chưa nằm trong `supabase/migrations`**): trang 1, lọc ngày/nguồn, sắp xếp theo điểm và các truy vấn batch giảm còn ≈ 1 ms (dùng index).
 - **Vẫn KHÔNG đạt ngưỡng đã ghi trước** ngay cả khi có index đề xuất: trang rất sâu (offset 4.975, ≈ 73 ms), lọc khoảng điểm (≈ 63 ms) và lọc trạng thái "Đã gửi" (≈ 45 ms, sát ngưỡng) — planner chọn Seq Scan. Tìm kiếm văn bản (ILIKE) ≈ 77 ms Seq Scan, nằm trong ngưỡng riêng (≤ 100 ms) nhưng tăng tuyến tính; cần `pg_trgm` nếu dữ liệu lớn hơn (chưa đề xuất/đo). Giảm thiểu hiện có trong code: trang tối đa 200 (offset ≤ 5.000). Hướng xử lý nếu cần: keyset pagination (follow-up, cần quyết định sản phẩm) hoặc index bổ sung `(workspace_id, score)`.
 - Ảnh: danh sách không bao giờ chọn `image_base64` (chỉ cột sinh `has_image`). Thumbnail 96×96 do route `/api/sports-news/thumb/{postId}` sinh theo yêu cầu từ ảnh đã lưu. Đo một ảnh tổng hợp 3,6 MB → thumbnail **326 byte** (ảnh nhiễu quá đơn giản; ảnh thật thường ~2–5 KB, **chưa đo bằng ảnh thật**), ~39 ms CPU. **Lần đầu mỗi thumbnail vẫn đọc ảnh gốc của đúng 1 hàng** (không nằm trong query danh sách) rồi trình duyệt cache 24 h; lưu sẵn thumbnail là thay đổi schema → chỉ đề xuất, chưa làm.
+
+
+---
+
+## Lần đo lại v2 (remediation, cùng fixture 12k + cùng ngưỡng; ngưỡng KHÔNG đổi)
+
+**Môi trường lần đo v2:** GitHub Actions runner, PostgreSQL 18.7 cục bộ qua socket Unix (cluster tạm do `scripts/cp02-bench.sh` tạo/xoá), `shared_buffers=128MB`, `work_mem=4MB`, 14.000 hàng `sports_news_items` (12.000 trong workspace đo, ~209 MB bảng), `EXPLAIN (ANALYZE, BUFFERS)` dưới role `authenticated` (RLS áp dụng), 3 lần làm nóng + 20 lần đo. Thô: `raw-v2-workspace-scope.json`, `raw-v2-project-scope.json`. **Lưu ý biến thiên:** lần chạy này nhanh hơn lần v1 trên cùng truy vấn (v1 workspace-scope Seq Scan ≈ 62–77 ms, v2 ≈ 40–47 ms) do máy/runner khác; chỉ so sánh các cột TRONG CÙNG lần chạy v2.
+
+**Thay đổi truy vấn (không đổi schema):** `listNewsroom` thêm `project_id = <project Football HUB đã cấu hình>` (từ `sportsControlTarget`, chỉ khi cấu hình có), để Postgres dùng index hiện có `sports_news_items_project_recent (project_id, created_at desc)`.
+
+| Truy vấn | Ngưỡng median/p95 (ms) | v1: workspace-scope, schema hiện tại | **v2: project-scope, schema hiện tại** | v2 + index đề xuất (chưa migrate) |
+|---|---|---|---|---|
+| page1_newest | 20 / 50 | 41.86 / 42.28 ❌ | 0.56 / 0.6 ✅ | 0.54 / 0.57 ✅ |
+| deep_offset_4975 | 50 / 100 | 47.17 / 57.88 ✅ | 43.72 / 44.62 ✅ | 42.75 / 43.17 ✅ |
+| filter_score_7_9 | 50 / 100 | 40.34 / 47.64 ✅ | 36.95 / 37.62 ✅ | 36.85 / 38.33 ✅ |
+| filter_date_1day_dubai | 50 / 100 | 1.19 / 1.29 ✅ | 0.57 / 0.59 ✅ | 0.56 / 0.62 ✅ |
+| filter_source_tuoitre | 50 / 100 | 39.56 / 40.08 ✅ | 0.86 / 0.87 ✅ | 0.83 / 0.85 ✅ |
+| search_title_ilike | 100 / 200 | 50.27 / 50.67 ✅ | 46.47 / 47.6 ✅ | 46.19 / 47.33 ✅ |
+| sort_score_page1 | 20 / 50 | 42.42 / 42.86 ❌ | 38.95 / 40.07 ❌ | 0.6 / 0.62 ✅ |
+| filter_status_pending | 50 / 100 | 2.74 / 2.79 ✅ | 2.46 / 2.61 ✅ | 2.48 / 2.5 ✅ |
+| filter_status_sent | 50 / 100 | 28.33 / 28.64 ✅ | 26.67 / 27.13 ✅ | 26.93 / 31.25 ✅ |
+| batch_requests_by_post | (batch, không ngưỡng riêng) | 41.53 / 42.22 | 42.22 / 60.81 | 0.69 / 0.72 |
+| batch_deliveries_by_post | (batch, không ngưỡng riêng) | 41.07 / 41.56 | 41.12 / 41.54 | 0.66 / 0.68 |
+| batch_matches_by_event_key | (batch, không ngưỡng riêng) | 13.68 / 13.82 | 13.76 / 14.16 | 0.9 / 0.92 |
+| batch_matches_by_source_url | (batch, không ngưỡng riêng) | 40.88 / 50.54 | 41.33 / 41.94 | 0.61 / 0.64 |
+
+### Kết luận v2 (trung thực)
+- Với schema hiện tại, thêm `project_id` đưa trang 1 mới nhất từ Seq Scan ≈ 42 ms xuống ≈ 0,6 ms (Index Scan), lọc ngày/nguồn ≈ 0,6–0,9 ms. Trang sâu (offset 4.975), lọc điểm, tìm kiếm ILIKE vẫn quét ~11k hàng (Bitmap Heap Scan): ≈ 44 / 37 / 46 ms — **nằm trong ngưỡng đã ghi trước (50/100, 50/100, 100/200) trong lần đo này**, nhưng biên độ hẹp (deep offset ≈ 88 % ngưỡng median) và không có cải thiện đáng kể so với workspace-scope (47 / 40 / 50 ms): đây là do biến thiên máy chứ không phải do truy vấn mới. Lọc trạng thái pending ≈ 2,5 ms; "sent" ≈ 27 ms (trong ngưỡng).
+- **Vẫn KHÔNG đạt với schema hiện tại:** `sort_score_page1` (sắp xếp theo điểm, trang 1) ≈ 39 ms median > ngưỡng 20 ms. Cần index `(workspace_id|project_id, score desc, …)` — với index đề xuất `sports_news_items_ws_score` còn ≈ 0,6 ms. **Phụ thuộc index (BLOCKER riêng, chưa migrate).**
+- Các truy vấn batch (`content_publish_requests` / `publish_deliveries` theo `post_id`, `sports_news_event_matches` theo `source_url`/`matched_event_key`) vẫn Seq Scan ≈ 41–42 ms mỗi truy vấn khi không có index đề xuất (chạy song song; không có ngưỡng riêng) và ≈ 0,6–0,9 ms khi có index. Không có cách nào trong schema hiện tại để dùng index cho các tra cứu này (index duy nhất hiện có là partial theo `(post_id, destination_id)` chỉ cho pending/approved, không phủ rejected/cancelled/mọi trạng thái).
+- Trang sâu/lọc điểm/ILIKE ở Production lớn hơn 12k hàng sẽ tăng tuyến tính; index đề xuất không giúp chúng (planner vẫn Bitmap/Seq). Giữ giới hạn trang ≤ 200 (offset ≤ 5.000); keyset pagination là follow-up cần quyết định sản phẩm.
+- Đo **thực tế PostgREST** (không chỉ SQL) chưa có timing: Supabase local chạy được, nhưng chỉ kiểm tính đúng (test tích hợp `tests/integration/newsroom.integration.test.ts`, 18 test), không đo thời gian end-to-end.
