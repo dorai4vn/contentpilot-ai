@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { effectiveSources, listSources, readStored, summarizeSources, type StoredSource } from "./rss-sources";
@@ -59,5 +60,19 @@ describe("source read classification and summary (CP02.1 QC)", () => {
   it("the scan list never exceeds the FN12 cap", () => {
     const many = Array.from({ length: 30 }, (_, i) => row({ feed_key: `b${i}`.padEnd(8, "0"), name: `S${i}`, url: `https://s${i}.example.com/f.xml` }));
     expect(effectiveSources(many).length).toBeLessThanOrEqual(20);
+  });
+});
+
+describe("built-in catalogue parity with the database (CP02.1)", () => {
+  const sql = readFileSync("supabase/migrations/20261205090000_rss_source_management.sql", "utf8");
+  const block = sql.slice(sql.indexOf("function contentpilot_private.rss_builtin_urls"), sql.indexOf("function contentpilot_private.rss_builtin_keys"));
+  const dbUrls = [...block.matchAll(/'(https:\/\/[^']+)'/g)].map((m) => m[1]);
+  it("the database mirrors exactly the 11 code catalogue URLs", () => {
+    expect(dbUrls).toHaveLength(11);
+    expect([...dbUrls].sort()).toEqual(sportsFeeds.map((f) => f.url).sort());
+  });
+  it("derived built-in keys are the 11 feedKey() values (also hard-coded in tests/db/98b_rss_sources.sql)", () => {
+    const test = readFileSync("tests/db/98b_rss_sources.sql", "utf8");
+    for (const feed of sportsFeeds) expect(test).toContain(`'${feedKey(feed.url)}'`);
   });
 });

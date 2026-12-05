@@ -56,7 +56,7 @@ select pg_temp.check_mode((select count(*) = 0 from public.list_sports_rss_sourc
 select set_config('request.jwt.claim.sub', :'outsider', false);
 select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''d3cf9141'')', :'ws', :'project'), '42501', 'an outsider cannot add a source (cross-tenant)');
 select pg_temp.denied(format('select * from public.list_sports_rss_sources(%L,%L)', :'ws', :'project'), '42501', 'an outsider cannot list sources (cross-tenant)');
-select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''bbbbbbb1'',''disabled'')', :'ws', :'project'), '42501', 'an outsider cannot disable a built-in source');
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''4a7d831b'',''disabled'')', :'ws', :'project'), '42501', 'an outsider cannot disable a built-in source');
 
 select set_config('request.jwt.claim.sub', :'owner', false);
 select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''d3cf9141'')', :'ws', :'other_project'), '42501', 'a project of another scope is rejected');
@@ -79,10 +79,10 @@ select pg_temp.check_mode((select count(*) = 1 and bool_and(kind = 'custom' and 
 
 -- built-in: disable / re-enable only, never archive
 select set_config('request.jwt.claim.sub', :'owner', false);
-select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''bbbbbbb1'',''archived'')', :'ws', :'project'), '22023', 'built-in sources cannot be archived');
-select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'builtin', 'bbbbbbb1', 'disabled') = 1, 'built-in can be disabled');
-select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'builtin', 'bbbbbbb1', 'active') = 2, 'built-in can be re-enabled (single row, no duplicate)');
-select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',%L,''disabled'')', :'ws', :'project', :'knew'), '40001', 'a built-in change cannot hijack a custom source key');
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''4a7d831b'',''archived'')', :'ws', :'project'), '22023', 'built-in sources cannot be archived');
+select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'builtin', '4a7d831b', 'disabled') = 1, 'built-in can be disabled');
+select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'builtin', '4a7d831b', 'active') = 2, 'built-in can be re-enabled (single row, no duplicate)');
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',%L,''disabled'')', :'ws', :'project', :'knew'), '22023', 'a built-in change cannot hijack a custom source key');
 
 -- custom: disable, archive keeps the row
 select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'custom', :'knew', 'disabled') = 3, 'custom source can be disabled');
@@ -109,8 +109,40 @@ begin
 end $$;
 select pg_temp.churn(:'ws', :'project');
 select pg_temp.check_mode((select count(*) = 100 and count(*) filter (where status <> 'archived') = 9 from public.list_sports_rss_sources(:'ws', :'project')), 'list keeps every live row (8 custom + 1 built-in flag) first even with >100 archived rows');
-select public.set_sports_rss_source_status(:'ws', :'project', 'builtin', lpad(to_hex(n), 8, '0'), 'disabled') from generate_series(1, 10) n;
-select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''0000ffff'',''disabled'')', :'ws', :'project'), '54000', 'built-in flag rows are capped at the 11 catalogue entries');
+-- DB-derived built-in catalogue: exactly the 11 keys of the code catalogue (independent literal copy computed by TS feedKey())
+reset role;
+select pg_temp.check_mode(contentpilot_private.rss_builtin_keys() = (select array_agg(k order by k) from unnest(array['4a7d831b','d00ee711','6013206a','edd83b70','3dd8270f','d8748594','47560726','46857ab8','a00fbcba','6166ee74','726b9b3b']) k)
+  and cardinality(contentpilot_private.rss_builtin_urls()) = 11
+  and (select array_agg(pg_temp.fnv(u) order by pg_temp.fnv(u)) from unnest(contentpilot_private.rss_builtin_urls()) u) = contentpilot_private.rss_builtin_keys(), 'database derives exactly the 11 built-in keys from the catalogue URLs');
+select count(*) as builtin_rows_before from contentpilot_private.sports_rss_sources where (workspace_id, project_id) = (:'ws', :'project') and kind = 'builtin' \gset
+select count(*) as live_before from contentpilot_private.sports_rss_sources where (workspace_id, project_id) = (:'ws', :'project') and status <> 'archived' \gset
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'owner', false);
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''0000ffff'',''disabled'')', :'ws', :'project'), '22023', 'an arbitrary built-in key is rejected');
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''bbbbbbb1'',''disabled'')', :'ws', :'project'), '22023', 'a well-formed but unknown built-in key is rejected');
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',%L,''disabled'')', :'ws', :'project', :'knew'), '22023', 'a custom source key cannot be flagged as built-in');
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',null,''disabled'')', :'ws', :'project'), '22023', 'a null built-in key is rejected');
+reset role;
+select pg_temp.check_mode((select count(*) = :builtin_rows_before from contentpilot_private.sports_rss_sources where (workspace_id, project_id) = (:'ws', :'project') and kind = 'builtin')
+  and (select count(*) = :live_before from contentpilot_private.sports_rss_sources where (workspace_id, project_id) = (:'ws', :'project') and status <> 'archived'), 'rejected built-in keys consume no slot');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'owner', false);
+-- every legitimate built-in stays manageable (disable then re-enable); never more than 11 built-in rows
+select public.set_sports_rss_source_status(:'ws', :'project', 'builtin', k, 'disabled') from unnest(array['4a7d831b','d00ee711','6013206a','edd83b70','3dd8270f','d8748594','47560726','46857ab8','a00fbcba','6166ee74','726b9b3b']) k;
+select public.set_sports_rss_source_status(:'ws', :'project', 'builtin', k, 'active') from unnest(array['4a7d831b','d00ee711','6013206a','edd83b70','3dd8270f','d8748594','47560726','46857ab8','a00fbcba','6166ee74','726b9b3b']) k;
+reset role;
+select pg_temp.check_mode((select count(*) = 11 and bool_and(status = 'active') from contentpilot_private.sports_rss_sources where (workspace_id, project_id) = (:'ws', :'project') and kind = 'builtin'), 'all 11 legitimate built-ins are manageable; exactly 11 flag rows');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'owner', false);
+-- custom sources cannot collide with built-in URLs/keys (exact and canonical variants), on add and on update
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Dup'',null,''https://tuoitre.vn/rss/the-thao.rss'',%L)', :'ws', :'project', pg_temp.fnv('https://tuoitre.vn/rss/the-thao.rss')), '23505', 'custom add of an exact built-in URL is rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Dup'',null,''https://tuoitre.vn/rss/the-thao.rss/'',%L)', :'ws', :'project', pg_temp.fnv('https://tuoitre.vn/rss/the-thao.rss/')), '23505', 'trailing-slash variant of a built-in URL is rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Dup'',null,''https://tuoitre.vn/rss/the-thao.rss?x=1'',%L)', :'ws', :'project', pg_temp.fnv('https://tuoitre.vn/rss/the-thao.rss?x=1')), '23505', 'query variant of a built-in URL is rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Dup'',null,''https://tuoitre.vn/rss/The-Thao.rss'',%L)', :'ws', :'project', pg_temp.fnv('https://tuoitre.vn/rss/The-Thao.rss')), '23505', 'case variant of a built-in URL is rejected');
+select set_config('cp021.id2', public.add_sports_rss_source(:'ws', :'project', 'Edit me', null, 'https://edit.example.com/f.xml', pg_temp.fnv('https://edit.example.com/f.xml'))::text, false);
+select pg_temp.denied(format('select public.update_sports_rss_source(%L,%L,%L,1,''Edit me'',null,''https://thanhnien.vn/rss/the-thao.rss'',%L)', :'ws', :'project', pg_temp.fnv('https://edit.example.com/f.xml'), pg_temp.fnv('https://thanhnien.vn/rss/the-thao.rss')), '23505', 'custom edit to a built-in URL is rejected');
+select pg_temp.check_mode((select count(*) = 1 from public.list_sports_rss_sources(:'ws', :'project') where feed_key = pg_temp.fnv('https://edit.example.com/f.xml') and version = 1), 'rejected edit left the custom source unchanged');
+select public.set_sports_rss_source_status(:'ws', :'project', 'custom', pg_temp.fnv('https://edit.example.com/f.xml'), 'archived');
 
 reset role;
 select pg_temp.check_mode((select to_jsonb(m) - 'updated_at' from contentpilot_private.sports_automation_modes m where project_id = :'project') = (select gate from cp021_before)

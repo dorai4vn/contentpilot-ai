@@ -51,6 +51,46 @@ begin
 end
 $$;
 
+-- The 11 built-in feed URLs, mirrored from sportsFeeds in src/lib/sports-news/sources.ts (a unit test asserts parity).
+-- The database derives built-in keys from these itself and never trusts a caller-supplied list.
+create function contentpilot_private.rss_builtin_urls()
+returns text[] language sql immutable set search_path = '' as $$
+  select array[
+    'https://bongda24h.vn/RSS/488.rss',
+    'https://bongda24h.vn/RSS/172.rss',
+    'https://bongda24h.vn/RSS/168.rss',
+    'https://bongda24h.vn/RSS/1.rss',
+    'https://bongda.com.vn/feed.rss',
+    'https://thethao247.vn/ngoai-hang-anh-c8.rss',
+    'https://thethao247.vn/cup-c1-c13.rss',
+    'https://thethao247.vn/bong-da-quoc-te-c2.rss',
+    'https://thethao247.vn/bong-da-viet-nam-c1.rss',
+    'https://tuoitre.vn/rss/the-thao.rss',
+    'https://thanhnien.vn/rss/the-thao.rss'
+  ]::text[]
+$$;
+
+create function contentpilot_private.rss_builtin_keys()
+returns text[] language sql immutable set search_path = '' as $$
+  select array_agg(k order by k) from (select contentpilot_private.rss_feed_key(u) k from unnest(contentpilot_private.rss_builtin_urls()) u) q
+$$;
+
+-- Canonical form for collision checks: lower-case, query stripped, trailing slashes removed.
+create function contentpilot_private.rss_canonical_url(p_url text)
+returns text language sql immutable set search_path = '' as $$
+  select regexp_replace(lower(split_part(p_url, '?', 1)), '/+$', '')
+$$;
+
+create function contentpilot_private.assert_not_builtin_url(p_url text)
+returns void language plpgsql immutable set search_path = '' as $$
+begin
+  if contentpilot_private.rss_feed_key(p_url) = any(contentpilot_private.rss_builtin_keys())
+     or contentpilot_private.rss_canonical_url(p_url) = any(select contentpilot_private.rss_canonical_url(u) from unnest(contentpilot_private.rss_builtin_urls()) u) then
+    raise exception 'URL is already a built-in source' using errcode = '23505';
+  end if;
+end
+$$;
+
 create function public.list_sports_rss_sources(p_workspace_id uuid, p_project_id uuid)
 returns table(kind text, feed_key text, name text, section text, url text, status text, version integer, updated_at timestamptz)
 language plpgsql security definer set search_path = '' as $$
@@ -84,6 +124,7 @@ declare v_id uuid;
 begin
   perform contentpilot_private.assert_rss_manager(p_workspace_id, p_project_id);
   if p_feed_key is distinct from contentpilot_private.rss_feed_key(p_url) then raise exception 'Invalid source key' using errcode = '22023'; end if;
+  perform contentpilot_private.assert_not_builtin_url(p_url);
   -- serialise per scope so the count limit cannot be raced
   perform pg_advisory_xact_lock(hashtextextended(p_workspace_id::text || p_project_id::text || 'rss', 0));
   if (select count(*) from contentpilot_private.sports_rss_sources s
@@ -105,6 +146,7 @@ declare v_version integer;
 begin
   perform contentpilot_private.assert_rss_manager(p_workspace_id, p_project_id);
   if p_new_feed_key is distinct from contentpilot_private.rss_feed_key(p_url) then raise exception 'Invalid source key' using errcode = '22023'; end if;
+  perform contentpilot_private.assert_not_builtin_url(p_url);
   perform pg_advisory_xact_lock(hashtextextended(p_workspace_id::text || p_project_id::text || 'rss', 0));
   update contentpilot_private.sports_rss_sources s
      set name = p_name, section = nullif(p_section, ''), url = p_url, feed_key = p_new_feed_key,
@@ -128,10 +170,9 @@ begin
   end if;
   perform pg_advisory_xact_lock(hashtextextended(p_workspace_id::text || p_project_id::text || 'rss', 0));
   if p_kind = 'builtin' then
-    -- the code catalogue has 11 built-ins; the table can never hold more built-in flags than that (no junk rows)
-    if not exists (select 1 from contentpilot_private.sports_rss_sources s where (s.workspace_id, s.project_id, s.feed_key) = (p_workspace_id, p_project_id, p_feed_key) and s.status <> 'archived')
-       and (select count(*) from contentpilot_private.sports_rss_sources s where (s.workspace_id, s.project_id) = (p_workspace_id, p_project_id) and s.kind = 'builtin') >= 11 then
-      raise exception 'Source limit reached' using errcode = '54000';
+    -- only keys derived from the 11 catalogue URLs are accepted: an arbitrary key can never occupy a slot (no junk rows)
+    if p_feed_key is null or not (p_feed_key = any(contentpilot_private.rss_builtin_keys())) then
+      raise exception 'Unknown built-in source' using errcode = '22023';
     end if;
     insert into contentpilot_private.sports_rss_sources(workspace_id, project_id, kind, feed_key, status, created_by)
       values (p_workspace_id, p_project_id, 'builtin', p_feed_key, p_status, (select auth.uid()))
@@ -153,6 +194,10 @@ end
 $$;
 
 revoke all on function contentpilot_private.assert_rss_manager(uuid,uuid) from public, anon, authenticated, service_role;
+revoke all on function contentpilot_private.rss_builtin_urls() from public, anon, authenticated, service_role;
+revoke all on function contentpilot_private.rss_builtin_keys() from public, anon, authenticated, service_role;
+revoke all on function contentpilot_private.rss_canonical_url(text) from public, anon, authenticated, service_role;
+revoke all on function contentpilot_private.assert_not_builtin_url(text) from public, anon, authenticated, service_role;
 revoke all on function contentpilot_private.rss_feed_key(text) from public, anon, authenticated, service_role;
 revoke all on function public.list_sports_rss_sources(uuid,uuid) from public, anon, authenticated, service_role;
 revoke all on function public.add_sports_rss_source(uuid,uuid,text,text,text,text) from public, anon, authenticated, service_role;
