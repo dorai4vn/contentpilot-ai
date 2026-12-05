@@ -97,7 +97,7 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
     <nav aria-label="Điều hướng chính" className="football-navigation">
       {legacy ? null : <div className="football-nav-group">{links(globalItems)}</div>}
       <div className="football-nav-group">
-        <p>{legacy ? "Bóng đá" : "Social Automation"}</p>{legacy ? null : <p className="football-nav-hub">Football HUB</p>}{links(newsItems)}
+        <p>{legacy ? "Bóng đá" : "Social Automation"}</p>{links(newsItems)}
         {legacy ? null : <ul className="football-nav-soon" aria-label="Sắp có">
           {COMING_SOON.map((label) => <li key={label} data-testid="nav-soon"><span>{label}</span><small>Sắp có</small></li>)}
         </ul>}

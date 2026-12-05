@@ -85,7 +85,7 @@ export function NewsroomList({ page, workspaceId }: { page: NewsroomPage; worksp
                 <a href={row.source_url} target="_blank" rel="noopener noreferrer" className="football-source-link" aria-label={`Bài gốc (mở tab mới): ${row.title}`}>Bài gốc <ArrowUpRight size={12} aria-hidden="true" /></a>
               </span>
               <details className="cp-evidence">
-                <summary>Bằng chứng{row.dedupTotal ? ` (${row.dedupTotal})` : ""}{row.dedupComplete ? "" : " — chưa đầy đủ"}</summary>
+                <summary aria-label={`Review Score: ${row.title}`}>Review Score{row.dedupTotal ? ` (${row.dedupTotal})` : ""}{row.dedupComplete ? "" : " — chưa đầy đủ"}</summary>
                 <Evidence row={row} />
               </details>
             </td>
