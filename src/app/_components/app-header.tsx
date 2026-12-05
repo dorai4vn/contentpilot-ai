@@ -23,8 +23,8 @@ export function LogoSymbol({ size = 28 }: { size?: number }) {
 export function BrandMark({ className = "" }: { className?: string }) {
   return (
     <span className={`brand-mark ${className}`}>
-      <LogoSymbol />
-      <span className="max-[380px]:sr-only">ContentPilot <span className="brand-ai">AI</span></span>
+      <LogoSymbol size={26} />
+      <span className="max-[400px]:sr-only">ContentPilot <span className="brand-ai">AI</span></span>
     </span>
   );
 }
