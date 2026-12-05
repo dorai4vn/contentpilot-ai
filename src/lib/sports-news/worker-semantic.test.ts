@@ -395,6 +395,38 @@ describe("runSportsNews semantic deduplication", () => {
       expect(rpcNames()).not.toContain("record_sports_news_event_assessment");
     });
 
+    it("CP02.1: the scan reads the current sources (custom added, built-in disabled) and counts them, without a redeploy", async () => {
+      const { sportsFeeds } = await import("./sources");
+      const { feedKey } = await import("./sources");
+      const base = db.rpc.getMockImplementation()!;
+      db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "list_sports_rss_sources" ? { data: [
+        { kind: "custom", feed_key: "aaaaaaa1", name: "Blog", section: null, url: "https://blog.example.com/f.xml", status: "active", version: 1, updated_at: "x" },
+        { kind: "builtin", feed_key: feedKey(sportsFeeds[0].url), name: null, section: null, url: null, status: "disabled", version: 1, updated_at: "x" },
+      ], error: null } : base(name, args));
+      db.collect.mockResolvedValue({ articles: [], unavailableSources: [] });
+      await runSportsNews(readSportsNewsConfig());
+      const used = db.collect.mock.calls[0][2] as { url: string; custom?: true }[];
+      expect(used).toHaveLength(11);
+      expect(used.some((s) => s.url === sportsFeeds[0].url)).toBe(false);
+      expect(used.at(-1)).toMatchObject({ url: "https://blog.example.com/f.xml", custom: true });
+    });
+
+    it("CP02.1: an unreadable source store falls back to exactly the 11 built-in feeds (pre-CP02.1 behaviour)", async () => {
+      const { sportsFeeds } = await import("./sources");
+      const base = db.rpc.getMockImplementation()!;
+      db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "list_sports_rss_sources" ? { data: null, error: { message: "missing" } } : base(name, args));
+      db.collect.mockResolvedValue({ articles: [], unavailableSources: [] });
+      await runSportsNews(readSportsNewsConfig());
+      expect(db.collect.mock.calls[0][2]).toEqual(sportsFeeds);
+    });
+
+    it("CP02.1: with automation Off no source is read and no RSS is collected", async () => {
+      db.mode = { data: [{ mode: "off", daily_quota: 20 }], error: null };
+      await runSportsNews(readSportsNewsConfig());
+      expect(db.rpc.mock.calls.map(([n]) => n)).not.toContain("list_sports_rss_sources");
+      expect(db.collect).not.toHaveBeenCalled();
+    });
+
     it("FN09-QC-C: every feed unavailable is a failed scan (retryable); an empty or partial scan is a success", async () => {
       const finished = () => db.rpc.mock.calls.filter(([n]) => n === "finish_sports_scan").map(([, a]) => (a as { p_ok: boolean }).p_ok);
       const names = Array.from({ length: 100 }, (_, i) => `f${i}`);

@@ -3,6 +3,8 @@ export type SportsFeedSource = {
   url: string;
   section?: string;
   localDateFormat?: "year-first";
+  /** CP02.1: owner/admin-added source (fetched through the SSRF-safe path). Built-in catalogue entries never set this. */
+  custom?: true;
 };
 
 export const sportsFeeds: readonly SportsFeedSource[] = [

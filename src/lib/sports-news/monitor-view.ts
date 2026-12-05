@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { feedKey, sportsFeeds } from "./sources";
+import { feedKey, sportsFeeds, type SportsFeedSource } from "./sources";
 
 /** Pure view-model for the FN12 Automation Live Monitor. Reads only what the database really recorded. */
 const counters = z.record(z.string(), z.number());
@@ -114,14 +114,14 @@ export function stageStates(run: MonitorRun, stale = false): Record<string, Stag
 export type SourceRow = { id: string; label: string; state: "ok" | "failed" | "fetching" | "not-recorded" | "retired"; accepted: number | null; durationMs: number | null; failure: string | null };
 
 /** One row per configured source (stable id = URL hash). Unsettled sources are "fetching" only while the collect stage is really active. */
-export function sourceRows(run: MonitorRun, stale = false): SourceRow[] {
+export function sourceRows(run: MonitorRun, stale = false, sources: readonly SportsFeedSource[] = sportsFeeds): SourceRow[] {
   const fetching = !run.finished_at && !stale && run.stage === "collect";
   const used = new Set<number>();
-  const rows: SourceRow[] = sportsFeeds.map((source, position) => {
+  const rows: SourceRow[] = sources.map((source, position) => {
     const id = feedKey(source.url);
     const found = run.feeds.find((feed, at) => !used.has(at) && (feed.feed_key ? feed.feed_key === id : feed.feed_index === position));
     if (found) used.add(run.feeds.indexOf(found));
-    return { id, label: feedLabel(position), state: found ? found.state : fetching ? "fetching" : "not-recorded",
+    return { id, label: feedLabel(position, sources), state: found ? found.state : fetching ? "fetching" : "not-recorded",
       accepted: found?.accepted_count ?? null, durationMs: found?.duration_ms ?? null, failure: found?.failure_code ?? null };
   });
   run.feeds.forEach((feed, at) => { if (!used.has(at)) rows.push({ id: feed.feed_key ?? `idx${feed.feed_index}`, label: "Nguồn đã thay đổi cấu hình", state: "retired", accepted: feed.accepted_count, durationMs: feed.duration_ms, failure: feed.failure_code }); });
@@ -132,8 +132,8 @@ export const FAILURE_LABELS: Record<string, string> = {
   timeout: "Hết thời gian chờ", http: "Máy chủ trả lỗi", too_large: "Phản hồi quá lớn", network: "Lỗi mạng", parse: "Lỗi đọc RSS", other: "Lỗi không xác định",
 };
 
-export function feedLabel(index: number): string {
-  const feed = sportsFeeds[index];
+export function feedLabel(index: number, sources: readonly SportsFeedSource[] = sportsFeeds): string {
+  const feed = sources[index];
   return feed ? (feed.section ? `${feed.name} · ${feed.section}` : feed.name) : `Nguồn ${index + 1}`;
 }
 

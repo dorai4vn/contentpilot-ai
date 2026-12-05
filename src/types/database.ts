@@ -452,6 +452,22 @@ export type Database = {
         Args: { p_workspace_id: string; p_project_id: string; p_destination_id: string; p_mode: string; p_daily_quota: number; p_scan_interval_hours?: number | null; p_posts_per_scan?: number | null };
         Returns: number;
       };
+      list_sports_rss_sources: {
+        Args: { p_workspace_id: string; p_project_id: string };
+        Returns: { kind: string; feed_key: string; name: string | null; section: string | null; url: string | null; status: string; version: number; updated_at: string }[];
+      };
+      add_sports_rss_source: {
+        Args: { p_workspace_id: string; p_project_id: string; p_name: string; p_section: string | null; p_url: string; p_feed_key: string };
+        Returns: string;
+      };
+      update_sports_rss_source: {
+        Args: { p_workspace_id: string; p_project_id: string; p_feed_key: string; p_expected_version: number; p_name: string; p_section: string | null; p_url: string; p_new_feed_key: string };
+        Returns: number;
+      };
+      set_sports_rss_source_status: {
+        Args: { p_workspace_id: string; p_project_id: string; p_kind: string; p_feed_key: string; p_status: string };
+        Returns: number;
+      };
       begin_sports_scan: {
         Args: { p_workspace_id: string; p_project_id: string };
         Returns: { due: boolean; posts_per_scan: number; scan_interval_hours: number; is_retry: boolean }[];

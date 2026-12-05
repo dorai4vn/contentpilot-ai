@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { classifyFeedFailure, parseSportsFeed } from "./feeds";
+import { classifyFeedFailure, collectSportsNews, parseSportsFeed } from "./feeds";
 import { calculateNewsScore } from "./scoring";
 
 const source = { name: "Tuổi Trẻ", url: "https://tuoitre.vn/rss/the-thao.rss" };
@@ -78,5 +78,35 @@ describe("FN12 feed failure classification (fixed codes, never raw messages)", (
     expect(classifyFeedFailure(Object.assign(new Error("x"), { name: "TimeoutError" }))).toBe("timeout");
     expect(classifyFeedFailure(new TypeError("fetch failed"))).toBe("network");
     expect(classifyFeedFailure(new Error("https://secret?token=1"))).toBe("other");
+  });
+});
+
+describe("CP02.1 custom sources in collectSportsNews", () => {
+  const custom = { name: "Blog", url: "https://blog.example.com/rss.xml", custom: true as const };
+  it("fetches custom sources only through the injected guarded fetcher and never touches global fetch", async () => {
+    const globalFetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no network in tests"));
+    const now = Date.parse("2026-12-05T08:00:00Z");
+    const xml = `<?xml version="1.0"?><rss><channel><item><title>Arsenal win</title><link>https://blog.example.com/a1</link><description>Arsenal beat Spurs</description><pubDate>Sat, 05 Dec 2026 07:00:00 GMT</pubDate></item></channel></rss>`;
+    const fetched: string[] = [];
+    const seen: unknown[] = [];
+    const result = await collectSportsNews(now, (p) => seen.push(p), [custom], async (url) => { fetched.push(url); return xml; });
+    expect(fetched).toEqual([custom.url]);
+    expect(globalFetch).not.toHaveBeenCalled();
+    expect(result.articles).toHaveLength(1);
+    expect(result.unavailableSources).toEqual([]);
+    expect(seen).toMatchObject([{ index: 0, ok: true, accepted: 1 }]);
+    globalFetch.mockRestore();
+  });
+  it("a blocked/failed custom source is reported with a fixed failure code and does not stop other sources", async () => {
+    const result = await collectSportsNews(Date.now(), undefined, [custom], async () => { throw new TypeError("blocked_address"); });
+    expect(result.articles).toEqual([]);
+    expect(result.unavailableSources).toEqual(["Blog"]);
+    expect(classifyFeedFailure(new TypeError("blocked_address"))).toBe("network");
+  });
+  it("drops items whose link is on another host than the custom feed (no cross-host article injection)", async () => {
+    const now = Date.parse("2026-12-05T08:00:00Z");
+    const xml = `<?xml version="1.0"?><rss><channel><item><title>Evil</title><link>https://evil.example.net/a</link><description>x y</description><pubDate>Sat, 05 Dec 2026 07:00:00 GMT</pubDate></item></channel></rss>`;
+    const result = await collectSportsNews(now, undefined, [custom], async () => xml);
+    expect(result.articles).toEqual([]);
   });
 });

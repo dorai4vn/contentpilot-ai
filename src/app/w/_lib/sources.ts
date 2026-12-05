@@ -2,6 +2,7 @@ import "server-only";
 
 import { sportsControlTarget } from "@/lib/sports-news/control-target";
 import { guardMonitor } from "@/lib/sports-news/overview-model";
+import { effectiveSources, listSources, type SourceListing } from "@/lib/sports-news/rss-sources";
 import { parseMonitor, splitRuns, isStale, sourceRows, type MonitorRun, type SourceRow } from "@/lib/sports-news/monitor-view";
 import { createClient } from "@/lib/supabase/server";
 
@@ -11,23 +12,37 @@ export type SourcesData = {
   /** Latest recorded RSS scan, or null when none / unreadable (never shown as healthy). */
   scan: { startedAt: string; finishedAt: string | null; rows: Map<string, SourceRow> } | null;
   readFailed: boolean;
+  /** CP02.1: built-in + custom sources (optional so read-only/legacy callers keep working). */
+  listing?: SourceListing[];
+  /** Owner/Admin of a configured workspace whose source store could be read. Never true when the store is unavailable. */
+  canManage?: boolean;
+  /** The source store could not be read: only the 11 built-ins are shown and management is hidden. */
+  storeUnavailable?: boolean;
 };
 
-/** One existing bounded RPC read (no per-source queries, no network fetch of RSS). */
-export async function loadSources(workspaceId: string): Promise<SourcesData> {
+/** Two bounded RPC reads (monitor + source list); no per-source queries, no network fetch of RSS. */
+export async function loadSources(workspaceId: string, role?: string): Promise<SourcesData> {
   const target = sportsControlTarget(workspaceId);
-  if (!target) return { configured: false, scan: null, readFailed: false };
+  if (!target) return { configured: false, scan: null, readFailed: false, listing: listSources([]) };
   try {
     const client = await createClient();
-    const { data, error } = await client.rpc("get_sports_automation_monitor", { p_workspace_id: workspaceId, p_project_id: target.projectId });
-    if (error) return { configured: true, scan: null, readFailed: true };
-    const monitor = guardMonitor(parseMonitor(data));
-    if (!monitor) return { configured: true, scan: null, readFailed: true };
+    const [monitorResult, listed] = await Promise.all([
+      client.rpc("get_sports_automation_monitor", { p_workspace_id: workspaceId, p_project_id: target.projectId }),
+      client.rpc("list_sports_rss_sources", { p_workspace_id: workspaceId, p_project_id: target.projectId }),
+    ]);
+    const storeUnavailable = Boolean(listed.error);
+    const stored = listed.error ? null : listed.data;
+    const listing = listSources(stored ?? []);
+    const extra = { listing, storeUnavailable, canManage: !storeUnavailable && (role === "owner" || role === "admin") };
+    if (monitorResult.error) return { configured: true, scan: null, readFailed: true, ...extra };
+    const monitor = guardMonitor(parseMonitor(monitorResult.data));
+    if (!monitor) return { configured: true, scan: null, readFailed: true, ...extra };
     const run: MonitorRun | null = splitRuns(monitor).scan;
-    if (!run) return { configured: true, scan: null, readFailed: false };
-    const rows = new Map(sourceRows(run, isStale(run, monitor.server_now)).map((row) => [row.id, row]));
-    return { configured: true, scan: { startedAt: run.started_at, finishedAt: run.finished_at, rows }, readFailed: false };
+    if (!run) return { configured: true, scan: null, readFailed: false, ...extra };
+    // Health is only what the recorded scan observed: rows are keyed by feed_key, so disabled/archived sources show a dash.
+    const rows = new Map(sourceRows(run, isStale(run, monitor.server_now), effectiveSources(stored)).map((row) => [row.id, row]));
+    return { configured: true, scan: { startedAt: run.started_at, finishedAt: run.finished_at, rows }, readFailed: false, ...extra };
   } catch {
-    return { configured: true, scan: null, readFailed: true };
+    return { configured: true, scan: null, readFailed: true, listing: listSources([]), storeUnavailable: true, canManage: false };
   }
 }
