@@ -1,6 +1,8 @@
 -- Manual recovery for CP02.1 (NOT in supabase/migrations: never applied automatically). Run only on the DB where the
 -- up migration was applied. Effect: custom sources and built-in disable flags are lost (history of scans/news is
--- untouched: it never references this table). Deploy code that falls back to the 11 built-in feeds (it does on RPC error).
+-- untouched: it never references this table). PREFER the non-destructive path: deploy the previous code first and keep the
+-- table (custom configs preserved). The worker falls back to the 11 built-in feeds ONLY when the RPC is explicitly missing
+-- (PGRST202/42883, i.e. after this script); any other read error aborts the scan (fail closed).
 begin;
 drop function if exists public.set_sports_rss_source_status(uuid,uuid,text,text,text);
 drop function if exists public.update_sports_rss_source(uuid,uuid,text,integer,text,text,text,text);
