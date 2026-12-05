@@ -25,6 +25,8 @@ const stamp = Date.now();
   const page = await context.newPage();
   const errors = [], rssRequests = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") console.log(`console.error: ${m.text().slice(0, 300)}`); });
+  page.on("framenavigated", (f) => { if (f === page.mainFrame()) console.log(`nav: ${f.url().replace(BASE_URL, "")}`); });
   page.on("request", (r) => { const u = r.url(); if (!u.startsWith(BASE_URL) && /\.(rss|xml)(\?|$)|\/feed/.test(u)) rssRequests.push(u); });
   const email = `rssm-${stamp}@example.test`;
   await page.goto(`${BASE_URL}/signup`);
@@ -43,14 +45,23 @@ const stamp = Date.now();
   const url = `${BASE_URL}/w/${WS}/news?tab=sources`;
   const table = page.locator('table[data-testid="rss-sources"]');
   const notice = () => page.locator('[data-testid="source-notice"]');
+  // Click, then wait until the page state (not a possibly repeated notice) shows the change.
+  const act = async (locator, cond) => {
+    await locator.click({ noWaitAfter: true });
+    await page.waitForFunction(cond, null, { timeout: 20000 });
+    await page.waitForLoadState("networkidle");
+  };
   const open = async () => { await page.goto(url); await table.waitFor(); };
   const addForm = async (name, rssUrl) => {
-    await page.locator("summary", { hasText: "+ Add Source" }).click();
+    await page.waitForLoadState("networkidle");
+    await page.locator("details.cp-add-source").evaluate((el) => { el.open = true; });
     const form = page.locator('form[aria-label="Add source"]');
     await form.locator('input[name="name"]').fill(name);
     await form.locator('input[name="url"]').evaluate((el, v) => { el.type = "text"; el.value = v; }, rssUrl); // bypass browser-side type=url so the SERVER validation is what is tested
-    await form.locator('button[type="submit"]').click();
-    await page.waitForURL(/notice=/);
+    await page.evaluate(() => document.querySelectorAll('[data-testid="source-notice"]').forEach((el) => el.remove()));
+    await form.locator('button[type="submit"]').click({ noWaitAfter: true });
+    await page.locator('[data-testid="source-notice"]').waitFor({ timeout: 20000 });
+    await page.waitForLoadState("networkidle");
   };
   await open();
   check((await table.locator("tbody tr").count()) === 11, "11 built-in feeds listed before any change");
@@ -73,25 +84,21 @@ const stamp = Date.now();
   check((await table.locator('tr[data-kind="custom"] td').nth(2).innerText()).trim() === "—", "new source health is a dash until an auto scan observes it");
 
   const custom = table.locator('tr[data-kind="custom"]');
-  await custom.locator("summary", { hasText: "Edit" }).click();
+  await page.waitForLoadState("networkidle");
+  await custom.locator("details.cp-edit-source").evaluate((el) => { el.open = true; });
   await custom.locator('input[name="name"]').fill("QA Blog 2");
-  await custom.locator('button:has-text("Save")').click();
-  await page.waitForURL(/notice=saved/);
+  await act(custom.locator('button:has-text("Save")'), () => document.querySelector('tr[data-kind="custom"]')?.textContent.includes("QA Blog 2"));
   check((await table.locator('tr[data-kind="custom"]').innerText()).includes("QA Blog 2"), "edit saves the new name");
 
-  await custom.locator('button:has-text("Disable")').click();
-  await page.waitForURL(/notice=disabled/);
+  await act(custom.locator('button:has-text("Disable")'), () => document.querySelector('tr[data-kind="custom"] td:nth-child(2)')?.textContent.trim() === "Disabled");
   check((await table.locator('tr[data-kind="custom"] td').nth(1).innerText()).trim() === "Disabled", "custom source disabled");
   const builtin = table.locator('tr[data-kind="builtin"]').first();
-  await builtin.locator('button:has-text("Disable")').click();
-  await page.waitForURL(/notice=disabled/);
+  await act(builtin.locator('button:has-text("Disable")'), () => document.querySelector('tr[data-kind="builtin"] td:nth-child(2)')?.textContent.trim() === "Disabled");
   check((await table.locator('tr[data-kind="builtin"]').first().locator("td").nth(1).innerText()).trim() === "Disabled" && (await table.locator('tr[data-kind="builtin"]').count()) === 11, "a built-in can be disabled, still listed (11)");
-  await table.locator('tr[data-kind="builtin"]').first().locator('button:has-text("Enable")').click();
-  await page.waitForURL(/notice=enabled/);
+  await act(table.locator('tr[data-kind="builtin"]').first().locator('button:has-text("Enable")'), () => [...document.querySelectorAll('tr[data-kind="builtin"] td:nth-child(2)')].every((e) => e.textContent.trim() === "Configured"));
   check((await table.locator('tr[data-kind="builtin"] td:nth-child(2)').allInnerTexts()).every((t) => t.trim() === "Configured"), "built-in re-enabled");
 
-  await table.locator('tr[data-kind="custom"]').locator('button:has-text("Archive")').click();
-  await page.waitForURL(/notice=archived/);
+  await act(table.locator('tr[data-kind="custom"]').locator('button:has-text("Archive")'), () => document.querySelector('tr[data-kind="custom"] td:nth-child(2)')?.textContent.trim() === "Archived");
   check((await table.locator('tr[data-kind="custom"]').locator("td").nth(1).innerText()).trim() === "Archived", "custom source archived");
   check(sql(`select count(*) from contentpilot_private.sports_rss_sources where workspace_id='${WS}' and status='archived' and archived_at is not null`) === "1", "archived row kept in the database (not deleted)");
 
@@ -103,6 +110,7 @@ const stamp = Date.now();
   }
   check(rssRequests.length === 0, "browser made no request to any RSS/external feed");
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ""}`);
+  sql(`delete from contentpilot_private.sports_rss_sources where workspace_id='${WS}'`); // leave the shared fixture workspace clean for other suites
   await browser.close();
   if (failures.length) { console.error(`${failures.length} check(s) failed`); process.exit(1); }
 })().catch((e) => { console.error(e); process.exit(1); });
