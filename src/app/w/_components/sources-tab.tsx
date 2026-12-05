@@ -59,7 +59,7 @@ export function SourcesTable({ data, search, workspaceId, notice }: { data: Sour
           <input type="hidden" name="tab" value="sources" />
           <input type="search" name="sq" defaultValue={search} maxLength={80} placeholder="Search sources" aria-label="Search sources" />
         </form>
-        <p className="football-news-meta">{rows.length}/{listing.length} sources · {enabled} enabled · Max 20 per scan · Last scan: {stamp ?? "—"}</p>
+        <p className="football-news-meta">{rows.length}/{listing.length} sources · {enabled} enabled · Max 20 sources · Last scan: {stamp ?? "—"}</p>
         {manage ? (
           <details className="cp-add-source">
             <summary>+ Add Source</summary>
