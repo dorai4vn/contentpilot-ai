@@ -52,7 +52,7 @@ const hex = (i) => i.toString(16).padStart(64, "0");
     posts.push(`('${id}','${WS}','${PROJECT}','Bài ${i}','')`);
     rows.push(`('${WS}','${PROJECT}','https://bongda.com.vn/qa-${i}.htm','${hex(i)}',${5 + (i % 5)},'${id}',now() - ${i} * interval '40 minutes','{"title":"Tin bóng đá QA ${i}","reason":"Lý do ${i}","decision":"threshold_met","threshold":7,"rubricVersion":"sports-v2"}'::jsonb)`);
   }
-  for (let i = 0; i < 6; i++) matches.push(`('${WS}','${PROJECT}','https://bongda.com.vn/dup-${i}.htm','${hex(100 + i)}','${i % 2 ? "follow_up" : "duplicate"}','${hex(200 + i)}','${hex(300 + i)}','[{"code":"${i % 2 ? "score_changed" : "same_event_key"}","detail":"chi tiết ${i}"}]'::jsonb,'{"matchedTitle":"Tiêu đề sự kiện QA số ${i} khá dài để kiểm tra độ rộng cột tiêu đề","matchedSourceUrl":"https://bongda.com.vn/m-${i}.htm"}'::jsonb, now() - ${i} * interval '30 minutes')`);
+  for (let i = 0; i < 6; i++) matches.push(`('${WS}','${PROJECT}','https://bongda.com.vn/dup-${i}.htm','${hex(100 + i)}','${i % 2 ? "follow_up" : "duplicate"}','${hex(200 + i)}','${hex(300 + i)}','[{"code":"${i % 2 ? "score_changed" : i === 2 ? "date_within_window" : "same_event_key"}","detail":"chi tiết ${i}"}]'::jsonb,'{"matchedTitle":"Tiêu đề sự kiện QA số ${i} khá dài để kiểm tra độ rộng cột tiêu đề","matchedSourceUrl":"https://bongda.com.vn/m-${i}.htm"}'::jsonb, now() - ${i} * interval '30 minutes')`);
   sql(`set session_replication_role = replica;
        insert into public.content_posts (id, workspace_id, project_id, title, body) values ${posts.join(",")};
        insert into public.sports_news_items (workspace_id, project_id, source_url, headline_key, score, post_id, created_at, assessment) values ${rows.join(",")};
@@ -121,6 +121,16 @@ const hex = (i) => i.toString(16).padStart(64, "0");
   console.log(`dedup column widths: ${tw.join("/")}`);
   check(Math.max(...rh) <= 48, `Sources desktop rows <=48px (max ${Math.max(...rh)})`);
   check(tw[2] === Math.max(...tw), "Dedup Log title column is the widest");
+  check(tw[2] === Math.max(...tw) && tw[3] <= 230, `Dedup Log: title widest, reason column not excessive (${tw[3]}px)`);
+  const dtext = await dedup.innerText();
+  check(dtext.includes("Trùng tin") && dtext.includes("Tin nối tiếp") && dtext.includes("Cùng thời điểm") && !dtext.includes("Bỏ qua (trùng sự kiện)") && !dtext.includes("date_within_window"), "Dedup Log labels: Trùng tin / Tin nối tiếp / Cùng thời điểm");
+  const metrics = (sel) => page.locator(sel).first().evaluate((t) => { const c = (e) => getComputedStyle(e); const td = t.querySelector("tbody td"), th = t.querySelector("th"); return { fs: c(td).fontSize, lh: c(td).lineHeight, pad: c(td).paddingTop + "/" + c(td).paddingBottom, bt: c(td).borderBottomWidth, thfs: c(th).fontSize, thpad: c(th).paddingTop, rows: [...t.querySelectorAll("tbody tr")].map((r) => Math.round(r.getBoundingClientRect().height)) }; });
+  const mN = await metrics("table.cp-table"), mD = await metrics("table.cp-dedup");
+  console.log(`newsroom ${JSON.stringify(mN)}\ndedup ${JSON.stringify(mD)}`);
+  check(["fs", "lh", "pad", "bt", "thfs", "thpad"].every((k) => mN[k] === mD[k]), "Newsroom and Dedup Log share font-size/line-height/padding/border");
+  check(Math.min(...mD.rows) >= 36 && Math.max(...mD.rows) <= 48 && Math.min(...mN.rows) >= 36, `row density: dedup ${Math.min(...mD.rows)}-${Math.max(...mD.rows)}px, newsroom min ${Math.min(...mN.rows)}px`);
+  const gap = await page.evaluate(() => { const a = document.querySelector('section[aria-label="Tin RSS"]').getBoundingClientRect(), b = document.querySelector('section[aria-label="Dedup Log"]').getBoundingClientRect(); return Math.round(b.top - a.bottom); });
+  check(gap === 16, `tables separated by 16px (${gap})`);
 
   await page.waitForLoadState("networkidle");
   check(thumbs.length === 0, `zero /api/sports-news thumbnail requests across Overview/Sources/Newsroom (${thumbs.length})`);

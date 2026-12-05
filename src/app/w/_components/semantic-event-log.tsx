@@ -4,6 +4,7 @@ type Decisions = Awaited<ReturnType<typeof recentEventDecisions>>;
 
 const REASON_LABELS: Record<string, string> = {
   same_event_key: "Cùng sự kiện",
+  date_within_window: "Cùng thời điểm",
   same_event_cluster: "Cùng cụm sự kiện (kiểm tra lại ở DB)",
   same_team_pair: "Cùng cặp đội",
   same_person: "Cùng cầu thủ/HLV",
@@ -33,9 +34,11 @@ export function SemanticEventLog({ items }: { items: Decisions }) {
           {items.map((item) => (
             <tr key={`${item.source_url}-${item.decision}`}>
               <td className="cp-dedup-time"><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short" })}</time></td>
-              <td className="cp-dedup-decision"><strong>{item.decision === "follow_up" ? "Tin nối tiếp" : "Bỏ qua (trùng sự kiện)"}</strong></td>
+              <td className="cp-dedup-decision"><strong>{item.decision === "follow_up" ? "Tin nối tiếp" : "Trùng tin"}</strong></td>
               <td className="cp-dedup-title">{item.matchedTitle ?? item.matchedSourceUrl ?? item.source_url}</td>
-              <td className="cp-dedup-reason">{item.reasons.map((reason) => REASON_LABELS[reason.code] ?? reason.code).join(" · ")}</td>
+              <td className="cp-dedup-reason">{item.reasons.map((reason, i) => (
+                <span key={`${reason.code}-${i}`} title={reason.detail ?? undefined}>{i > 0 ? " · " : ""}{REASON_LABELS[reason.code] ?? reason.code}</span>
+              ))}</td>
             </tr>
           ))}
         </tbody>
