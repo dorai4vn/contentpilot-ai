@@ -15,6 +15,14 @@ exception when others then
   raise notice 'ok - %', message;
 end $$;
 
+-- Independent copy of the TypeScript feedKey() (FNV-1a 32). Hard-coded value below was computed by the TS function.
+create function pg_temp.fnv(u text) returns text language plpgsql immutable as $$
+declare h bigint := 2166136261; b bytea := convert_to(u, 'UTF8'); i integer;
+begin
+  for i in 0 .. length(b) - 1 loop h := ((h # get_byte(b, i)::bigint) * 16777619) & 4294967295; end loop;
+  return lpad(to_hex(h), 8, '0');
+end $$;
+
 \set ws '6c000000-0000-0000-0000-000000000001'
 \set project '6c100000-0000-0000-0000-000000000001'
 \set other_project '6c100000-0000-0000-0000-0000000000ee'
@@ -24,6 +32,8 @@ end $$;
 \set outsider '00000000-0000-0000-0000-0000000006c4'
 
 reset role;
+select pg_temp.check_mode(contentpilot_private.rss_feed_key('https://blog.example.com/feed.xml') = 'd3cf9141'
+  and contentpilot_private.rss_feed_key('https://blog.example.com/feed.xml') = pg_temp.fnv('https://blog.example.com/feed.xml'), 'database feed key equals the TypeScript feedKey()');
 create temp table cp021_before as select
   (select count(*) from contentpilot_private.sports_automation_modes) modes,
   (select to_jsonb(m) - 'updated_at' from contentpilot_private.sports_automation_modes m where project_id = :'project') gate,
@@ -37,52 +47,70 @@ select pg_temp.check_mode(not has_function_privilege('anon', 'public.add_sports_
   and not has_function_privilege('anon', 'public.list_sports_rss_sources(uuid,uuid)', 'execute')
   and not has_function_privilege('authenticated', 'contentpilot_private.assert_rss_manager(uuid,uuid)', 'execute'), 'anon cannot call source RPCs; helper is private');
 
+select pg_temp.fnv('https://blog.example.com/new.xml') as knew, pg_temp.fnv('https://x.example.com/f.xml') as kx \gset
 set role authenticated;
 -- authorization: only Owner/Admin write; members/outsiders cannot
 select set_config('request.jwt.claim.sub', :'worker', false);
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''aaaaaaa1'')', :'ws', :'project'), '42501', 'a plain member (the worker) cannot add a source');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''d3cf9141'')', :'ws', :'project'), '42501', 'a plain member (the worker) cannot add a source');
 select pg_temp.check_mode((select count(*) = 0 from public.list_sports_rss_sources(:'ws', :'project')), 'a member can read the (empty) list: no seeded duplicates of the 11 built-ins');
 select set_config('request.jwt.claim.sub', :'outsider', false);
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''aaaaaaa1'')', :'ws', :'project'), '42501', 'an outsider cannot add a source (cross-tenant)');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''d3cf9141'')', :'ws', :'project'), '42501', 'an outsider cannot add a source (cross-tenant)');
 select pg_temp.denied(format('select * from public.list_sports_rss_sources(%L,%L)', :'ws', :'project'), '42501', 'an outsider cannot list sources (cross-tenant)');
 select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''bbbbbbb1'',''disabled'')', :'ws', :'project'), '42501', 'an outsider cannot disable a built-in source');
 
 select set_config('request.jwt.claim.sub', :'owner', false);
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''aaaaaaa1'')', :'ws', :'other_project'), '42501', 'a project of another scope is rejected');
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''http://blog.example.com/feed.xml'',''aaaaaaa1'')', :'ws', :'project'), '23514', 'http (non-https) URL rejected by the database');
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://user@blog.example.com/feed.xml'',''aaaaaaa1'')', :'ws', :'project'), '23514', 'URL with credentials rejected');
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,'' '',null,''https://blog.example.com/feed.xml'',''aaaaaaa1'')', :'ws', :'project'), '23514', 'blank name rejected');
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''NOT-HEX!'')', :'ws', :'project'), '23514', 'bad feed key rejected');
-select set_config('cp021.id', public.add_sports_rss_source(:'ws', :'project', 'Blog', 'Tin mới', 'https://blog.example.com/feed.xml', 'aaaaaaa1')::text, false);
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Again'',null,''https://blog.example.com/feed.xml'',''aaaaaaa2'')', :'ws', :'project'), '23505', 'duplicate URL rejected');
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Again'',null,''https://other.example.com/f.xml'',''aaaaaaa1'')', :'ws', :'project'), '23505', 'duplicate feed key rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''d3cf9141'')', :'ws', :'other_project'), '42501', 'a project of another scope is rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''http://blog.example.com/feed.xml'',%L)', :'ws', :'project', pg_temp.fnv('http://blog.example.com/feed.xml')), '23514', 'http (non-https) URL rejected by the database');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://user@blog.example.com/feed.xml'',%L)', :'ws', :'project', pg_temp.fnv('https://user@blog.example.com/feed.xml')), '23514', 'URL with credentials rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,'' '',null,''https://blog.example.com/feed.xml'',''d3cf9141'')', :'ws', :'project'), '23514', 'blank name rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Blog'',null,''https://blog.example.com/feed.xml'',''NOT-HEX!'')', :'ws', :'project'), '22023', 'malformed feed key rejected');
+select set_config('cp021.id', public.add_sports_rss_source(:'ws', :'project', 'Blog', 'Tin mới', 'https://blog.example.com/feed.xml', 'd3cf9141')::text, false);
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Again'',null,''https://blog.example.com/feed.xml'',''d3cf9141'')', :'ws', :'project'), '23505', 'duplicate URL rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Again'',null,''https://other.example.com/f.xml'',''d3cf9141'')', :'ws', :'project'), '22023', 'forged feed key (not derived from the URL) rejected');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Uni'',null,%L,%L)', :'ws', :'project', 'https://caf'||chr(233)||'.example.com/f.xml', pg_temp.fnv('https://caf'||chr(233)||'.example.com/f.xml')), '23514', 'non-ASCII URL rejected by the database');
 
 -- admin can edit (optimistic version), member (worker) sees it
 select set_config('request.jwt.claim.sub', :'admin', false);
-select pg_temp.check_mode(public.update_sports_rss_source(:'ws', :'project', 'aaaaaaa1', 1, 'Blog 2', null, 'https://blog.example.com/new.xml', 'aaaaaaa3') = 2, 'admin edits name/URL; version increments');
-select pg_temp.denied(format('select public.update_sports_rss_source(%L,%L,''aaaaaaa3'',1,''Stale'',null,''https://blog.example.com/new.xml'',''aaaaaaa3'')', :'ws', :'project'), '40001', 'stale version is rejected (no lost update)');
-select pg_temp.denied(format('select public.update_sports_rss_source(%L,%L,''bbbbbbb1'',1,''X'',null,''https://x.example.com/f.xml'',''aaaaaaa9'')', :'ws', :'project'), '40001', 'built-in/unknown source cannot be edited');
+select pg_temp.check_mode(public.update_sports_rss_source(:'ws', :'project', 'd3cf9141', 1, 'Blog 2', null, 'https://blog.example.com/new.xml', :'knew') = 2, 'admin edits name/URL; version increments');
+select pg_temp.denied(format('select public.update_sports_rss_source(%L,%L,%L,1,''Stale'',null,''https://blog.example.com/new.xml'',%L)', :'ws', :'project', :'knew', :'knew'), '40001', 'stale version is rejected (no lost update)');
+select pg_temp.denied(format('select public.update_sports_rss_source(%L,%L,''bbbbbbb1'',1,''X'',null,''https://x.example.com/f.xml'',%L)', :'ws', :'project', :'kx'), '40001', 'built-in/unknown source cannot be edited');
 select set_config('request.jwt.claim.sub', :'worker', false);
-select pg_temp.check_mode((select count(*) = 1 and bool_and(kind = 'custom' and status = 'active' and feed_key = 'aaaaaaa3' and name = 'Blog 2' and section is null) from public.list_sports_rss_sources(:'ws', :'project')), 'worker reads the edited active source');
+select pg_temp.check_mode((select count(*) = 1 and bool_and(kind = 'custom' and status = 'active' and feed_key = :'knew' and name = 'Blog 2' and section is null) from public.list_sports_rss_sources(:'ws', :'project')), 'worker reads the edited active source');
 
 -- built-in: disable / re-enable only, never archive
 select set_config('request.jwt.claim.sub', :'owner', false);
 select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''bbbbbbb1'',''archived'')', :'ws', :'project'), '22023', 'built-in sources cannot be archived');
 select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'builtin', 'bbbbbbb1', 'disabled') = 1, 'built-in can be disabled');
 select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'builtin', 'bbbbbbb1', 'active') = 2, 'built-in can be re-enabled (single row, no duplicate)');
-select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''aaaaaaa3'',''disabled'')', :'ws', :'project'), '40001', 'a built-in change cannot hijack a custom source key');
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',%L,''disabled'')', :'ws', :'project', :'knew'), '40001', 'a built-in change cannot hijack a custom source key');
 
 -- custom: disable, archive keeps the row
-select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'custom', 'aaaaaaa3', 'disabled') = 3, 'custom source can be disabled');
-select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'custom', 'aaaaaaa3', 'archived') = 4, 'custom source can be archived');
-select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''custom'',''aaaaaaa3'',''active'')', :'ws', :'project'), '40001', 'archived source cannot be changed again');
+select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'custom', :'knew', 'disabled') = 3, 'custom source can be disabled');
+select pg_temp.check_mode(public.set_sports_rss_source_status(:'ws', :'project', 'custom', :'knew', 'archived') = 4, 'custom source can be archived');
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''custom'',%L,''active'')', :'ws', :'project', :'knew'), '40001', 'archived source cannot be changed again');
 select pg_temp.check_mode((select count(*) filter (where status = 'archived') = 1 from public.list_sports_rss_sources(:'ws', :'project')), 'archived row is kept (history preserved, not deleted)');
-select public.add_sports_rss_source(:'ws', :'project', 'Blog re-added', null, 'https://blog.example.com/new.xml', 'aaaaaaa3');
-select pg_temp.check_mode((select count(*) = 2 from public.list_sports_rss_sources(:'ws', :'project') where feed_key = 'aaaaaaa3'), 'the same URL can be re-added after archive; the archived row is untouched');
+select public.add_sports_rss_source(:'ws', :'project', 'Blog re-added', null, 'https://blog.example.com/new.xml', :'knew');
+select pg_temp.check_mode((select count(*) = 2 from public.list_sports_rss_sources(:'ws', :'project') where feed_key = :'knew'), 'the same URL can be re-added after archive; the archived row is untouched');
 
 -- limit: at most 9 non-archived custom sources
-select public.add_sports_rss_source(:'ws', :'project', 'S' || n, null, 'https://s' || n || '.example.com/f.xml', lpad(n::text, 8, 'c')) from generate_series(1, 8) n;
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Too many'',null,''https://toomany.example.com/f.xml'',''dddddddd'')', :'ws', :'project'), '54000', 'custom source limit (9) enforced: total feeds stay within 20');
+select public.add_sports_rss_source(:'ws', :'project', 'S' || n, null, 'https://s' || n || '.example.com/f.xml', pg_temp.fnv('https://s' || n || '.example.com/f.xml')) from generate_series(1, 8) n;
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Too many'',null,''https://toomany.example.com/f.xml'',%L)', :'ws', :'project', pg_temp.fnv('https://toomany.example.com/f.xml')), '54000', 'custom source limit (9) enforced: total feeds stay within 20');
+
+-- archived history never crowds live sources out of the 100-row list; built-in flag rows are capped (no junk rows)
+select public.set_sports_rss_source_status(:'ws', :'project', 'custom', pg_temp.fnv('https://s1.example.com/f.xml'), 'archived');
+create function pg_temp.churn(w uuid, pr uuid) returns void language plpgsql as $$
+declare n integer; u text;
+begin
+  for n in 1..105 loop
+    u := 'https://t' || n || '.example.com/f.xml';
+    perform public.add_sports_rss_source(w, pr, 'T', null, u, pg_temp.fnv(u));
+    perform public.set_sports_rss_source_status(w, pr, 'custom', pg_temp.fnv(u), 'archived');
+  end loop;
+end $$;
+select pg_temp.churn(:'ws', :'project');
+select pg_temp.check_mode((select count(*) = 100 and count(*) filter (where status <> 'archived') = 9 from public.list_sports_rss_sources(:'ws', :'project')), 'list keeps every live row (8 custom + 1 built-in flag) first even with >100 archived rows');
+select public.set_sports_rss_source_status(:'ws', :'project', 'builtin', lpad(to_hex(n), 8, '0'), 'disabled') from generate_series(1, 10) n;
+select pg_temp.denied(format('select public.set_sports_rss_source_status(%L,%L,''builtin'',''0000ffff'',''disabled'')', :'ws', :'project'), '54000', 'built-in flag rows are capped at the 11 catalogue entries');
 
 reset role;
 select pg_temp.check_mode((select to_jsonb(m) - 'updated_at' from contentpilot_private.sports_automation_modes m where project_id = :'project') = (select gate from cp021_before)

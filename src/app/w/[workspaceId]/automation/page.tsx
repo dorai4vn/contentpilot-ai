@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 
 import { loadWorkspace } from "../../_lib/load";
 import { parseAnalytics, parseMonitor } from "@/lib/sports-news/monitor-view";
+import { readStored, summarizeSources } from "@/lib/sports-news/rss-sources";
 import { LiveMonitor } from "./live-monitor";
 import { PublicationAnalytics } from "./publication-analytics";
 import { emergencyStop, resetScoring, saveScoring, setAutomationMode } from "./actions";
@@ -20,7 +21,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   if (!target) return <div className="football-page"><h1 className="text-2xl font-bold">Auto Post</h1><p className="mt-3">RSS chưa được cấu hình cho không gian này.</p></div>;
 
   const client = await createClient();
-  const [windowResult, projectResult, destinationResult, scoringResult, modeResult, eventsResult, monitorResult, analyticsResult] = await Promise.all([
+  const [windowResult, projectResult, destinationResult, scoringResult, modeResult, eventsResult, monitorResult, analyticsResult, sourcesResult] = await Promise.all([
     client.rpc("read_sports_auto_publish_control", {
       p_workspace_id: target.workspaceId, p_project_id: target.projectId, p_destination_id: target.destinationId,
     }),
@@ -33,6 +34,8 @@ export default async function AutomationPage({ params, searchParams }: PageProps
     // FN12: read-only; a monitoring failure never breaks the controls below.
     client.rpc("get_sports_automation_monitor", { p_workspace_id: workspace.id, p_project_id: target.projectId }),
     client.rpc("get_sports_publication_analytics", { p_workspace_id: workspace.id, p_project_id: target.projectId, p_days: 7 }),
+    // CP02.1: read-only; keeps recorded scan rows labelled with the real (current + historical) source names.
+    client.rpc("list_sports_rss_sources", { p_workspace_id: workspace.id, p_project_id: target.projectId }),
   ]);
   if (windowResult.error || projectResult.error || destinationResult.error || scoringResult.error || modeResult.error || eventsResult.error) throw new Error("automation_control_read_failed");
   const active = windowResult.data?.[0] ?? null;
@@ -51,7 +54,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
       {query.error ? <p role="alert" className="football-feedback is-error">Không lưu được cấu hình. Kiểm tra quyền và giới hạn rồi thử lại.</p> : null}
       <section className="football-group" aria-labelledby="group-live-monitor">
         <h2 id="group-live-monitor" className="football-group-title"><MonitorDot size={24} strokeWidth={2} aria-hidden="true" />Live Monitor</h2>
-      <LiveMonitor monitor={monitorResult?.error ? null : parseMonitor(monitorResult?.data)} mode={mode} lastScanAt={current.last_scan_at} intervalHours={current.scan_interval_hours} dailyQuota={current.daily_quota} postsPerScan={current.posts_per_scan} activeSince={mode === "auto" && active ? active.starts_at : null} />
+      <LiveMonitor sources={summarizeSources(readStored(sourcesResult))} monitor={monitorResult?.error ? null : parseMonitor(monitorResult?.data)} mode={mode} lastScanAt={current.last_scan_at} intervalHours={current.scan_interval_hours} dailyQuota={current.daily_quota} postsPerScan={current.posts_per_scan} activeSince={mode === "auto" && active ? active.starts_at : null} />
       <section className="football-panel p-6" aria-label="Cấu hình chấm điểm">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="football-feature-title"><SlidersHorizontal size={18} strokeWidth={2} aria-hidden="true" />Tiêu chuẩn xuất bản</h3><p className="mt-1 text-sm text-slate-600">Áp dụng từ lượt quét tiếp theo. Bài cũ giữ điểm và cấu hình lúc được chấm.</p></div><span className="text-xs text-slate-500">Phiên bản {scoring?.version ?? 0}</span></div>
         {canManage ? <>

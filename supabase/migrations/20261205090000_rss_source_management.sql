@@ -20,7 +20,7 @@ create table contentpilot_private.sports_rss_sources (
   feed_key text not null check (feed_key ~ '^[a-f0-9]{8}$'),
   name text check (name is null or (char_length(name) between 1 and 60 and name = btrim(name))),
   section text check (section is null or (char_length(section) between 1 and 60 and section = btrim(section))),
-  url text check (url is null or (char_length(url) <= 200 and url ~ '^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(/[^[:space:]#@]*)?$')),
+  url text check (url is null or (char_length(url) <= 200 and url ~ '^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(/[!-~]*)?$' and url !~ '[#@]')),
   status text not null check (status in ('active', 'disabled', 'archived')),
   version integer not null default 1,
   created_by uuid references auth.users(id) on delete set null,
@@ -38,6 +38,19 @@ create index sports_rss_sources_scope on contentpilot_private.sports_rss_sources
 alter table contentpilot_private.sports_rss_sources enable row level security;
 revoke all on contentpilot_private.sports_rss_sources from public, anon, authenticated, service_role;
 
+-- Same FNV-1a 32-bit as feedKey() in src/lib/sports-news/sources.ts. The database derives the key itself, so a direct RPC
+-- call can never forge a feed_key that differs from the URL it identifies (URLs are ASCII-only: see the url check).
+create function contentpilot_private.rss_feed_key(p_url text)
+returns text language plpgsql immutable set search_path = '' as $$
+declare h bigint := 2166136261; b bytea := convert_to(p_url, 'UTF8'); i integer;
+begin
+  for i in 0 .. length(b) - 1 loop
+    h := ((h # get_byte(b, i)::bigint) * 16777619) & 4294967295;
+  end loop;
+  return lpad(to_hex(h), 8, '0');
+end
+$$;
+
 create function public.list_sports_rss_sources(p_workspace_id uuid, p_project_id uuid)
 returns table(kind text, feed_key text, name text, section text, url text, status text, version integer, updated_at timestamptz)
 language plpgsql security definer set search_path = '' as $$
@@ -48,7 +61,8 @@ begin
   return query select s.kind, s.feed_key, s.name, s.section, s.url, s.status, s.version, s.updated_at
     from contentpilot_private.sports_rss_sources s
     where (s.workspace_id, s.project_id) = (p_workspace_id, p_project_id)
-    order by s.created_at, s.id limit 100;
+    -- non-archived rows (<= 20 by construction) always come first, so archived history can never crowd them out of the limit
+    order by (s.status = 'archived'), s.created_at, s.id limit 100;
 end
 $$;
 
@@ -69,6 +83,7 @@ returns uuid language plpgsql security definer set search_path = '' as $$
 declare v_id uuid;
 begin
   perform contentpilot_private.assert_rss_manager(p_workspace_id, p_project_id);
+  if p_feed_key is distinct from contentpilot_private.rss_feed_key(p_url) then raise exception 'Invalid source key' using errcode = '22023'; end if;
   -- serialise per scope so the count limit cannot be raced
   perform pg_advisory_xact_lock(hashtextextended(p_workspace_id::text || p_project_id::text || 'rss', 0));
   if (select count(*) from contentpilot_private.sports_rss_sources s
@@ -89,6 +104,8 @@ returns integer language plpgsql security definer set search_path = '' as $$
 declare v_version integer;
 begin
   perform contentpilot_private.assert_rss_manager(p_workspace_id, p_project_id);
+  if p_new_feed_key is distinct from contentpilot_private.rss_feed_key(p_url) then raise exception 'Invalid source key' using errcode = '22023'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_workspace_id::text || p_project_id::text || 'rss', 0));
   update contentpilot_private.sports_rss_sources s
      set name = p_name, section = nullif(p_section, ''), url = p_url, feed_key = p_new_feed_key,
          version = s.version + 1, updated_at = clock_timestamp()
@@ -109,7 +126,13 @@ begin
   if p_kind not in ('builtin','custom') or p_status not in ('active','disabled','archived') or (p_kind = 'builtin' and p_status = 'archived') then
     raise exception 'Invalid source change' using errcode = '22023';
   end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_workspace_id::text || p_project_id::text || 'rss', 0));
   if p_kind = 'builtin' then
+    -- the code catalogue has 11 built-ins; the table can never hold more built-in flags than that (no junk rows)
+    if not exists (select 1 from contentpilot_private.sports_rss_sources s where (s.workspace_id, s.project_id, s.feed_key) = (p_workspace_id, p_project_id, p_feed_key) and s.status <> 'archived')
+       and (select count(*) from contentpilot_private.sports_rss_sources s where (s.workspace_id, s.project_id) = (p_workspace_id, p_project_id) and s.kind = 'builtin') >= 11 then
+      raise exception 'Source limit reached' using errcode = '54000';
+    end if;
     insert into contentpilot_private.sports_rss_sources(workspace_id, project_id, kind, feed_key, status, created_by)
       values (p_workspace_id, p_project_id, 'builtin', p_feed_key, p_status, (select auth.uid()))
       on conflict (workspace_id, project_id, feed_key) where status <> 'archived'
@@ -130,6 +153,7 @@ end
 $$;
 
 revoke all on function contentpilot_private.assert_rss_manager(uuid,uuid) from public, anon, authenticated, service_role;
+revoke all on function contentpilot_private.rss_feed_key(text) from public, anon, authenticated, service_role;
 revoke all on function public.list_sports_rss_sources(uuid,uuid) from public, anon, authenticated, service_role;
 revoke all on function public.add_sports_rss_source(uuid,uuid,text,text,text,text) from public, anon, authenticated, service_role;
 revoke all on function public.update_sports_rss_source(uuid,uuid,text,integer,text,text,text,text) from public, anon, authenticated, service_role;

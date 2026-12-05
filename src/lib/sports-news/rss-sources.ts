@@ -42,3 +42,60 @@ export function effectiveSources(stored: readonly StoredSource[] | null): Sports
   if (!stored) return [...sportsFeeds];
   return listSources(stored).filter((row) => row.status === "active").map((row) => row.source).slice(0, MAX_SCAN_SOURCES);
 }
+
+export type SourceRead =
+  | { kind: "sources"; sources: SportsFeedSource[] }
+  /** The CP02.1 migration is explicitly absent (RPC not found): pre-migration behaviour, the 11 built-in feeds. */
+  | { kind: "legacy" }
+  /** Any other problem: the scan must NOT run, because a disabled built-in could otherwise be scanned again. */
+  | { kind: "failed" };
+
+// PGRST202 = PostgREST "function not found in the schema cache"; 42883 = Postgres undefined_function.
+const MISSING_RPC_CODES = new Set(["PGRST202", "42883"]);
+const storedRow = (row: unknown): row is StoredSource => {
+  if (!row || typeof row !== "object") return false;
+  const r = row as Record<string, unknown>;
+  return typeof r.kind === "string" && typeof r.feed_key === "string" && typeof r.status === "string" && typeof r.version === "number";
+};
+
+export type StoredRead = { kind: "stored"; rows: StoredSource[] } | { kind: "legacy" } | { kind: "failed" };
+
+/** Parses one list_sports_rss_sources result. Only an explicit missing-RPC error is "legacy"; anything else unreadable is "failed". */
+export function readStored(result: { data: unknown; error: unknown } | null | undefined): StoredRead {
+  if (!result) return { kind: "failed" };
+  if (result.error) {
+    const code = typeof result.error === "object" && result.error ? (result.error as { code?: unknown }).code : undefined;
+    return typeof code === "string" && MISSING_RPC_CODES.has(code) ? { kind: "legacy" } : { kind: "failed" };
+  }
+  if (!Array.isArray(result.data) || !result.data.every(storedRow)) return { kind: "failed" };
+  return { kind: "stored", rows: result.data };
+}
+
+/** Fail closed for the worker: a failed read must stop the scan (never fall back to built-ins that may be disabled). */
+export function classifySourceRead(result: { data: unknown; error: unknown } | null | undefined): SourceRead {
+  const read = readStored(result);
+  return read.kind === "stored" ? { kind: "sources", sources: effectiveSources(read.rows) } : read;
+}
+
+export type SourceSummary = {
+  state: "ok" | "legacy" | "unavailable";
+  /** Non-archived sources (built-in + custom) / of which enabled. null when the configuration could not be read. */
+  configured: number | null; enabled: number | null;
+  /** The sources the next auto scan will read (null when unknown). */
+  effective: SportsFeedSource[] | null;
+  /** feed_key -> label for EVERY known source incl. disabled/archived, so recorded scans keep their historical labels. */
+  labels: Map<string, string>;
+};
+
+const labelOf = (row: { name: string; section?: string }) => (row.section ? `${row.name} · ${row.section}` : row.name);
+
+export function summarizeSources(read: StoredRead): SourceSummary {
+  const rows = read.kind === "stored" ? read.rows : [];
+  const listing = listSources(rows);
+  const labels = new Map<string, string>();
+  for (const row of listing) if (!labels.has(row.key) || row.status !== "archived") labels.set(row.key, labelOf(row));
+  if (read.kind === "failed") return { state: "unavailable", configured: null, enabled: null, effective: null, labels };
+  const live = listing.filter((row) => row.status !== "archived");
+  return { state: read.kind === "legacy" ? "legacy" : "ok", configured: live.length, enabled: live.filter((row) => row.status === "active").length,
+    effective: read.kind === "stored" ? effectiveSources(rows) : [...sportsFeeds], labels };
+}

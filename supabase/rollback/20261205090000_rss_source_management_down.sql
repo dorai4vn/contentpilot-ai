@@ -7,5 +7,6 @@ drop function if exists public.update_sports_rss_source(uuid,uuid,text,integer,t
 drop function if exists public.add_sports_rss_source(uuid,uuid,text,text,text,text);
 drop function if exists public.list_sports_rss_sources(uuid,uuid);
 drop function if exists contentpilot_private.assert_rss_manager(uuid,uuid);
+drop function if exists contentpilot_private.rss_feed_key(text);
 drop table if exists contentpilot_private.sports_rss_sources;
 commit;

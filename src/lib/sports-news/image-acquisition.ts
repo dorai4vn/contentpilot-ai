@@ -9,6 +9,7 @@ import sharp from "sharp";
 import type { SportsNewsItem } from "./feeds";
 import { createImageBudget, type ImageBudget } from "./image-budget";
 import { IMAGE_POLICY_VERSION, provenanceRejection } from "./image-policy";
+import { isPrivateAddress as strictPrivateAddress } from "./source-url";
 import { squareSportsPhoto } from "./square-photo";
 
 /**
@@ -115,12 +116,17 @@ function allowedArticleHost(hostname: string, extra: readonly string[]) {
     extra.some((host) => hostMatches(hostname, host));
 }
 
+/** Union of the original check and the stricter CP02.1 check (hex-mapped v4, NAT64, 6to4, Teredo, documentation, multicast...). */
 export function isPrivateAddress(address: string): boolean {
+  return legacyPrivateAddress(address) || strictPrivateAddress(address);
+}
+
+function legacyPrivateAddress(address: string): boolean {
   const lower = address.toLowerCase();
   if (isIP(lower) === 6) {
     if (lower === "::1" || lower === "::" || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower)) return true;
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-    return mapped ? isPrivateAddress(mapped[1]) : false;
+    return mapped ? legacyPrivateAddress(mapped[1]) : false;
   }
   const parts = lower.split(".").map(Number);
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;

@@ -114,7 +114,7 @@ export function stageStates(run: MonitorRun, stale = false): Record<string, Stag
 export type SourceRow = { id: string; label: string; state: "ok" | "failed" | "fetching" | "not-recorded" | "retired"; accepted: number | null; durationMs: number | null; failure: string | null };
 
 /** One row per configured source (stable id = URL hash). Unsettled sources are "fetching" only while the collect stage is really active. */
-export function sourceRows(run: MonitorRun, stale = false, sources: readonly SportsFeedSource[] = sportsFeeds): SourceRow[] {
+export function sourceRows(run: MonitorRun, stale = false, sources: readonly SportsFeedSource[] = sportsFeeds, labels?: ReadonlyMap<string, string>): SourceRow[] {
   const fetching = !run.finished_at && !stale && run.stage === "collect";
   const used = new Set<number>();
   const rows: SourceRow[] = sources.map((source, position) => {
@@ -124,7 +124,7 @@ export function sourceRows(run: MonitorRun, stale = false, sources: readonly Spo
     return { id, label: feedLabel(position, sources), state: found ? found.state : fetching ? "fetching" : "not-recorded",
       accepted: found?.accepted_count ?? null, durationMs: found?.duration_ms ?? null, failure: found?.failure_code ?? null };
   });
-  run.feeds.forEach((feed, at) => { if (!used.has(at)) rows.push({ id: feed.feed_key ?? `idx${feed.feed_index}`, label: "Nguồn đã thay đổi cấu hình", state: "retired", accepted: feed.accepted_count, durationMs: feed.duration_ms, failure: feed.failure_code }); });
+  run.feeds.forEach((feed, at) => { if (!used.has(at)) rows.push({ id: feed.feed_key ?? `idx${feed.feed_index}`, label: (feed.feed_key ? labels?.get(feed.feed_key) : undefined) ?? "Nguồn đã thay đổi cấu hình", state: "retired", accepted: feed.accepted_count, durationMs: feed.duration_ms, failure: feed.failure_code }); });
   return rows;
 }
 
@@ -153,7 +153,7 @@ export const COUNTER_LABELS: [string, string][] = [
 ];
 
 export const EVENT_LABELS: Record<string, string> = {
-  all_feeds_unavailable: "Mọi nguồn RSS không truy cập được", no_articles_today: "Không có bài trong ngày",
+  all_feeds_unavailable: "Mọi nguồn RSS không truy cập được", sources_read_failed: "Không đọc được cấu hình nguồn RSS — bỏ qua lượt quét", sources_legacy_schema: "Cấu hình nguồn chưa áp dụng — dùng 11 nguồn mặc định", no_articles_today: "Không có bài trong ngày",
   no_new_candidates: "Không có ứng viên mới", nothing_selected: "Không có bài được chọn", fallback_selection: "Chọn bài điểm cao nhất (dưới ngưỡng)",
   stopped_automation_off: "Dừng vì Auto Post đã tắt",
 };

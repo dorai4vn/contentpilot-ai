@@ -26,7 +26,7 @@ const HEALTH: Record<string, string> = { ok: "OK", failed: "Failed", fetching: "
 const NOTICES: Record<string, string> = {
   added: "Source added. It is read from the next auto scan.", saved: "Source saved.", enabled: "Source enabled.", disabled: "Source disabled.",
   archived: "Source archived. Its history is kept.", invalid: "Check the name and URL.", url: "Enter a valid https URL.", https: "Only https URLs are allowed.",
-  private: "That address is not allowed.", duplicate: "That source already exists.", limit: "Source limit reached.", last: "At least one source must stay enabled.",
+  private: "That address is not allowed.", duplicate: "That source already exists.", limit: "Limit reached: max 20 sources per scan (11 built-in + 9 custom). More needs an owner decision.", last: "At least one source must stay enabled.",
   changed: "The source changed meanwhile. Reload and retry.", missing: "Source not found.", forbidden: "Only Owner or Admin can manage sources.",
   unavailable: "Source management is unavailable.", error: "Could not save. Try again.",
 };
@@ -59,7 +59,7 @@ export function SourcesTable({ data, search, workspaceId, notice }: { data: Sour
           <input type="hidden" name="tab" value="sources" />
           <input type="search" name="sq" defaultValue={search} maxLength={80} placeholder="Search sources" aria-label="Search sources" />
         </form>
-        <p className="football-news-meta">{rows.length}/{listing.length} sources · {enabled} enabled · Last scan: {stamp ?? "—"}</p>
+        <p className="football-news-meta">{rows.length}/{listing.length} sources · {enabled} enabled · Max 20 per scan · Last scan: {stamp ?? "—"}</p>
         {manage ? (
           <details className="cp-add-source">
             <summary>+ Add Source</summary>

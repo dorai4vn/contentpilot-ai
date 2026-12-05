@@ -14,7 +14,7 @@ import { collectSportsNews } from "./feeds";
 import { createRunObserver, noopObserver, type RunObserver } from "./run-monitor";
 import { classifyFootballRelevance } from "./football-relevance";
 import { sportsFeeds } from "./sources";
-import { effectiveSources } from "./rss-sources";
+import { classifySourceRead } from "./rss-sources";
 import { dubaiDate, publishedToday } from "./publication-day";
 import { IMAGE_POLICY_VERSION, imageSkipReason } from "./image-policy";
 import { createImageBudget } from "./image-budget";
@@ -142,14 +142,21 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
   // The outcome is recorded before any AI/delivery work, so a retry can never repeat AI calls or deliveries.
   const reportScan = async (ok: boolean) => { if (!testDate) await client.rpc("finish_sports_scan", { p_workspace_id: config.workspaceId, p_project_id: config.projectId, p_ok: ok }); };
   let feed: Awaited<ReturnType<typeof collectSportsNews>>;
-  // CP02.1: the sources of THIS scan are read now (no redeploy). Any read problem falls back to the 11 built-in feeds,
-  // which is exactly the pre-CP02.1 behaviour. Manual test runs always use the built-in catalogue.
+  // CP02.1: the sources of THIS scan are read now (no redeploy). Fail closed: only an explicitly missing RPC (migration not
+  // applied) means "built-in catalogue"; any other read problem aborts this scan as a retryable failure, so a built-in that
+  // the owner disabled is never scanned on a transient error. Manual test runs always use the built-in catalogue.
   let scanSources = [...sportsFeeds];
   if (!testDate) {
     const listed = await Promise.resolve(client.rpc("list_sports_rss_sources", { p_workspace_id: config.workspaceId, p_project_id: config.projectId }))
-      .catch(() => ({ data: null, error: true as const }));
-    if (listed.error || !Array.isArray(listed.data)) await obs.event("collect", "sources_fallback").catch(() => undefined);
-    else scanSources = effectiveSources(listed.data);
+      .catch(() => null);
+    const read = classifySourceRead(listed);
+    if (read.kind === "failed") {
+      await obs.event("collect", "sources_read_failed").catch(() => undefined);
+      await reportScan(false).catch(() => undefined);
+      throw new Error("sports_sources_unavailable");
+    }
+    if (read.kind === "legacy") await obs.event("collect", "sources_legacy_schema").catch(() => undefined);
+    else scanSources = read.sources;
   }
   await obs.stage("collect", { feedsTotal: scanSources.length });
   try { feed = await collectSportsNews(now, (progress) => obs.feed(progress), scanSources); } catch (error) { await reportScan(false).catch(() => undefined); throw error; }

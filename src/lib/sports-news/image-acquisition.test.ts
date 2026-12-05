@@ -66,7 +66,7 @@ describe("deterministic rejection, provenance and config", () => {
     expect(configuredImageHosts("Arsenal.com, 10.0.0.1, bad host,premierleague.com")).toEqual(["arsenal.com", "premierleague.com"]);
   });
   it("flags private addresses", () => {
-    for (const a of ["127.0.0.1", "10.1.1.1", "169.254.169.254", "192.168.0.1", "::1", "fd00::1", "::ffff:10.0.0.1"]) expect(isPrivateAddress(a)).toBe(true);
+    for (const a of ["127.0.0.1", "10.1.1.1", "169.254.169.254", "192.168.0.1", "::1", "fd00::1", "::ffff:10.0.0.1", "::ffff:7f00:1", "64:ff9b::a00:1", "2002:c0a8:1::1", "100.64.0.1", "198.18.0.1", "224.0.0.1", "0.0.0.0"]) expect(isPrivateAddress(a)).toBe(true);
     expect(isPrivateAddress("93.184.216.34")).toBe(false);
   });
   it("maps outcomes to a distinct skip reason", () => {

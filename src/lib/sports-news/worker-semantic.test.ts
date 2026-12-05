@@ -65,6 +65,7 @@ beforeEach(() => {
   db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
     if (name === "begin_sports_scan") return { data: [db.scan], error: null };
     if (name === "finish_sports_scan") return { data: null, error: null };
+    if (name === "list_sports_rss_sources") return { data: [], error: null };
     if (name === "claim_social_deliveries") return { data: [], error: null };
     if (name === "record_sports_news_event_duplicate") return { data: !db.evidenceFails, error: db.evidenceFails ? { message: "x" } : null };
     if (name === "record_sports_news_event_assessment") return { data: args.p_title ? `post-${String(args.p_source_url)}` : null, error: null };
@@ -411,13 +412,41 @@ describe("runSportsNews semantic deduplication", () => {
       expect(used.at(-1)).toMatchObject({ url: "https://blog.example.com/f.xml", custom: true });
     });
 
-    it("CP02.1: an unreadable source store falls back to exactly the 11 built-in feeds (pre-CP02.1 behaviour)", async () => {
+    it("CP02.1: only an explicitly missing RPC (migration not applied) falls back to exactly the 11 built-in feeds", async () => {
       const { sportsFeeds } = await import("./sources");
       const base = db.rpc.getMockImplementation()!;
-      db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "list_sports_rss_sources" ? { data: null, error: { message: "missing" } } : base(name, args));
-      db.collect.mockResolvedValue({ articles: [], unavailableSources: [] });
-      await runSportsNews(readSportsNewsConfig());
-      expect(db.collect.mock.calls[0][2]).toEqual(sportsFeeds);
+      for (const code of ["PGRST202", "42883"]) {
+        db.collect.mockClear();
+        db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "list_sports_rss_sources" ? { data: null, error: { code, message: "missing" } } : base(name, args));
+        db.collect.mockResolvedValue({ articles: [], unavailableSources: [] });
+        await runSportsNews(readSportsNewsConfig());
+        expect(db.collect.mock.calls[0][2]).toEqual(sportsFeeds);
+      }
+    });
+
+    it("CP02.1: any other source-read problem fails closed: no scan, no AI, no publication, retryable failure", async () => {
+      const base = db.rpc.getMockImplementation()!;
+      const cases: unknown[] = [
+        { data: null, error: { code: "57014", message: "timeout" } }, { data: null, error: { message: "network" } },
+        { data: null, error: { code: "42501", message: "denied" } }, { data: null, error: null }, { data: { not: "array" }, error: null },
+        { data: [{ kind: 1 }], error: null },
+      ];
+      for (const result of [...cases, "throw"]) {
+        db.collect.mockClear(); db.assess.mockClear(); db.draft.mockClear(); db.rpc.mockClear();
+        db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+          if (name !== "list_sports_rss_sources") return base(name, args);
+          if (result === "throw") throw new Error("boom");
+          return result;
+        });
+        await expect(runSportsNews(readSportsNewsConfig())).rejects.toThrow("sports_sources_unavailable");
+        expect(db.collect).not.toHaveBeenCalled();
+        expect(db.assess).not.toHaveBeenCalled();
+        expect(db.draft).not.toHaveBeenCalled();
+        const names = db.rpc.mock.calls.map(([n]) => n);
+        expect(names).not.toContain("record_sports_news");
+        expect(names).not.toContain("request_post_publish");
+        expect(db.rpc.mock.calls.filter(([n]) => n === "finish_sports_scan").map(([, a]) => (a as { p_ok: boolean }).p_ok)).toEqual([false]);
+      }
     });
 
     it("CP02.1: with automation Off no source is read and no RSS is collected", async () => {
@@ -648,6 +677,7 @@ describe("runSportsNews semantic deduplication", () => {
     it("a failed record call also falls back, and a database-rejected duplicate does not", async () => {
       let calls = 0;
       db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+        if (name === "list_sports_rss_sources") return { data: [], error: null };
         if (name === "begin_sports_scan") return { data: [db.scan], error: null };
         if (name === "finish_sports_scan") return { data: null, error: null };
         if (name === "claim_social_deliveries") return { data: [], error: null };
@@ -659,7 +689,7 @@ describe("runSportsNews semantic deduplication", () => {
       feed(strong, weaker);
       expect(await runSportsNews(readSportsNewsConfig())).toMatchObject({ drafted: 1 });
       db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) =>
-        name === "begin_sports_scan" ? { data: [db.scan], error: null } : name === "claim_social_deliveries" ? { data: [], error: null } : name === "record_sports_news_event_duplicate" ? { data: true, error: null }
+        name === "list_sports_rss_sources" ? { data: [], error: null } : name === "begin_sports_scan" ? { data: [db.scan], error: null } : name === "claim_social_deliveries" ? { data: [], error: null } : name === "record_sports_news_event_duplicate" ? { data: true, error: null }
           : { data: args.p_title ? null : null, error: null });
       db.draft.mockClear();
       feed(strong, weaker);
