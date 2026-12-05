@@ -7,7 +7,7 @@ import { KIND_TEXT, MODE_TEXT, STATUS_TEXT } from "@/app/w/[workspaceId]/automat
 import { isStale, liveStatus, sourceRows, splitRuns, stageStates, STAGES, FAILURE_LABELS, type Monitor } from "@/lib/sports-news/monitor-view";
 import { buildActivity, formatDubaiStamp, epochOf } from "@/lib/sports-news/dubai-time";
 import { buildActionPanel, buildKpis, dubaiTodayRow } from "@/lib/sports-news/overview-model";
-import { sportsFeeds } from "@/lib/sports-news/sources";
+import { MAX_SCAN_SOURCES } from "@/lib/sports-news/rss-sources";
 
 import type { loadOverview } from "../_lib/overview";
 
@@ -54,7 +54,7 @@ function MonitorPanel({ data, workspaceId }: { data: Data; workspaceId: string }
             {STAGES.map(([key, label]) => { const state = stageStates(scan, stale)[key] ?? "pending"; return <li key={key} data-stage={key} data-state={state} aria-current={state === "active" ? "step" : undefined}>{label}<span className="sr-only"> — {state === "done" ? "đã chạy" : state === "active" ? "đang chạy" : state === "interrupted" ? "dừng tại đây" : state === "skipped" ? "không chạy / không ghi nhận" : "chưa tới"}</span></li>; })}
           </ol>
           <ul className="football-monitor-feeds" aria-label="Nguồn RSS">
-            {sourceRows(scan, stale).map((row) => <li key={row.id} data-source={row.id} data-state={row.state} className={row.state === "failed" ? "is-failed" : ""}>
+            {sourceRows(scan, stale, data.sources?.effective ?? undefined, data.sources?.labels).map((row) => <li key={row.id} data-source={row.id} data-state={row.state} className={row.state === "failed" ? "is-failed" : ""}>
               <span>{row.label}</span>
               <span>{row.state === "ok" ? (row.accepted === null ? "Đọc được · chưa ghi nhận số bài" : `${row.accepted} bài hợp lệ`) : row.state === "failed" ? `Lỗi: ${FAILURE_LABELS[row.failure ?? ""] ?? "không rõ"}` : row.state === "fetching" ? "Đang tải…" : row.state === "retired" ? "Đã đổi cấu hình" : "Chưa ghi nhận"}</span>
             </li>)}
@@ -73,8 +73,8 @@ function SystemPanel({ data, workspaceId }: { data: Data; workspaceId: string })
     : [
       ["Chế độ", row ? MODE_TEXT[row.mode] : "Không xác định"],
       ["Quét gần nhất", row?.lastScanAt ? when(row.lastScanAt) : row ? "Chưa có lượt quét" : "Chưa có dữ liệu"],
-      // Count derived from the static sportsFeeds catalog; shown only because the FN12 target is configured. Not a claim that all are active.
-      ["Nguồn RSS", <Link key="src" href={`/w/${workspaceId}/news?tab=sources`}>{sportsFeeds.length} nguồn</Link>],
+      // Configured/enabled counts come from the real source configuration (one RPC); unknown stays unknown, never a guessed number.
+      ["Nguồn RSS", <Link key="src" href={`/w/${workspaceId}/news?tab=sources`}>{data.sources?.configured == null ? "Chưa đọc được cấu hình" : `${data.sources.enabled} bật / ${data.sources.configured} cấu hình (tối đa ${MAX_SCAN_SOURCES}/lượt)`}</Link>],
       ["Đọc được ở lượt quét đó", scan ? `${scan.feeds.filter((feed) => feed.state === "ok").length}/${scan.feeds.length} nguồn` : "Chưa có lượt quét ghi nhận"],
     ];
   return (

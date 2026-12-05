@@ -18,12 +18,12 @@ export default async function NewsFeedPage({ params, searchParams }: PageProps<"
   const base = `/w/${workspace.id}/news`;
   if (raw.tab === "sources") {
     const sq = typeof raw.sq === "string" ? raw.sq.slice(0, 80) : "";
-    const sources = await loadSources(workspace.id);
+    const sources = await loadSources(workspace.id, workspace.role);
     return (
       <div className="football-page">
         <div className="football-page-header"><div><h1>Newsroom</h1></div></div>
         <NewsroomTabs base={base} active="sources" />
-        <section className="football-panel" aria-label="RSS Sources"><SourcesTable data={sources} search={sq} workspaceId={workspace.id} /></section>
+        <section className="football-panel" aria-label="RSS Sources"><SourcesTable data={sources} search={sq} workspaceId={workspace.id} notice={typeof raw.notice === "string" ? raw.notice : undefined} /></section>
       </div>
     );
   }

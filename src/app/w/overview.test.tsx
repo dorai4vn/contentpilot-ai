@@ -7,10 +7,11 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }), use
 vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
 vi.mock("@/app/w/_lib/overview", () => ({ loadOverview: mocks.loadOverview }));
 
+import { summarizeSources } from "@/lib/sports-news/rss-sources";
 import { sportsFeeds } from "@/lib/sports-news/sources";
 import Overview from "./[workspaceId]/page";
 
-const base = { fn12Configured: true, collectedToday: 5, pending: 2, news: [], modeRow: { mode: "semi", lastScanAt: "2026-12-01T08:00:00Z", intervalHours: 2, dailyQuota: 20, postsPerScan: 2 }, monitor: null, analytics: null, events: [] };
+const base = { fn12Configured: true, collectedToday: 5, pending: 2, news: [], modeRow: { mode: "semi", lastScanAt: "2026-12-01T08:00:00Z", intervalHours: 2, dailyQuota: 20, postsPerScan: 2 }, monitor: null, analytics: null, events: [], sources: null as unknown };
 
 async function render(data: unknown) {
   mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Tin" } });
@@ -85,8 +86,11 @@ describe("Operations Overview", () => {
     expect(html).toMatch(/Nguồn RSS<\/dt><dd>Chưa cấu hình/);
   });
   it("QC03: RSS catalog size is shown only when the FN12 target is verified, labelled as the static worker catalog", async () => {
-    const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]) });
-    expect(html).toContain(`Nguồn RSS</dt><dd><a href="/w/workspace-1/news?tab=sources">${sportsFeeds.length} nguồn</a>`);
+    const html = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]), sources: summarizeSources({ kind: "legacy" }) });
+    expect(html).toContain(`Nguồn RSS</dt><dd><a href="/w/workspace-1/news?tab=sources">${sportsFeeds.length} bật / ${sportsFeeds.length} cấu hình (tối đa 20/lượt)</a>`);
+    const unknown = await render({ ...base, modeRow: autoRow, monitor: monitorWith([]), sources: summarizeSources({ kind: "failed" }) });
+    expect(unknown).toContain("Chưa đọc được cấu hình");
+    expect(unknown).not.toMatch(/\d+ bật \//);
     expect(html).toContain("Chưa có lượt quét ghi nhận");
     const scanned = await render({ ...base, modeRow: autoRow, monitor: monitorWith([run({ finished_at: "2026-12-01T09:55:00Z", stage: "done", outcome: "completed", feeds: [{ feed_index: 0, state: "ok", duration_ms: 10, accepted_count: 2, feed_key: null, failure_code: null }, { feed_index: 1, state: "failed", duration_ms: 10, accepted_count: null, feed_key: null, failure_code: "timeout" }] })]) });
     expect(scanned).toContain("1/2 nguồn");

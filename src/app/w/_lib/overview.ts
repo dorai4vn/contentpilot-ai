@@ -4,6 +4,7 @@ import { cache } from "react";
 
 import { countPublishRequests } from "@/lib/content/publish-requests";
 import { parseAnalytics, parseMonitor } from "@/lib/sports-news/monitor-view";
+import { readStored, summarizeSources } from "@/lib/sports-news/rss-sources";
 import { sportsControlTarget } from "@/lib/sports-news/control-target";
 import { dubaiDayStartIso, guardAnalytics, guardMonitor, parseMode } from "@/lib/sports-news/overview-model";
 import { createClient } from "@/lib/supabase/server";
@@ -32,7 +33,7 @@ export async function loadOverview(workspaceId: string) {
     try { return await run(); } catch { return null; }
   };
 
-  const [collected, pending, news, mode, monitor, analytics, events] = await Promise.all([
+  const [collected, pending, news, mode, monitor, analytics, events, sourceList] = await Promise.all([
     settle(() => client.from("sports_news_items").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).gte("created_at", since)),
     pendingApprovalCount(workspaceId),
     settle(() => recentFootballNews(workspaceId, 5)),
@@ -40,6 +41,8 @@ export async function loadOverview(workspaceId: string) {
     target ? settle(() => client.rpc("get_sports_automation_monitor", { p_workspace_id: workspaceId, p_project_id: target.projectId })) : null,
     target ? settle(() => client.rpc("get_sports_publication_analytics", { p_workspace_id: workspaceId, p_project_id: target.projectId, p_days: 2 })) : null,
     target ? settle(() => client.rpc("list_sports_automation_events", { p_workspace_id: workspaceId, p_project_id: target.projectId })) : null,
+    // one bounded RPC (no per-source query): the configured sources, so counts/labels reflect the real configuration
+    target ? settle(() => client.rpc("list_sports_rss_sources", { p_workspace_id: workspaceId, p_project_id: target.projectId })) : null,
   ]);
 
   // An unexpected/missing mode value is unknown (null), never silently "off".
@@ -50,6 +53,7 @@ export async function loadOverview(workspaceId: string) {
   } : null;
   return {
     fn12Configured: target !== null,
+    sources: target ? summarizeSources(readStored(sourceList)) : null,
     collectedToday: collected && !collected.error ? collected.count ?? null : null,
     pending,
     news,

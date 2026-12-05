@@ -1,6 +1,7 @@
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import he from "he";
 
+import { guardedFetchText } from "./safe-fetch";
 import { feedKey, sportsFeeds, type SportsFeedSource } from "./sources";
 
 export type SportsNewsItem = {
@@ -100,7 +101,9 @@ export function parseSportsFeed(xml: string, source: SportsFeedSource, now: numb
   });
 }
 
-async function loadFeed(source: SportsFeedSource, now: number): Promise<SportsNewsItem[]> {
+async function loadFeed(source: SportsFeedSource, now: number, fetchCustom: CustomFetcher): Promise<SportsNewsItem[]> {
+  // CP02.1: user-added sources go through the SSRF-safe fetcher; the built-in catalogue path below is unchanged.
+  if (source.custom) return parseSportsFeed(await fetchCustom(source.url, maxBytes), source, now);
   const response = await fetch(source.url, {
     cache: "no-store",
     redirect: "error",
@@ -129,6 +132,8 @@ async function loadFeed(source: SportsFeedSource, now: number): Promise<SportsNe
   return parseSportsFeed(xml + decoder.decode(), source, now);
 }
 
+export type CustomFetcher = (url: string, maxBytes: number) => Promise<string>;
+
 /** Real per-feed outcome, emitted the moment each (parallel) feed settles. accepted = items kept by the parser filters. */
 export type FeedFailure = "timeout" | "http" | "too_large" | "network" | "parse" | "other";
 export type FeedProgress = { index: number; key: string; ok: boolean; durationMs: number; accepted: number; failure?: FeedFailure };
@@ -145,14 +150,17 @@ export function classifyFeedFailure(error: unknown): FeedFailure {
   return "other";
 }
 
-export async function collectSportsNews(now = Date.now(), onFeed?: (progress: FeedProgress) => void) {
-  const results = await Promise.allSettled(sportsFeeds.map(async (source, index) => {
+export async function collectSportsNews(
+  now = Date.now(), onFeed?: (progress: FeedProgress) => void,
+  sources: readonly SportsFeedSource[] = sportsFeeds, fetchCustom: CustomFetcher = (url, limit) => guardedFetchText(url, limit),
+) {
+  const results = await Promise.allSettled(sources.map(async (source, index) => {
     const started = Date.now();
     const report = (ok: boolean, accepted: number, failure?: FeedFailure) => {
       try { onFeed?.({ index, key: feedKey(source.url), ok, durationMs: Date.now() - started, accepted, ...(failure ? { failure } : {}) }); } catch { /* observability never affects collection */ }
     };
     try {
-      const items = await loadFeed(source, now);
+      const items = await loadFeed(source, now, fetchCustom);
       report(true, items.length);
       return items;
     } catch (error) {
@@ -168,6 +176,6 @@ export async function collectSportsNews(now = Date.now(), onFeed?: (progress: Fe
     seen.add(item.url);
     return true;
   });
-  const unavailableSources = sportsFeeds.filter((_, index) => results[index].status === "rejected").map(({ name, section }) => section ? `${name} · ${section}` : name);
+  const unavailableSources = sources.filter((_, index) => results[index].status === "rejected").map(({ name, section }) => section ? `${name} · ${section}` : name);
   return { articles, unavailableSources };
 }
