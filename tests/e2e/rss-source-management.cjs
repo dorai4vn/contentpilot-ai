@@ -52,6 +52,13 @@ const stamp = Date.now();
     await page.waitForLoadState("networkidle");
   };
   const open = async () => { await page.goto(url); await table.waitFor(); };
+  // Overview "Nguồn RSS" row: "<enabled> bật / <configured> cấu hình (tối đa 20/lượt)" from the real configuration.
+  const overviewCounts = async () => {
+    await page.goto(`${BASE_URL}/w/${WS}`); await page.waitForLoadState("networkidle");
+    const text = await page.locator('[data-testid="overview-system"] a[href$="/news?tab=sources"]').innerText();
+    const m = text.match(/^(\d+) bật \/ (\d+) cấu hình \(tối đa 20\/lượt\)$/);
+    return m ? `${m[1]}/${m[2]}` : `unparsed:${text}`;
+  };
   const addForm = async (name, rssUrl) => {
     await page.waitForLoadState("networkidle");
     await page.locator("details.cp-add-source").evaluate((el) => { el.open = true; });
@@ -67,6 +74,13 @@ const stamp = Date.now();
   check((await table.locator("tbody tr").count()) === 11, "11 built-in feeds listed before any change");
   check((await page.getByRole("button", { name: /scan/i }).count()) === 0 && (await page.getByText(/quét ngay/i).count()) === 0, "no manual scan control");
 
+  check((await overviewCounts()) === "11/11", "Overview: 11 enabled / 11 configured before any change");
+  // Historical observation recorded by a past auto scan (builtin feed 0 only). Inserted as DB fixture; nothing is fetched.
+  sql(`set session_replication_role = replica;
+       with r as (insert into contentpilot_private.sports_automation_runs (workspace_id, project_id, kind, configured_mode, scan_seq, stage, started_at, finished_at, outcome)
+         values ('${WS}','${PROJECT}','scan','off',1,'done', now() - interval '3 hours', now() - interval '179 minutes','completed') returning id)
+       insert into contentpilot_private.sports_automation_run_feeds (run_id, feed_index, state, duration_ms, accepted_count) select id, 0, 'ok', 500, 3 from r;`);
+  await open();
   await addForm("QA Blog", "http://blog.example.com/feed.xml");
   check(/Only https/.test(await notice().innerText()), "http URL rejected");
   await addForm("QA Blog", "https://127.0.0.1/feed.xml");
@@ -83,6 +97,16 @@ const stamp = Date.now();
   check(sql(`select count(*) from contentpilot_private.sports_rss_sources where workspace_id='${WS}'`) === "1", "database holds exactly one stored row (built-ins stay in code, no duplicates)");
   check((await table.locator('tr[data-kind="custom"] td').nth(2).innerText()).trim() === "—", "new source health is a dash until an auto scan observes it");
 
+  const keyOf = () => sql(`select feed_key from contentpilot_private.sports_rss_sources where workspace_id='${WS}' and kind='custom' and status<>'archived'`);
+  const key1 = keyOf();
+  const shot = async (name) => { if (SHOT_DIR) { mkdirSync(SHOT_DIR, { recursive: true }); await page.screenshot({ path: `${SHOT_DIR}/${name}.png`, fullPage: true }); } };
+  check((await overviewCounts()) === "12/12", "Overview: 12 enabled / 12 configured after Add");
+  await shot("overview-12-desktop-light");
+  const monitorLi = (key) => page.locator(`[data-testid="overview-monitor"] li[data-source="${key}"]`);
+  check((await monitorLi(key1).count()) === 1 && (await monitorLi(key1).getAttribute("data-state")) === "not-recorded", "Live Monitor: old scan shows the new source as not recorded (no invented health)");
+  check((await page.locator('[data-testid="overview-monitor"] li[data-state="ok"]').count()) === 1, "Live Monitor: only the one really observed feed is OK");
+  await open();
+  await shot("sources-custom-row-desktop-light");
   const custom = table.locator('tr[data-kind="custom"]');
   await page.waitForLoadState("networkidle");
   await custom.locator("details.cp-edit-source").evaluate((el) => { el.open = true; });
@@ -90,8 +114,37 @@ const stamp = Date.now();
   await act(custom.locator('button:has-text("Save")'), () => document.querySelector('tr[data-kind="custom"]')?.textContent.includes("QA Blog 2"));
   check((await table.locator('tr[data-kind="custom"]').innerText()).includes("QA Blog 2"), "edit saves the new name");
 
+  // A later auto scan observed the CURRENT url (key1) and recorded it (DB fixture, no fetch).
+  sql(`set session_replication_role = replica;
+       with r as (insert into contentpilot_private.sports_automation_runs (workspace_id, project_id, kind, configured_mode, scan_seq, stage, started_at, finished_at, outcome)
+         values ('${WS}','${PROJECT}','scan','off',2,'done', now() - interval '1 hour', now() - interval '59 minutes','completed') returning id)
+       insert into contentpilot_private.sports_automation_run_feeds (run_id, feed_index, state, duration_ms, accepted_count, feed_key) select id, 11, 'ok', 700, 5, '${key1}' from r;`);
+  await open();
+  check((await table.locator('tr[data-kind="custom"] td').nth(2).innerText()).trim() === "OK" && (await table.locator('tr[data-kind="custom"] td').nth(3).innerText()).trim() === "5", "custom source health OK / 5 accepted only because a recorded scan observed it");
+  const version1 = Number(sql(`select version from contentpilot_private.sports_rss_sources where workspace_id='${WS}' and feed_key='${key1}'`));
+  await page.locator('tr[data-kind="custom"] details.cp-edit-source').evaluate((el) => { el.open = true; });
+  await page.locator('tr[data-kind="custom"] input[name="url"]').evaluate((el) => { el.value = "https://blog2.example.com/rss.xml"; });
+  await act(page.locator('tr[data-kind="custom"] button:has-text("Save")'), () => document.querySelector('tr[data-kind="custom"] .cp-source-host')?.textContent.includes("blog2.example.com"));
+  const key2 = keyOf();
+  check(key2 !== key1 && /^[a-f0-9]{8}$/.test(key2), "edit URL: stable identity changes to a new key");
+  check(Number(sql(`select version from contentpilot_private.sports_rss_sources where workspace_id='${WS}' and feed_key='${key2}'`)) === version1 + 1, "edit URL: version increased by 1");
+  check(sql(`select count(*) from contentpilot_private.sports_rss_sources where workspace_id='${WS}' and (url='https://blog.example.com/feed.xml' or feed_key='${key1}')`) === "0", "edit URL: old URL / old key no longer stored or active");
+  const hostText = await table.locator('tr[data-kind="custom"] .cp-source-host').innerText();
+  check(hostText.includes("blog2.example.com") && (await table.locator('tr[data-source="' + key1 + '"]').count()) === 0, "edit URL: UI shows only the new host, no row for the old key");
+  check((await table.locator('tr[data-kind="custom"] td').nth(2).innerText()).trim() === "—" && (await table.locator('tr[data-kind="custom"] td').nth(3).innerText()).trim() === "—", "edit URL: health is a dash for the new URL (old observation NOT carried over)");
+  check((await overviewCounts()) === "12/12", "Overview: still 12/12 after URL edit");
+  check((await monitorLi(key2).count()) === 1 && (await monitorLi(key2).getAttribute("data-state")) === "not-recorded", "Live Monitor: new key not recorded");
+  const oldRow = monitorLi(key1);
+  check((await oldRow.count()) === 1 && (await oldRow.getAttribute("data-state")) === "retired", "Live Monitor: the old observation stays visible as a retired source (history not relabelled as the new URL)");
+  await open();
+
   await act(custom.locator('button:has-text("Disable")'), () => document.querySelector('tr[data-kind="custom"] td:nth-child(2)')?.textContent.trim() === "Disabled");
+  check((await overviewCounts()) === "11/12", "Overview: 11 enabled / 12 configured after Disable");
+  await open();
   check((await table.locator('tr[data-kind="custom"] td').nth(1).innerText()).trim() === "Disabled", "custom source disabled");
+  await act(table.locator('tr[data-kind="custom"]').locator('button:has-text("Enable")'), () => document.querySelector('tr[data-kind="custom"] td:nth-child(2)')?.textContent.trim() === "Configured");
+  check((await overviewCounts()) === "12/12", "Overview: 12/12 after re-Enable");
+  await open();
   const builtin = table.locator('tr[data-kind="builtin"]').first();
   await act(builtin.locator('button:has-text("Disable")'), () => document.querySelector('tr[data-kind="builtin"] td:nth-child(2)')?.textContent.trim() === "Disabled");
   check((await table.locator('tr[data-kind="builtin"]').first().locator("td").nth(1).innerText()).trim() === "Disabled" && (await table.locator('tr[data-kind="builtin"]').count()) === 11, "a built-in can be disabled, still listed (11)");
@@ -100,17 +153,22 @@ const stamp = Date.now();
 
   await act(table.locator('tr[data-kind="custom"]').locator('button:has-text("Archive")'), () => document.querySelector('tr[data-kind="custom"] td:nth-child(2)')?.textContent.trim() === "Archived");
   check((await table.locator('tr[data-kind="custom"]').locator("td").nth(1).innerText()).trim() === "Archived", "custom source archived");
+  check((await overviewCounts()) === "11/11", "Overview: 11/11 after Archive (archived is not configured)");
+  await open();
   check(sql(`select count(*) from contentpilot_private.sports_rss_sources where workspace_id='${WS}' and status='archived' and archived_at is not null`) === "1", "archived row kept in the database (not deleted)");
 
   for (const [name, vp, scheme] of [["mobile-light", { width: 390, height: 844 }, "light"], ["desktop-dark", { width: 1280, height: 900 }, "dark"]]) {
     await page.setViewportSize(vp); await page.emulateMedia({ colorScheme: scheme }); await open();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     check(!overflow, `${name}: no horizontal overflow`);
-    if (SHOT_DIR) { mkdirSync(SHOT_DIR, { recursive: true }); await page.screenshot({ path: `${SHOT_DIR}/sources-${name}.png`, fullPage: true }); }
+    await shot(`sources-${name}`);
+    await overviewCounts();
+    check(!(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)), `${name}: Overview has no horizontal overflow`);
+    await shot(`overview-${name}`);
   }
   check(rssRequests.length === 0, "browser made no request to any RSS/external feed");
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ""}`);
-  sql(`delete from contentpilot_private.sports_rss_sources where workspace_id='${WS}'`); // leave the shared fixture workspace clean for other suites
+  sql(`delete from contentpilot_private.sports_rss_sources where workspace_id='${WS}'; delete from contentpilot_private.sports_automation_runs where workspace_id='${WS}'`); // leave the shared fixture workspace clean for other suites
   await browser.close();
   if (failures.length) { console.error(`${failures.length} check(s) failed`); process.exit(1); }
 })().catch((e) => { console.error(e); process.exit(1); });
