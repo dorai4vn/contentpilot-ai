@@ -193,7 +193,7 @@ html.dark .hover\:bg-indigo-50:hover { background-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .football-nav-link { transition: none; } }
 
 /* Visible, consistent keyboard focus everywhere. */
-:where(a, button, [role="button"], summary):focus-visible {
+:where(a, button, [role="button"], summary, select, input:not([type="checkbox"]):not([type="radio"]), textarea):focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 8px;

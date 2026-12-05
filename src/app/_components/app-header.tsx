@@ -47,7 +47,7 @@ export function AppHeader({ email, workspaceName }: { email: string | null; work
         <div className="flex items-center gap-1.5 text-sm sm:gap-2">
           <DubaiClock />
           <ThemeControl />
-          <span className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1 pr-3 md:inline-flex">
+          <span className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1 pr-3 lg:inline-flex">
             <span
               className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700"
               aria-hidden

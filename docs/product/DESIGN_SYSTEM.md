@@ -62,3 +62,13 @@ Desktop-first, mobile đầy đủ luồng (bảng → thẻ xếp chồng); đi
 
 ## 7. Kiểm chứng giao diện (CP01+)
 Chụp Light/Dark × desktop/mobile cho từng màn hình; kiểm tương phản; e2e `tests/e2e`; không tuyên bố hoàn thành khi chưa kiểm cả hai theme.
+
+## 8. CP02.2 — bằng chứng kiểm chứng (remediation)
+- **Favicon**: `src/app/favicon.ico` được tạo lại (16/32/48px) từ đúng `src/app/icon.svg` đã duyệt, không còn icon cũ.
+- **Tablet 768–899px**: header không còn tràn ngang (chip email chỉ hiện từ `lg`); đã đo overflow = 0 ở 1280/768/390 × Light/Dark × 8 trang.
+- **Focus**: selector focus toàn cục gồm cả `select`, `input` (trừ checkbox/radio) và `textarea` (trước đây bộ chọn Giao diện dùng outline mặc định của trình duyệt).
+- **Tương phản (token, WCAG AA)**: Light — foreground/nền 16.2:1, muted/nền 5.6:1, primary/surface 5.7:1, nút 5.2:1, accent-fg/accent 6.6:1; Dark — foreground/nền 17.4:1, muted/nền 8.3:1, primary/surface 6.4:1, nút 7.0:1, accent-fg/accent 8.8:1.
+- **Font**: Inter được tải (3 face loaded), áp cho body/button/input.
+- **Theme**: Sáng/Tối/Hệ thống lưu bền sau reload và điều hướng; chế độ Hệ thống theo đổi OS trực tiếp.
+- **Ảnh**: `docs/product/cp02.2-screenshots/` (Overview dark mobile, Overview light tablet, Studio dark mobile, Auto Post light desktop, Newsroom tablet dark, …). Log E2E: `e2e-run-fresh-db.log`.
+- **Lỗi đã biết, có sẵn ở baseline `main` c366304**: `tests/e2e/rss-sources.cjs` — 3 assertion chiều cao hàng Dedup Log (reason cell 55px so với ngưỡng ≤40/≤48). Baseline cho kết quả giống hệt (55/37/55/55/74/55), không phải regression CP02.2; assertion không bị nới lỏng.

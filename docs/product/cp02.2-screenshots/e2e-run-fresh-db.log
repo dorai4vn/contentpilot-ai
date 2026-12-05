@@ -1,0 +1,307 @@
+
+> contentpilot-ai@0.1.0 test:e2e:local
+> bash scripts/e2e-local.sh rss-sources rss-source-management newsroom automation-qa smoke
+
+==> Starting the app on http://127.0.0.1:3100
+curl: (7) Failed to connect to 127.0.0.1 port 3100 after 0 ms: Could not connect to server
+==> E2E rss-sources
+ok - Overview has exactly one h1 (CP02.2 hero heading)
+ok - Overview h1 is the visible CP02.2 hero heading
+ok - Overview RSS count is a link (11 nguồn)
+ok - sidebar has no 'Football HUB' sub-heading
+ok - 'Social Automation' heading kept
+ok - Sources rows == configured count (11), same as Overview
+ok - RSS Sources tab is current
+ok - recorded feed shows observed OK + accepted 3
+ok - failed feed shows Failed + dash accepted
+ok - unrecorded feed health/accepted are dashes (not 'healthy')
+ok - Configured column is separate from observed health
+ok - last scan time shown from recorded run
+ok - no unsupported 'Quét ngay'/'Thêm nguồn' controls
+sources row height px: min 40 max 40.5
+ok - search narrows sources (1/11)
+ok - empty search state
+ok - tab return shows the Newsroom list (12 fixture rows)
+ok - every row action is 'Review Score'; old label gone
+ok - accessible label updated
+ok - Review Score expands score/dedup evidence
+ok - section renamed to 'Dedup Log'
+ok - scope note visible
+ok - Dedup Log: semantic table, real rows only (6 fixture rows)
+ok - Dedup Log shows the real matched title
+dedup column widths: 119/99/394/332
+ok - Sources desktop rows <=48px (max 40.5)
+ok - Dedup Log title column is the widest
+dedup column share %: 13/10/42/35
+ok - Dedup Log balanced allocation time/decision/title/reason = 13/10/42/35% (target ~12/9/43/36)
+ok - reason tooltips (title) kept, no dotted underline
+dedup row heights: 55/37/55/55/74/55
+dedup reason cell heights: 55/37/55/55/74/55
+FAIL - three-reason cell: short set on one line (55px), longest set wraps to at most 2 lines (55px)
+FAIL - multi-reason rows: 1 line 55px, longest reason set 2 lines 55px
+ok - long-title row wraps readably (74px)
+ok - no clipped/hidden text in Dedup Log cells
+ok - Dedup Log labels: Trùng tin / Tin nối tiếp / Cùng thời điểm
+newsroom {"fs":"12px","lh":"16.8px","pad":"9px/9px","bt":"1px","thfs":"11px","thpad":"7px","rows":[39,39,39,39,39,39,39,39,39,39,39,38]}
+dedup {"fs":"12px","lh":"16.8px","pad":"9px/9px","bt":"1px","thfs":"11px","thpad":"7px","rows":[55,37,55,55,74,55]}
+ok - Newsroom and Dedup Log share font-size/line-height/padding/border
+FAIL - row density: dedup 37-74px, newsroom min 38px
+ok - tables separated by 16px (16)
+ok - zero /api/sports-news thumbnail requests across Overview/Sources/Newsroom (0)
+ok - zero external image requests (0)
+ok - no browser RSS feed request
+ok - no page errors
+ok - overview 390px light: no horizontal overflow (scrollWidth 390 / clientWidth 390)
+ok - overview 390px light: theme applied
+ok - sources 390px light: no horizontal overflow (scrollWidth 390 / clientWidth 390)
+ok - sources 390px light: theme applied
+ok - newsroom 390px light: no horizontal overflow (scrollWidth 390 / clientWidth 390) offenders tr.,th.cp-col-score,th.cp-col-status,th.cp-col-actions
+ok - newsroom 390px light: theme applied
+ok - overview 390px dark: no horizontal overflow (scrollWidth 390 / clientWidth 390)
+ok - overview 390px dark: theme applied
+ok - sources 390px dark: no horizontal overflow (scrollWidth 390 / clientWidth 390)
+ok - sources 390px dark: theme applied
+ok - newsroom 390px dark: no horizontal overflow (scrollWidth 390 / clientWidth 390) offenders tr.,th.cp-col-score,th.cp-col-status,th.cp-col-actions
+ok - newsroom 390px dark: theme applied
+ok - overview 1280px light: no horizontal overflow (scrollWidth 1280 / clientWidth 1280)
+ok - overview 1280px light: theme applied
+ok - sources 1280px light: no horizontal overflow (scrollWidth 1280 / clientWidth 1280) offenders form.cp-source-form,label.,input.,label.
+ok - sources 1280px light: theme applied
+ok - newsroom 1280px light: no horizontal overflow (scrollWidth 1280 / clientWidth 1280)
+ok - newsroom 1280px light: theme applied
+ok - overview 1280px dark: no horizontal overflow (scrollWidth 1280 / clientWidth 1280)
+ok - overview 1280px dark: theme applied
+ok - sources 1280px dark: no horizontal overflow (scrollWidth 1280 / clientWidth 1280) offenders form.cp-source-form,label.,input.,label.
+ok - sources 1280px dark: theme applied
+ok - newsroom 1280px dark: no horizontal overflow (scrollWidth 1280 / clientWidth 1280)
+ok - newsroom 1280px dark: theme applied
+ok - overview 1440px light: no horizontal overflow (scrollWidth 1440 / clientWidth 1440)
+ok - overview 1440px light: theme applied
+ok - sources 1440px light: no horizontal overflow (scrollWidth 1440 / clientWidth 1440) offenders form.cp-source-form,label.,input.,label.
+ok - sources 1440px light: theme applied
+ok - newsroom 1440px light: no horizontal overflow (scrollWidth 1440 / clientWidth 1440)
+ok - newsroom 1440px light: theme applied
+ok - overview 1440px dark: no horizontal overflow (scrollWidth 1440 / clientWidth 1440)
+ok - overview 1440px dark: theme applied
+ok - sources 1440px dark: no horizontal overflow (scrollWidth 1440 / clientWidth 1440) offenders form.cp-source-form,label.,input.,label.
+ok - sources 1440px dark: theme applied
+ok - newsroom 1440px dark: no horizontal overflow (scrollWidth 1440 / clientWidth 1440)
+ok - newsroom 1440px dark: theme applied
+ok - still zero thumbnail requests after all viewport passes
+FAILED: 3
+- three-reason cell: short set on one line (55px), longest set wraps to at most 2 lines (55px)
+- multi-reason rows: 1 line 55px, longest reason set 2 lines 55px
+- row density: dedup 37-74px, newsroom min 38px
+==> E2E rss-source-management
+nav: /signup
+nav: /signup
+nav: /dashboard
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+ok - 11 built-in feeds listed before any change
+ok - no manual scan control
+nav: /w/7c000000-0000-4000-8000-000000000001
+nav: /w/7c000000-0000-4000-8000-000000000001
+ok - Overview: 11 enabled / 11 configured before any change
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=https
+ok - http URL rejected
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=private
+ok - private IP URL rejected
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=url
+ok - URL with credentials rejected
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=duplicate
+ok - built-in URL rejected as duplicate
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=added
+ok - valid https source added
+ok - 12 rows: new custom source listed
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=duplicate
+ok - same URL (case/fragment) rejected as duplicate
+ok - database holds exactly one stored row (built-ins stay in code, no duplicates)
+ok - new source health is a dash until an auto scan observes it
+nav: /w/7c000000-0000-4000-8000-000000000001
+nav: /w/7c000000-0000-4000-8000-000000000001
+ok - Overview: 12 enabled / 12 configured after Add
+ok - Live Monitor: old scan shows the new source as not recorded (no invented health)
+ok - Live Monitor: only the one really observed feed is OK
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=saved
+ok - edit saves the new name
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+ok - custom source health OK / 5 accepted only because a recorded scan observed it
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=saved
+ok - edit URL: stable identity changes to a new key
+ok - edit URL: version increased by 1
+ok - edit URL: old URL / old key no longer stored or active
+ok - edit URL: UI shows only the new host, no row for the old key
+ok - edit URL: health is a dash for the new URL (old observation NOT carried over)
+nav: /w/7c000000-0000-4000-8000-000000000001
+nav: /w/7c000000-0000-4000-8000-000000000001
+ok - Overview: still 12/12 after URL edit
+ok - Live Monitor: new key not recorded
+ok - Live Monitor: the old observation stays visible as a retired source (history not relabelled as the new URL)
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=disabled
+nav: /w/7c000000-0000-4000-8000-000000000001
+nav: /w/7c000000-0000-4000-8000-000000000001
+ok - Overview: 11 enabled / 12 configured after Disable
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+ok - custom source disabled
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=enabled
+nav: /w/7c000000-0000-4000-8000-000000000001
+nav: /w/7c000000-0000-4000-8000-000000000001
+ok - Overview: 12/12 after re-Enable
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=disabled
+ok - a built-in can be disabled, still listed (11)
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=enabled
+ok - built-in re-enabled
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources&notice=archived
+ok - custom source archived
+nav: /w/7c000000-0000-4000-8000-000000000001
+nav: /w/7c000000-0000-4000-8000-000000000001
+ok - Overview: 11/11 after Archive (archived is not configured)
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+ok - archived row kept in the database (not deleted)
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+ok - mobile-light: no horizontal overflow
+nav: /w/7c000000-0000-4000-8000-000000000001
+nav: /w/7c000000-0000-4000-8000-000000000001
+ok - mobile-light: Overview has no horizontal overflow
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+nav: /w/7c000000-0000-4000-8000-000000000001/news?tab=sources
+ok - desktop-dark: no horizontal overflow
+nav: /w/7c000000-0000-4000-8000-000000000001
+nav: /w/7c000000-0000-4000-8000-000000000001
+ok - desktop-dark: Overview has no horizontal overflow
+ok - browser made no request to any RSS/external feed
+ok - no page errors
+==> E2E newsroom
+ok - page 1 shows 25 rows
+ok - no <img> inside the list
+ok - zero /api/sports-news requests while loading the default list (0)
+ok - semantic table with 6 column headers
+row height px: min 38.296875 median 38.796875 max 38.796875
+ok - typical desktop row <=48px
+ok - no horizontal overflow on desktop
+ok - no page errors
+ok - the visible 7-day window is stated
+ok - no score filter / sort controls
+ok - Older shows the remaining 5 rows
+ok - no Older link on the last page
+ok - Newer returns the same first page
+ok - search within a 30-day window
+FAIL - invalid params are reported, not trusted
+ok - invalid params fall back to the default window
+ok - member gets the thumbnail
+ok - thumbnail is small (572 bytes)
+ok - cache policy requires revalidation
+ok - member of ANOTHER workspace gets 404
+ok - other workspace gets 404 even with a matching ETag
+ok - other workspace cannot read the Newsroom
+ok - after sign-out the thumbnail URL returns 404
+ok - after sign-out a conditional request is 404, not 304
+ok - Newsroom requires login after sign-out
+FAILED: 1
+==> E2E automation-qa
+Automation QA E2E against http://127.0.0.1:3100
+1. Default Off (no mode row) + navigation
+  ok - fresh project has no stored mode row
+  ok - nav shows 'Auto Post' for the configured workspace
+  ok - default mode shown is Off
+  ok - Off radio preselected
+  ok - no Emergency Stop while Off
+  ok - default daily limit 20
+  ok - default scan interval 2h
+  ok - default 2 posts per scan
+  ok - nav marks Automation current
+2. Scoring V2 controls
+  ok - defaults 8 · 30/25/25/20
+  ok - fallback default = highest
+  ok - reset button visible to owner
+  ok - weights not summing to 100 are rejected (nothing stored)
+  ok - custom scoring saved in DB
+  ok - reset restores 8 · 30/25/25/20
+3. Off -> Semi -> Auto -> Emergency Stop
+  ok - Semi saved + feedback
+  ok - quota 25 stored
+  ok - no Emergency Stop in Semi (only shown in Auto)
+  ok - Auto saved; Emergency Stop visible
+  ok - exactly one open persistent window in Auto
+  ok - same-mode Auto save persists 35/6h/3
+  ok - same-mode save keeps one open window and updates its caps
+  ok - controls show the persisted 35/6h/3 after reload
+  ok - odd 5h interval is rejected (stored value unchanged)
+  ok - Emergency Stop -> Off, status shown
+  ok - Emergency Stop closed every open window
+  ok - Emergency Stop hidden again after Off
+  ok - mode log lists 4 transitions newest first (6/12/26AUTO → OFF · 35/ngày · 6h · 3 bài/lượt | 6/12/26AUTO → AUTO · 35/ngày · 6h · 3 bài/lượt | 6/12/26SEMI → AUTO · 30/ngày · 2h · 2 bài/lượt | 6/12/26OFF → SEMI · 25/ngày · 2h · 2 bài/lượt)
+  ok - history shows exactly the 5 newest events, newest first (5)
+  ok - older events are hidden (hidden_at persisted), not deleted
+  ok - mode transitions created zero deliveries
+4. Authorization / cross-workspace isolation
+  ok - member can read the page
+  ok - member sees no mode/scoring write controls
+  ok - non-member gets 404 and no controls
+  ok - other workspace (not configured) has no Automation nav entry (HTTP 200)
+  ok - isolation attempts did not change mode
+5. Approved queue UI
+  ok - approvals page exposes the 'approved' filter tab
+  ok - approved tab is current
+  ok - empty approved queue shows an empty state
+6. Theme Light/Dark/System + persistence, no flash
+  ok - no saved choice => System => OS dark resolves dark
+  ok - Light applied
+  ok - Light persists after reload (even with OS dark)
+  ok - Light persists across navigation
+  ok - Dark persists (localStorage)
+  ok - System follows OS change to light live
+  ok - System follows OS change back to dark live
+  ok - html.dark present by first readystatechange (value=true)
+  ok - no hydration warnings in console
+7. Mobile 320px: all themes, overflow, keyboard
+  ok - 320px light: no horizontal overflow on /automation (delta 0)
+  ok - 320px dark: no horizontal overflow on /automation (delta 0)
+  ok - 320px system: no horizontal overflow on /automation (delta 0)
+  ok - 320px Auto state (Emergency Stop) no overflow
+  ok - Emergency Stop fits 320px and is tappable (164x42)
+  ok - 320px no overflow on /w/…/ (delta 0)
+  ok - 320px no overflow on /w/…/news (delta 0)
+  ok - 320px no overflow on /w/…/approvals (delta 0)
+  ok - 320px no overflow on /w/…/studio (delta 0)
+  ok - 320px no overflow on /w/…/agent (delta 0)
+  ok - 320px no overflow on /w/…/settings (delta 0)
+  ok - keyboard Tab reaches all controls (27 stops)
+  ok - focused buttons/links show a visible focus indicator
+  ok - radio group operable with arrow keys
+  ok - keyboard-only submit switched to Off
+8. Invalid quota rejected
+  ok - quota 500 blocked (mode stays Off)
+  ok - no console/page errors (0)
+
+All automation QA checks passed
+==> E2E smoke
+Smoke testing http://127.0.0.1:3100
+  ok - GET /api/health -> 200, connected=true
+  ok - anonymous /dashboard redirects to login (http://127.0.0.1:3100/login?next=%2Fdashboard)
+  ok - invalid credentials show an error
+  ok - invalid credentials stay on /login
+  ok - a brand-new user (0 workspaces) lands on /dashboard with creation help
+  ok - dashboard shows the signed-in email
+  ok - first workspace is entered directly after creation
+  ok - new workspace is listed with the owner role (Chủ sở hữu)
+  ok - session persists across reload
+  ok - sign out returns to /login
+  ok - dashboard is protected again after sign-out
+  ok - workspace persisted after re-login
+  ok - a second user does not see the first user's workspace
+Smoke test passed.
+==> Failed suites: rss-sources newsroom
