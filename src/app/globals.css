@@ -365,11 +365,10 @@ html.dark .cp-action svg { color: #fbd38d; }
 .cp-dedup td { vertical-align: middle; border-bottom: 1px solid var(--border); }
 .cp-dedup tbody tr:last-child td { border-bottom: 0; } .cp-dedup tbody tr:hover td { background: var(--accent); }
 .cp-dedup th:first-child, .cp-dedup td:first-child { padding-left: 24px; } .cp-dedup th:last-child, .cp-dedup td:last-child { padding-right: 24px; }
-.cp-dedup-time { width: 1%; white-space: nowrap; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.cp-dedup-decision { width: 1%; white-space: nowrap; }
-.cp-dedup-title { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-.cp-dedup-reason { width: 18%; min-width: 130px; max-width: 220px; color: var(--muted); }
-.cp-dedup-reason span[title] { text-decoration: underline dotted; text-underline-offset: 3px; }
+.cp-dedup-time { width: 12%; min-width: 108px; white-space: nowrap; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cp-dedup-decision { width: 9%; min-width: 88px; white-space: nowrap; }
+.cp-dedup-title { width: 43%; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.cp-dedup-reason { width: 36%; min-width: 130px; color: var(--muted); }
 @media (max-width: 767px) {
   .cp-dedup thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .cp-dedup, .cp-dedup tbody, .cp-dedup tr, .cp-dedup td { display: block; }

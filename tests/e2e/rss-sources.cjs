@@ -52,7 +52,14 @@ const hex = (i) => i.toString(16).padStart(64, "0");
     posts.push(`('${id}','${WS}','${PROJECT}','Bài ${i}','')`);
     rows.push(`('${WS}','${PROJECT}','https://bongda.com.vn/qa-${i}.htm','${hex(i)}',${5 + (i % 5)},'${id}',now() - ${i} * interval '40 minutes','{"title":"Tin bóng đá QA ${i}","reason":"Lý do ${i}","decision":"threshold_met","threshold":7,"rubricVersion":"sports-v2"}'::jsonb)`);
   }
-  for (let i = 0; i < 6; i++) matches.push(`('${WS}','${PROJECT}','https://bongda.com.vn/dup-${i}.htm','${hex(100 + i)}','${i % 2 ? "follow_up" : "duplicate"}','${hex(200 + i)}','${hex(300 + i)}','[{"code":"${i % 2 ? "score_changed" : i === 2 ? "date_within_window" : "same_event_key"}","detail":"chi tiết ${i}"}]'::jsonb,'{"matchedTitle":"Tiêu đề sự kiện QA số ${i} khá dài để kiểm tra độ rộng cột tiêu đề","matchedSourceUrl":"https://bongda.com.vn/m-${i}.htm"}'::jsonb, now() - ${i} * interval '30 minutes')`);
+  // Production-like reasons: rows 0/2 carry three reasons each; row 4 has a long title.
+  const REASONS = { 0: ["same_event_key", "same_team_pair", "date_within_window"], 2: ["same_team_pair", "date_within_window", "same_match_report"] };
+  for (let i = 0; i < 6; i++) {
+    const codes = REASONS[i] ?? [i % 2 ? "score_changed" : "same_event_key"];
+    const reasons = JSON.stringify(codes.map((c, k) => ({ code: c, detail: `chi tiết ${i}.${k}` })));
+    const title = i === 4 ? "Tiêu đề sự kiện QA số 4 rất dài: đội chủ nhà thắng ngược đối thủ truyền kiếp trong trận derby kịch tính cuối tuần, HLV nói về kế hoạch chuyển nhượng mùa hè" : `Tiêu đề sự kiện QA số ${i}: đội nhà thắng đậm trên sân khách`;
+    matches.push(`('${WS}','${PROJECT}','https://bongda.com.vn/dup-${i}.htm','${hex(100 + i)}','${i % 2 ? "follow_up" : "duplicate"}','${hex(200 + i)}','${hex(300 + i)}','${reasons}'::jsonb,'${JSON.stringify({ matchedTitle: title, matchedSourceUrl: `https://bongda.com.vn/m-${i}.htm` })}'::jsonb, now() - ${i} * interval '30 minutes')`);
+  }
   sql(`set session_replication_role = replica;
        insert into public.content_posts (id, workspace_id, project_id, title, body) values ${posts.join(",")};
        insert into public.sports_news_items (workspace_id, project_id, source_url, headline_key, score, post_id, created_at, assessment) values ${rows.join(",")};
@@ -121,14 +128,25 @@ const hex = (i) => i.toString(16).padStart(64, "0");
   console.log(`dedup column widths: ${tw.join("/")}`);
   check(Math.max(...rh) <= 48, `Sources desktop rows <=48px (max ${Math.max(...rh)})`);
   check(tw[2] === Math.max(...tw), "Dedup Log title column is the widest");
-  check(tw[2] === Math.max(...tw) && tw[3] <= 230, `Dedup Log: title widest, reason column not excessive (${tw[3]}px)`);
+  const tot = tw.reduce((a, b) => a + b, 0), pct = tw.map((w) => Math.round((w / tot) * 100));
+  console.log(`dedup column share %: ${pct.join("/")}`);
+  check(pct[2] > pct[3] && pct[3] >= 30 && pct[3] <= 42 && pct[0] >= 10 && pct[0] <= 15 && pct[1] >= 7 && pct[1] <= 12, `Dedup Log balanced allocation time/decision/title/reason = ${pct.join("/")}% (target ~12/9/43/36)`);
+  check(await dedup.locator(".cp-dedup-reason span[title]").first().evaluate((e) => !getComputedStyle(e).textDecorationLine.includes("underline")) && (await dedup.locator(".cp-dedup-reason span[title]").count()) > 0, "reason tooltips (title) kept, no dotted underline");
+  const rowH = await dedup.locator("tbody tr").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+  console.log(`dedup row heights: ${rowH.join("/")}`);
+  const reasonH = await dedup.locator(".cp-dedup-reason").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+  console.log(`dedup reason cell heights: ${reasonH.join("/")}`);
+  check(reasonH[0] <= 40 && reasonH[2] <= 60, `three-reason cell: short set on one line (${reasonH[0]}px), longest set wraps to at most 2 lines (${reasonH[2]}px)`);
+  check(rowH[0] <= 48 && rowH[2] <= 60, `multi-reason rows: 1 line ${rowH[0]}px, longest reason set 2 lines ${rowH[2]}px`);
+  check(rowH[4] >= 36 && rowH[4] <= 80, `long-title row wraps readably (${rowH[4]}px)`);
+  check(await dedup.locator("tbody tr").evaluateAll((els) => els.every((r) => [...r.querySelectorAll("td")].every((c) => c.scrollHeight <= c.clientHeight + 1 && c.scrollWidth <= c.clientWidth + 1))), "no clipped/hidden text in Dedup Log cells");
   const dtext = await dedup.innerText();
   check(dtext.includes("Trùng tin") && dtext.includes("Tin nối tiếp") && dtext.includes("Cùng thời điểm") && !dtext.includes("Bỏ qua (trùng sự kiện)") && !dtext.includes("date_within_window"), "Dedup Log labels: Trùng tin / Tin nối tiếp / Cùng thời điểm");
   const metrics = (sel) => page.locator(sel).first().evaluate((t) => { const c = (e) => getComputedStyle(e); const td = t.querySelector("tbody td"), th = t.querySelector("th"); return { fs: c(td).fontSize, lh: c(td).lineHeight, pad: c(td).paddingTop + "/" + c(td).paddingBottom, bt: c(td).borderBottomWidth, thfs: c(th).fontSize, thpad: c(th).paddingTop, rows: [...t.querySelectorAll("tbody tr")].map((r) => Math.round(r.getBoundingClientRect().height)) }; });
   const mN = await metrics("table.cp-table"), mD = await metrics("table.cp-dedup");
   console.log(`newsroom ${JSON.stringify(mN)}\ndedup ${JSON.stringify(mD)}`);
   check(["fs", "lh", "pad", "bt", "thfs", "thpad"].every((k) => mN[k] === mD[k]), "Newsroom and Dedup Log share font-size/line-height/padding/border");
-  check(Math.min(...mD.rows) >= 36 && Math.max(...mD.rows) <= 48 && Math.min(...mN.rows) >= 36, `row density: dedup ${Math.min(...mD.rows)}-${Math.max(...mD.rows)}px, newsroom min ${Math.min(...mN.rows)}px`);
+  check(Math.min(...mD.rows) >= 36 && Math.max(...mD.rows.filter((_, k) => k !== 2 && k !== 4)) <= 48 && Math.min(...mN.rows) >= 36, `row density: dedup ${Math.min(...mD.rows)}-${Math.max(...mD.rows)}px, newsroom min ${Math.min(...mN.rows)}px`);
   const gap = await page.evaluate(() => { const a = document.querySelector('section[aria-label="Tin RSS"]').getBoundingClientRect(), b = document.querySelector('section[aria-label="Dedup Log"]').getBoundingClientRect(); return Math.round(b.top - a.bottom); });
   check(gap === 16, `tables separated by 16px (${gap})`);
 
