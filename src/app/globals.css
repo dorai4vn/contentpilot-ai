@@ -326,7 +326,7 @@ html.dark .cp-action svg { color: #fbd38d; }
 /* Newsroom: dense text-only table (desktop) -> compact stacked rows (mobile). */
 .cp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .cp-table th { padding: 7px 12px; border-bottom: 1px solid var(--border); background: var(--accent); color: var(--muted); font-size: 11px; font-weight: 700; text-align: left; white-space: nowrap; }
-.cp-table td { padding: 7px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.cp-table td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .cp-table tbody tr:last-child td { border-bottom: 0; } .cp-table tbody tr:hover td { background: var(--accent); }
 .cp-table th:first-child, .cp-table td:first-child { padding-left: 24px; } .cp-table th:last-child, .cp-table td:last-child { padding-right: 24px; }
 .cp-col-time { width: 1%; white-space: nowrap; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -355,20 +355,27 @@ html.dark .cp-action svg { color: #fbd38d; }
   .cp-col-actions .cp-evidence { display: block; margin: 4px 0 0; } .cp-col-actions .cp-evidence-body { position: static; width: auto; box-shadow: none; }
 }
 
-/* CP02 polish: compact Dedup Log table (existing fields only). */
+/* CP02 final polish: Dedup Log shares the Newsroom table metrics (font, line-height, padding, borders; 36–48px desktop rows). */
+.cp-table, .cp-dedup { font-size: 13px; line-height: 1.4; }
+.cp-dedup td { padding: 9px 12px; } .cp-dedup th { padding: 7px 12px; }
+.cp-dedup-panel { margin-top: 16px; }
 .cp-dedup-wrap { overflow-x: auto; }
-.cp-dedup { width: 100%; border-collapse: collapse; font-size: 13px; }
-.cp-dedup th { padding: 8px 12px; text-align: left; color: var(--muted); font-size: 11px; font-weight: 650; border-bottom: 1px solid var(--border); }
-.cp-dedup td { padding: 8px 12px; vertical-align: top; border-bottom: 1px solid var(--border); }
-.cp-dedup tr:last-child td { border-bottom: 0; }
-.cp-dedup-time, .cp-dedup-decision { white-space: nowrap; }
+.cp-dedup { width: 100%; border-collapse: collapse; }
+.cp-dedup th { background: var(--accent); text-align: left; color: var(--muted); font-size: 11px; font-weight: 700; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.cp-dedup td { vertical-align: middle; border-bottom: 1px solid var(--border); }
+.cp-dedup tbody tr:last-child td { border-bottom: 0; } .cp-dedup tbody tr:hover td { background: var(--accent); }
+.cp-dedup th:first-child, .cp-dedup td:first-child { padding-left: 24px; } .cp-dedup th:last-child, .cp-dedup td:last-child { padding-right: 24px; }
+.cp-dedup-time { width: 1%; white-space: nowrap; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cp-dedup-decision { width: 1%; white-space: nowrap; }
 .cp-dedup-title { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-.cp-dedup-reason { color: var(--muted); }
+.cp-dedup-reason { width: 18%; min-width: 130px; max-width: 220px; color: var(--muted); }
+.cp-dedup-reason span[title] { text-decoration: underline dotted; text-underline-offset: 3px; }
 @media (max-width: 767px) {
   .cp-dedup thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .cp-dedup, .cp-dedup tbody, .cp-dedup tr, .cp-dedup td { display: block; }
-  .cp-dedup tr { padding: 8px 14px; border-bottom: 1px solid var(--border); }
-  .cp-dedup td { padding: 1px 0; border: 0; white-space: normal; }
+  .cp-dedup tr { padding: 8px 16px; border-bottom: 1px solid var(--border); }
+  .cp-dedup td, .cp-dedup td:first-child, .cp-dedup td:last-child { width: auto; max-width: none; padding: 1px 0; border: 0; white-space: normal; }
+  .cp-dedup tbody tr:hover td { background: transparent; }
   .cp-dedup-time, .cp-dedup-decision { display: inline-block; margin-right: 8px; }
 }
 

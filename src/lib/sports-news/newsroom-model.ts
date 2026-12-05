@@ -75,7 +75,7 @@ export function scoreEvidence(assessment: unknown): ScoreEvidence | null {
 export type DedupEntry = { decision: "duplicate" | "follow_up"; source_url: string; created_at: string; reasons: { code: string }[]; role: "skipped_duplicate" | "this_item" };
 
 export const DEDUP_REASON_LABELS: Record<string, string> = {
-  same_event_key: "Cùng sự kiện", same_event_cluster: "Cùng cụm sự kiện", same_team_pair: "Cùng cặp đội", same_person: "Cùng cầu thủ/HLV",
+  same_event_key: "Cùng sự kiện", date_within_window: "Cùng thời điểm", same_event_cluster: "Cùng cụm sự kiện", same_team_pair: "Cùng cặp đội", same_person: "Cùng cầu thủ/HLV",
   same_person_alias: "Cùng người (khớp họ + CLB)", same_match_report: "Bản tin lại về cùng trận", stale_preview_after_result: "Nhận định đăng sau kết quả",
   no_new_information: "Không có thông tin mới", same_run_weaker_report: "Bản yếu hơn trong cùng lượt quét", score_changed: "Tỷ số thay đổi",
   event_type_changed: "Từ nhận định sang kết quả", status_upgraded: "Tin đồn → chính thức", new_material_facts: "Có dữ kiện mới",

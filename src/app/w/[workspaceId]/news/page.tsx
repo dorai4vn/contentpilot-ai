@@ -41,8 +41,8 @@ export default async function NewsFeedPage({ params, searchParams }: PageProps<"
         <NewsroomList page={page} workspaceId={workspace.id} />
         <NewsroomPager page={page} query={query} base={base} />
       </section>
-      <section className="football-panel" aria-label="Dedup Log">
-        <div className="football-panel-heading"><div><h2>Dedup Log</h2><p>20 nội dung trùng hoặc liên quan gần nhất <span className="football-news-meta">· Không áp dụng bộ lọc Newsroom</span></p></div></div>
+      <section className="football-panel cp-dedup-panel" aria-label="Dedup Log">
+        <div className="football-panel-heading"><div><h2>Dedup Log</h2><p>20 quyết định gần nhất của workspace, qua các lượt quét <span className="football-news-meta">· Không áp dụng bộ lọc Newsroom</span></p></div></div>
         <SemanticEventLog items={decisions} />
       </section>
     </div>

@@ -27,7 +27,8 @@ it("shows real workspace news and dedup evidence in the Newsroom view", async ()
   expect(feed).toContain("https://thanhnien.vn/fixture.htm");
   expect(mocks.listNewsroom).toHaveBeenCalledWith("workspace-1", expect.objectContaining({ days: 7, cursor: null }), { projectId: null });
   expect(feed).toContain("7 ngày gần nhất");
-  expect(feed).toContain("Bỏ qua (trùng sự kiện)");
+  expect(feed).toContain("Trùng tin");
+  expect(feed).not.toContain("Bỏ qua (trùng sự kiện)");
   expect(feed).toContain("Cùng cặp đội");
   expect(feed).toContain("Lille hạ Bayern 1-0");
 });
