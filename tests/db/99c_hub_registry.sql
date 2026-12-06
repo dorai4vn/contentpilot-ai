@@ -168,6 +168,24 @@ select pg_temp.check_mode(not exists (select 1 from contentpilot_private.sports_
   and not exists (select 1 from contentpilot_private.sports_automation_runs where project_id in (:'proj_a', :'proj_b'))
   and (select archived_at is null from public.content_projects where id = :'proj_a')
   and (select archived_at is not null from public.content_projects where id = :'proj_b'), 'refused attempts left no RSS/scoring/run rows and project archive state intact');
+-- 12b. Legacy Football HUB project: archive state stays consistent with its active, protected HUB (follow-up migration)
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000003c1', false);
+select pg_temp.denied(format('update public.content_projects set archived_at = now() where id = %L', 'c3100000-0000-0000-0000-000000000001'), '42501', 'Football HUB project cannot be archived directly (would silently stop it)');
+reset role;
+select pg_temp.check_mode((select archived_at is null from public.content_projects where id = 'c3100000-0000-0000-0000-000000000001')
+  and exists (select 1 from public.hubs where project_id = 'c3100000-0000-0000-0000-000000000001' and status = 'active' and not inert), 'refused attempt left the Football project and its HUB active');
+-- Pre-existing archived project registered as an active Football HUB (the migration never mutates it): explicit handling.
+insert into public.content_projects (id, workspace_id, name, archived_at) values ('c3100000-0000-0000-0000-0000000000a1', 'c3000000-0000-0000-0000-000000000001', 'Legacy archived football', now());
+insert into public.hubs (workspace_id, project_id, name, slug, inert) values ('c3000000-0000-0000-0000-000000000001', 'c3100000-0000-0000-0000-0000000000a1', 'Legacy archived football', 'football-legacy-archived', false);
+update public.content_projects set name = 'Legacy archived football 2' where id = 'c3100000-0000-0000-0000-0000000000a1';
+select pg_temp.check_mode((select archived_at is not null from public.content_projects where id = 'c3100000-0000-0000-0000-0000000000a1'), 'unrelated edits leave a pre-existing archived Football project untouched');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000003c1', false);
+update public.content_projects set archived_at = null where id = 'c3100000-0000-0000-0000-0000000000a1';
+select pg_temp.denied(format('update public.content_projects set archived_at = now() where id = %L', 'c3100000-0000-0000-0000-0000000000a1'), '42501', 'a restored Football project cannot be archived again directly');
+reset role;
+select pg_temp.check_mode((select archived_at is null from public.content_projects where id = 'c3100000-0000-0000-0000-0000000000a1'), 'Owner/Admin can restore a pre-existing archived Football project (consistent with its active HUB)');
 -- Football (non-inert) behaviour is unchanged: the same writers still work for it.
 insert into contentpilot_private.sports_rss_sources (workspace_id, project_id, kind, feed_key, name, section, url, status)
 values ('c3000000-0000-0000-0000-000000000001', 'c3100000-0000-0000-0000-000000000001', 'custom', 'fc2d4c4a', 'Feed', 'Sec', 'https://example.test/football', 'active');
