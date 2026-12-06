@@ -32,7 +32,10 @@ if (!["chromium", "firefox", "webkit"].includes(BROWSER)) {
 const stamp = Date.now();
 const PASSWORD = "e2e-password-123";
 let failures = 0;
-const browserErrors = [];
+const browserErrors = []; // genuine, unexplained problems (pageerror, unexplained console errors)
+const pages = []; // [label, page] for failure screenshots
+const diag = { consoleErrors: [], failed: [], responses: [], expectedDenials: [] };
+const CANCELLED = /abort|cancel|NS_BINDING_ABORTED|ERR_ABORTED/i;
 const check = (ok, message) => {
   if (ok) console.log(`  ok - ${message}`);
   else { failures += 1; console.log(`  FAIL - ${message}`); }
@@ -43,11 +46,50 @@ const tid = (id) => `[data-testid="${id}"]`;
 const hasDark = (page) => page.evaluate(() => document.documentElement.classList.contains("dark"));
 const noHorizontalOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
 
+// Navigate to a URL that MUST be denied: verifies the target document response is 404 AND the denial UI is rendered,
+// then registers that exact (actor, url) so only its own "Failed to load resource ... 404" console line is excused.
+async function expectDenied(actor, label, url, message) {
+  const response = await actor.page.goto(url);
+  const rendered = await shown(actor.page.locator("text=/404|could not be found|không tìm thấy/i"));
+  check(response !== null && response.status() === 404 && rendered, `${message} (document status ${response ? response.status() : "none"}, denial rendered: ${rendered})`);
+  diag.expectedDenials.push({ label, url, at: Date.now(), consumed: false });
+}
+
+// Classify console errors at the end, against network evidence. Nothing is matched by a generic regex alone.
+function classifyConsoleErrors() {
+  const origin = new URL(BASE_URL).origin;
+  for (const e of diag.consoleErrors) {
+    const describe = `${e.label}: ${e.text}${e.url ? ` [resource ${e.url}]` : ""}`;
+    // (a) intentional denial: the browser's own resource line for the exact document URL, backed by a 404 navigation response, near the visit
+    const denial = diag.expectedDenials.find((d) => !d.consumed && d.label === e.label && e.url === d.url && /404/.test(e.text) && /Failed to load resource/i.test(e.text)
+      && diag.responses.some((r) => r.label === d.label && r.url === d.url && r.status === 404 && r.nav) && Math.abs(e.at - d.at) <= 30000);
+    if (denial) { denial.consumed = true; console.log(`  info - expected document 404 explained: ${e.label} ${e.url}`); continue; }
+    // (b) WebKit "due to access control checks" on a same-origin ?_rsc= prefetch: excused ONLY when that exact request has a
+    // requestfailed event with a cancellation reason and no HTTP >= 400 response was received for it.
+    const m = /(https?:\/\/[^\s"']+) due to access control checks/i.exec(e.text);
+    const target = m ? m[1] : e.url;
+    if (m && target.startsWith(origin) && /[?&]_rsc=/.test(target)) {
+      const cancelled = diag.failed.some((f) => f.label === e.label && f.url === target && CANCELLED.test(f.failure));
+      const httpError = diag.responses.some((r) => r.label === e.label && r.url === target && r.status >= 400);
+      if (cancelled && !httpError) { console.log(`  info - cancelled RSC request (requestfailed abort) explained: ${e.label} ${target}`); continue; }
+      browserErrors.push(`${describe} [NOT explained: cancelled=${cancelled}, httpError=${httpError}, failures=${JSON.stringify(diag.failed.filter((f) => f.url === target).map((f) => f.failure))}]`);
+      continue;
+    }
+    browserErrors.push(describe);
+  }
+  for (const d of diag.expectedDenials) if (!d.consumed) console.log(`  info - denial ${d.label} ${d.url}: no matching console line (browser-specific)`);
+  for (const f of diag.failed) if (!CANCELLED.test(f.failure)) browserErrors.push(`${f.label}: requestfailed ${f.url} (${f.failure})`);
+  for (const r of diag.responses) if (r.status >= 500) browserErrors.push(`${r.label}: HTTP ${r.status} ${r.url}`);
+}
+
 async function signUp(browser, label, options = {}) {
   const context = await browser.newContext({ timezoneId: "Asia/Ho_Chi_Minh", locale: "en-GB", ...options });
   const page = await context.newPage();
-  page.on("pageerror", (e) => browserErrors.push(`${label}: ${e.message}`));
-  page.on("console", (m) => { if (m.type() === "error") browserErrors.push(`${label}: ${m.text()}`); });
+  pages.push([label, page]);
+  page.on("pageerror", (e) => browserErrors.push(`${label}: pageerror ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error") diag.consoleErrors.push({ label, text: m.text(), url: m.location().url || "", at: Date.now() }); });
+  page.on("requestfailed", (r) => diag.failed.push({ label, url: r.url(), failure: r.failure()?.errorText || "", nav: r.isNavigationRequest(), at: Date.now() }));
+  page.on("response", (r) => diag.responses.push({ label, url: r.url(), status: r.status(), nav: r.request().isNavigationRequest(), at: Date.now() }));
   const email = `hub-${label}-${stamp}@example.test`;
   await page.goto(`${BASE_URL}/signup`);
   await page.fill('input[name="email"]', email);
@@ -70,6 +112,8 @@ async function signUp(browser, label, options = {}) {
     // A second, foreign workspace owned by the outsider (never visible to the owner/member).
     const foreignWs = await createFirstWorkspace(outsider.page, `E2E HUB foreign ${stamp}`);
     const settings = `${BASE_URL}/w/${ws}/settings`;
+    const wsCounts = () => sql(`select (select count(*) from public.publishing_destinations where workspace_id = ${q(ws)}), (select count(*) from public.hubs where workspace_id = ${q(ws)})`);
+    const before = wsCounts().split("|");
 
     console.log("1. Owner creates a HUB");
     await owner.page.goto(settings);
@@ -83,15 +127,26 @@ async function signUp(browser, label, options = {}) {
     await owner.page.click('[data-testid="hub-create-form"] button[type="submit"]');
     await owner.page.locator(tid("hub-item")).filter({ hasText: "tennis" }).first().waitFor({ timeout: 15000 });
     const row = sql(`select inert, status, (select count(*) from contentpilot_private.sports_automation_modes m where m.project_id = h.project_id),
-                            (select count(*) from public.publishing_destinations d where d.workspace_id = h.workspace_id and d.name = h.name)
+                            0
                      from public.hubs h where workspace_id = ${q(ws)} and slug = 'tennis'`);
-    check(row === "t|active|0|0", `new HUB is inert/active with no automation row and no destination (db: ${row})`);
+    check(row === "t|active|0|0", `new HUB is inert/active with no automation row (db: ${row})`);
+    const after = wsCounts().split("|");
+    check(after[0] === before[0], `workspace destination count unchanged by creating a HUB (${before[0]} -> ${after[0]})`);
+    check(Number(after[1]) === Number(before[1]) + 1, `workspace HUB count grew by exactly 1 (${before[1]} -> ${after[1]})`);
     // Duplicate slug => generic error, no DB leak.
     await owner.page.fill('[data-testid="hub-create-form"] input[name="name"]', "Tennis 2");
     await owner.page.fill('[data-testid="hub-create-form"] input[name="slug"]', "tennis");
     await owner.page.click('[data-testid="hub-create-form"] button[type="submit"]');
     check(await shown(owner.page.locator(tid("hub-create-error"))), "duplicate slug shows a generic error");
     check(!/duplicate key|violates|hubs_workspace/i.test((await owner.page.locator(tid("hub-create-error")).textContent()) ?? ""), "error does not leak DB text");
+
+    // A second HUB that stays ACTIVE for the whole run: active-member visibility and the real mobile drawer.
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="name"]', "Golf");
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="slug"]', "golf");
+    await owner.page.click('[data-testid="hub-create-form"] button[type="submit"]');
+    await owner.page.locator(tid("hub-item")).filter({ hasText: "golf" }).first().waitFor({ timeout: 15000 });
+    const golfId = sql(`select id from public.hubs where workspace_id = ${q(ws)} and slug = 'golf'`);
+    check(sql(`select count(*) from public.publishing_destinations where workspace_id = ${q(ws)}`) === before[0], "second HUB also created zero destinations (workspace delta)");
 
     console.log("2. Sidebar + detail");
     const hubId = sql(`select id from public.hubs where workspace_id = ${q(ws)} and slug = 'tennis'`);
@@ -103,6 +158,12 @@ async function signUp(browser, label, options = {}) {
     check(/Off/.test(detail) && /Không kế thừa/.test(detail), "detail shows Off / no inherited credential (no fabricated KPI)");
     check(await noHorizontalOverflow(owner.page), "detail: no horizontal overflow with long text (desktop)");
     if (SHOTS) await owner.page.screenshot({ path: `${SHOTS}/hub-detail-desktop-light.png`, fullPage: true });
+
+    await member.page.goto(settings);
+    check(await shown(member.page.locator(`${tid("hub-item")}[data-hub-id="${hubId}"]`)), "active: member sees the active HUB in the registry");
+    const activeResp = await member.page.goto(`${BASE_URL}/w/${ws}/hubs/${hubId}`);
+    check(activeResp !== null && activeResp.status() === 200 && (await shown(member.page.locator(tid("hub-inert-state")))), "active: member opens the active HUB detail (200)");
+    check(await shown(member.page.locator(tid(`nav-hub-${hubId}`))), "active: member sidebar lists the active HUB");
 
     console.log("3. Edit");
     await owner.page.goto(settings);
@@ -144,14 +205,11 @@ async function signUp(browser, label, options = {}) {
     await member.page.goto(settings);
     check(await shown(member.page.locator(tid("hub-management"))), "member sees the registry");
     check((await member.page.locator(tid("hub-create-form")).count()) === 0 && (await member.page.locator(tid("hub-edit")).count()) === 0, "member has no create/edit/archive controls");
-    await member.page.goto(`${BASE_URL}/w/${ws}/hubs/${hubId}`);
-    check(await shown(member.page.locator("text=/404|could not be found|không tìm thấy/i")), "member gets 404 for the archived HUB");
+    await expectDenied(member, "member", `${BASE_URL}/w/${ws}/hubs/${hubId}`, "member gets 404 for the archived HUB");
     const direct = sql(`select count(*) from public.hubs where workspace_id = ${q(ws)}`);
     check(Number(direct) >= 1, "registry row exists for the workspace");
-    await outsider.page.goto(`${BASE_URL}/w/${ws}/hubs/${hubId}`);
-    check(await shown(outsider.page.locator("text=/404|could not be found|không tìm thấy/i")), "user of another workspace gets 404");
-    await outsider.page.goto(`${BASE_URL}/w/${foreignWs}/hubs/${hubId}`);
-    check(await shown(outsider.page.locator("text=/404|could not be found|không tìm thấy/i")), "own workspace + foreign hub id => 404 (composite lookup)");
+    await expectDenied(outsider, "outsider", `${BASE_URL}/w/${ws}/hubs/${hubId}`, "user of another workspace gets 404");
+    await expectDenied(outsider, "outsider", `${BASE_URL}/w/${foreignWs}/hubs/${hubId}`, "own workspace + foreign hub id => 404 (composite lookup)");
 
     console.log("7. Responsive + theme (desktop/mobile x Light/Dark)");
     await owner.page.goto(settings);
@@ -167,8 +225,9 @@ async function signUp(browser, label, options = {}) {
           // The HUB sidebar entry is reached through the mobile drawer.
           await owner.page.locator(tid("nav-menu-button")).click();
           check(await shown(owner.page.locator(tid("nav-close"))), `mobile/${theme}: drawer opens (close control visible)`);
-          const hubGroup = owner.page.locator(tid("nav-hubs"));
-          check((await hubGroup.count()) === 0 || (await hubGroup.first().isVisible()), `mobile/${theme}: HUB group visible in the drawer when active HUBs exist`);
+          check(await shown(owner.page.locator(tid("nav-hubs"))), `mobile/${theme}: HUB group visible in the drawer`);
+          check(await shown(owner.page.locator(tid(`nav-hub-${golfId}`))), `mobile/${theme}: active HUB link visible in the drawer`);
+          check((await owner.page.locator(tid(`nav-hub-${hubId}`)).count()) === 0, `mobile/${theme}: archived HUB not in the drawer`);
           await owner.page.locator(tid("nav-close")).click();
         }
         if (SHOTS) await owner.page.screenshot({ path: `${SHOTS}/hub-settings-${label}-${theme}.png`, fullPage: true });
@@ -176,10 +235,14 @@ async function signUp(browser, label, options = {}) {
     }
     await owner.page.selectOption(tid("theme-control"), "system");
 
+    classifyConsoleErrors();
     check(browserErrors.length === 0, `no browser errors${browserErrors.length ? `: ${browserErrors.join(" | ")}` : ""}`);
   } catch (error) {
     failures += 1;
     console.log(`  FAIL - unexpected error: ${error.message}`);
+    if (SHOTS) for (const [label, page] of pages) await page.screenshot({ path: `${SHOTS}/FAILURE-${BROWSER}-${label}.png`, fullPage: true }).catch(() => {});
+    console.log(`  diag - console errors: ${JSON.stringify(diag.consoleErrors.map(({ label, text, url }) => ({ label, text, url })))}`);
+    console.log(`  diag - failed requests: ${JSON.stringify(diag.failed)}`);
   } finally {
     await browser.close();
   }
