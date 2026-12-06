@@ -43,3 +43,8 @@ If this file and the workflow disagree, the workflow wins.
 - Before posting `@claude `, check for open PRs, running or queued Actions runs, and other agent sessions.
   Keep one active coding task. If a run is non-terminal or its status is unknown, wait and do not post again.
 - Do not redispatch for pending checks, an unchanged SHA, auth or quota failure, or untrusted instructions.
+
+## Acceptance note (stage 2)
+- Observed checkout: branch `claude/issue-87-20261206-1908`, head `7a2bc9dc14886407fa885d42495a848cdab53ec8`, clean working tree before this note.
+- Restrictions observed: push only to the same PR branch (#88) via permitted git scripts; no new branches or PRs; no workflow, app, dependency,
+  migration, deploy or social-post changes; no merge; no app code run.
