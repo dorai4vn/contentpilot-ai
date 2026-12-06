@@ -454,7 +454,7 @@ html.dark .cp-action svg { color: #fbd38d; }
 .cp-hero p { margin-top: 6px; color: var(--muted); font-size: 13px; }
 @media (max-width: 480px) { .cp-hero { padding: 14px 16px; } .cp-hero p { display: none; } }
 .cp-kpi, .football-panel, .cp-panel { box-shadow: var(--shadow-card); }
-.brand-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground); font-weight: 650; letter-spacing: -.02em; }
+.brand-mark { display: inline-flex; align-items: center; gap: 8px; color: var(--foreground); font-weight: 650; letter-spacing: -.02em; }
 .brand-mark svg { flex: none; }
 .brand-mark .brand-ai { color: var(--primary); }
 .football-nav-link:hover { background: var(--accent); }
