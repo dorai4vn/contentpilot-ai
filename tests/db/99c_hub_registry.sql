@@ -158,7 +158,7 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'owner', false);
 select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Feed'',''Sec'',''https://example.test/rss'',''476e956d'')', :'ws', :'proj_a'), '42501', 'legacy RSS RPC cannot add a source to an inert HUB');
-select pg_temp.denied(format('select public.set_sports_news_scoring_config(%L,%L,7.0,40,30,30,''highest'')', :'ws', :'proj_a'), '42501', 'legacy scoring RPC cannot configure an inert HUB');
+select pg_temp.denied(format('select public.set_sports_news_scoring_config(%L,%L,7.0,30,25,25,20,''highest'')', :'ws', :'proj_a'), '42501', 'legacy scoring RPC cannot configure an inert HUB');
 select pg_temp.denied(format('update public.content_projects set archived_at = null where id = %L', :'proj_b'), '42501', 'archived HUB project cannot be restored by a direct project update');
 select pg_temp.denied(format('update public.content_projects set archived_at = now() where id = %L', :'proj_a'), '42501', 'active HUB project cannot be archived by a direct project update');
 reset role;
