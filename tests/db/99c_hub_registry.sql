@@ -176,7 +176,10 @@ reset role;
 select pg_temp.check_mode((select archived_at is null from public.content_projects where id = 'c3100000-0000-0000-0000-000000000001')
   and exists (select 1 from public.hubs where project_id = 'c3100000-0000-0000-0000-000000000001' and status = 'active' and not inert), 'refused attempt left the Football project and its HUB active');
 -- Pre-existing archived project registered as an active Football HUB (the migration never mutates it): explicit handling.
-insert into public.content_projects (id, workspace_id, name, archived_at) values ('c3100000-0000-0000-0000-0000000000a1', 'c3000000-0000-0000-0000-000000000001', 'Legacy archived football', now());
+-- The existing BEFORE INSERT trigger always resets archived_at to NULL; archive before registering the HUB.
+insert into public.content_projects (id, workspace_id, name) values ('c3100000-0000-0000-0000-0000000000a1', 'c3000000-0000-0000-0000-000000000001', 'Legacy archived football');
+update public.content_projects set archived_at = now() where id = 'c3100000-0000-0000-0000-0000000000a1';
+select pg_temp.check_mode((select archived_at is not null from public.content_projects where id = 'c3100000-0000-0000-0000-0000000000a1'), 'fixture: legacy project is archived before HUB registration');
 insert into public.hubs (workspace_id, project_id, name, slug, inert) values ('c3000000-0000-0000-0000-000000000001', 'c3100000-0000-0000-0000-0000000000a1', 'Legacy archived football', 'football-legacy-archived', false);
 update public.content_projects set name = 'Legacy archived football 2' where id = 'c3100000-0000-0000-0000-0000000000a1';
 select pg_temp.check_mode((select archived_at is not null from public.content_projects where id = 'c3100000-0000-0000-0000-0000000000a1'), 'unrelated edits leave a pre-existing archived Football project untouched');
