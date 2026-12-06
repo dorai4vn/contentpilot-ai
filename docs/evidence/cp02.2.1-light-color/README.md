@@ -35,10 +35,19 @@ Base: main c2d455af. Chỉ sửa `src/app/globals.css` (token Light + vài overr
 - `npm run check`: lint 0 lỗi (1 warning có sẵn ở tests/e2e/rss-sources.cjs), 1573 test pass / 2 skipped, build OK.
 - E2E local (smoke, entry-routing, content, newsroom): tất cả pass.
 
-## Chưa đo được
-- Nút `bg-indigo-600` không xuất hiện trên Overview nên trạng thái hover/focus/disabled của nút đã chỉ tính theo token (6.11:1 / 4.81:1), chưa đo computed trong trình duyệt.
-- Chưa chạy các suite E2E khác (agent-ui, approval-ui, bulk-approval, profiles, automation-qa): ngoài phạm vi CSS/logo.
-- Playwright không phải dependency của repo: cài tạm ngoài repo (`/tmp`, `NODE_PATH`), không đổi package.json.
+## Final QC (run 47661306377, từ head f9ff60b)
+- Môi trường: Docker Supabase local dùng 1 lần + `next start` (env Sports News cố định như scripts/e2e-local.sh) + Playwright cài tạm ở /tmp (không đổi package.json).
+- E2E (exit 0, số dòng `ok`): smoke 13, entry-routing 32, content 57, newsroom 24, agent-ui 45, approval-ui 57, bulk-approval 44, profiles 22, automation-qa 65, rss-sources 76, rss-source-management 39 — 0 FAIL. (Lần đầu automation-qa/rss-* fail vì app chưa set SPORTS_NEWS_* — lỗi môi trường, đã chạy lại đúng env.)
+- Đo computed trong trình duyệt trên /login (Light & Dark × 1280/768/390), đợi transition 400ms: không overflow ngang; focus-visible outline = --primary (Light rgb(199,74,0), Dark rgb(255,117,56)) cho a/input/button.
+- **Lỗi tìm thấy & sửa (Light-only):** nút submit ngoài `.football-shell` (login/signup) hover `indigo-500` #f0642a + chữ trắng = 3.20:1 (<4.5). Thêm rule `html:not(.dark) .hover:bg-indigo-500:hover:not(:is(.football-shell *))` → #a8370a (6.53:1 với chữ trắng). Dark đo lại: hover vẫn rgb(240,100,42), không đổi. Rest #c2410c/trắng 5.18:1. Disabled giữ opacity-60 (trạng thái vô hiệu, miễn trừ WCAG).
+- Favicon: trình duyệt chọn `/favicon.ico?favicon.<hash>.ico` (48x48) và `/icon.svg?icon.<hash>.svg`; cả hai HTTP 200, icon.svg không còn `<rect>`/nền tối; canvas alpha 4 góc = 0 cho cả icon.svg (32px) và favicon.ico (48px), ~45% pixel opaque.
+- `npm run check`: exit 0, 1573 pass / 2 skipped, build OK.
+- `npm run test:db`: **exit 3, KHÔNG liên quan diff**: tests/db/20_content_management.sql:395 mong SQLSTATE 23503 nhưng Postgres 17.12 của Supabase CLI trả 23001 (RESTRICT). Không có file SQL/migration nào trong PR này đổi; chưa sửa/nới test (ngoài phạm vi, cần owner quyết định).
+
+## Chưa đo được / còn lại
+- Screenshot before/after đã có từ checkpoint trước; lượt này không chụp thêm (chỉ đo computed).
+- Hover/focus/disabled chỉ đo trên nút submit của /login; các nút trong `.football-shell` dùng token (6.11 / 4.81) chưa đo computed.
+- Chưa có độc lập review; Draft giữ nguyên.
 
 ## Logo & favicon (xem docs/evidence/cp02.2.1-logo/)
 Hình học chuẩn duy nhất `src/lib/brand/logo-geometry.json` → `<LogoSymbol/>`, `src/app/icon.svg`, `src/app/favicon.ico` (16/32/48, sinh bằng `node scripts/generate-brand-assets.mjs`). Ba lớp đặc rộng (kim cương + 2 dải chevron dày), bỏ rect charcoal, nền trong suốt (test kiểm alpha=0 ở 4 góc mọi kích thước). Header mark 26 → 34px, không overflow ở 390px. Ảnh so sánh trên nền trắng/tối/xanh/vàng: `logo-before-after.png`.

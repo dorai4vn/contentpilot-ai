@@ -463,6 +463,8 @@ html.dark .cp-action svg { color: #fbd38d; }
 /* CP02.2.1 — Light-only refinements (all scoped with :not(.dark); Dark computed styles unchanged). */
 html:not(.dark) .football-shell .bg-indigo-600 { background-color: var(--action-bg); color: var(--action-fg); }
 html:not(.dark) .football-shell .hover\:bg-indigo-500:hover { background-color: var(--action-bg-hover); }
+/* CP02.2.1: pages outside .football-shell (login/signup) use the shared theme indigo-500 hover (#f0642a, 3.2:1 with white text). Light-only fix; Dark unchanged. */
+html:not(.dark) .hover\:bg-indigo-500:hover:not(:is(.football-shell *)) { background-color: #a8370a; }
 html:not(.dark) .cp-badge-sent, html:not(.dark) .football-monitor-running { color: var(--accent-fg); }
 html:not(.dark) .cp-badge-sent { border-color: var(--brand); }
 html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]), select, textarea) { border-color: var(--control-border); }
