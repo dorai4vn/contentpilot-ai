@@ -23,7 +23,8 @@
     "test:e2e:newsroom": "node tests/e2e/newsroom.cjs",
     "test:e2e:sources": "node tests/e2e/rss-sources.cjs",
     "test:e2e:source-management": "node tests/e2e/rss-source-management.cjs",
-    "test:e2e:local": "bash scripts/e2e-local.sh",
+    "test:e2e:hubs": "node tests/e2e/hub-management.cjs",
+    "test:e2e:local":"bash scripts/e2e-local.sh",
     "test:integration": "bash scripts/test-integration.sh"
   },
   "dependencies": {
