@@ -55,7 +55,7 @@ function HubItem({ workspaceId, hub, canManage }: { workspaceId: string; hub: Hu
   }
 
   return (
-    <li className="py-3" data-testid="hub-item">
+    <li className="min-w-0 py-3" data-testid="hub-item" data-hub-id={hub.id}>
       {editing ? (
         <form action={action} className="space-y-2" data-testid="hub-edit-form">
           <input name="name" required maxLength={100} defaultValue={hub.name} disabled={savePending} aria-label="Tên HUB" className={inputClass} />
@@ -70,10 +70,10 @@ function HubItem({ workspaceId, hub, canManage }: { workspaceId: string; hub: Hu
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
-              {hub.status === "archived" ? <span className="truncate">{hub.name}</span> : <Link href={href} className="truncate hover:underline">{hub.name}</Link>}
+              {hub.status === "archived" ? <span className="min-w-0 [overflow-wrap:anywhere]">{hub.name}</span> : <Link href={href} className="min-w-0 hover:underline [overflow-wrap:anywhere]">{hub.name}</Link>}
               <Badge tone={status.tone}>{status.label}</Badge>
             </p>
-            <p className="text-xs text-slate-500">{hub.slug}{hub.description ? ` · ${hub.description}` : ""}</p>
+            <p className="text-xs text-slate-500 [overflow-wrap:anywhere]">{hub.slug}{hub.description ? ` · ${hub.description}` : ""}</p>
             {!hub.inert && hub.status === "active" ? <p className="text-xs text-slate-500">HUB hiện hữu: giữ nguyên Newsroom, Auto Post và dữ liệu; không thể lưu trữ ở bước này.</p> : null}
           </div>
           {canManage && hub.status === "active" ? (
@@ -86,7 +86,7 @@ function HubItem({ workspaceId, hub, canManage }: { workspaceId: string; hub: Hu
       )}
       {confirming ? (
         <div role="alertdialog" aria-label="Xác nhận lưu trữ HUB" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="hub-archive-confirm">
-          <p>Lưu trữ HUB “{hub.name}”? Dữ liệu được giữ nguyên, HUB không nhận thao tác mới và không bị xóa.</p>
+          <p className="[overflow-wrap:anywhere]">Lưu trữ HUB “{hub.name}”? Dữ liệu được giữ nguyên, HUB không nhận thao tác mới và không bị xóa.</p>
           <div className="mt-2 flex gap-2">
             <button type="button" disabled={pending} className={buttonClass.warning} onClick={archive}>{pending ? "Đang lưu trữ…" : "Xác nhận lưu trữ"}</button>
             <button type="button" disabled={pending} className={buttonClass.secondary} onClick={() => setConfirming(false)}>Hủy</button>
@@ -107,7 +107,7 @@ export function HubManagement({ workspaceId, hubs, canManage }: { workspaceId: s
         <p className="text-xs text-slate-500" data-testid="hub-access-note">Quyền truy cập theo không gian làm việc: mọi thành viên xem được các HUB đang hoạt động; chỉ Chủ sở hữu hoặc Quản trị viên được tạo, sửa, lưu trữ. HUB chưa phải ranh giới phân quyền riêng.</p>
       </div>
       {hubs.length === 0 ? <p className="text-sm text-slate-600" data-testid="hub-empty">Chưa có HUB nào được đăng ký.</p> : (
-        <ul className="divide-y divide-slate-100">{hubs.map((h) => <HubItem key={`${h.id}:${h.name}:${h.status}`} workspaceId={workspaceId} hub={h} canManage={canManage} />)}</ul>
+        <ul className="min-w-0 divide-y divide-slate-100">{hubs.map((h) => <HubItem key={`${h.id}:${h.name}:${h.status}`} workspaceId={workspaceId} hub={h} canManage={canManage} />)}</ul>
       )}
       {canManage ? <CreateHubForm workspaceId={workspaceId} /> : <p className="text-xs text-slate-500">Chỉ Chủ sở hữu hoặc Quản trị viên mới được tạo, sửa hoặc lưu trữ HUB.</p>}
     </div>

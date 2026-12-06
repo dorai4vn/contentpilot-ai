@@ -106,18 +106,19 @@ async function signUp(browser, label, options = {}) {
 
     console.log("3. Edit");
     await owner.page.goto(settings);
-    const item = owner.page.locator(tid("hub-item")).filter({ hasText: "tennis" }).first();
+    const hubItem = (extra) => owner.page.locator(`${tid("hub-item")}[data-hub-id="${hubId}"]`).filter(extra ? { hasText: extra } : {}); // stable id: visible text changes while editing/archiving
+    const item = hubItem();
     await item.locator(tid("hub-edit")).click();
     const editName = item.locator('[data-testid="hub-edit-form"] input[name="name"]');
     check(await shown(editName), "edit form opens");
     await editName.fill("Tennis Pro");
     await item.locator('[data-testid="hub-edit-form"] button[type="submit"]').click();
-    await owner.page.locator(tid("hub-item")).filter({ hasText: "Tennis Pro" }).first().waitFor({ timeout: 15000 });
+    await hubItem("Tennis Pro").waitFor({ timeout: 15000 });
     check(sql(`select name from public.hubs where id = ${q(hubId)}`) === "Tennis Pro", "edit stored (hub)");
     check(sql(`select p.name from public.content_projects p join public.hubs h on (h.workspace_id, h.project_id) = (p.workspace_id, p.id) where h.id = ${q(hubId)}`) === "Tennis Pro", "edit kept 1-1 project name in sync");
 
     console.log("4. Keyboard / focus");
-    const archiveBtn = owner.page.locator(tid("hub-item")).filter({ hasText: "Tennis Pro" }).first().locator(tid("hub-archive"));
+    const archiveBtn = hubItem().locator(tid("hub-archive"));
     await archiveBtn.focus();
     check(await archiveBtn.evaluate((el) => el === document.activeElement), "archive button is focusable");
     await owner.page.keyboard.press("Enter");
@@ -131,7 +132,7 @@ async function signUp(browser, label, options = {}) {
     console.log("5. Archive");
     await archiveBtn.click();
     await confirm.locator("button", { hasText: "Xác nhận lưu trữ" }).click();
-    await owner.page.locator(tid("hub-item")).filter({ hasText: "Đã lưu trữ" }).first().waitFor({ timeout: 15000 });
+    await hubItem("Đã lưu trữ").waitFor({ timeout: 15000 });
     check(sql(`select status || (archived_at is not null) from public.hubs where id = ${q(hubId)}`) === "archivedtrue", "archived (row kept)");
     check(sql(`select count(*) from public.content_projects p join public.hubs h on (h.workspace_id, h.project_id) = (p.workspace_id, p.id) where h.id = ${q(hubId)} and p.archived_at is not null`) === "1", "project archived, not deleted");
     await owner.page.goto(`${BASE_URL}/w/${ws}`);

@@ -62,12 +62,12 @@ export function PageHeader({
         ) : null}
         <div className="min-w-0">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900" data-testid={titleTestId}>
+            <h1 className="min-w-0 max-w-full text-2xl font-semibold tracking-tight text-slate-900 [overflow-wrap:anywhere]" data-testid={titleTestId}>
               {title}
             </h1>
             {badge}
           </div>
-          {description ? <div className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">{description}</div> : null}
+          {description ? <div className="mt-1 max-w-3xl text-sm leading-6 text-slate-600 [overflow-wrap:anywhere]">{description}</div> : null}
         </div>
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
