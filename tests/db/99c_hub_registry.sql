@@ -157,7 +157,7 @@ reset role;
 -- 12. Inert guard beyond modes/windows: legacy RSS / scoring / run writers and project archive state (CP03 follow-up)
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'owner', false);
-select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Feed'',''Sec'',''https://example.test/rss'',''abcdef01'')', :'ws', :'proj_a'), '42501', 'legacy RSS RPC cannot add a source to an inert HUB');
+select pg_temp.denied(format('select public.add_sports_rss_source(%L,%L,''Feed'',''Sec'',''https://example.test/rss'',''476e956d'')', :'ws', :'proj_a'), '42501', 'legacy RSS RPC cannot add a source to an inert HUB');
 select pg_temp.denied(format('select public.set_sports_news_scoring_config(%L,%L,7.0,40,30,30,''highest'')', :'ws', :'proj_a'), '42501', 'legacy scoring RPC cannot configure an inert HUB');
 select pg_temp.denied(format('update public.content_projects set archived_at = null where id = %L', :'proj_b'), '42501', 'archived HUB project cannot be restored by a direct project update');
 select pg_temp.denied(format('update public.content_projects set archived_at = now() where id = %L', :'proj_a'), '42501', 'active HUB project cannot be archived by a direct project update');
@@ -170,7 +170,7 @@ select pg_temp.check_mode(not exists (select 1 from contentpilot_private.sports_
   and (select archived_at is not null from public.content_projects where id = :'proj_b'), 'refused attempts left no RSS/scoring/run rows and project archive state intact');
 -- Football (non-inert) behaviour is unchanged: the same writers still work for it.
 insert into contentpilot_private.sports_rss_sources (workspace_id, project_id, kind, feed_key, name, section, url, status)
-values ('c3000000-0000-0000-0000-000000000001', 'c3100000-0000-0000-0000-000000000001', 'custom', 'abcdef02', 'Feed', 'Sec', 'https://example.test/football', 'active');
+values ('c3000000-0000-0000-0000-000000000001', 'c3100000-0000-0000-0000-000000000001', 'custom', 'fc2d4c4a', 'Feed', 'Sec', 'https://example.test/football', 'active');
 select pg_temp.check_mode(true, 'Football HUB project can still own RSS sources');
 update public.content_projects set archived_at = now() where id = 'c3100000-0000-0000-0000-000000000002';
 update public.content_projects set archived_at = null where id = 'c3100000-0000-0000-0000-000000000002';
