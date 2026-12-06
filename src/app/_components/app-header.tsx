@@ -1,20 +1,22 @@
 import { LogOut, UserRound } from "lucide-react";
 import Link from "next/link";
 
+import logo from "@/lib/brand/logo-geometry.json";
 import { signOut } from "@/app/(auth)/actions";
 import { DubaiClock } from "./dubai-clock";
 import { ThemeControl } from "./theme-control";
 
 /**
- * Owner-approved logo (CP02.2): a filled, rounded isometric diamond above two open, stacked
- * downward chevrons. The symbol is identical in Light and Dark; only the wordmark follows the theme.
+ * Owner-approved logo (CP02.2 / CP02.2.1): a broad filled isometric diamond above two thick solid
+ * downward chevron bands. One canonical geometry (src/lib/brand/logo-geometry.json) is shared with
+ * icon.svg and favicon.ico (scripts/generate-brand-assets.mjs). Identical in Light and Dark.
  */
-export function LogoSymbol({ size = 28 }: { size?: number }) {
+export function LogoSymbol({ size = 34 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false" data-testid="brand-symbol">
-      <path d="M16 2.2 L22.4 7.8 L16 13.4 L9.6 7.8 Z" fill="#ff7538" stroke="#ff7538" strokeWidth="2.4" strokeLinejoin="round" />
-      <path d="M6 15.6 L16 21.4 L26 15.6" stroke="#ff7538" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M6 21.8 L16 27.6 L26 21.8" stroke="#ff7538" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width={size} height={size} viewBox={logo.viewBox} fill="none" aria-hidden="true" focusable="false" data-testid="brand-symbol">
+      {logo.paths.map((d) => (
+        <path key={d} d={d} fill={logo.color} stroke={logo.color} strokeWidth={logo.strokeWidth} strokeLinejoin="round" />
+      ))}
     </svg>
   );
 }
@@ -23,7 +25,7 @@ export function LogoSymbol({ size = 28 }: { size?: number }) {
 export function BrandMark({ className = "" }: { className?: string }) {
   return (
     <span className={`brand-mark ${className}`}>
-      <LogoSymbol size={26} />
+      <LogoSymbol size={34} />
       <span className="max-[400px]:sr-only">ContentPilot <span className="brand-ai">AI</span></span>
     </span>
   );

@@ -6,23 +6,28 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  /* CP02.2 — owner-approved warm Light theme. Orange text uses the darker AA-safe tone. */
-  --background: #fbf8f5;
-  --foreground: #1f1b16;
+  /* CP02.2.1 — Light refinement: crisp neutral surfaces + vivid orange. Dark tokens are untouched.
+   * Roles: --brand/--headline/--action-bg are decorative or large/filled roles; --primary and
+   * --accent-fg are the AA-safe text roles (ratios measured, see docs/evidence/cp02.2.1-light-color). */
+  --background: #f8f9fb;
+  --foreground: #171a21;
   --surface: #ffffff;
   --sidebar: #ffffff;
-  --border: #e8dfd6;
-  --primary: #b83b06;          /* orange text/icons on light surfaces: 5.7:1 on white */
-  --primary-strong: #9a3004;   /* active nav / badges on peach: 6.6:1 */
+  --border: #e3e6eb;
+  --primary: #c74a00;          /* orange text/icons: 4.76:1 on white, 4.52:1 on #f8f9fb */
+  --primary-strong: #b34000;   /* selected/badge text: 5.09:1 on --accent */
   --brand: #ff7538;            /* brand orange for fills (logo, gradients, focus accents) */
-  --action-bg: #c2410c;        /* filled button, white text 5.2:1 */
-  --action-bg-hover: #a8370a;
-  --action-fg: #ffffff;
-  --accent: #ffede0;           /* warm active tint */
-  --accent-fg: #9a3004;
-  --muted: #6b6259;            /* 5.6:1 on background */
+  --headline: #e0580c;         /* vivid large headline accent: 3.24:1 on hero start (large text >=3:1) */
+  --action-bg: #f97316;        /* vivid primary button, dark text 6.11:1 */
+  --action-bg-hover: #ea580c;  /* hover, dark text 4.81:1 */
+  --action-fg: #1f1b16;
+  --accent: #ffeee3;           /* selected / tint */
+  --accent-fg: #b34000;
+  --selection: #ffe5d4;
+  --control-border: #858e9c;   /* input/select boundary: 3.31:1 on white, 3.14:1 on #f8f9fb (WCAG 1.4.11) */
+  --muted: #5b6472;            /* 5.68:1 on #f8f9fb */
   --success: #15803d;
-  --hero-from: #ffe9da;
+  --hero-from: #ffeadb;
   --hero-to: #fffaf6;
   --ring-soft: rgb(255 117 56 / 0.35);
   color-scheme: light;
@@ -38,6 +43,7 @@ html.dark {
   --primary: #ff7538;          /* 6.4:1 on #1b1c1f */
   --primary-strong: #ffab76;
   --brand: #ff7538;
+  --headline: #ff7538;
   --action-bg: #ff7538;        /* dark text on orange: 7.0:1 */
   --action-bg-hover: #ffab76;
   --action-fg: #1a0f08;
@@ -75,6 +81,7 @@ body {
 ::selection {
   background: rgb(255 117 56 / 0.25);
 }
+html:not(.dark) ::selection { background: var(--selection); color: var(--foreground); }
 
 .football-shell { background: var(--background); color: var(--foreground); }
 .football-topbar { border-color: var(--border); background: var(--sidebar); }
@@ -444,11 +451,20 @@ html.dark .cp-action svg { color: #fbd38d; }
 /* CP02.2 — Overview hero, brand mark, compact cards. Tokens only; no new data. */
 .cp-hero { margin-bottom: 18px; padding: 22px 24px; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(120deg, var(--hero-from), var(--hero-to) 70%); }
 .cp-hero h1 { font-size: clamp(22px, 3vw, 30px); line-height: 1.2; font-weight: 750; letter-spacing: -.03em; }
-.cp-hero h1 span { color: var(--primary); }
+.cp-hero h1 span { color: var(--headline); }
 .cp-hero p { margin-top: 6px; color: var(--muted); font-size: 13px; }
 @media (max-width: 480px) { .cp-hero { padding: 14px 16px; } .cp-hero p { display: none; } }
 .cp-kpi, .football-panel, .cp-panel { box-shadow: var(--shadow-card); }
-.brand-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground); font-weight: 650; letter-spacing: -.02em; }
+.brand-mark { display: inline-flex; align-items: center; gap: 8px; color: var(--foreground); font-weight: 650; letter-spacing: -.02em; }
 .brand-mark svg { flex: none; }
 .brand-mark .brand-ai { color: var(--primary); }
 .football-nav-link:hover { background: var(--accent); }
+
+/* CP02.2.1 — Light-only refinements (all scoped with :not(.dark); Dark computed styles unchanged). */
+html:not(.dark) .football-shell .bg-indigo-600 { background-color: var(--action-bg); color: var(--action-fg); }
+html:not(.dark) .football-shell .hover\:bg-indigo-500:hover { background-color: var(--action-bg-hover); }
+/* CP02.2.1: pages outside .football-shell (login/signup) use the shared theme indigo-500 hover (#f0642a, 3.2:1 with white text). Light-only fix; Dark unchanged. */
+html:not(.dark) .hover\:bg-indigo-500:hover:not(:is(.football-shell *)) { background-color: #a8370a; }
+html:not(.dark) .cp-badge-sent, html:not(.dark) .football-monitor-running { color: var(--accent-fg); }
+html:not(.dark) .cp-badge-sent { border-color: var(--brand); }
+html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]), select, textarea) { border-color: var(--control-border); }
