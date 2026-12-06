@@ -1,0 +1,1576 @@
+{
+ "dialogs": [
+  {
+   "tag": "1280-light",
+   "name": "rss-add",
+   "overflow": false
+  },
+  {
+   "tag": "1280-light",
+   "name": "rss-edit",
+   "overflow": false
+  },
+  {
+   "tag": "1280-light",
+   "name": "bulk-confirm",
+   "overflow": false,
+   "visible": true
+  },
+  {
+   "tag": "390-light",
+   "name": "rss-add",
+   "overflow": false
+  },
+  {
+   "tag": "390-light",
+   "name": "rss-edit",
+   "overflow": false
+  },
+  {
+   "tag": "390-light",
+   "name": "bulk-confirm",
+   "overflow": false,
+   "visible": true
+  },
+  {
+   "tag": "1280-dark",
+   "name": "rss-add",
+   "overflow": false
+  },
+  {
+   "tag": "1280-dark",
+   "name": "rss-edit",
+   "overflow": false
+  },
+  {
+   "tag": "1280-dark",
+   "name": "bulk-confirm",
+   "overflow": false,
+   "visible": true
+  },
+  {
+   "tag": "390-dark",
+   "name": "rss-add",
+   "overflow": false
+  },
+  {
+   "tag": "390-dark",
+   "name": "rss-edit",
+   "overflow": false
+  },
+  {
+   "tag": "390-dark",
+   "name": "bulk-confirm",
+   "overflow": false,
+   "visible": true
+  }
+ ],
+ "contrast": [
+  {
+   "tag": "1280-light",
+   "view": "rss-add",
+   "controls": [
+    {
+     "tag": "summary",
+     "text": "+ Add Source",
+     "ratio": 5.73,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "label",
+     "text": "Name",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "Nguồn mới QA",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "Section",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "optional",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "RSS URL",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "https://example.com/feed.xml",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "button",
+     "text": "Add",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    }
+   ]
+  },
+  {
+   "tag": "1280-light",
+   "view": "rss-edit",
+   "controls": [
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "summary",
+     "text": "Edit",
+     "ratio": 5.03,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "label",
+     "text": "Name",
+     "ratio": 5.24,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "Nguồn mới QA",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "Section",
+     "ratio": 5.24,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "optional",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "RSS URL",
+     "ratio": 5.24,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "https://example.com/feed.xml",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "button",
+     "text": "Save",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Archive",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    }
+   ]
+  },
+  {
+   "tag": "1280-light",
+   "view": "bulk-confirm",
+   "controls": [
+    {
+     "tag": "label",
+     "text": "Chọn tất cả yêu cầu đang chờ d",
+     "ratio": 17.12,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Bỏ chọn",
+     "ratio": 7.58,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Phê duyệt đã chọn (2)",
+     "ratio": 5.18,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Từ chối đã chọn (2)",
+     "ratio": 6.42,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "p",
+     "text": "Xác nhận phê duyệt hàng loạt",
+     "ratio": 15.03,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "p",
+     "text": "Bạn sắp phê duyệt 2 yêu cầu đú",
+     "ratio": 15.03,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Xác nhận phê duyệt 2 yêu cầu",
+     "ratio": 5.18,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Quay lại",
+     "ratio": 6.66,
+     "need": 4.5,
+     "px": 14
+    }
+   ]
+  },
+  {
+   "tag": "390-light",
+   "view": "rss-add",
+   "controls": [
+    {
+     "tag": "summary",
+     "text": "+ Add Source",
+     "ratio": 5.73,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "label",
+     "text": "Name",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "Nguồn mới QA",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "Section",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "optional",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "RSS URL",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "https://example.com/feed.xml",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "button",
+     "text": "Add",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    }
+   ]
+  },
+  {
+   "tag": "390-light",
+   "view": "rss-edit",
+   "controls": [
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "summary",
+     "text": "Edit",
+     "ratio": 5.73,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "label",
+     "text": "Name",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "Nguồn mới QA",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "Section",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "optional",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "RSS URL",
+     "ratio": 5.97,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "https://example.com/feed.xml",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "button",
+     "text": "Save",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Archive",
+     "ratio": 16.18,
+     "need": 4.5,
+     "px": 12
+    }
+   ]
+  },
+  {
+   "tag": "390-light",
+   "view": "bulk-confirm",
+   "controls": [
+    {
+     "tag": "label",
+     "text": "Chọn tất cả yêu cầu đang chờ d",
+     "ratio": 17.12,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Bỏ chọn",
+     "ratio": 7.58,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Phê duyệt đã chọn (2)",
+     "ratio": 5.18,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Từ chối đã chọn (2)",
+     "ratio": 6.42,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "p",
+     "text": "Xác nhận phê duyệt hàng loạt",
+     "ratio": 15.03,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "p",
+     "text": "Bạn sắp phê duyệt 2 yêu cầu đú",
+     "ratio": 15.03,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Xác nhận phê duyệt 2 yêu cầu",
+     "ratio": 5.18,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Quay lại",
+     "ratio": 6.66,
+     "need": 4.5,
+     "px": 14
+    }
+   ]
+  },
+  {
+   "tag": "1280-dark",
+   "view": "rss-add",
+   "controls": [
+    {
+     "tag": "summary",
+     "text": "+ Add Source",
+     "ratio": 6.37,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "label",
+     "text": "Name",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "Nguồn mới QA",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "Section",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "optional",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "RSS URL",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "https://example.com/feed.xml",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "button",
+     "text": "Add",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    }
+   ]
+  },
+  {
+   "tag": "1280-dark",
+   "view": "rss-edit",
+   "controls": [
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "summary",
+     "text": "Edit",
+     "ratio": 6.11,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "label",
+     "text": "Name",
+     "ratio": 7.05,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "Nguồn mới QA",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "Section",
+     "ratio": 7.05,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "optional",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "RSS URL",
+     "ratio": 7.05,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "https://example.com/feed.xml",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "button",
+     "text": "Save",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Archive",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    }
+   ]
+  },
+  {
+   "tag": "1280-dark",
+   "view": "bulk-confirm",
+   "controls": [
+    {
+     "tag": "label",
+     "text": "Chọn tất cả yêu cầu đang chờ d",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Bỏ chọn",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Phê duyệt đã chọn (2)",
+     "ratio": 7.04,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Từ chối đã chọn (2)",
+     "ratio": 8.98,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "p",
+     "text": "Xác nhận phê duyệt hàng loạt",
+     "ratio": 14.87,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "p",
+     "text": "Bạn sắp phê duyệt 2 yêu cầu đú",
+     "ratio": 14.87,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Xác nhận phê duyệt 2 yêu cầu",
+     "ratio": 7.04,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Quay lại",
+     "ratio": 7.05,
+     "need": 4.5,
+     "px": 14
+    }
+   ]
+  },
+  {
+   "tag": "390-dark",
+   "view": "rss-add",
+   "controls": [
+    {
+     "tag": "summary",
+     "text": "+ Add Source",
+     "ratio": 6.37,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "label",
+     "text": "Name",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "Nguồn mới QA",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "Section",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "optional",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "RSS URL",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "https://example.com/feed.xml",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "button",
+     "text": "Add",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    }
+   ]
+  },
+  {
+   "tag": "390-dark",
+   "view": "rss-edit",
+   "controls": [
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Disable",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "summary",
+     "text": "Edit",
+     "ratio": 6.37,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "label",
+     "text": "Name",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "Nguồn mới QA",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "Section",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "optional",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "label",
+     "text": "RSS URL",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 11
+    },
+    {
+     "tag": "input",
+     "text": "https://example.com/feed.xml",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 13
+    },
+    {
+     "tag": "button",
+     "text": "Save",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    },
+    {
+     "tag": "button",
+     "text": "Archive",
+     "ratio": 17.42,
+     "need": 4.5,
+     "px": 12
+    }
+   ]
+  },
+  {
+   "tag": "390-dark",
+   "view": "bulk-confirm",
+   "controls": [
+    {
+     "tag": "label",
+     "text": "Chọn tất cả yêu cầu đang chờ d",
+     "ratio": 15.5,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Bỏ chọn",
+     "ratio": 7.35,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Phê duyệt đã chọn (2)",
+     "ratio": 7.04,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Từ chối đã chọn (2)",
+     "ratio": 8.98,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "p",
+     "text": "Xác nhận phê duyệt hàng loạt",
+     "ratio": 14.87,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "p",
+     "text": "Bạn sắp phê duyệt 2 yêu cầu đú",
+     "ratio": 14.87,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Xác nhận phê duyệt 2 yêu cầu",
+     "ratio": 7.04,
+     "need": 4.5,
+     "px": 14
+    },
+    {
+     "tag": "button",
+     "text": "Quay lại",
+     "ratio": 7.05,
+     "need": 4.5,
+     "px": 14
+    }
+   ]
+  }
+ ],
+ "focus": [
+  {
+   "tag": "1280-light",
+   "seq": [
+    {
+     "el": "button[bulk-confirm-submit]",
+     "outline": true,
+     "shadow": true,
+     "inDialog": true
+    },
+    {
+     "el": "button[bulk-confirm-cancel]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": true
+    },
+    {
+     "el": "input[bulk-item-checkbox]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    },
+    {
+     "el": "a[approval-item-link]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    },
+    {
+     "el": "a",
+     "outline": true,
+     "shadow": true,
+     "inDialog": false
+    },
+    {
+     "el": "input[bulk-item-checkbox]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    }
+   ]
+  },
+  {
+   "tag": "390-light",
+   "seq": [
+    {
+     "el": "button[bulk-confirm-submit]",
+     "outline": true,
+     "shadow": true,
+     "inDialog": true
+    },
+    {
+     "el": "button[bulk-confirm-cancel]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": true
+    },
+    {
+     "el": "input[bulk-item-checkbox]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    },
+    {
+     "el": "a[approval-item-link]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    },
+    {
+     "el": "a",
+     "outline": true,
+     "shadow": true,
+     "inDialog": false
+    },
+    {
+     "el": "input[bulk-item-checkbox]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    }
+   ]
+  },
+  {
+   "tag": "1280-dark",
+   "seq": [
+    {
+     "el": "button[bulk-confirm-submit]",
+     "outline": true,
+     "shadow": true,
+     "inDialog": true
+    },
+    {
+     "el": "button[bulk-confirm-cancel]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": true
+    },
+    {
+     "el": "input[bulk-item-checkbox]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    },
+    {
+     "el": "a[approval-item-link]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    },
+    {
+     "el": "a",
+     "outline": true,
+     "shadow": true,
+     "inDialog": false
+    },
+    {
+     "el": "input[bulk-item-checkbox]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    }
+   ]
+  },
+  {
+   "tag": "390-dark",
+   "seq": [
+    {
+     "el": "button[bulk-confirm-submit]",
+     "outline": true,
+     "shadow": true,
+     "inDialog": true
+    },
+    {
+     "el": "button[bulk-confirm-cancel]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": true
+    },
+    {
+     "el": "input[bulk-item-checkbox]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    },
+    {
+     "el": "a[approval-item-link]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    },
+    {
+     "el": "a",
+     "outline": true,
+     "shadow": true,
+     "inDialog": false
+    },
+    {
+     "el": "input[bulk-item-checkbox]",
+     "outline": true,
+     "shadow": false,
+     "inDialog": false
+    }
+   ]
+  }
+ ],
+ "dedup": [
+  {
+   "tag": "1280-light",
+   "rows": [
+    {
+     "h": 37,
+     "clipped": false,
+     "text": "19:03 6/12/26 Trùng tin Ngắn 0 Cùng sự kiện · Cùng cặp đội ·"
+    },
+    {
+     "h": 37,
+     "clipped": false,
+     "text": "18:33 6/12/26 Tin nối tiếp Ngắn 1 Tỷ số thay đổi"
+    },
+    {
+     "h": 55,
+     "clipped": false,
+     "text": "18:03 6/12/26 Trùng tin Tiêu đề trung bình: đội nhà thắng đậ"
+    },
+    {
+     "h": 37,
+     "clipped": false,
+     "text": "17:33 6/12/26 Tin nối tiếp Ngắn 3 Tỷ số thay đổi"
+    },
+    {
+     "h": 92,
+     "clipped": false,
+     "text": "17:03 6/12/26 Trùng tin Tiêu đề sự kiện QA số 4 rất dài: đội"
+    },
+    {
+     "h": 37,
+     "clipped": false,
+     "text": "16:33 6/12/26 Tin nối tiếp Ngắn 5 Tỷ số thay đổi"
+    }
+   ],
+   "overflow": false
+  },
+  {
+   "tag": "390-light",
+   "rows": [
+    {
+     "h": 96,
+     "clipped": false,
+     "text": "19:03 6/12/26 Trùng tin Ngắn 0 Cùng sự kiện · Cùng cặp đội ·"
+    },
+    {
+     "h": 96,
+     "clipped": false,
+     "text": "18:33 6/12/26 Tin nối tiếp Ngắn 1 Tỷ số thay đổi"
+    },
+    {
+     "h": 115,
+     "clipped": false,
+     "text": "18:03 6/12/26 Trùng tin Tiêu đề trung bình: đội nhà thắng đậ"
+    },
+    {
+     "h": 96,
+     "clipped": false,
+     "text": "17:33 6/12/26 Tin nối tiếp Ngắn 3 Tỷ số thay đổi"
+    },
+    {
+     "h": 151,
+     "clipped": false,
+     "text": "17:03 6/12/26 Trùng tin Tiêu đề sự kiện QA số 4 rất dài: đội"
+    },
+    {
+     "h": 96,
+     "clipped": false,
+     "text": "16:33 6/12/26 Tin nối tiếp Ngắn 5 Tỷ số thay đổi"
+    }
+   ],
+   "overflow": false
+  },
+  {
+   "tag": "1280-dark",
+   "rows": [
+    {
+     "h": 37,
+     "clipped": false,
+     "text": "19:03 6/12/26 Trùng tin Ngắn 0 Cùng sự kiện · Cùng cặp đội ·"
+    },
+    {
+     "h": 37,
+     "clipped": false,
+     "text": "18:33 6/12/26 Tin nối tiếp Ngắn 1 Tỷ số thay đổi"
+    },
+    {
+     "h": 55,
+     "clipped": false,
+     "text": "18:03 6/12/26 Trùng tin Tiêu đề trung bình: đội nhà thắng đậ"
+    },
+    {
+     "h": 37,
+     "clipped": false,
+     "text": "17:33 6/12/26 Tin nối tiếp Ngắn 3 Tỷ số thay đổi"
+    },
+    {
+     "h": 92,
+     "clipped": false,
+     "text": "17:03 6/12/26 Trùng tin Tiêu đề sự kiện QA số 4 rất dài: đội"
+    },
+    {
+     "h": 37,
+     "clipped": false,
+     "text": "16:33 6/12/26 Tin nối tiếp Ngắn 5 Tỷ số thay đổi"
+    }
+   ],
+   "overflow": false
+  },
+  {
+   "tag": "390-dark",
+   "rows": [
+    {
+     "h": 96,
+     "clipped": false,
+     "text": "19:03 6/12/26 Trùng tin Ngắn 0 Cùng sự kiện · Cùng cặp đội ·"
+    },
+    {
+     "h": 96,
+     "clipped": false,
+     "text": "18:33 6/12/26 Tin nối tiếp Ngắn 1 Tỷ số thay đổi"
+    },
+    {
+     "h": 115,
+     "clipped": false,
+     "text": "18:03 6/12/26 Trùng tin Tiêu đề trung bình: đội nhà thắng đậ"
+    },
+    {
+     "h": 96,
+     "clipped": false,
+     "text": "17:33 6/12/26 Tin nối tiếp Ngắn 3 Tỷ số thay đổi"
+    },
+    {
+     "h": 151,
+     "clipped": false,
+     "text": "17:03 6/12/26 Trùng tin Tiêu đề sự kiện QA số 4 rất dài: đội"
+    },
+    {
+     "h": 96,
+     "clipped": false,
+     "text": "16:33 6/12/26 Tin nối tiếp Ngắn 5 Tỷ số thay đổi"
+    }
+   ],
+   "overflow": false
+  }
+ ],
+ "soccer": [
+  {
+   "tag": "1280-light",
+   "svgs": [
+    {
+     "w": 18,
+     "h": 18,
+     "visible": true,
+     "inNav": true,
+     "stroke": "rgb(107, 98, 89)"
+    },
+    {
+     "w": 16,
+     "h": 16,
+     "visible": true,
+     "inNav": false,
+     "stroke": "rgb(184, 59, 6)"
+    }
+   ]
+  },
+  {
+   "tag": "390-light",
+   "svgs": [
+    {
+     "w": 18,
+     "h": 18,
+     "visible": false,
+     "inNav": true,
+     "stroke": "rgb(107, 98, 89)"
+    },
+    {
+     "w": 16,
+     "h": 16,
+     "visible": true,
+     "inNav": false,
+     "stroke": "rgb(184, 59, 6)"
+    }
+   ]
+  },
+  {
+   "tag": "390-light-drawer",
+   "visible": 2
+  },
+  {
+   "tag": "1280-dark",
+   "svgs": [
+    {
+     "w": 18,
+     "h": 18,
+     "visible": true,
+     "inNav": true,
+     "stroke": "rgb(169, 170, 176)"
+    },
+    {
+     "w": 16,
+     "h": 16,
+     "visible": true,
+     "inNav": false,
+     "stroke": "rgb(255, 117, 56)"
+    }
+   ]
+  },
+  {
+   "tag": "390-dark",
+   "svgs": [
+    {
+     "w": 18,
+     "h": 18,
+     "visible": false,
+     "inNav": true,
+     "stroke": "rgb(169, 170, 176)"
+    },
+    {
+     "w": 16,
+     "h": 16,
+     "visible": true,
+     "inNav": false,
+     "stroke": "rgb(255, 117, 56)"
+    }
+   ]
+  },
+  {
+   "tag": "390-dark-drawer",
+   "visible": 2
+  }
+ ]
+}

@@ -1,0 +1,118 @@
+const { chromium } = require("playwright");
+const { execFileSync } = require("child_process");
+const fs = require("fs");
+const BASE = "http://127.0.0.1:3100", DB = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+const OUT = process.env.OUT; fs.mkdirSync(OUT, { recursive: true });
+const sql = (q) => execFileSync("psql", [DB, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"], { input: q, encoding: "utf8" }).trim();
+const hex = (i) => i.toString(16).padStart(64, "0");
+const WS = "7c000000-0000-4000-8000-000000000014", PROJECT = "7c100000-0000-4000-8000-000000000014", DEST = "7c600000-0000-4000-8000-000000000014";
+const rep = { dialogs: [], contrast: [], focus: [], dedup: [], soccer: [] };
+const LUM = `
+function lum([r,g,b]){const f=c=>{c/=255;return c<=0.03928?c/12.92:Math.pow((c+0.055)/1.055,2.4)};return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b)}
+const __c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});__c.canvas.width=1;__c.canvas.height=1;
+function parse(s){__c.clearRect(0,0,1,1);__c.fillStyle='#000';__c.fillStyle=s;__c.fillRect(0,0,1,1);const d=__c.getImageData(0,0,1,1).data;if(s==='transparent'||s==='rgba(0, 0, 0, 0)')return {rgb:[0,0,0],a:0};return {rgb:[d[0],d[1],d[2]],a:d[3]/255}}
+function bgOf(el){let layers=[];for(let e=el;e;e=e.parentElement){const c=parse(getComputedStyle(e).backgroundColor);if(c&&c.a>0){layers.push(c);if(c.a>=1)break}}
+ let base=[255,255,255];if(!layers.length||layers[layers.length-1].a<1){base=document.documentElement.classList.contains('dark')?[15,15,17]:[255,255,255]}
+ for(let i=layers.length-1;i>=0;i--){const l=layers[i];base=base.map((b,k)=>l.rgb[k]*l.a+b*(1-l.a))}return base}
+function ratio(a,b){const x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)}
+`;
+const contrastFn = new Function("sel", `${LUM}
+ const out=[];document.querySelectorAll(sel).forEach(el=>{const r=el.getBoundingClientRect();if(!r.width||!r.height)return;
+ const cs=getComputedStyle(el);const fg=parse(cs.color);const bg=bgOf(el);
+ const fgc=fg.rgb.map((c,k)=>c*fg.a+bg[k]*(1-fg.a));
+ const px=parseFloat(cs.fontSize),bold=parseInt(cs.fontWeight)>=700;const large=px>=24||(px>=18.66&&bold);
+ out.push({tag:el.tagName.toLowerCase(),text:(el.innerText||el.value||el.getAttribute('aria-label')||el.placeholder||'').trim().slice(0,30),ratio:+ratio(fgc,bg).toFixed(2),need:large?3:4.5,px})});return out;`);
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const email = `gap-${Date.now()}@example.test`;
+  await page.goto(`${BASE}/signup`);
+  await page.fill('input[name="email"]', email); await page.fill('input[name="password"]', "e2e-password-123");
+  await page.click('button[type="submit"]'); await page.waitForURL(/\/dashboard/, { timeout: 30000 });
+  const uid = sql(`select id from auth.users where email='${email}'`);
+  sql(`select set_config('request.jwt.claims','{"sub":"${uid}","role":"authenticated"}',false), set_config('request.jwt.claim.sub','${uid}',false);
+   insert into public.workspaces (id,name,created_by) values ('${WS}','QC Gap','${uid}') on conflict do nothing;
+   insert into public.workspace_members (workspace_id,user_id,role) values ('${WS}','${uid}','owner') on conflict do nothing;
+   insert into public.content_projects (id,workspace_id,name) values ('${PROJECT}','${WS}','Football HUB') on conflict do nothing;
+   insert into public.publishing_destinations (id,workspace_id,kind,name,target_ref) values ('${DEST}','${WS}','telegram','Kênh QA','-100123456789') on conflict do nothing;`);
+  // Dedup fixture: long & short titles
+  const rows = [], posts = [], matches = [];
+  for (let i = 0; i < 6; i++) {
+    const id = `7d000000-0000-4000-8000-1${String(i).padStart(11, "0")}`;
+    posts.push(`('${id}','${WS}','${PROJECT}','Bài ${i}','')`);
+    rows.push(`('${WS}','${PROJECT}','https://bongda.com.vn/gap-${i}.htm','${hex(i)}',${6 + (i % 4)},'${id}',now() - ${i} * interval '40 minutes','{"title":"Tin QA ${i}","reason":"Lý do","decision":"threshold_met","threshold":7,"rubricVersion":"sports-v2"}'::jsonb)`);
+    const reasons = JSON.stringify((i % 2 ? ["score_changed"] : ["same_event_key", "same_team_pair", "date_within_window"]).map((c) => ({ code: c, detail: "x" })));
+    const title = i === 4 ? "Tiêu đề sự kiện QA số 4 rất dài: đội chủ nhà thắng ngược đối thủ truyền kiếp trong trận derby kịch tính cuối tuần, HLV nói về kế hoạch chuyển nhượng mùa hè và các mục tiêu sắp tới của câu lạc bộ" : i === 2 ? "Tiêu đề trung bình: đội nhà thắng đậm trên sân khách tối qua" : `Ngắn ${i}`;
+    matches.push(`('${WS}','${PROJECT}','https://bongda.com.vn/dup-${i}.htm','${hex(100 + i)}','${i % 2 ? "follow_up" : "duplicate"}','${hex(200 + i)}','${hex(300 + i)}','${reasons}'::jsonb,'${JSON.stringify({ matchedTitle: title, matchedSourceUrl: `https://bongda.com.vn/m-${i}.htm` })}'::jsonb, now() - ${i} * interval '30 minutes')`);
+  }
+  sql(`set session_replication_role = replica;
+   insert into public.content_posts (id, workspace_id, project_id, title, body) values ${posts.join(",")};
+   insert into public.sports_news_items (workspace_id, project_id, source_url, headline_key, score, post_id, created_at, assessment) values ${rows.join(",")};
+   insert into public.sports_news_event_matches (workspace_id, project_id, source_url, headline_key, decision, event_key, matched_event_key, reasons, evidence, created_at) values ${matches.join(",")};`);
+  // two pending approvals via UI
+  const pend = async (title) => {
+    await page.goto(`${BASE}/w/${WS}/p/${PROJECT}`);
+    await page.click('[data-testid="new-post-toggle"]'); await page.fill("#new-post-title", title); await page.fill("#new-post-body", `Nội dung ${title}`);
+    await page.click('[data-testid="create-post-submit"]'); await page.waitForURL(/\/posts\/[0-9a-f-]{36}$/, { timeout: 15000 });
+    await page.click('[data-testid="request-publish-submit"]'); await page.locator('[data-testid="publish-card-pending"]').waitFor({ timeout: 15000 });
+  };
+  await pend("Bài chờ duyệt số 1"); await pend("Bài chờ duyệt số 2 với tiêu đề khá dài để kiểm tra xuống dòng trong hàng");
+  const shot = async (n) => page.screenshot({ path: `${OUT}/${n}.png`, fullPage: false });
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  const addContrast = async (tag, sel) => { const r = await page.evaluate(contrastFn.toString().replace(/^function anonymous\(sel\n\) \{/, "(function(sel){").replace(/\}$/, "})") + "", sel).catch(() => null); };
+  for (const theme of ["light", "dark"]) {
+    await page.goto(`${BASE}/w/${WS}`);
+    await page.evaluate((t) => localStorage.setItem("football-news-theme", t), theme);
+    for (const w of [1280, 390]) {
+      await page.setViewportSize({ width: w, height: w === 390 ? 844 : 900 });
+      const tag = `${w}-${theme}`;
+      // soccer
+      await page.goto(`${BASE}/w/${WS}`); await page.waitForLoadState("networkidle");
+      const sv = await page.evaluate(() => [...document.querySelectorAll("svg")].filter((s) => s.querySelector('path[d^="m12 7.2"]')).map((s) => { const r = s.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), visible: r.width > 0 && getComputedStyle(s).visibility !== "hidden", inNav: !!s.closest("nav,aside"), stroke: getComputedStyle(s).stroke }; }));
+      rep.soccer.push({ tag, svgs: sv }); await shot(`overview-${tag}`);
+      if (w === 390) { await page.click('[data-testid="nav-menu-button"]'); await page.waitForTimeout(400); await shot(`nav-drawer-${tag}`);
+        rep.soccer.push({ tag: tag + "-drawer", visible: await page.evaluate(() => [...document.querySelectorAll("svg")].filter((s) => s.querySelector('path[d^="m12 7.2"]') && s.getBoundingClientRect().width > 0).length) }); await page.keyboard.press("Escape"); }
+      // RSS add dialog
+      await page.goto(`${BASE}/w/${WS}/news?tab=sources`); await page.waitForLoadState("networkidle");
+      await page.locator("details.cp-add-source > summary").click(); await page.locator('form[aria-label="Add source"] input[name="name"]').fill("Nguồn mới QA");
+      await page.locator('form[aria-label="Add source"] input[name="url"]').fill("https://example.com/feed.xml");
+      await shot(`rss-add-${tag}`); rep.dialogs.push({ tag, name: "rss-add", overflow: await overflow() });
+      await page.waitForTimeout(500); rep.contrast.push({ tag, view: "rss-add", controls: await page.evaluate(contrastFn, 'form[aria-label="Add source"] label, form[aria-label="Add source"] input, form[aria-label="Add source"] button, details.cp-add-source summary') });
+      if (!(await page.locator("details.cp-edit-source > summary").count())) {
+        await page.locator('form[aria-label="Add source"] button[type="submit"]').click({ noWaitAfter: true });
+        await page.locator('[data-testid="source-notice"]').waitFor({ timeout: 20000 }); await page.waitForLoadState("networkidle");
+      }
+      // RSS edit: need a row with Edit (custom or builtin?)
+      const editSum = page.locator("details.cp-edit-source > summary").first();
+      if (await editSum.count()) { await editSum.scrollIntoViewIfNeeded(); await editSum.click(); await shot(`rss-edit-${tag}`); rep.dialogs.push({ tag, name: "rss-edit", overflow: await overflow() });
+        rep.contrast.push({ tag, view: "rss-edit", controls: await page.evaluate(contrastFn, 'details.cp-edit-source[open] label, details.cp-edit-source[open] input, details.cp-edit-source[open] button, details.cp-edit-source summary, table.cp-sources a, table button') }); }
+      else rep.dialogs.push({ tag, name: "rss-edit", note: "no Edit control present (built-in rows only)" });
+      // Dedup
+      await page.goto(`${BASE}/w/${WS}/news?tab=dedup`); await page.waitForLoadState("networkidle");
+      const dd = await page.evaluate(() => { const t = document.querySelector("table.cp-dedup"); if (!t) return null; return [...t.querySelectorAll("tbody tr")].map((tr) => { const clipped = [...tr.querySelectorAll("td")].some((td) => td.scrollWidth > td.clientWidth + 1 || td.scrollHeight > td.clientHeight + 1 || getComputedStyle(td).textOverflow === "ellipsis" && td.scrollWidth > td.clientWidth); return { h: Math.round(tr.getBoundingClientRect().height), clipped, text: tr.innerText.replace(/\s+/g, " ").slice(0, 60) }; }); });
+      rep.dedup.push({ tag, rows: dd, overflow: await overflow() }); await shot(`dedup-${tag}`);
+      // Bulk approval
+      await page.goto(`${BASE}/w/${WS}/approvals`); await page.waitForLoadState("networkidle");
+      await page.locator('[data-testid="bulk-select-all"]').check();
+      await shot(`bulk-toolbar-${tag}`);
+      await page.click('[data-testid="bulk-approve-start"]'); await page.locator('[data-testid="bulk-confirm"]').waitFor();
+      await shot(`bulk-confirm-${tag}`); rep.dialogs.push({ tag, name: "bulk-confirm", overflow: await overflow(), visible: true });
+      await page.mouse.move(0, 0); await page.waitForTimeout(500); rep.contrast.push({ tag, view: "bulk-confirm", controls: await page.evaluate(contrastFn, '[data-testid="bulk-confirm"] p, [data-testid="bulk-confirm"] button, [data-testid="bulk-confirm"] h2, [data-testid="bulk-confirm"] textarea, [data-testid="bulk-toolbar"] button, [data-testid="bulk-toolbar"] label') });
+      // keyboard focus within the dialog
+      const foc = [];
+      for (let i = 0; i < 6; i++) { await page.keyboard.press("Tab"); foc.push(await page.evaluate(() => { const e = document.activeElement; const cs = getComputedStyle(e); return { el: e.tagName.toLowerCase() + (e.getAttribute("data-testid") ? `[${e.getAttribute("data-testid")}]` : ""), outline: cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0, shadow: cs.boxShadow !== "none", inDialog: !!e.closest('[data-testid="bulk-confirm"]') }; })); }
+      if (w === 1280) await shot(`bulk-confirm-focus-${tag}`);
+      rep.focus.push({ tag, seq: foc });
+      await page.click('[data-testid="bulk-confirm-cancel"]');
+    }
+  }
+  // Keyboard focus: tab across Overview, sources
+  fs.writeFileSync(`${OUT}/gap-report.json`, JSON.stringify(rep, null, 1));
+  const bad = rep.contrast.flatMap((c) => c.controls.filter((x) => x.ratio < x.need).map((x) => ({ tag: c.tag, view: c.view, ...x })));
+  console.log("contrast samples:", rep.contrast.reduce((n, c) => n + c.controls.length, 0), "below AA:", bad.length); console.log(JSON.stringify(bad.slice(0, 20)));
+  console.log("dedup:", JSON.stringify(rep.dedup.map((d) => ({ tag: d.tag, overflow: d.overflow, rows: d.rows && d.rows.map((r) => `${r.h}${r.clipped ? "!CLIP" : ""}`) }))));
+  console.log("soccer:", JSON.stringify(rep.soccer)); console.log("dialogs:", JSON.stringify(rep.dialogs));
+  console.log("focus:", JSON.stringify(rep.focus.map((f) => ({ tag: f.tag, nofocusIndicator: f.seq.filter((s) => !s.outline && !s.shadow).length, outsideDialog: f.seq.filter((s) => !s.inDialog).length }))));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
