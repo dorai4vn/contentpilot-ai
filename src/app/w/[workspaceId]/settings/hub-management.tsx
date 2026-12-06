@@ -104,6 +104,7 @@ export function HubManagement({ workspaceId, hubs, canManage }: { workspaceId: s
       <div>
         <h2 className="text-base font-semibold text-slate-900">Quản lý HUB</h2>
         <p className="text-xs text-slate-500">HUB mới luôn ở chế độ Off, 0 kênh bật, không kế thừa credential và không có RSS, worker hay đăng bài. Kênh được thêm ở bước sau.</p>
+        <p className="text-xs text-slate-500" data-testid="hub-access-note">Quyền truy cập theo không gian làm việc: mọi thành viên xem được các HUB đang hoạt động; chỉ Chủ sở hữu hoặc Quản trị viên được tạo, sửa, lưu trữ. HUB chưa phải ranh giới phân quyền riêng.</p>
       </div>
       {hubs.length === 0 ? <p className="text-sm text-slate-600" data-testid="hub-empty">Chưa có HUB nào được đăng ký.</p> : (
         <ul className="divide-y divide-slate-100">{hubs.map((h) => <HubItem key={`${h.id}:${h.name}:${h.status}`} workspaceId={workspaceId} hub={h} canManage={canManage} />)}</ul>

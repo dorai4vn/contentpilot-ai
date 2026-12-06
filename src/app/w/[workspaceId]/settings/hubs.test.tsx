@@ -91,6 +91,15 @@ describe("HubManagement", () => {
     expect(html).toContain(`href="/w/${WS}/hubs/b"`);
     expect(html).toContain("data-testid=\"hub-create-form\"");
   });
+  it("states honestly that access is workspace-level (no per-HUB isolation claim) and stays responsive", () => {
+    const html = renderToStaticMarkup(<HubManagement workspaceId={WS} hubs={hubs} canManage />);
+    expect(html).toContain("hub-access-note");
+    expect(html).toContain("chưa phải ranh giới phân quyền riêng");
+    expect(html).not.toMatch(/cô lập|isolated|riêng tư/i);
+    // Layout uses stacking/wrapping utilities only (no fixed widths) so it fits mobile and desktop; no dark-only colors.
+    expect(html).toMatch(/sm:grid-cols-2|flex-wrap|space-y-/);
+    expect(html).not.toMatch(/\bw-\[\d+px\]/);
+  });
   it("is read-only for members", () => {
     const html = renderToStaticMarkup(<HubManagement workspaceId={WS} hubs={hubs} canManage={false} />);
     expect(html).not.toContain("hub-create-form");

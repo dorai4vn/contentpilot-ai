@@ -11,6 +11,13 @@
 --    (workspace_id, hub_id) lookups, so a HUB of another workspace is "not found"). No DELETE exists: archive keeps the
 --    HUB, its project and every record. The existing (non-inert) Football HUB cannot be archived in CP03.
 --  * Reads: RLS select for workspace members (active HUBs); Owner/Admin also see archived HUBs.
+--  * AUTHORIZATION MODEL (approved architecture, no per-HUB ACL yet): access is WORKSPACE-level. Every workspace member
+--    can see every ACTIVE HUB of the workspace (and its Content Studio project); only Owner/Admin create/edit/archive.
+--    HUBs of OTHER workspaces are never visible or addressable. A HUB is a registry/organisation unit, NOT a security
+--    boundary inside a workspace; per-HUB roles/isolation are not implemented and must not be claimed.
+--  * The 50-HUB-per-workspace cap is NOT a security rule: it keeps the registry bounded (owner requirement "bounded
+--    queries") so the Settings list (read limit == create limit) is always complete. It can be raised by a later
+--    migration without data changes.
 -- Rollback: supabase/rollback/20261206090000_hub_registry_down.sql (manual, never auto-applied).
 begin;
 
@@ -166,5 +173,42 @@ create trigger guard_inert_hub before insert or update on contentpilot_private.s
 for each row execute function contentpilot_private.guard_inert_hub();
 create trigger guard_inert_hub before insert on contentpilot_private.sports_auto_publish_windows
 for each row execute function contentpilot_private.guard_inert_hub();
+
+-- The other writers keyed by project_id (legacy RSS / scoring / worker-run RPCs) are closed for inert HUBs too, so neither
+-- an Owner/Admin nor the worker can attach RSS, scoring or runs to an inert HUB by calling them with its project_id.
+-- Football (non-inert) and projects without a HUB are unaffected.
+create function contentpilot_private.guard_inert_hub_scope()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from public.hubs h
+             where (h.workspace_id, h.project_id) = (new.workspace_id, new.project_id) and h.inert) then
+    raise exception 'An inert HUB has no RSS, scoring or worker activity' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+revoke all on function contentpilot_private.guard_inert_hub_scope() from public, anon, authenticated, service_role;
+create trigger guard_inert_hub_scope before insert on contentpilot_private.sports_rss_sources
+for each row execute function contentpilot_private.guard_inert_hub_scope();
+create trigger guard_inert_hub_scope before insert on public.sports_news_scoring_configs
+for each row execute function contentpilot_private.guard_inert_hub_scope();
+create trigger guard_inert_hub_scope before insert on contentpilot_private.sports_automation_runs
+for each row execute function contentpilot_private.guard_inert_hub_scope();
+
+-- The archived state of an inert HUB's project is owned by archive_hub: a direct UPDATE of content_projects.archived_at
+-- (existing Owner/Admin column grant) can neither restore an archived HUB's project nor archive an active HUB's project.
+create function contentpilot_private.guard_inert_hub_project()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.archived_at is distinct from old.archived_at
+     and exists (select 1 from public.hubs h
+                 where (h.workspace_id, h.project_id) = (old.workspace_id, old.id) and h.inert
+                   and (new.archived_at is not null) <> (h.status = 'archived')) then
+    raise exception 'The archive state of a HUB project is managed by the HUB' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+revoke all on function contentpilot_private.guard_inert_hub_project() from public, anon, authenticated, service_role;
+create trigger guard_inert_hub_project before update on public.content_projects
+for each row execute function contentpilot_private.guard_inert_hub_project();
 
 commit;

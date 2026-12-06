@@ -41,6 +41,18 @@ describe("HUB page", () => {
   it("marks archived HUBs and keeps the Football HUB pointing to the existing Newsroom", async () => {
     mocks.getHub.mockResolvedValue(hub({ status: "archived" }));
     expect(await render()).toContain("hub-archived");
+    // Active inert route is not marked archived; archived route shows the notice and never offers the inert "active" badge.
+    mocks.getHub.mockResolvedValue(hub());
+    expect(await render()).not.toContain("hub-archived");
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: WS, name: "W", role: "admin" }, permissions: contentPermissions("admin") });
+    mocks.getHub.mockResolvedValue(hub({ status: "archived" }));
+    const archivedHtml = await render();
+    expect(archivedHtml).toContain("Đã lưu trữ");
+    expect(archivedHtml).not.toContain("Chưa kích hoạt");
+    expect(archivedHtml).toContain("Quản lý HUB trong Cài đặt");
+    // Responsive grid for the state cards.
+    mocks.getHub.mockResolvedValue(hub());
+    expect(await render()).toContain("sm:grid-cols-2");
     mocks.getHub.mockResolvedValue(hub({ inert: false }));
     const html = await render();
     expect(html).toContain(`/w/${WS}/news`);
