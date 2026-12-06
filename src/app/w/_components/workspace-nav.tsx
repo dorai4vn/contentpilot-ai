@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowLeft, Bot, ClipboardCheck, LayoutDashboard, Menu, Newspaper, PanelsTopLeft, Settings, Settings2, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, ClipboardCheck, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
+import { SoccerBall } from "./soccer-ball-icon";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -68,7 +69,7 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
   ];
   const newsItems: NavItem[] = [
     ...(legacy ? [{ href: base, label: "Tổng quan", icon: LayoutDashboard, testId: "nav-overview", match: (path: string) => path === base }] : []),
-    { href: `${base}/news`, label: legacy ? "Luồng tin" : "Newsroom", icon: Newspaper, testId: "nav-news", match: (path) => path.startsWith(`${base}/news`) },
+    { href: `${base}/news`, label: legacy ? "Luồng tin" : "Newsroom", icon: SoccerBall, testId: "nav-news", match: (path) => path.startsWith(`${base}/news`) },
     { href: `${base}/approvals`, label: "Chờ duyệt", icon: ClipboardCheck, testId: "nav-approvals", match: (path) => path.startsWith(`${base}/approvals`) },
     ...(automationAvailable ? [{ href: `${base}/automation`, label: "Auto Post", icon: Settings2, testId: "nav-automation", match: (path: string) => path.startsWith(`${base}/automation`) }] : []),
   ];

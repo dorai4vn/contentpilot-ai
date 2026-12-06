@@ -1,4 +1,5 @@
-import { ArrowRight, Newspaper } from "lucide-react";
+import { ArrowRight } from "lucide-react";
+import { SoccerBall } from "../_components/soccer-ball-icon";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -31,7 +32,7 @@ export default async function WorkspaceOverview({ params }: PageProps<"/w/[works
         </div>
         <section className="football-panel" aria-labelledby="latest-news-title">
           <div className="football-panel-heading">
-            <span className="football-panel-icon"><Newspaper size={19} aria-hidden="true" /></span>
+            <span className="football-panel-icon"><SoccerBall size={19} aria-hidden="true" /></span>
             <div><h2 id="latest-news-title">Tin mới nhất</h2><p>Dữ liệu RSS đã được ghi nhận</p></div>
           </div>
           <FootballNewsList items={news} workspaceId={workspace.id} />
