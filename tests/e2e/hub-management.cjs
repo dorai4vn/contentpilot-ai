@@ -10,7 +10,7 @@
  *   (or) BASE_URL=http://127.0.0.1:3100 LOCAL_DB_URL=postgresql://...@127.0.0.1:54322/postgres node tests/e2e/hub-management.cjs
  */
 const { execFileSync } = require("node:child_process");
-const { chromium } = require("playwright");
+const playwright = require("playwright");
 const { shown } = require("./lib/wait.cjs");
 const { createFirstWorkspace } = require("./lib/workspace.cjs");
 
@@ -20,6 +20,12 @@ const SHOTS = process.env.SCREENSHOT_DIR || "";
 const LOCAL = /^(https?:\/\/|postgres(ql)?:\/\/[^@]*@)(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/;
 if (!LOCAL.test(BASE_URL) || !LOCAL.test(DB_URL)) {
   console.error("Refusing to run: BASE_URL and LOCAL_DB_URL must both point to localhost / 127.0.0.1.");
+  process.exit(2);
+}
+
+const BROWSER = process.env.E2E_BROWSER || "chromium";
+if (!["chromium", "firefox", "webkit"].includes(BROWSER)) {
+  console.error("Refusing to run: E2E_BROWSER must be chromium, firefox or webkit.");
   process.exit(2);
 }
 
@@ -53,7 +59,8 @@ async function signUp(browser, label, options = {}) {
 
 (async () => {
   console.log(`HUB management E2E against ${BASE_URL}`);
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  console.log(`Browser: ${BROWSER}`);
+  const browser = await playwright[BROWSER].launch({ executablePath: BROWSER === "chromium" ? process.env.CHROMIUM_PATH || undefined : undefined });
   try {
     const owner = await signUp(browser, "owner", { viewport: { width: 1280, height: 900 } });
     const member = await signUp(browser, "member");
@@ -155,6 +162,14 @@ async function signUp(browser, label, options = {}) {
         await owner.page.selectOption(tid("theme-control"), theme);
         check((await hasDark(owner.page)) === (theme === "dark"), `${label}/${theme}: theme applied`);
         check(await noHorizontalOverflow(owner.page), `${label}/${theme}: no horizontal overflow in Settings`);
+        if (label === "mobile") {
+          // The HUB sidebar entry is reached through the mobile drawer.
+          await owner.page.locator(tid("nav-menu-button")).click();
+          check(await shown(owner.page.locator(tid("nav-close"))), `mobile/${theme}: drawer opens (close control visible)`);
+          const hubGroup = owner.page.locator(tid("nav-hubs"));
+          check((await hubGroup.count()) === 0 || (await hubGroup.first().isVisible()), `mobile/${theme}: HUB group visible in the drawer when active HUBs exist`);
+          await owner.page.locator(tid("nav-close")).click();
+        }
         if (SHOTS) await owner.page.screenshot({ path: `${SHOTS}/hub-settings-${label}-${theme}.png`, fullPage: true });
       }
     }
