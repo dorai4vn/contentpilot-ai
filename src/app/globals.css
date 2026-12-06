@@ -24,6 +24,7 @@
   --accent: #ffeee3;           /* selected / tint */
   --accent-fg: #b34000;
   --selection: #ffe5d4;
+  --control-border: #858e9c;   /* input/select boundary: 3.31:1 on white, 3.14:1 on #f8f9fb (WCAG 1.4.11) */
   --muted: #5b6472;            /* 5.68:1 on #f8f9fb */
   --success: #15803d;
   --hero-from: #ffeadb;
@@ -464,3 +465,4 @@ html:not(.dark) .football-shell .bg-indigo-600 { background-color: var(--action-
 html:not(.dark) .football-shell .hover\:bg-indigo-500:hover { background-color: var(--action-bg-hover); }
 html:not(.dark) .cp-badge-sent, html:not(.dark) .football-monitor-running { color: var(--accent-fg); }
 html:not(.dark) .cp-badge-sent { border-color: var(--brand); }
+html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]), select, textarea) { border-color: var(--control-border); }

@@ -1,0 +1,371 @@
+{
+  "before": {
+    "light-1280": {
+      "overflowX": false,
+      "body": [
+        "rgb(251, 248, 245)",
+        "rgb(31, 27, 22)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(255, 233, 218), rgb(255, 250, 246) 70%)",
+        "rgb(232, 223, 214)"
+      ],
+      "headline": "rgb(184, 59, 6)",
+      "brandAi": "rgb(184, 59, 6)",
+      "btn": null,
+      "activeNav": [
+        "rgb(255, 237, 224)",
+        "rgb(154, 48, 4)"
+      ],
+      "inputBorder": "rgb(232, 223, 214)",
+      "sidebar": "rgb(255, 255, 255)",
+      "favicon": [
+        "/favicon.ico?favicon.3xp4c85zxnf4n.ico",
+        "/icon.svg?icon.41gc1a-o8ogyn.svg"
+      ],
+      "logo": [
+        26,
+        26
+      ]
+    },
+    "light-768": {
+      "overflowX": false,
+      "body": [
+        "rgb(251, 248, 245)",
+        "rgb(31, 27, 22)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(255, 233, 218), rgb(255, 250, 246) 70%)",
+        "rgb(232, 223, 214)"
+      ],
+      "headline": "rgb(184, 59, 6)",
+      "brandAi": "rgb(184, 59, 6)",
+      "btn": null,
+      "activeNav": [
+        "rgb(255, 237, 224)",
+        "rgb(154, 48, 4)"
+      ],
+      "inputBorder": "rgb(232, 223, 214)",
+      "sidebar": "rgb(255, 255, 255)",
+      "favicon": [
+        "/favicon.ico?favicon.3xp4c85zxnf4n.ico",
+        "/icon.svg?icon.41gc1a-o8ogyn.svg"
+      ],
+      "logo": [
+        26,
+        26
+      ]
+    },
+    "light-390": {
+      "overflowX": false,
+      "body": [
+        "rgb(251, 248, 245)",
+        "rgb(31, 27, 22)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(255, 233, 218), rgb(255, 250, 246) 70%)",
+        "rgb(232, 223, 214)"
+      ],
+      "headline": "rgb(184, 59, 6)",
+      "brandAi": "rgb(184, 59, 6)",
+      "btn": null,
+      "activeNav": [
+        "rgb(255, 237, 224)",
+        "rgb(154, 48, 4)"
+      ],
+      "inputBorder": "rgb(232, 223, 214)",
+      "sidebar": "rgb(255, 255, 255)",
+      "favicon": [
+        "/favicon.ico?favicon.3xp4c85zxnf4n.ico",
+        "/icon.svg?icon.41gc1a-o8ogyn.svg"
+      ],
+      "logo": [
+        26,
+        26
+      ]
+    },
+    "pageOverflow": {
+      "/w/60d589c9-5e89-4847-8001-24ef0a2b2b8a": false,
+      "/w/60d589c9-5e89-4847-8001-24ef0a2b2b8a/news": false,
+      "/w/60d589c9-5e89-4847-8001-24ef0a2b2b8a/approvals": false,
+      "/w/60d589c9-5e89-4847-8001-24ef0a2b2b8a/studio": false,
+      "/w/60d589c9-5e89-4847-8001-24ef0a2b2b8a/agent": false
+    },
+    "dark-1280": {
+      "overflowX": false,
+      "body": [
+        "rgb(15, 15, 17)",
+        "rgb(244, 244, 245)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(42, 26, 16), rgb(27, 28, 31) 70%)",
+        "rgb(44, 45, 48)"
+      ],
+      "headline": "rgb(255, 117, 56)",
+      "brandAi": "rgb(255, 117, 56)",
+      "btn": null,
+      "activeNav": [
+        "rgb(42, 29, 21)",
+        "rgb(255, 171, 118)"
+      ],
+      "inputBorder": "rgb(44, 45, 48)",
+      "sidebar": "rgb(20, 21, 23)",
+      "favicon": [
+        "/favicon.ico?favicon.3xp4c85zxnf4n.ico",
+        "/icon.svg?icon.41gc1a-o8ogyn.svg"
+      ],
+      "logo": [
+        26,
+        26
+      ]
+    },
+    "dark-768": {
+      "overflowX": false,
+      "body": [
+        "rgb(15, 15, 17)",
+        "rgb(244, 244, 245)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(42, 26, 16), rgb(27, 28, 31) 70%)",
+        "rgb(44, 45, 48)"
+      ],
+      "headline": "rgb(255, 117, 56)",
+      "brandAi": "rgb(255, 117, 56)",
+      "btn": null,
+      "activeNav": [
+        "rgb(42, 29, 21)",
+        "rgb(255, 171, 118)"
+      ],
+      "inputBorder": "rgb(44, 45, 48)",
+      "sidebar": "rgb(20, 21, 23)",
+      "favicon": [
+        "/favicon.ico?favicon.3xp4c85zxnf4n.ico",
+        "/icon.svg?icon.41gc1a-o8ogyn.svg"
+      ],
+      "logo": [
+        26,
+        26
+      ]
+    },
+    "dark-390": {
+      "overflowX": false,
+      "body": [
+        "rgb(15, 15, 17)",
+        "rgb(244, 244, 245)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(42, 26, 16), rgb(27, 28, 31) 70%)",
+        "rgb(44, 45, 48)"
+      ],
+      "headline": "rgb(255, 117, 56)",
+      "brandAi": "rgb(255, 117, 56)",
+      "btn": null,
+      "activeNav": [
+        "rgb(42, 29, 21)",
+        "rgb(255, 171, 118)"
+      ],
+      "inputBorder": "rgb(44, 45, 48)",
+      "sidebar": "rgb(20, 21, 23)",
+      "favicon": [
+        "/favicon.ico?favicon.3xp4c85zxnf4n.ico",
+        "/icon.svg?icon.41gc1a-o8ogyn.svg"
+      ],
+      "logo": [
+        26,
+        26
+      ]
+    },
+    "favSelected": "http://127.0.0.1:3102/favicon.ico?favicon.3xp4c85zxnf4n.ico"
+  },
+  "after": {
+    "light-1280": {
+      "overflowX": false,
+      "body": [
+        "rgb(248, 249, 251)",
+        "rgb(23, 26, 33)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(255, 234, 219), rgb(255, 250, 246) 70%)",
+        "rgb(227, 230, 235)"
+      ],
+      "headline": "rgb(224, 88, 12)",
+      "brandAi": "rgb(199, 74, 0)",
+      "btn": null,
+      "activeNav": [
+        "rgb(255, 238, 227)",
+        "rgb(179, 64, 0)"
+      ],
+      "inputBorder": "rgb(133, 142, 156)",
+      "sidebar": "rgb(255, 255, 255)",
+      "favicon": [
+        "/favicon.ico?favicon.30b9omf3tdhc2.ico",
+        "/icon.svg?icon.3tph18tf6cqx9.svg"
+      ],
+      "logo": [
+        34,
+        34
+      ]
+    },
+    "light-768": {
+      "overflowX": false,
+      "body": [
+        "rgb(248, 249, 251)",
+        "rgb(23, 26, 33)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(255, 234, 219), rgb(255, 250, 246) 70%)",
+        "rgb(227, 230, 235)"
+      ],
+      "headline": "rgb(224, 88, 12)",
+      "brandAi": "rgb(199, 74, 0)",
+      "btn": null,
+      "activeNav": [
+        "rgb(255, 238, 227)",
+        "rgb(179, 64, 0)"
+      ],
+      "inputBorder": "rgb(133, 142, 156)",
+      "sidebar": "rgb(255, 255, 255)",
+      "favicon": [
+        "/favicon.ico?favicon.30b9omf3tdhc2.ico",
+        "/icon.svg?icon.3tph18tf6cqx9.svg"
+      ],
+      "logo": [
+        34,
+        34
+      ]
+    },
+    "light-390": {
+      "overflowX": false,
+      "body": [
+        "rgb(248, 249, 251)",
+        "rgb(23, 26, 33)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(255, 234, 219), rgb(255, 250, 246) 70%)",
+        "rgb(227, 230, 235)"
+      ],
+      "headline": "rgb(224, 88, 12)",
+      "brandAi": "rgb(199, 74, 0)",
+      "btn": null,
+      "activeNav": [
+        "rgb(255, 238, 227)",
+        "rgb(179, 64, 0)"
+      ],
+      "inputBorder": "rgb(133, 142, 156)",
+      "sidebar": "rgb(255, 255, 255)",
+      "favicon": [
+        "/favicon.ico?favicon.30b9omf3tdhc2.ico",
+        "/icon.svg?icon.3tph18tf6cqx9.svg"
+      ],
+      "logo": [
+        34,
+        34
+      ]
+    },
+    "pageOverflow": {
+      "/w/11d1f482-5ba9-4816-b18a-f713d141fad7": false,
+      "/w/11d1f482-5ba9-4816-b18a-f713d141fad7/news": false,
+      "/w/11d1f482-5ba9-4816-b18a-f713d141fad7/approvals": false,
+      "/w/11d1f482-5ba9-4816-b18a-f713d141fad7/studio": false,
+      "/w/11d1f482-5ba9-4816-b18a-f713d141fad7/agent": false
+    },
+    "dark-1280": {
+      "overflowX": false,
+      "body": [
+        "rgb(15, 15, 17)",
+        "rgb(244, 244, 245)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(42, 26, 16), rgb(27, 28, 31) 70%)",
+        "rgb(44, 45, 48)"
+      ],
+      "headline": "rgb(255, 117, 56)",
+      "brandAi": "rgb(255, 117, 56)",
+      "btn": null,
+      "activeNav": [
+        "rgb(42, 29, 21)",
+        "rgb(255, 171, 118)"
+      ],
+      "inputBorder": "rgb(44, 45, 48)",
+      "sidebar": "rgb(20, 21, 23)",
+      "favicon": [
+        "/favicon.ico?favicon.30b9omf3tdhc2.ico",
+        "/icon.svg?icon.3tph18tf6cqx9.svg"
+      ],
+      "logo": [
+        34,
+        34
+      ]
+    },
+    "dark-768": {
+      "overflowX": false,
+      "body": [
+        "rgb(15, 15, 17)",
+        "rgb(244, 244, 245)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(42, 26, 16), rgb(27, 28, 31) 70%)",
+        "rgb(44, 45, 48)"
+      ],
+      "headline": "rgb(255, 117, 56)",
+      "brandAi": "rgb(255, 117, 56)",
+      "btn": null,
+      "activeNav": [
+        "rgb(42, 29, 21)",
+        "rgb(255, 171, 118)"
+      ],
+      "inputBorder": "rgb(44, 45, 48)",
+      "sidebar": "rgb(20, 21, 23)",
+      "favicon": [
+        "/favicon.ico?favicon.30b9omf3tdhc2.ico",
+        "/icon.svg?icon.3tph18tf6cqx9.svg"
+      ],
+      "logo": [
+        34,
+        34
+      ]
+    },
+    "dark-390": {
+      "overflowX": false,
+      "body": [
+        "rgb(15, 15, 17)",
+        "rgb(244, 244, 245)"
+      ],
+      "hero": [
+        "linear-gradient(120deg, rgb(42, 26, 16), rgb(27, 28, 31) 70%)",
+        "rgb(44, 45, 48)"
+      ],
+      "headline": "rgb(255, 117, 56)",
+      "brandAi": "rgb(255, 117, 56)",
+      "btn": null,
+      "activeNav": [
+        "rgb(42, 29, 21)",
+        "rgb(255, 171, 118)"
+      ],
+      "inputBorder": "rgb(44, 45, 48)",
+      "sidebar": "rgb(20, 21, 23)",
+      "favicon": [
+        "/favicon.ico?favicon.30b9omf3tdhc2.ico",
+        "/icon.svg?icon.3tph18tf6cqx9.svg"
+      ],
+      "logo": [
+        34,
+        34
+      ]
+    },
+    "favSelected": "http://127.0.0.1:3101/favicon.ico?favicon.30b9omf3tdhc2.ico"
+  },
+  "contrast": {
+    "bodyText": 16.53,
+    "headlineOnBg": 3.58,
+    "brandAiOnWhite": 4.76,
+    "btn": null,
+    "activeNav": 5.09,
+    "inputBorder": 3.31
+  },
+  "darkDiff": {
+    "dark-1280": "identical",
+    "dark-768": "identical",
+    "dark-390": "identical"
+  }
+}
