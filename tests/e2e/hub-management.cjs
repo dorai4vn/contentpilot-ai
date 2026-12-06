@@ -34,7 +34,7 @@ const PASSWORD = "e2e-password-123";
 let failures = 0;
 const browserErrors = []; // genuine, unexplained problems (pageerror, unexplained console errors)
 const pages = []; // [label, page] for failure screenshots
-const diag = { consoleErrors: [], failed: [], responses: [], expectedDenials: [], pageErrors: [] };
+const diag = { requests: [], consoleErrors: [], failed: [], responses: [], expectedDenials: [], pageErrors: [] };
 const CANCELLED = /abort|cancel|NS_BINDING_ABORTED|ERR_ABORTED/i;
 const check = (ok, message) => {
   if (ok) console.log(`  ok - ${message}`);
@@ -88,22 +88,40 @@ async function expectDenied(actor, label, url, message, streamed200 = null) {
   diag.expectedDenials.push({ label, url, at: Date.now(), consumed: false });
 }
 
+// Parse the target of a WebKit "<url> due to access control checks" message. WebKit may print a full URL or a slash-host form
+// ("/127.0.0.1:3100/w/<id>?_rsc=..."). The host:port MUST equal BASE_URL's host; the exact same-origin URL is reconstructed.
+function parseAccessControlTarget(text) {
+  const m = /([^\s"']+) due to access control checks/i.exec(text);
+  if (!m) return "";
+  const base = new URL(BASE_URL);
+  const raw = m[1].replace(/^https?:/i, "").replace(/^\/+/, "");
+  const slash = raw.indexOf("/");
+  const hostPart = slash === -1 ? raw : raw.slice(0, slash);
+  const rest = slash === -1 ? "/" : raw.slice(slash);
+  if (hostPart.toLowerCase() !== base.host.toLowerCase()) return "";
+  return `${base.origin}${rest}`;
+}
+const lifecycle = (target) => JSON.stringify({
+  requests: diag.requests.filter((r) => r.url === target),
+  responses: diag.responses.filter((r) => r.url === target).map((r) => ({ label: r.label, status: r.status, at: r.at })),
+  failed: diag.failed.filter((f) => f.url === target).map((f) => ({ label: f.label, failure: f.failure, at: f.at })),
+});
+
 // Classify console errors at the end, against network evidence. Nothing is matched by a generic regex alone.
 function classifyConsoleErrors() {
   const origin = new URL(BASE_URL).origin;
   // WebKit reports a cancelled same-origin RSC prefetch as a pageerror "<url> due to access control checks". Excused ONLY when that
   // exact request has a requestfailed abort/cancel event and no HTTP >= 400 response; everything else stays fatal.
   for (const e of diag.pageErrors) {
-    const m = /(https?:\/\/[^\s"']+) due to access control checks/i.exec(e.text);
-    const target = m ? m[1] : "";
+    const target = parseAccessControlTarget(e.text);
     if (target.startsWith(origin) && /[?&]_rsc=/.test(target)) {
       const cancelled = diag.failed.some((f) => f.label === e.label && f.url === target && CANCELLED.test(f.failure));
       const httpError = diag.responses.some((r) => r.label === e.label && r.url === target && r.status >= 400);
       if (cancelled && !httpError) { console.log(`  info - cancelled RSC request (pageerror, requestfailed abort) explained: ${e.label} ${target}`); continue; }
-      browserErrors.push(`${e.label}: pageerror ${e.text} [NOT explained: cancelled=${cancelled}, httpError=${httpError}, failures=${JSON.stringify(diag.failed.filter((f) => f.url === target).map((f) => f.failure))}]`);
+      browserErrors.push(`${e.label}: pageerror ${e.text} [NOT explained: cancelled=${cancelled}, httpError=${httpError}, failures=${JSON.stringify(diag.failed.filter((f) => f.url === target).map((f) => f.failure))}, pageerror at=${e.at}, lifecycle=${lifecycle(target)}]`);
       continue;
     }
-    browserErrors.push(`${e.label}: pageerror ${e.text}`);
+    browserErrors.push(`${e.label}: pageerror ${e.text} [target not parsed as same-origin RSC request for ${BASE_URL}]`);
   }
   for (const e of diag.consoleErrors) {
     const describe = `${e.label}: ${e.text}${e.url ? ` [resource ${e.url}]` : ""}`;
@@ -113,8 +131,8 @@ function classifyConsoleErrors() {
     if (denial) { denial.consumed = true; console.log(`  info - expected document 404 explained: ${e.label} ${e.url}`); continue; }
     // (b) WebKit "due to access control checks" on a same-origin ?_rsc= prefetch: excused ONLY when that exact request has a
     // requestfailed event with a cancellation reason and no HTTP >= 400 response was received for it.
-    const m = /(https?:\/\/[^\s"']+) due to access control checks/i.exec(e.text);
-    const target = m ? m[1] : e.url;
+    const m = parseAccessControlTarget(e.text);
+    const target = m || e.url;
     if (m && target.startsWith(origin) && /[?&]_rsc=/.test(target)) {
       const cancelled = diag.failed.some((f) => f.label === e.label && f.url === target && CANCELLED.test(f.failure));
       const httpError = diag.responses.some((r) => r.label === e.label && r.url === target && r.status >= 400);
@@ -135,13 +153,19 @@ async function signUp(browser, label, options = {}) {
   pages.push([label, page]);
   // Track in-flight RSC (?_rsc=) requests so deliberate full navigations wait for them to settle instead of cancelling them.
   const inflight = new Set();
-  page.on("request", (r) => { if (/[?&]_rsc=/.test(r.url())) inflight.add(r); });
-  page.on("requestfinished", (r) => inflight.delete(r));
-  page.on("requestfailed", (r) => inflight.delete(r));
+  let lastRscActivity = Date.now();
+  page.on("request", (r) => {
+    if (/[?&]_rsc=/.test(r.url())) { inflight.add(r); lastRscActivity = Date.now(); }
+    diag.requests.push({ label, url: r.url(), type: r.resourceType(), nav: r.isNavigationRequest(), at: Date.now() });
+  });
+  page.on("requestfinished", (r) => { inflight.delete(r); lastRscActivity = Date.now(); });
+  page.on("requestfailed", (r) => { inflight.delete(r); lastRscActivity = Date.now(); });
   const realGoto = page.goto.bind(page);
   page.goto = async (url, opts) => {
     const deadline = Date.now() + 8000;
-    while (inflight.size > 0 && Date.now() < deadline) await new Promise((res) => setTimeout(res, 100));
+    // Quiet window: zero in-flight alone can race a scheduled-but-unsent prefetch, so also require no RSC request
+    // start/finish/fail for 700ms before a deliberate full navigation.
+    while ((inflight.size > 0 || Date.now() - lastRscActivity < 700) && Date.now() < deadline) await new Promise((res) => setTimeout(res, 100));
     return realGoto(url, opts);
   };
   page.on("pageerror", (e) => diag.pageErrors.push({ label, text: e.message, at: Date.now() }));
