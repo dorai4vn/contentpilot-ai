@@ -380,6 +380,8 @@ html.dark .cp-action svg { color: #fbd38d; }
 /* CP02 final polish: Dedup Log shares the Newsroom table metrics (font, line-height, padding, borders; 36–48px desktop rows). */
 .cp-table, .cp-dedup { font-size: 13px; line-height: 1.4; }
 .cp-dedup td { padding: 9px 12px; } .cp-dedup th { padding: 7px 12px; }
+/* Inner column gutters are 8px (outer edges stay 24px, rules below) so the full Inter (Vietnamese) title / three-reason text keeps one line at 1280px instead of wrapping by a few px; no text is clipped or truncated. */
+.cp-dedup th, .cp-dedup td { padding-left: 8px; padding-right: 8px; }
 .cp-dedup-panel { margin-top: 16px; }
 .cp-dedup-wrap { overflow-x: auto; }
 .cp-dedup { width: 100%; border-collapse: collapse; }

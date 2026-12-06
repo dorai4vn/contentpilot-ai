@@ -121,6 +121,7 @@ const hex = (i) => i.toString(16).padStart(64, "0");
   check(await page.locator(".cp-evidence[open]").first().isVisible(), "Review Score expands score/dedup evidence");
   check((await page.getByRole("heading", { name: "Dedup Log" }).count()) === 1 && (await page.getByText("Nhật ký trùng sự kiện").count()) === 0, "section renamed to 'Dedup Log'");
   check(await page.getByText("Không áp dụng bộ lọc Newsroom").isVisible(), "scope note visible");
+  await page.evaluate(() => document.fonts.ready); // glyph widths are font-dependent: measure only after the (Vietnamese) Inter faces finished loading
   const dedup = page.locator("table.cp-dedup");
   check((await dedup.locator("tbody tr").count()) === 6 && (await dedup.locator("thead th").count()) === 4, "Dedup Log: semantic table, real rows only (6 fixture rows)");
   check(/Tiêu đề sự kiện QA số 0/.test(await dedup.locator("tbody tr").first().innerText()), "Dedup Log shows the real matched title");

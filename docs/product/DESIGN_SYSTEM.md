@@ -28,7 +28,7 @@ Tương phản đã tính (WCAG, tỉ lệ): Light — primary/surface 5.73, pri
 Phông Inter; Lucide icons; radius 8–14 px; bóng nhẹ `--shadow-card`; chuyển động 150–200 ms, tôn trọng `prefers-reduced-motion`.
 
 ### Logo
-Biểu tượng đã duyệt: kim cương isometric bo góc, tô cam, nằm trên hai chevron mở hướng xuống xếp chồng. Cùng một biểu tượng ở cả hai theme (`LogoSymbol` trong `app-header.tsx`, `src/app/icon.svg`); chỉ wordmark "ContentPilot AI" đổi màu theo theme. SVG `aria-hidden`, tên truy cập nằm ở wordmark. Không tạo biến thể thương hiệu khác. `favicon.ico` cũ chưa được thay (xem khoảng trống trong PR).
+Biểu tượng đã duyệt: kim cương isometric bo góc, tô cam, nằm trên hai chevron mở hướng xuống xếp chồng. Cùng một biểu tượng ở cả hai theme (`LogoSymbol` trong `app-header.tsx`, `src/app/icon.svg`); chỉ wordmark "ContentPilot AI" đổi màu theo theme. SVG `aria-hidden`, tên truy cập nằm ở wordmark. Không tạo biến thể thương hiệu khác. `src/app/favicon.ico` đã được tạo lại từ đúng `icon.svg` này (không còn icon cũ).
 
 ### Phạm vi CP02.2
 Chỉ giao diện: không có tìm kiếm/health giả, không Create HUB / Social Channels (thuộc CP03/04).

@@ -84,6 +84,8 @@ async function signUp(browser, label) {
   check((await a.page.locator("tr.cp-trow").count()) === 1, "search within a 30-day window");
   await a.page.goto(`${url}?days=90&cursor=garbage&status=bogus`);
   const notice = a.page.locator("p.cp-notice");
+  // The page streams through a Suspense boundary (loading.tsx): right after goto() the content can still sit in a hidden `div#S:N` until React reveals it, so wait for the reveal; the assertions below are unchanged.
+  await notice.first().waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
   check((await notice.count()) === 1 && (await notice.isVisible()) && /days, status, cursor/.test(await notice.innerText()), "invalid params are reported, not trusted");
   check((await a.page.locator("tr.cp-trow").count()) === 25, "invalid params fall back to the default window");
 

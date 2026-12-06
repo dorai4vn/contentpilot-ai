@@ -71,6 +71,18 @@ async function pickMode(page, value, quota, interval, posts) {
   console.log(`Automation QA E2E against ${BASE_URL}`);
   const browser = await chromium.launch();
   try {
+    // Repeat-run isolation: the fixed FN08 fixture ids survive between runs (and other suites reuse them), so a rerun on the same
+    // disposable DB would start with a stored mode row, edited cadence and old events. Reset ONLY these two fixture workspaces
+    // (local DB; the script refuses anything else) before signing up.
+    sql(`set session_replication_role = replica;
+      delete from contentpilot_private.sports_automation_run_feeds where run_id in (select id from contentpilot_private.sports_automation_runs where workspace_id in ('${WS}','${WS_B}'));
+      delete from contentpilot_private.sports_automation_run_events where run_id in (select id from contentpilot_private.sports_automation_runs where workspace_id in ('${WS}','${WS_B}'));
+      do $reset$ declare t record; begin
+        for t in select c.table_schema s, c.table_name n from information_schema.columns c join information_schema.tables x on x.table_schema = c.table_schema and x.table_name = c.table_name
+          where x.table_type = 'BASE TABLE' and c.column_name = 'workspace_id' and c.table_schema in ('public', 'contentpilot_private') and c.table_name <> 'workspaces'
+        loop execute format('delete from %I.%I where workspace_id in (%L, %L)', t.s, t.n, '${WS}', '${WS_B}'); end loop;
+      end $reset$;
+      delete from public.workspaces where id in ('${WS}','${WS_B}');`);
     const owner = await signup(browser, "owner", { viewport: { width: 1280, height: 900 } });
     const member = await signup(browser, "member");
     const outsider = await signup(browser, "outsider");
