@@ -16,7 +16,9 @@ jobs:
       github.repository == 'dorai4vn/contentpilot-ai' &&
       github.event.sender.login == 'dorai4vn' &&
       github.event.comment.user.login == 'dorai4vn' &&
-      github.event.issue.user.login == 'dorai4vn' &&
+      (github.event.issue.user.login == 'dorai4vn' ||
+       (github.event.issue.pull_request && github.event.issue.user.login == 'claude[bot]' &&
+        github.event.issue.user.id == 209825114)) &&
       github.event.comment.author_association == 'OWNER' &&
       startsWith(github.event.comment.body, '@claude ')
     runs-on: ubuntu-latest
@@ -28,6 +30,27 @@ jobs:
       id-token: write
       actions: read
     steps:
+      # issue_comment does not carry PR head/base metadata. Resolve it before checkout.
+      - name: Validate continuation target
+        if: github.event.issue.pull_request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          EXPECTED_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          gh api "repos/$EXPECTED_REPO/pulls/$PR_NUMBER" | jq -e --arg repo "$EXPECTED_REPO" '
+            .state == "open" and
+            .head.repo.full_name == $repo and
+            .base.repo.full_name == $repo and
+            .base.ref == "main" and
+            .head.ref != "main" and
+            (.user.login == "dorai4vn" or
+              (.user.login == "claude[bot]" and .user.id == 209825114 and
+               (.head.ref | startswith("claude/"))))
+          ' > /dev/null
       - name: Checkout trusted base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
