@@ -1,0 +1,144 @@
+==> Building the app against the local Supabase stack
+==> Starting the app on http://127.0.0.1:3100
+curl: (7) Failed to connect to 127.0.0.1 port 3100 after 0 ms: Could not connect to server
+==> E2E smoke
+Smoke testing http://127.0.0.1:3100
+  ok - GET /api/health -> 200, connected=true
+  ok - anonymous /dashboard redirects to login (http://127.0.0.1:3100/login?next=%2Fdashboard)
+  ok - invalid credentials show an error
+  ok - invalid credentials stay on /login
+  ok - a brand-new user (0 workspaces) lands on /dashboard with creation help
+  ok - dashboard shows the signed-in email
+  ok - first workspace is entered directly after creation
+  ok - new workspace is listed with the owner role (Chủ sở hữu)
+  ok - session persists across reload
+  ok - sign out returns to /login
+  ok - dashboard is protected again after sign-out
+  ok - workspace persisted after re-login
+  ok - a second user does not see the first user's workspace
+Smoke test passed.
+==> E2E bulk-approval
+Bulk approval E2E against http://127.0.0.1:3100
+  ok - empty queue shows the empty state
+  ok - empty queue: no bulk toolbar
+  ok - member sees the queue
+  ok - member: no checkboxes / bulk button
+  ok - non-member (cross-workspace): no bulk controls
+  ok - 5 pending rows, 5 accessible checkboxes
+  ok - checkbox has an accessible name with title and version
+  ok - nothing selected: count 0/5, approve disabled
+  ok - keyboard Space selects one row (1/5)
+  ok - approve enabled with one selected
+  ok - clear selection resets to 0
+  ok - select-all via keyboard selects 5/5
+  ok - unchecking one clears select-all (4/5)
+  ok - confirmation names count (4) and destination (Nội bộ)
+  ok - focus moves to the confirmation dialog on open
+  ok - Escape cancels the confirmation, nothing approved
+  ok - focus returns to the approve button after Escape
+  ok - 'Quay lại' cancels, nothing approved
+  ok - changing the selection invalidates an open confirmation
+  ok - switching filter closes the confirmation
+  ok - returning to the pending filter starts with an empty selection
+  ok - setup: B withdrawn by the member (database)
+  ok - result report: 3 succeeded, 1 failed
+  ok - A, C, D approved (database)
+  ok - B stays cancelled and unselected E stays pending (database)
+  ok - one internal delivery per approved request
+  ok - report lists every item with its title
+  ok - failed row shows title and error
+  ok - failure no longer eligible is reported explicitly and not retained
+  ok - after refresh only E remains, nothing selected
+  ok - dark: toolbar uses --surface #1b1c1f, CP02.2 approved (rgb(27, 28, 31))
+  ok - dark: confirmation uses --accent #2a1d15 with light text #f4f4f5, CP02.2 approved (rgb(42, 29, 21) / rgb(244, 244, 245))
+  ok - double submit approved once, one delivery (database)
+  ok - report shows 1/1 after double click
+  ok - all-success: empty queue AND the result report both stay visible
+  ok - empty queue hides the toolbar
+  ok - report is session-local: a manual reload clears it
+  ok - light theme restored
+  ok - single-item approval regression: still approves
+  ok - System theme + OS dark scheme resolves to dark on mobile
+  ok - mobile: no horizontal scroll (0px)
+  ok - mobile: confirm button inside the viewport
+  ok - mobile: both approved (database)
+  ok - no browser errors
+All bulk approval E2E checks passed.
+==> E2E automation-qa
+Automation QA E2E against http://127.0.0.1:3100
+1. Default Off (no mode row) + navigation
+  ok - fresh project has no stored mode row
+  ok - nav shows 'Auto Post' for the configured workspace
+  ok - default mode shown is Off
+  ok - Off radio preselected
+  ok - no Emergency Stop while Off
+  ok - default daily limit 20
+  ok - default scan interval 2h
+  ok - default 2 posts per scan
+  ok - nav marks Automation current
+2. Scoring V2 controls
+  ok - defaults 8 · 30/25/25/20
+  ok - fallback default = highest
+  ok - reset button visible to owner
+  ok - weights not summing to 100 are rejected (nothing stored)
+  ok - custom scoring saved in DB
+  ok - reset restores 8 · 30/25/25/20
+3. Off -> Semi -> Auto -> Emergency Stop
+  ok - Semi saved + feedback
+  ok - quota 25 stored
+  ok - no Emergency Stop in Semi (only shown in Auto)
+  ok - Auto saved; Emergency Stop visible
+  ok - exactly one open persistent window in Auto
+  ok - same-mode Auto save persists 35/6h/3
+  ok - same-mode save keeps one open window and updates its caps
+  ok - controls show the persisted 35/6h/3 after reload
+  ok - odd 5h interval is rejected (stored value unchanged)
+  ok - Emergency Stop -> Off, status shown
+  ok - Emergency Stop closed every open window
+  ok - Emergency Stop hidden again after Off
+  ok - mode log lists 4 transitions newest first (6/12/26AUTO → OFF · 35/ngày · 6h · 3 bài/lượt | 6/12/26AUTO → AUTO · 35/ngày · 6h · 3 bài/lượt | 6/12/26SEMI → AUTO · 30/ngày · 2h · 2 bài/lượt | 6/12/26OFF → SEMI · 25/ngày · 2h · 2 bài/lượt)
+  ok - history shows exactly the 5 newest events, newest first (5)
+  ok - older events are hidden (hidden_at persisted), not deleted
+  ok - mode transitions created zero deliveries
+4. Authorization / cross-workspace isolation
+  ok - member can read the page
+  ok - member sees no mode/scoring write controls
+  ok - non-member gets 404 and no controls
+  ok - other workspace (not configured) has no Automation nav entry (HTTP 200)
+  ok - isolation attempts did not change mode
+5. Approved queue UI
+  ok - approvals page exposes the 'approved' filter tab
+  ok - approved tab is current
+  ok - empty approved queue shows an empty state
+6. Theme Light/Dark/System + persistence, no flash
+  ok - no saved choice => System => OS dark resolves dark
+  ok - Light applied
+  ok - Light persists after reload (even with OS dark)
+  ok - Light persists across navigation
+  ok - Dark persists (localStorage)
+  ok - System follows OS change to light live
+  ok - System follows OS change back to dark live
+  ok - html.dark present by first readystatechange (value=true)
+  ok - no hydration warnings in console
+7. Mobile 320px: all themes, overflow, keyboard
+  ok - 320px light: no horizontal overflow on /automation (delta 0)
+  ok - 320px dark: no horizontal overflow on /automation (delta 0)
+  ok - 320px system: no horizontal overflow on /automation (delta 0)
+  ok - 320px Auto state (Emergency Stop) no overflow
+  ok - Emergency Stop fits 320px and is tappable (164x42)
+  ok - 320px no overflow on /w/…/ (delta 0)
+  ok - 320px no overflow on /w/…/news (delta 0)
+  ok - 320px no overflow on /w/…/approvals (delta 0)
+  ok - 320px no overflow on /w/…/studio (delta 0)
+  ok - 320px no overflow on /w/…/agent (delta 0)
+  ok - 320px no overflow on /w/…/settings (delta 0)
+  ok - keyboard Tab reaches all controls (27 stops)
+  ok - focused buttons/links show a visible focus indicator
+  ok - radio group operable with arrow keys
+  ok - keyboard-only submit switched to Off
+8. Invalid quota rejected
+  ok - quota 500 blocked (mode stays Off)
+  ok - no console/page errors (0)
+
+All automation QA checks passed
+==> All E2E suites passed: smoke bulk-approval automation-qa
