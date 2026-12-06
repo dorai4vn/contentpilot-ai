@@ -34,7 +34,7 @@ const PASSWORD = "e2e-password-123";
 let failures = 0;
 const browserErrors = []; // genuine, unexplained problems (pageerror, unexplained console errors)
 const pages = []; // [label, page] for failure screenshots
-const diag = { consoleErrors: [], failed: [], responses: [], expectedDenials: [] };
+const diag = { consoleErrors: [], failed: [], responses: [], expectedDenials: [], pageErrors: [] };
 const CANCELLED = /abort|cancel|NS_BINDING_ABORTED|ERR_ABORTED/i;
 const check = (ok, message) => {
   if (ok) console.log(`  ok - ${message}`);
@@ -48,16 +48,63 @@ const noHorizontalOverflow = (page) => page.evaluate(() => document.documentElem
 
 // Navigate to a URL that MUST be denied: verifies the target document response is 404 AND the denial UI is rendered,
 // then registers that exact (actor, url) so only its own "Failed to load resource ... 404" console line is excused.
-async function expectDenied(actor, label, url, message) {
+// Server-side denial evidence: the same visibility query as the app, run as the given user under RLS (authenticated role).
+const rlsCount = (userId, query) => {
+  // statements via stdin so psql prints every result regardless of server/client version (-c prints only the last on older psql)
+  const script = `begin;\nset local role authenticated;\nselect set_config('request.jwt.claims', '{"sub":"${userId}","role":"authenticated"}', true);\n${query};\nrollback;\n`;
+  const out = execFileSync("psql", [DB_URL, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"], { encoding: "utf8", input: script });
+  return out.split("\n").filter((l) => /^\d+$/.test(l.trim())).pop();
+};
+const DENIAL_UI = "text=/404|could not be found|không tìm thấy/i";
+const LEAK_TESTIDS = ["hub-title", "hub-inert-state", "hub-archived", "hub-page"];
+
+// Next.js App Router: notFound() before the response starts => HTTP 404; once the layout already streamed, the status stays 200
+// and the not-found UI replaces the content (next docs: not-found.md, "Calling notFound() after streaming has started").
+//  - default (strict): document status MUST be 404 (cross-workspace case).
+//  - streamed200 = { sensitive, dbDenied }: 200 is accepted ONLY with ALL of: final URL is the target, not-found UI rendered,
+//    no HUB title/detail/archived/sensitive text in DOM or HTML, and server-side RLS evidence that the row is invisible.
+async function expectDenied(actor, label, url, message, streamed200 = null) {
   const response = await actor.page.goto(url);
-  const rendered = await shown(actor.page.locator("text=/404|could not be found|không tìm thấy/i"));
-  check(response !== null && response.status() === 404 && rendered, `${message} (document status ${response ? response.status() : "none"}, denial rendered: ${rendered})`);
+  const status = response ? response.status() : 0;
+  const rendered = await shown(actor.page.locator(DENIAL_UI));
+  let ok = response !== null && rendered;
+  let detail = `document status ${status}, denial rendered: ${rendered}`;
+  if (status === 404) {
+    // genuine HTTP 404
+  } else if (streamed200 && status === 200) {
+    const leaked = [];
+    for (const id of LEAK_TESTIDS) if ((await actor.page.locator(tid(id)).count()) > 0) leaked.push(id);
+    const html = await actor.page.content();
+    for (const needle of streamed200.sensitive || []) if (html.includes(needle)) leaked.push(`text:${needle}`);
+    const urlOk = actor.page.url() === url;
+    const noindex = /<meta[^>]+name="robots"[^>]+noindex/i.test(html);
+    const dbDenied = streamed200.dbDenied();
+    detail += `; streamed not-found (200 after headers committed): url=${urlOk}, noindex=${noindex}, leaked=[${leaked.join(",")}], db/RLS denied=${dbDenied}`;
+    ok = ok && urlOk && leaked.length === 0 && dbDenied;
+  } else {
+    ok = false;
+  }
+  check(ok, `${message} (${detail})`);
   diag.expectedDenials.push({ label, url, at: Date.now(), consumed: false });
 }
 
 // Classify console errors at the end, against network evidence. Nothing is matched by a generic regex alone.
 function classifyConsoleErrors() {
   const origin = new URL(BASE_URL).origin;
+  // WebKit reports a cancelled same-origin RSC prefetch as a pageerror "<url> due to access control checks". Excused ONLY when that
+  // exact request has a requestfailed abort/cancel event and no HTTP >= 400 response; everything else stays fatal.
+  for (const e of diag.pageErrors) {
+    const m = /(https?:\/\/[^\s"']+) due to access control checks/i.exec(e.text);
+    const target = m ? m[1] : "";
+    if (target.startsWith(origin) && /[?&]_rsc=/.test(target)) {
+      const cancelled = diag.failed.some((f) => f.label === e.label && f.url === target && CANCELLED.test(f.failure));
+      const httpError = diag.responses.some((r) => r.label === e.label && r.url === target && r.status >= 400);
+      if (cancelled && !httpError) { console.log(`  info - cancelled RSC request (pageerror, requestfailed abort) explained: ${e.label} ${target}`); continue; }
+      browserErrors.push(`${e.label}: pageerror ${e.text} [NOT explained: cancelled=${cancelled}, httpError=${httpError}, failures=${JSON.stringify(diag.failed.filter((f) => f.url === target).map((f) => f.failure))}]`);
+      continue;
+    }
+    browserErrors.push(`${e.label}: pageerror ${e.text}`);
+  }
   for (const e of diag.consoleErrors) {
     const describe = `${e.label}: ${e.text}${e.url ? ` [resource ${e.url}]` : ""}`;
     // (a) intentional denial: the browser's own resource line for the exact document URL, backed by a 404 navigation response, near the visit
@@ -86,7 +133,18 @@ async function signUp(browser, label, options = {}) {
   const context = await browser.newContext({ timezoneId: "Asia/Ho_Chi_Minh", locale: "en-GB", ...options });
   const page = await context.newPage();
   pages.push([label, page]);
-  page.on("pageerror", (e) => browserErrors.push(`${label}: pageerror ${e.message}`));
+  // Track in-flight RSC (?_rsc=) requests so deliberate full navigations wait for them to settle instead of cancelling them.
+  const inflight = new Set();
+  page.on("request", (r) => { if (/[?&]_rsc=/.test(r.url())) inflight.add(r); });
+  page.on("requestfinished", (r) => inflight.delete(r));
+  page.on("requestfailed", (r) => inflight.delete(r));
+  const realGoto = page.goto.bind(page);
+  page.goto = async (url, opts) => {
+    const deadline = Date.now() + 8000;
+    while (inflight.size > 0 && Date.now() < deadline) await new Promise((res) => setTimeout(res, 100));
+    return realGoto(url, opts);
+  };
+  page.on("pageerror", (e) => diag.pageErrors.push({ label, text: e.message, at: Date.now() }));
   page.on("console", (m) => { if (m.type() === "error") diag.consoleErrors.push({ label, text: m.text(), url: m.location().url || "", at: Date.now() }); });
   page.on("requestfailed", (r) => diag.failed.push({ label, url: r.url(), failure: r.failure()?.errorText || "", nav: r.isNavigationRequest(), at: Date.now() }));
   page.on("response", (r) => diag.responses.push({ label, url: r.url(), status: r.status(), nav: r.request().isNavigationRequest(), at: Date.now() }));
@@ -205,11 +263,17 @@ async function signUp(browser, label, options = {}) {
     await member.page.goto(settings);
     check(await shown(member.page.locator(tid("hub-management"))), "member sees the registry");
     check((await member.page.locator(tid("hub-create-form")).count()) === 0 && (await member.page.locator(tid("hub-edit")).count()) === 0, "member has no create/edit/archive controls");
-    await expectDenied(member, "member", `${BASE_URL}/w/${ws}/hubs/${hubId}`, "member gets 404 for the archived HUB");
+    await expectDenied(member, "member", `${BASE_URL}/w/${ws}/hubs/${hubId}`, "member gets a denial for the archived HUB", {
+      sensitive: ["Tennis Pro", longName],
+      dbDenied: () => rlsCount(member.id, `select count(*) from public.hubs where workspace_id = ${q(ws)} and id = ${q(hubId)}`) === "0",
+    });
     const direct = sql(`select count(*) from public.hubs where workspace_id = ${q(ws)}`);
     check(Number(direct) >= 1, "registry row exists for the workspace");
     await expectDenied(outsider, "outsider", `${BASE_URL}/w/${ws}/hubs/${hubId}`, "user of another workspace gets 404");
-    await expectDenied(outsider, "outsider", `${BASE_URL}/w/${foreignWs}/hubs/${hubId}`, "own workspace + foreign hub id => 404 (composite lookup)");
+    await expectDenied(outsider, "outsider", `${BASE_URL}/w/${foreignWs}/hubs/${hubId}`, "own workspace + foreign hub id => denied (composite lookup)", {
+      sensitive: ["Tennis Pro", longName],
+      dbDenied: () => rlsCount(outsider.id, `select count(*) from public.hubs where workspace_id = ${q(foreignWs)} and id = ${q(hubId)}`) === "0",
+    });
 
     console.log("7. Responsive + theme (desktop/mobile x Light/Dark)");
     await owner.page.goto(settings);
