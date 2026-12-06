@@ -1,4 +1,6 @@
-import { Activity, AlertTriangle, CheckCircle2, ClipboardCheck, Newspaper, Send, TriangleAlert } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Activity, AlertTriangle, CheckCircle2, ClipboardCheck, Send, TriangleAlert } from "lucide-react";
+import { SoccerBall } from "./soccer-ball-icon";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -15,7 +17,7 @@ type Data = Awaited<ReturnType<typeof loadOverview>>;
 
 const when = (iso: string) => formatDubaiStamp(epochOf(iso)) ?? "Không rõ thời gian";
 
-function KpiCard({ label, kpi, icon: Icon, testId }: { label: string; kpi: { value: number | null; caption: string; detail: string }; icon: typeof Newspaper; testId: string }) {
+function KpiCard({ label, kpi, icon: Icon, testId }: { label: string; kpi: { value: number | null; caption: string; detail: string }; icon: LucideIcon; testId: string }) {
   return (
     <article className="cp-kpi" title={kpi.detail} data-testid={testId} data-known={kpi.value === null ? "no" : "yes"}>
       <div className="cp-kpi-head"><span>{label}</span><Icon size={16} aria-hidden="true" /></div>
@@ -97,10 +99,13 @@ export function OperationsOverview({ data, workspaceId }: { data: Data; workspac
 
   return (
     <div className="cp-overview" data-testid="operations-overview">
-      <h1 className="sr-only">Overview</h1>
+      <header className="cp-hero" data-testid="overview-hero">
+        <h1><span className="sr-only">Overview — </span>Your content. <span>Your control.</span></h1>
+        <p>Tin bóng đá, phê duyệt và tự động hóa trong một không gian làm việc.</p>
+      </header>
       {readFailed ? <p role="alert" className="football-feedback is-error">Một số số liệu Auto Post chưa đọc được và được hiển thị là “Chưa có dữ liệu”, không phải 0.</p> : null}
       <section className="cp-kpis" aria-label="Chỉ số chính">
-        <KpiCard label="Tin thu thập" kpi={kpis.collected} icon={Newspaper} testId="kpi-collected" />
+        <KpiCard label="Tin thu thập" kpi={kpis.collected} icon={SoccerBall} testId="kpi-collected" />
         <KpiCard label="Chờ duyệt" kpi={kpis.pending} icon={ClipboardCheck} testId="kpi-pending" />
         <KpiCard label="Đã xuất bản" kpi={kpis.published} icon={Send} testId="kpi-published" />
         <KpiCard label="Lỗi xuất bản" kpi={kpis.failed} icon={AlertTriangle} testId="kpi-failed" />

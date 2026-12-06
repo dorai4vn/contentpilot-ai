@@ -71,6 +71,39 @@ async function pickMode(page, value, quota, interval, posts) {
   console.log(`Automation QA E2E against ${BASE_URL}`);
   const browser = await chromium.launch();
   try {
+    // Repeat-run isolation: the fixed FN08 fixture ids survive between runs, so a rerun on the same disposable DB would start with a
+    // stored mode row, edited cadence and old events. Delete ONLY these two fixture workspaces, child-first in FK order with
+    // referential integrity left ENABLED (no session_replication_role, no table discovery). DB_URL is guarded to localhost above.
+    const W = `'${WS}','${WS_B}'`;
+    const R = `select id from contentpilot_private.sports_automation_runs where workspace_id in (${W})`;
+    const Q = `select id from public.content_publish_requests where workspace_id in (${W})`;
+    sql(`begin;
+      delete from contentpilot_private.sports_automation_run_feeds where run_id in (${R});
+      delete from contentpilot_private.sports_automation_run_events where run_id in (${R});
+      delete from contentpilot_private.sports_automation_events where workspace_id in (${W});
+      delete from contentpilot_private.sports_automation_runs where workspace_id in (${W});
+      delete from contentpilot_private.sports_auto_publish_deliveries where request_id in (${Q}) or window_id in (select id from contentpilot_private.sports_auto_publish_windows where workspace_id in (${W}));
+      delete from contentpilot_private.sports_auto_publish_windows where workspace_id in (${W});
+      delete from contentpilot_private.sports_automation_modes where workspace_id in (${W});
+      delete from contentpilot_private.sports_image_evidence where workspace_id in (${W});
+      delete from contentpilot_private.sports_image_skips where workspace_id in (${W});
+      delete from contentpilot_private.sports_news_workers where workspace_id in (${W});
+      delete from contentpilot_private.sports_rss_sources where workspace_id in (${W});
+      delete from public.sports_news_revision_photos where post_id in (select id from public.content_posts where workspace_id in (${W}));
+      delete from public.sports_news_items where workspace_id in (${W});
+      delete from public.sports_news_event_matches where workspace_id in (${W});
+      delete from public.sports_news_scoring_configs where workspace_id in (${W});
+      delete from public.agent_actions where workspace_id in (${W});
+      delete from public.publish_deliveries where workspace_id in (${W});
+      delete from public.content_publish_request_events where workspace_id in (${W});
+      delete from public.content_publish_requests where workspace_id in (${W});
+      delete from public.content_post_versions where workspace_id in (${W});
+      delete from public.content_posts where workspace_id in (${W});
+      delete from public.content_projects where workspace_id in (${W});
+      delete from public.publishing_destinations where workspace_id in (${W});
+      -- workspace_members go via ON DELETE CASCADE (the last-owner guard allows it once the workspace row is gone)
+      delete from public.workspaces where id in (${W});
+      commit;`);
     const owner = await signup(browser, "owner", { viewport: { width: 1280, height: 900 } });
     const member = await signup(browser, "member");
     const outsider = await signup(browser, "outsider");

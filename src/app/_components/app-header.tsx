@@ -1,18 +1,30 @@
-import { LogOut, Trophy, UserRound } from "lucide-react";
+import { LogOut, UserRound } from "lucide-react";
 import Link from "next/link";
 
 import { signOut } from "@/app/(auth)/actions";
 import { DubaiClock } from "./dubai-clock";
 import { ThemeControl } from "./theme-control";
 
+/**
+ * Owner-approved logo (CP02.2): a filled, rounded isometric diamond above two open, stacked
+ * downward chevrons. The symbol is identical in Light and Dark; only the wordmark follows the theme.
+ */
+export function LogoSymbol({ size = 28 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false" data-testid="brand-symbol">
+      <path d="M16 2.2 L22.4 7.8 L16 13.4 L9.6 7.8 Z" fill="#ff7538" stroke="#ff7538" strokeWidth="2.4" strokeLinejoin="round" />
+      <path d="M6 15.6 L16 21.4 L26 15.6" stroke="#ff7538" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M6 21.8 L16 27.6 L26 21.8" stroke="#ff7538" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 /** Brand mark used by the top bar, the auth pages and the home page. */
 export function BrandMark({ className = "" }: { className?: string }) {
   return (
-    <span className={`inline-flex items-center gap-2 font-semibold tracking-tight text-slate-900 ${className}`}>
-      <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-700 text-white shadow-sm">
-        <Trophy className="h-4 w-4" aria-hidden />
-      </span>
-      <span className="max-[380px]:sr-only">ContentPilot <span className="text-emerald-700">AI</span></span>
+    <span className={`brand-mark ${className}`}>
+      <LogoSymbol size={26} />
+      <span className="max-[400px]:sr-only">ContentPilot <span className="brand-ai">AI</span></span>
     </span>
   );
 }
@@ -21,7 +33,7 @@ export function BrandMark({ className = "" }: { className?: string }) {
 export function AppHeader({ email, workspaceName }: { email: string | null; workspaceName?: string }) {
   const initial = (email ?? "?").trim().charAt(0).toUpperCase() || "?";
   return (
-    <header className="football-topbar sticky top-0 z-30 border-b border-slate-200 bg-white">
+    <header className="football-topbar sticky top-0 z-30 border-b border-slate-200">
       <div className="mx-auto flex h-16 max-w-screen-2xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6">
         <Link href="/dashboard" className="rounded-lg" aria-label="ContentPilot AI — Trang chủ">
           <BrandMark />
@@ -35,7 +47,7 @@ export function AppHeader({ email, workspaceName }: { email: string | null; work
         <div className="flex items-center gap-1.5 text-sm sm:gap-2">
           <DubaiClock />
           <ThemeControl />
-          <span className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1 pr-3 md:inline-flex">
+          <span className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1 pr-3 lg:inline-flex">
             <span
               className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700"
               aria-hidden

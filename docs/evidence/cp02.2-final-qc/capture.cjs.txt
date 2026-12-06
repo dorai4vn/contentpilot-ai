@@ -1,0 +1,48 @@
+const { chromium } = require("playwright");
+const { execFileSync } = require("child_process");
+const fs = require("fs");
+const BASE = "http://127.0.0.1:3100", DB = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+const OUT = process.env.OUT; fs.mkdirSync(OUT, { recursive: true });
+const sql = (q) => execFileSync("psql", [DB, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"], { input: q, encoding: "utf8" }).trim();
+const WS = "7c000000-0000-4000-8000-000000000001", PROJECT = "7c100000-0000-4000-8000-000000000001", DEST = "7c600000-0000-4000-8000-000000000001";
+const report = [];
+(async () => {
+  const browser = await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  const email = `qc-${Date.now()}@example.test`;
+  await page.goto(`${BASE}/signup`);
+  await page.fill('input[name="email"]', email); await page.fill('input[name="password"]', "e2e-password-123");
+  await page.click('button[type="submit"]'); await page.waitForURL(/\/dashboard/, { timeout: 30000 });
+  const uid = sql(`select id from auth.users where email='${email}'`);
+  sql(`select set_config('request.jwt.claims','{"sub":"${uid}","role":"authenticated"}',false), set_config('request.jwt.claim.sub','${uid}',false);
+   insert into public.workspaces (id,name,created_by) values ('${WS}','QC Football','${uid}');
+   insert into public.workspace_members (workspace_id,user_id,role) values ('${WS}','${uid}','owner') on conflict do nothing;
+   insert into public.content_projects (id,workspace_id,name) values ('${PROJECT}','${WS}','Football HUB');
+   insert into public.publishing_destinations (id,workspace_id,kind,name,target_ref) values ('${DEST}','${WS}','telegram','Kênh QA','-100123456789');
+   insert into public.content_posts (workspace_id,project_id,title,body) values ('${WS}','${PROJECT}','Bài mẫu QC','Nội dung mẫu');`);
+  const pid = sql(`select id from public.content_posts where workspace_id='${WS}' limit 1`);
+  const urls = {
+    overview: `/w/${WS}`, news: `/w/${WS}/news`, "news-sources": `/w/${WS}/news?tab=sources`, "news-dedup": `/w/${WS}/news?tab=dedup`,
+    automation: `/w/${WS}/automation`, approvals: `/w/${WS}/approvals`, studio: `/w/${WS}/studio`, project: `/w/${WS}/p/${PROJECT}`,
+    post: `/w/${WS}/posts/${pid}`, agent: `/w/${WS}/agent`, settings: `/w/${WS}/settings`, account: `/account`, dashboard: `/dashboard?all=1`,
+  };
+  const widths = { 1280: 900, 768: 1024, 390: 844 };
+  for (const theme of ["light", "dark"]) {
+    await page.goto(`${BASE}${urls.overview}`);
+    await page.evaluate((t) => localStorage.setItem("football-news-theme", t), theme);
+    for (const w of Object.keys(widths)) {
+      await page.setViewportSize({ width: +w, height: widths[w] });
+      for (const [name, u] of Object.entries(urls)) {
+        const r = await page.goto(`${BASE}${u}`); await page.waitForLoadState("networkidle").catch(() => {});
+        const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, dark: document.documentElement.classList.contains("dark"), font: getComputedStyle(document.body).fontFamily.slice(0, 40) }));
+        await page.screenshot({ path: `${OUT}/${name}-${w}-${theme}.png`, fullPage: true });
+        report.push({ name, w, theme, status: r.status(), ...m, overflow: m.sw > m.cw });
+      }
+    }
+  }
+  fs.writeFileSync(`${OUT}/report.json`, JSON.stringify(report, null, 1));
+  console.log(report.filter((r) => r.overflow || r.status >= 400 || r.dark !== (r.theme === "dark")).map((r) => JSON.stringify(r)).join("\n") || "no overflow/status/theme anomalies");
+  console.log("pages:", report.length);
+  await browser.close();
+})();

@@ -73,8 +73,8 @@ const hex = (i) => i.toString(16).padStart(64, "0");
 
   // Overview: sr-only h1, no large duplicate heading, RSS count link -> Sources tab
   await page.goto(home); await page.waitForLoadState("networkidle");
-  check((await page.locator("h1").count()) === 1 && (await page.locator("h1").innerText()) === "Overview", "Overview has exactly one h1 (semantic)");
-  check(!(await page.locator("h1").isVisible()) || (await page.locator("h1").boundingBox())?.height <= 1, "Overview h1 is visually hidden (sr-only)");
+  check((await page.locator("h1").count()) === 1 && /Your content\. Your control\./.test(await page.locator("h1").innerText()), "Overview has exactly one h1 (CP02.2 hero heading)");
+  check(await page.locator("h1").isVisible(), "Overview h1 is the visible CP02.2 hero heading");
   const count = page.locator('[data-testid="operations-overview"] a[href$="/news?tab=sources"]');
   const total = Number((await count.innerText()).match(/\d+/)?.[0]);
   check((await count.count()) === 1 && total > 0, `Overview RSS count is a link (${total} nguồn)`);
@@ -121,6 +121,7 @@ const hex = (i) => i.toString(16).padStart(64, "0");
   check(await page.locator(".cp-evidence[open]").first().isVisible(), "Review Score expands score/dedup evidence");
   check((await page.getByRole("heading", { name: "Dedup Log" }).count()) === 1 && (await page.getByText("Nhật ký trùng sự kiện").count()) === 0, "section renamed to 'Dedup Log'");
   check(await page.getByText("Không áp dụng bộ lọc Newsroom").isVisible(), "scope note visible");
+  await page.evaluate(() => document.fonts.ready); // glyph widths are font-dependent: measure only after the (Vietnamese) Inter faces finished loading
   const dedup = page.locator("table.cp-dedup");
   check((await dedup.locator("tbody tr").count()) === 6 && (await dedup.locator("thead th").count()) === 4, "Dedup Log: semantic table, real rows only (6 fixture rows)");
   check(/Tiêu đề sự kiện QA số 0/.test(await dedup.locator("tbody tr").first().innerText()), "Dedup Log shows the real matched title");
