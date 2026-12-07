@@ -1,0 +1,124 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+
+import {
+  changeGroupMembers, createChannel, createGroup, grantHubMember, renameChannel, revokeChannelCredential, revokeHubMember,
+  runChannelHealthCheck, saveChannelCredential, setChannelsStatus, type ChannelWriteError,
+} from "@/lib/channels/queries";
+import { bulkIdsSchema, channelCreateSchema, channelRenameSchema, credentialTokenSchema, groupCreateSchema } from "@/lib/validation/channels";
+import { uuidSchema } from "@/lib/validation/content";
+
+import { loadWorkspace } from "../../../../_lib/load";
+
+export type ChannelActionState = { error?: string; ok?: boolean; message?: string };
+
+const MESSAGES: Record<ChannelWriteError, string> = {
+  forbidden: "Bạn không có quyền thực hiện thao tác này trên HUB.",
+  not_found: "Không tìm thấy mục được chọn trong HUB này.",
+  duplicate: "Mục này đã tồn tại trong HUB.",
+  invalid: "Dữ liệu không hợp lệ cho thao tác này.",
+  limit: "Đã đạt giới hạn của HUB.",
+  conflict: "Có thay đổi đồng thời, vui lòng thử lại.",
+  key_missing: "Chưa cấu hình khóa mã hóa trên máy chủ nên không thể lưu hoặc dùng token.",
+  cooldown: "Vừa kiểm tra xong, vui lòng chờ vài giây rồi thử lại.",
+  failed: "Không thể hoàn tất thao tác. Vui lòng thử lại.",
+};
+
+/**
+ * Server Actions are public endpoints. Session + workspace membership are re-checked (foreign workspace -> 404); the HUB
+ * grant itself is enforced by RLS/RPC in the database for every call, never by this UI layer.
+ */
+async function scope(workspaceId: string, hubId: string) {
+  const { workspace } = await loadWorkspace(workspaceId, `/w/${workspaceId}/hubs/${hubId}/channels`);
+  const hub = uuidSchema.safeParse(hubId);
+  return hub.success ? { ws: workspace.id, hub: hub.data } : null;
+}
+const result = (ws: string, hub: string, e?: ChannelWriteError, message?: string): ChannelActionState => {
+  if (e) return { error: MESSAGES[e] };
+  revalidatePath(`/w/${ws}/hubs/${hub}/channels`);
+  return { ok: true, message };
+};
+const bad = (msg: string): ChannelActionState => ({ error: msg });
+
+export async function createChannelAction(workspaceId: string, hubId: string, _prev: ChannelActionState, fd: FormData): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); if (!s) return bad(MESSAGES.not_found);
+  const parsed = channelCreateSchema.safeParse({ platform: fd.get("platform"), name: fd.get("name") ?? "", targetRef: fd.get("targetRef") ?? "" });
+  if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  const r = await createChannel(s.ws, s.hub, parsed.data);
+  return result(s.ws, s.hub, r.error, "Đã thêm kênh (đang tắt, chưa có token).");
+}
+
+export async function renameChannelAction(workspaceId: string, hubId: string, channelId: string, _prev: ChannelActionState, fd: FormData): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const id = uuidSchema.safeParse(channelId);
+  if (!s || !id.success) return bad(MESSAGES.not_found);
+  const parsed = channelRenameSchema.safeParse({ name: fd.get("name") ?? "" });
+  if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  return result(s.ws, s.hub, (await renameChannel(s.ws, s.hub, id.data, parsed.data.name)).error);
+}
+
+/** The token is read from the form, encrypted on the server and never returned, logged or placed in a URL. */
+export async function saveCredentialAction(workspaceId: string, hubId: string, channelId: string, _prev: ChannelActionState, fd: FormData): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const id = uuidSchema.safeParse(channelId);
+  if (!s || !id.success) return bad(MESSAGES.not_found);
+  const parsed = credentialTokenSchema.safeParse(fd.get("token") ?? "");
+  if (!parsed.success) return bad("Token không hợp lệ.");
+  return result(s.ws, s.hub, (await saveChannelCredential(s.ws, s.hub, id.data, parsed.data)).error, "Đã lưu token (mã hóa, không thể xem lại).");
+}
+
+export async function revokeCredentialAction(workspaceId: string, hubId: string, channelId: string): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const id = uuidSchema.safeParse(channelId);
+  if (!s || !id.success) return bad(MESSAGES.not_found);
+  return result(s.ws, s.hub, (await revokeChannelCredential(s.ws, s.hub, id.data)).error, "Đã thu hồi token.");
+}
+
+const HEALTH_TEXT: Record<string, string> = {
+  unauthorized: "Token không được chấp nhận.", target_not_found: "Không tìm thấy kênh/Page với ID này.", target_forbidden: "Bot chưa có quyền đọc kênh này.",
+  rate_limited: "Nền tảng đang giới hạn tốc độ.", network_error: "Không kết nối được tới nền tảng.", platform_error: "Nền tảng báo lỗi.",
+  unexpected_response: "Phản hồi không như mong đợi.", invalid_credential: "Token hoặc ID kênh sai định dạng.", publish_not_permitted: "Bot chưa có quyền đăng ở kênh này.",
+};
+export async function healthCheckAction(workspaceId: string, hubId: string, channelId: string): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const id = uuidSchema.safeParse(channelId);
+  if (!s || !id.success) return bad(MESSAGES.not_found);
+  const r = await runChannelHealthCheck(s.ws, s.hub, id.data);
+  if (r.error) return bad(MESSAGES[r.error]);
+  revalidatePath(`/w/${s.ws}/hubs/${s.hub}/channels`);
+  const h = r.result;
+  return { ok: true, message: h?.code ? HEALTH_TEXT[h.code] ?? "Kiểm tra chưa đạt." : "Đã kiểm tra: đọc được danh tính và kênh (không gửi bài)." };
+}
+
+export async function bulkChannelsAction(workspaceId: string, hubId: string, ids: string[], status: "active" | "archived"): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); if (!s) return bad(MESSAGES.not_found);
+  const parsed = bulkIdsSchema.safeParse(ids);
+  if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  const r = await setChannelsStatus(s.ws, s.hub, parsed.data, status);
+  return result(s.ws, s.hub, r.error, `Đã cập nhật ${r.count ?? 0} kênh.`);
+}
+
+export async function createGroupAction(workspaceId: string, hubId: string, _prev: ChannelActionState, fd: FormData): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); if (!s) return bad(MESSAGES.not_found);
+  const parsed = groupCreateSchema.safeParse({ name: fd.get("name") ?? "", platform: fd.get("platform") ?? "", brand: fd.get("brand") ?? "" });
+  if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  return result(s.ws, s.hub, (await createGroup(s.ws, s.hub, parsed.data)).error, "Đã tạo nhóm.");
+}
+
+export async function groupMembersAction(workspaceId: string, hubId: string, groupId: string, ids: string[], action: "add" | "remove"): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const g = uuidSchema.safeParse(groupId);
+  if (!s || !g.success) return bad(MESSAGES.not_found);
+  const parsed = bulkIdsSchema.safeParse(ids);
+  if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  const r = await changeGroupMembers(s.ws, s.hub, g.data, parsed.data, action);
+  return result(s.ws, s.hub, r.error, `Đã cập nhật ${r.count ?? 0} kênh trong nhóm.`);
+}
+
+export async function grantAccessAction(workspaceId: string, hubId: string, userId: string, role: "viewer" | "manager"): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const u = uuidSchema.safeParse(userId);
+  if (!s || !u.success || (role !== "viewer" && role !== "manager")) return bad(MESSAGES.invalid);
+  return result(s.ws, s.hub, (await grantHubMember(s.ws, s.hub, u.data, role)).error, "Đã cấp quyền.");
+}
+
+export async function revokeAccessAction(workspaceId: string, hubId: string, userId: string): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const u = uuidSchema.safeParse(userId);
+  if (!s || !u.success) return bad(MESSAGES.invalid);
+  return result(s.ws, s.hub, (await revokeHubMember(s.ws, s.hub, u.data)).error, "Đã thu hồi quyền.");
+}

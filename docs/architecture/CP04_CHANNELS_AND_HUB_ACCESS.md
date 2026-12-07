@@ -1,0 +1,63 @@
+# CP04 — Per-HUB authorization, Social Channels & Groups
+
+Status: implemented on branch `claude/issue-94-20261207-2044` (draft PR, not merged, **no production migration**). Base: `main` da8ca6e.
+Migrations: `20261207090000_hub_access_control.sql` (authorization FIRST), `20261207100000_social_channels.sql`.
+Manual down scripts: `supabase/rollback/20261207100000_social_channels_down.sql` then `…090000_hub_access_control_down.sql`.
+
+## 1. Authorization model (new CP04 data only)
+| Actor | Access to a HUB's channels/groups/credentials |
+|---|---|
+| Workspace **Owner / Admin** | implicit `manager` of **every active HUB of their workspace** (computed from `workspace_members`; no row; demotion removes it at once) |
+| Ordinary **member**, no grant | **none** (fail closed): zero rows via RLS, every RPC → `42501` |
+| Member with `hub_members.role='viewer'` | read channels/groups (never credentials/ciphertext), no writes |
+| Member with `hub_members.role='manager'` | manage channels, groups, credentials of **that HUB only** |
+| Other workspace / anon | none; a foreign HUB id is never addressable (`(workspace_id, hub_id)` composite lookups) |
+| Any role on an **archived** HUB | **none** (Owner/Admin get `CP404`); data is kept, nothing is deleted |
+
+Grant semantics: only Owner/Admin call `grant_hub_member` / `revoke_hub_member` (idempotent, audited). Grantee must be a plain `member` of the same workspace
+(composite FK `(workspace_id,user_id)→workspace_members`, cascade: leaving the workspace drops the grant). Granting Owner/Admin is refused (they already manage all HUBs).
+No backfill: after migration **nobody but Owner/Admin has access**. Enforcement = RLS (`has_hub_access`) + `contentpilot_private.assert_hub_access` as the first statement of every RPC. The UI/Server Actions only hide controls.
+
+### Scope and legacy exceptions (not claimed as isolated)
+Per-HUB authorization applies **only** to the CP04 tables: `hub_members`, `hub_audit_events`, `social_channels`, `channel_groups`, `channel_group_members`, `channel_credentials`.
+Still **workspace-level, unchanged**: Football news/automation/FN11/FN12 data and RPCs, Content Studio (`content_projects/posts`), `publishing_destinations`, approvals, existing worker env-targeting.
+A member without a HUB grant can still see the active HUB in the registry list (CP03 behaviour) and legacy Football/Content Studio data of that workspace. CP04 does **not** claim per-HUB isolation for them.
+
+## 2. Data model (all scoped by `(workspace_id, hub_id)` composite FKs)
+- `social_channels` → `hubs(workspace_id,id)`; unique `(workspace_id,hub_id,platform,target_ref)`; target shape = existing adapter patterns; `enabled` forced `false` by CHECK (**channels cannot be enabled in CP04**, not destinations, not wired to publisher/worker, no `publishing_destinations` row, no ENV read/inherit/backfill).
+- `channel_groups` (by platform and/or brand, ≤200 per HUB) and `channel_group_members` with composite FKs to **both** group and channel of the same HUB; trigger refuses archived rows and platform mismatch.
+- `channel_credentials` → channel composite FK; no API role can SELECT it (RLS on, no policy, grants revoked even from `service_role`).
+- Bounds: ≤1000 channels/HUB, ≤100 ids per bulk call (all-or-nothing; any id outside the HUB aborts), list pages of 20 (max page 500), group list ≤200.
+- No DELETE exists: channels/groups are archived/restored; credentials are revoked (ciphertext wiped, metadata kept).
+
+## 3. Credential lifecycle & encryption (choice: application-level AES-256-GCM, not Supabase Vault)
+Create → rotate → revoke (`store_channel_credential` with optimistic version, `revoke_channel_credential`). The server encrypts with `CHANNEL_CREDENTIAL_KEY`
+(32-byte base64, HKDF-SHA256 per-credential subkey, AES-256-GCM, AAD = workspace|hub|channel|version) and stores **ciphertext only**.
+- **Why not Vault**: Vault decrypts inside the database for any SECURITY DEFINER caller and requires project-level extension/key settings we must not change, and cannot be reproduced on the disposable test DB. With app-level encryption the database, backups (`database-backup` workflow) and any SQL-level leak cannot reveal a token; the server key alone is useless without the rows.
+- **Least privilege**: the DB has no key and **no decrypt/plaintext RPC exists** (tested). `read_channel_credential_ciphertext` returns opaque ciphertext to a HUB *manager's own server session* for the health check (useless without the key; AAD binds it to its channel/version). Browser calls to it return only ciphertext and only to managers. No service-role key is used anywhere.
+- **Fail closed**: no/short/invalid key → `CredentialKeyError`; saving/using a token is refused, nothing stored; UI disables the form.
+- **Non-disclosure**: token is read in a Server Action, encrypted, discarded; never returned, put in a URL, log, error or audit (audit stores fixed action codes only). Tests assert this.
+- **Master-key rotation**: set new `CHANNEL_CREDENTIAL_KEY`, keep old as `CHANNEL_CREDENTIAL_KEY_PREVIOUS`, re-enter tokens, drop the previous key. **Operator action required**: `CHANNEL_CREDENTIAL_KEY` must be set in Vercel *by the owner* before tokens can be stored (this PR changes no Vercel/Supabase setting).
+- Residual risk: the app server holds the master key; compromise of the server process exposes tokens it decrypts. Key custody/KMS is a deployment decision for the owner.
+
+## 4. Health check (server-only, read-only) — `src/lib/channels/health.ts`
+Fixed origins only: `https://api.telegram.org`, `https://discord.com`, `https://graph.facebook.com`. GET only, ≤3 requests/check, 8 s timeout, `redirect:"error"`, body ≤64 KiB, 15 s per-channel cooldown, safe codes only.
+It **never** calls send/post/edit methods; tests with a mocked `fetch` assert every call is a GET on an allowed origin and no send-like path. Identity/read result is stored separately from `publish_permission`
+(`unverified` | `indicated` | `denied`). The recorded health is informational and is **not** an authorization/publish gate (a manager could call `record_channel_health` directly).
+
+| Platform | Calls | Official source | Verified |
+|---|---|---|---|
+| Telegram | `GET /bot<token>/getMe`, `getChat?chat_id=`, `getChatMember?chat_id&user_id=<bot id>` | https://core.telegram.org/bots/api (request format GET/POST; getMe "testing your bot's authentication token"; getChat "up-to-date information about the chat"; getChatMember "only guaranteed to work for other users if the bot is an administrator"; `can_post_messages` right referenced for channel posting) | getMe/getChat/getChatMember text read 2026-12-07. Exact field list of `ChatMemberAdministrator` **not** read in full → `indicated` is a hint, not proof |
+| Discord | `GET /api/v10/users/@me` (Bot token), `GET /api/v10/channels/{id}` | https://docs.discord.com/developers/resources/user , …/resources/channel (redirected from discord.com/developers/docs) | Endpoints exist. Docs page did **not** state bot-token header format or Get-Channel permission needs in the excerpt read → `Authorization: Bot` follows existing adapter; **SEND_MESSAGES not verifiable read-only → always `unverified`** |
+| Facebook Page | `GET /{version}/{page-id}?fields=id,name` with `Authorization: Bearer` | https://developers.facebook.com/docs/pages-api/posts (needs Page token + `pages_manage_posts` etc.), https://developers.facebook.com/docs/graph-api/overview (quarterly versions; examples use `access_token` param) | **Gaps**: docs read do not describe the Page-node read request nor the Bearer header (adapter already uses Bearer; Graph examples use `access_token`); whether `pages_manage_posts` needs **App Review/Advanced Access is UNKNOWN**; publish permission always `unverified` |
+No live request was made against any platform (no network in tests, no live credentials). Real behaviour of these three calls is unverified until the owner supplies a throw-away bot/page.
+
+## 5. Existing adapter audit (`src/lib/publishing/adapters/social.ts`)
+Telegram `sendMessage/sendPhoto` (needs `-100…` target), Discord `POST /channels/{id}/messages` with `allowed_mentions:{parse:[]}`, Facebook `/{page}/feed|photos`; all use `redirect:"error"`, 15 s timeout, `PublisherSecret`.
+They read tokens from `SPORTS_NEWS_SOCIAL_TOKENS` (ENV) via the legacy worker and are **untouched**: new channels are not registered as destinations and are never used by the publisher/worker. No evidence in the repo that Discord/Facebook were ever sent live [U].
+
+## 6. Football / UX refinement
+Settings: title **Quản lý HUB**, description and note as approved; Football card shows **Football HUB** / “Quản lý và đăng tải tin tức bóng đá.” as presentation only (stored project name/data not rewritten); slug hidden on cards (kept in DB); Football cannot be archived or renamed from this screen; “HUB đang hoạt động” and “Auto Post: chưa bật” are separate badges (Auto Post is only asserted for new HUBs that cannot run it; Football's Auto Post state is not claimed here).
+
+## 7. Tests
+`tests/db/99d_hub_access_channels.sql` (no-grant member, viewer/manager, cross-HUB, cross-workspace, archived HUB, direct table/RPC access, grant/revoke, credential non-disclosure/rotation/revocation, composite FKs, bulk/caps), unit tests in `src/lib/channels/*.test.ts` and the action/UI tests, e2e cases appended to `tests/e2e/hub-management.cjs`.

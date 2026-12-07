@@ -1,0 +1,217 @@
+"use client";
+
+import Link from "next/link";
+import { useActionState, useState, useTransition } from "react";
+
+import type { Channel, ChannelGroup } from "@/lib/channels/queries";
+import type { Platform } from "@/lib/validation/channels";
+import { Badge, buttonClass, Card, inputClass } from "@/app/w/_components/ui";
+
+import {
+  bulkChannelsAction, createChannelAction, createGroupAction, grantAccessAction, groupMembersAction, healthCheckAction,
+  revokeAccessAction, revokeCredentialAction, saveCredentialAction, type ChannelActionState,
+} from "./actions";
+
+const PLATFORM_LABEL: Record<Platform, string> = { telegram: "Telegram", discord: "Discord", facebook: "Facebook Page" };
+const TARGET_HINT: Record<Platform, string> = { telegram: "ID kênh, ví dụ -1001234567890", discord: "ID kênh (chỉ số)", facebook: "ID Page (chỉ số)" };
+
+function Msg({ state }: { state: ChannelActionState }) {
+  if (state.error) return <p role="alert" className="text-xs text-red-600 [overflow-wrap:anywhere]">{state.error}</p>;
+  if (state.message) return <p role="status" className="text-xs text-emerald-700 [overflow-wrap:anywhere]">{state.message}</p>;
+  return null;
+}
+
+function healthBadge(c: Channel) {
+  if (c.credentialStatus !== "active") return <Badge tone="neutral">Chưa có token</Badge>;
+  if (c.healthStatus === "unknown") return <Badge tone="neutral">Chưa kiểm tra</Badge>;
+  return <Badge tone={c.healthStatus === "ok" ? "emerald" : c.healthStatus === "degraded" ? "amber" : "red"}>{c.healthStatus === "ok" ? "Kết nối được" : c.healthStatus === "degraded" ? "Cần chú ý" : "Lỗi kết nối"}</Badge>;
+}
+
+function CreateChannelForm({ workspaceId, hubId }: { workspaceId: string; hubId: string }) {
+  const [platform, setPlatform] = useState<Platform>("telegram");
+  const [state, action, pending] = useActionState<ChannelActionState, FormData>((p, fd) => createChannelAction(workspaceId, hubId, p, fd), {});
+  return (
+    <form action={action} className="space-y-3" data-testid="channel-create-form" key={state.ok ? "done" : "form"}>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label className="block"><span className="text-xs font-medium text-slate-500">Nền tảng</span>
+          <select name="platform" value={platform} onChange={(e) => setPlatform(e.target.value as Platform)} className={`${inputClass} mt-1`} disabled={pending}>
+            {(Object.keys(PLATFORM_LABEL) as Platform[]).map((p) => <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}
+          </select></label>
+        <label className="block"><span className="text-xs font-medium text-slate-500">Tên kênh</span>
+          <input name="name" required maxLength={100} className={`${inputClass} mt-1`} disabled={pending} placeholder="Ví dụ: Kênh tin nhanh" /></label>
+        <label className="block"><span className="text-xs font-medium text-slate-500">Mã kênh</span>
+          <input name="targetRef" required maxLength={40} className={`${inputClass} mt-1`} disabled={pending} placeholder={TARGET_HINT[platform]} autoComplete="off" /></label>
+      </div>
+      <Msg state={state} />
+      <button type="submit" disabled={pending} className={buttonClass.primary}>{pending ? "Đang thêm…" : "Thêm kênh"}</button>
+    </form>
+  );
+}
+
+function CredentialForm({ workspaceId, hubId, channel, keyConfigured }: { workspaceId: string; hubId: string; channel: Channel; keyConfigured: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [pendingOp, start] = useTransition();
+  const [note, setNote] = useState<ChannelActionState>({});
+  const [state, action, pending] = useActionState<ChannelActionState, FormData>(async (p, fd) => {
+    const r = await saveCredentialAction(workspaceId, hubId, channel.id, p, fd);
+    if (r.ok) setOpen(false);
+    return r;
+  }, {});
+  const run = (fn: () => Promise<ChannelActionState>) => start(async () => setNote(await fn()));
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={buttonClass.secondary} disabled={!keyConfigured} data-testid="credential-open" onClick={() => setOpen((v) => !v)}>
+          {channel.credentialStatus === "active" ? "Xoay token" : "Nhập token"}</button>
+        {channel.credentialStatus === "active" ? (
+          <>
+            <button type="button" className={buttonClass.secondary} disabled={pendingOp} data-testid="health-check" onClick={() => run(() => healthCheckAction(workspaceId, hubId, channel.id))}>Kiểm tra kết nối</button>
+            <button type="button" className={buttonClass.danger} disabled={pendingOp} data-testid="credential-revoke" onClick={() => run(() => revokeCredentialAction(workspaceId, hubId, channel.id))}>Thu hồi token</button>
+          </>
+        ) : null}
+      </div>
+      {!keyConfigured ? <p className="text-xs text-amber-700">Máy chủ chưa cấu hình khóa mã hóa: chưa thể lưu token.</p> : null}
+      {open ? (
+        <form action={action} className="flex flex-col gap-2 sm:flex-row" data-testid="credential-form">
+          <input name="token" type="password" required autoComplete="off" spellCheck={false} maxLength={512} aria-label="Token" disabled={pending} className={inputClass} placeholder="Dán token (không hiển thị lại)" />
+          <button type="submit" disabled={pending} className={buttonClass.primary}>{pending ? "Đang lưu…" : "Lưu token"}</button>
+        </form>
+      ) : null}
+      <Msg state={state.error || state.message ? state : note} />
+    </div>
+  );
+}
+
+export function ChannelManager({ workspaceId, hubId, channels, groups, canManage, keyConfigured, page, hasMore, platform, groupId }: {
+  workspaceId: string; hubId: string; channels: Channel[]; groups: ChannelGroup[]; canManage: boolean; keyConfigured: boolean;
+  page: number; hasMore: boolean; platform: Platform | null; groupId: string | null;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [target, setTarget] = useState("");
+  const [bulk, setBulk] = useState<ChannelActionState>({});
+  const [busy, start] = useTransition();
+  const base = `/w/${workspaceId}/hubs/${hubId}/channels`;
+  const href = (p: number, pf = platform, g = groupId) => {
+    const q = new URLSearchParams();
+    if (p > 1) q.set("page", String(p));
+    if (pf) q.set("platform", pf);
+    if (g) q.set("group", g);
+    const s = q.toString();
+    return s ? `${base}?${s}` : base;
+  };
+  const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length >= 100 ? s : [...s, id]));
+  const run = (fn: () => Promise<ChannelActionState>) => start(async () => { const r = await fn(); setBulk(r); if (r.ok) setSelected([]); });
+  const activeGroups = groups.filter((g) => g.status === "active");
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <div className="flex flex-wrap items-center gap-2" data-testid="channel-filters">
+          <Link href={href(1, null)} className={platform ? buttonClass.secondary : buttonClass.primary}>Tất cả</Link>
+          {(Object.keys(PLATFORM_LABEL) as Platform[]).map((p) => (
+            <Link key={p} href={href(1, p)} className={platform === p ? buttonClass.primary : buttonClass.secondary}>{PLATFORM_LABEL[p]}</Link>))}
+          {groupId ? <Link href={href(1, platform, null)} className={buttonClass.ghost}>Bỏ lọc nhóm</Link> : null}
+        </div>
+        {channels.length === 0 ? <p className="mt-4 text-sm text-slate-600" data-testid="channel-empty">Chưa có kênh nào{platform || groupId ? " khớp bộ lọc" : ""}.</p> : (
+          <ul className="mt-3 min-w-0 divide-y divide-slate-100" data-testid="channel-list">
+            {channels.map((c) => (
+              <li key={c.id} className="min-w-0 py-3" data-testid="channel-item" data-channel-id={c.id}>
+                <div className="flex items-start gap-3">
+                  {canManage ? <input type="checkbox" className="mt-1 h-4 w-4" aria-label={`Chọn ${c.name}`} checked={selected.includes(c.id)} onChange={() => toggle(c.id)} /> : null}
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{c.name}</span>
+                      <Badge tone="indigo">{PLATFORM_LABEL[c.platform]}</Badge>
+                      <Badge tone="neutral">{c.status === "archived" ? "Đã lưu trữ" : "Đang tắt"}</Badge>
+                      {healthBadge(c)}
+                    </p>
+                    <p className="text-xs text-slate-500 [overflow-wrap:anywhere]">Mã kênh: {c.targetRef} · Token: {c.credentialStatus === "active" ? `đã lưu (v${c.credentialVersion})` : c.credentialStatus === "revoked" ? "đã thu hồi" : "chưa có"}</p>
+                    {c.credentialStatus === "active" && c.healthStatus !== "unknown" ? (
+                      <p className="text-xs text-slate-500" data-testid="channel-health-detail">
+                        Danh tính: {c.identityStatus === "ok" ? "đọc được" : "lỗi"} · Kênh: {c.targetStatus === "ok" ? "đọc được" : "lỗi"} ·
+                        Quyền đăng: {c.publishPermission === "indicated" ? "nền tảng cho thấy có" : c.publishPermission === "denied" ? "chưa có" : "chưa xác minh"}
+                      </p>) : null}
+                    {canManage && c.status === "active" ? <CredentialForm workspaceId={workspaceId} hubId={hubId} channel={c} keyConfigured={keyConfigured} /> : null}
+                  </div>
+                </div>
+              </li>))}
+          </ul>)}
+        <nav className="mt-3 flex items-center justify-between text-sm" aria-label="Phân trang" data-testid="channel-pagination">
+          {page > 1 ? <Link href={href(page - 1)} className={buttonClass.secondary}>Trang trước</Link> : <span />}
+          <span className="text-xs text-slate-500">Trang {page}</span>
+          {hasMore ? <Link href={href(page + 1)} className={buttonClass.secondary} data-testid="channel-next">Trang sau</Link> : <span />}
+        </nav>
+        {canManage && channels.length > 0 ? (
+          <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:flex-wrap sm:items-center" data-testid="channel-bulk">
+            <span className="text-xs text-slate-500">Đã chọn {selected.length}/100 (trên trang này)</span>
+            <button type="button" className={buttonClass.warning} disabled={busy || selected.length === 0} onClick={() => run(() => bulkChannelsAction(workspaceId, hubId, selected, "archived"))}>Lưu trữ đã chọn</button>
+            <button type="button" className={buttonClass.secondary} disabled={busy || selected.length === 0} onClick={() => run(() => bulkChannelsAction(workspaceId, hubId, selected, "active"))}>Khôi phục đã chọn</button>
+            <select aria-label="Nhóm" className={`${inputClass} sm:w-56`} value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">Chọn nhóm…</option>
+              {activeGroups.map((g) => <option key={g.id} value={g.id}>{g.name}{g.platform ? ` · ${PLATFORM_LABEL[g.platform]}` : ""}</option>)}
+            </select>
+            <button type="button" className={buttonClass.secondary} disabled={busy || selected.length === 0 || !target} onClick={() => run(() => groupMembersAction(workspaceId, hubId, target, selected, "add"))}>Thêm vào nhóm</button>
+            <button type="button" className={buttonClass.secondary} disabled={busy || selected.length === 0 || !target} onClick={() => run(() => groupMembersAction(workspaceId, hubId, target, selected, "remove"))}>Bỏ khỏi nhóm</button>
+            <Msg state={bulk} />
+          </div>) : null}
+      </Card>
+
+      <Card>
+        <h2 className="text-base font-semibold text-slate-900">Nhóm kênh</h2>
+        {groups.length === 0 ? <p className="mt-2 text-sm text-slate-600">Chưa có nhóm nào.</p> : (
+          <ul className="mt-2 flex flex-wrap gap-2" data-testid="group-list">
+            {groups.map((g) => (
+              <li key={g.id}><Link href={href(1, platform, g.id)} className={groupId === g.id ? buttonClass.primary : buttonClass.secondary}>
+                {g.name}{g.platform ? ` · ${PLATFORM_LABEL[g.platform]}` : ""}{g.brand ? ` · ${g.brand}` : ""}{g.status === "archived" ? " (lưu trữ)" : ""}</Link></li>))}
+          </ul>)}
+        {canManage ? <GroupForm workspaceId={workspaceId} hubId={hubId} /> : null}
+      </Card>
+
+      {canManage ? <Card><h2 className="mb-3 text-base font-semibold text-slate-900">Thêm kênh</h2><CreateChannelForm workspaceId={workspaceId} hubId={hubId} /></Card>
+        : <p className="text-xs text-slate-500">Bạn chỉ có quyền xem kênh của HUB này.</p>}
+    </div>
+  );
+}
+
+function GroupForm({ workspaceId, hubId }: { workspaceId: string; hubId: string }) {
+  const [state, action, pending] = useActionState<ChannelActionState, FormData>((p, fd) => createGroupAction(workspaceId, hubId, p, fd), {});
+  return (
+    <form action={action} className="mt-3 grid gap-2 sm:grid-cols-4" data-testid="group-create-form" key={state.ok ? "done" : "form"}>
+      <input name="name" required maxLength={100} aria-label="Tên nhóm" placeholder="Tên nhóm" className={inputClass} disabled={pending} />
+      <select name="platform" aria-label="Nền tảng nhóm" className={inputClass} disabled={pending} defaultValue="">
+        <option value="">Mọi nền tảng</option>
+        {(Object.keys(PLATFORM_LABEL) as Platform[]).map((p) => <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}
+      </select>
+      <input name="brand" maxLength={100} aria-label="Thương hiệu" placeholder="Thương hiệu (tuỳ chọn)" className={inputClass} disabled={pending} />
+      <button type="submit" disabled={pending} className={buttonClass.secondary}>{pending ? "Đang tạo…" : "Tạo nhóm"}</button>
+      <div className="sm:col-span-4"><Msg state={state} /></div>
+    </form>
+  );
+}
+
+export function AccessManager({ workspaceId, hubId, members }: { workspaceId: string; hubId: string; members: { userId: string; label: string; role: "viewer" | "manager" | null }[] }) {
+  const [state, setState] = useState<ChannelActionState>({});
+  const [busy, start] = useTransition();
+  const run = (fn: () => Promise<ChannelActionState>) => start(async () => setState(await fn()));
+  return (
+    <div className="space-y-3" data-testid="hub-access">
+      <div>
+        <h2 className="text-base font-semibold text-slate-900">Quyền truy cập HUB</h2>
+        <p className="text-xs text-slate-500">Chủ sở hữu và Quản trị viên quản lý mọi HUB. Thành viên khác chỉ xem hoặc quản lý kênh của HUB này khi được cấp quyền tại đây; mặc định là không có quyền.</p>
+      </div>
+      {members.length === 0 ? <p className="text-sm text-slate-600">Không có thành viên thường nào để cấp quyền.</p> : (
+        <ul className="divide-y divide-slate-100">
+          {members.map((m) => (
+            <li key={m.userId} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between" data-testid="access-item">
+              <span className="min-w-0 text-sm text-slate-800 [overflow-wrap:anywhere]">{m.label} <Badge tone={m.role ? "indigo" : "neutral"}>{m.role === "manager" ? "Quản lý kênh" : m.role === "viewer" ? "Chỉ xem" : "Không có quyền"}</Badge></span>
+              <span className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy} className={buttonClass.secondary} onClick={() => run(() => grantAccessAction(workspaceId, hubId, m.userId, "viewer"))}>Chỉ xem</button>
+                <button type="button" disabled={busy} className={buttonClass.secondary} onClick={() => run(() => grantAccessAction(workspaceId, hubId, m.userId, "manager"))}>Quản lý kênh</button>
+                {m.role ? <button type="button" disabled={busy} className={buttonClass.danger} onClick={() => run(() => revokeAccessAction(workspaceId, hubId, m.userId))}>Thu hồi</button> : null}
+              </span>
+            </li>))}
+        </ul>)}
+      <Msg state={state} />
+    </div>
+  );
+}
