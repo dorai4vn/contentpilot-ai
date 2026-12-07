@@ -1,0 +1,70 @@
+name: Database backup
+
+# Manual validation first. Enable weekly schedule only after the first encrypted
+# backup has been verified and uploaded to the approved Drive folder.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contentpilot-production-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Dump and verify encrypted backup
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${SUPABASE_DB_URL:?Missing database secret}"
+          : "${BACKUP_ENCRYPTION_PASSWORD:?Missing encryption secret}"
+          # Do not print or expose the connection string. Reject wrong project/transaction pooler.
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          ref = "cbhkwttzxmmydzrspgme"
+          try:
+              u = urlsplit(os.environ["SUPABASE_DB_URL"])
+              direct = u.hostname == f"db.{ref}.supabase.co"
+              pooler = (u.hostname or "").endswith(".pooler.supabase.com") and (u.username or "").endswith("." + ref)
+              assert u.scheme in ("postgres", "postgresql") and (direct or pooler) and (u.port or 5432) == 5432
+          except Exception:
+              raise SystemExit("Database URL must target ContentPilot production via direct or session-pooler port 5432.")
+          PY
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          out="$RUNNER_TEMP/encrypted-backup"
+          mkdir -p "$out"
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          name="contentpilot-ai-${stamp}-${GITHUB_RUN_ID}.dump.gpg"
+          docker pull postgres:17
+          # No checkout, no third-party repository scripts, no SQL writes.
+          docker run --rm -e SUPABASE_DB_URL -e PGSSLMODE=require --entrypoint sh postgres:17 -c 'exec pg_dump --format=custom --dbname="$SUPABASE_DB_URL"' > "$tmp/database.dump"
+          test -s "$tmp/database.dump"
+          docker run --rm -i postgres:17 pg_restore --list < "$tmp/database.dump" > /dev/null
+          original="$(sha256sum "$tmp/database.dump" | cut -d' ' -f1)"
+          printf '%s\n' "$BACKUP_ENCRYPTION_PASSWORD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --cipher-algo AES256 --symmetric --output "$out/$name" "$tmp/database.dump"
+          decrypted="$(printf '%s\n' "$BACKUP_ENCRYPTION_PASSWORD" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 --decrypt "$out/$name" | sha256sum | cut -d' ' -f1)"
+          test "$original" = "$decrypted"
+          (cd "$out" && sha256sum "$name" > "$name.sha256" && sha256sum -c "$name.sha256")
+          echo "Encrypted dump created; archive catalog and decryption round-trip verified."
+      - name: Upload encrypted artifact only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contentpilot-db-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/encrypted-backup/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Cleanup
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/encrypted-backup"
