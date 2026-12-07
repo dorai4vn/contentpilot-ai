@@ -200,7 +200,12 @@ async function signUp(browser, label, options = {}) {
     console.log("1. Owner creates a HUB");
     await owner.page.goto(settings);
     check(await shown(owner.page.locator(tid("hub-management"))), "Settings shows 'Quản lý HUB'");
-    check((await owner.page.locator(tid("hub-access-note")).textContent()).includes("chưa phải ranh giới phân quyền"), "access note is honest (workspace-level, HUB not a per-HUB boundary)");
+    check((await owner.page.locator(tid("hub-management")).locator("h2").first().textContent()) === "Quản lý HUB", "exact approved title 'Quản lý HUB'");
+    check((await owner.page.locator(tid("hub-new-note")).textContent()) === "HUB mới chưa được cấu hình kênh và đăng bài tự động.", "exact approved new-HUB note");
+    const accessNote = (await owner.page.locator(tid("hub-access-note")).textContent()) ?? "";
+    check(accessNote.includes("Chủ sở hữu và Quản trị viên quản lý mọi HUB") && accessNote.includes("khi được cấp quyền riêng cho HUB đó") && accessNote.includes("Football và Content Studio hiện có vẫn theo quyền của không gian làm việc"), "access note: per-HUB grants for CP04 data only; Football/Content Studio stay workspace-level (honest scope)");
+    check((await owner.page.locator('[data-testid="hub-create-form"] input[name="name"]').getAttribute("placeholder")) === "Ví dụ: eSports, Showbiz, Phim ảnh", "approved name placeholder");
+    check((await owner.page.locator('[data-testid="hub-create-form"] input[name="slug"]').getAttribute("placeholder")) === "Tự động tạo từ tên HUB", "approved slug placeholder (slug optional)");
     const longName = "HUB " + "Tennis-rất-dài ".repeat(6).trim(); // < 100 chars
     const longDesc = "Mô tả " + "rấtdàikhôngkhoảngtrắng".repeat(20);
     await owner.page.fill('[data-testid="hub-create-form"] input[name="name"]', longName);
@@ -237,7 +242,7 @@ async function signUp(browser, label, options = {}) {
     await owner.page.locator(tid(`nav-hub-${hubId}`)).click();
     await owner.page.waitForURL(new RegExp(`/hubs/${hubId}$`));
     const detail = (await owner.page.locator(tid("hub-inert-state")).textContent()) ?? "";
-    check(/Off/.test(detail) && /Không kế thừa/.test(detail), "detail shows Off / no inherited credential (no fabricated KPI)");
+    check(/Đang hoạt động/.test(detail) && /Chưa bật/.test(detail) && !/\d+\s*(bài|kênh|%)/.test(detail), "detail shows 'Đang hoạt động' + Auto Post 'Chưa bật' (no fabricated KPI)");
     check(await noHorizontalOverflow(owner.page), "detail: no horizontal overflow with long text (desktop)");
     if (SHOTS) await owner.page.screenshot({ path: `${SHOTS}/hub-detail-desktop-light.png`, fullPage: true });
 
@@ -298,6 +303,178 @@ async function signUp(browser, label, options = {}) {
       sensitive: ["Tennis Pro", longName],
       dbDenied: () => rlsCount(outsider.id, `select count(*) from public.hubs where workspace_id = ${q(foreignWs)} and id = ${q(hubId)}`) === "0",
     });
+
+    console.log("8. CP04 channels, groups, credentials, per-HUB access (dummy data; no platform call, no send)");
+    const chUrl = `${BASE_URL}/w/${ws}/hubs/${golfId}/channels`;
+    const archivedChUrl = `${BASE_URL}/w/${ws}/hubs/${hubId}/channels`;
+    const DUMMY_TOKEN = `dummy-e2e-token-${stamp}-NOT-A-REAL-SECRET`;
+    const destBefore = sql(`select count(*) from public.publishing_destinations where workspace_id = ${q(ws)}`);
+    const channelCount = () => Number(sql(`select count(*) from public.social_channels where hub_id = ${q(golfId)}`));
+    const until = async (fn, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise((r) => setTimeout(r, 250)); } return false; };
+    const channelRow = (page, id) => page.locator(`${tid("channel-item")}[data-channel-id="${id}"]`);
+    await owner.page.setViewportSize({ width: 1280, height: 900 });
+    await owner.page.goto(settings);
+    const golfItem = owner.page.locator(`${tid("hub-item")}[data-hub-id="${golfId}"]`);
+    check(await shown(golfItem.locator("text=HUB đang hoạt động")) && (await golfItem.locator("text=Auto Post: chưa bật").count()) === 1, "HUB card: separate badges 'HUB đang hoạt động' and 'Auto Post: chưa bật'");
+    check(!((await golfItem.textContent()) ?? "").includes("golf"), "HUB card does not show the slug");
+    await golfItem.locator(tid("hub-channels-link")).click();
+    await owner.page.waitForURL(new RegExp(`/hubs/${golfId}/channels$`));
+    check(await shown(owner.page.locator(tid("channels-title"))), "owner opens the HUB channels page from Settings ('Kênh')");
+    check(await shown(owner.page.locator(tid("channel-empty"))), "new HUB starts with no channels");
+    check(await shown(owner.page.locator(tid("hub-access"))), "owner sees the HUB access manager");
+
+    const addChannel = async (platform, name, target) => {
+      const form = owner.page.locator(tid("channel-create-form"));
+      await form.locator('select[name="platform"]').selectOption(platform);
+      await form.locator('input[name="name"]').fill(name);
+      await form.locator('input[name="targetRef"]').fill(target);
+      await form.locator('button[type="submit"]').click();
+    };
+    await addChannel("telegram", "Kênh Tin nhanh", "12345");
+    check(await shown(owner.page.locator('[role="alert"]', { hasText: "-100" })) && channelCount() === 0, "invalid Telegram target rejected by validation (nothing stored)");
+    await addChannel("telegram", "Kênh Tin nhanh", "-1001234567890");
+    await owner.page.locator(tid("channel-item")).filter({ hasText: "Kênh Tin nhanh" }).first().waitFor({ timeout: 15000 });
+    await addChannel("discord", "Discord Chat", "123456789012345678");
+    await owner.page.locator(tid("channel-item")).filter({ hasText: "Discord Chat" }).first().waitFor({ timeout: 15000 });
+    await addChannel("facebook", "FB " + "Pagerấtdài".repeat(9), "1234567890");
+    await owner.page.locator(tid("channel-item")).filter({ hasText: "Pagerấtdài" }).first().waitFor({ timeout: 15000 });
+    check(channelCount() === 3, "3 channels created in the HUB (telegram, discord, facebook)");
+    check(sql(`select count(*) from public.social_channels where hub_id = ${q(golfId)} and (enabled or status <> 'active' or credential_status <> 'none')`) === "0", "new channels are disabled (enabled=false), active, without credential");
+    await addChannel("telegram", "Trùng", "-1001234567890");
+    check(await shown(owner.page.locator('[role="alert"]', { hasText: "đã tồn tại" })) && channelCount() === 3, "duplicate channel => generic error, nothing stored");
+    check(sql(`select count(*) from public.publishing_destinations where workspace_id = ${q(ws)}`) === destBefore, "channels created zero publishing_destinations (not wired to the publisher)");
+
+    // Credential: dummy token, encrypted at rest, never shown again.
+    const tgId = sql(`select id from public.social_channels where hub_id = ${q(golfId)} and platform = 'telegram'`);
+    const tgRow = channelRow(owner.page, tgId);
+    await tgRow.locator(tid("credential-open")).click();
+    await tgRow.locator('input[name="token"]').fill(DUMMY_TOKEN);
+    check((await tgRow.locator('input[name="token"]').getAttribute("type")) === "password", "token input is masked (type=password)");
+    await tgRow.locator(`${tid("credential-form")} button[type="submit"]`).click();
+    check(await shown(owner.page.locator("text=Đã lưu token")), "dummy token saved (success message)");
+    const cred = sql(`select c.version || '|' || (c.ciphertext is not null) || '|' || (position(${q(DUMMY_TOKEN)} in c.ciphertext) = 0) || '|' || s.credential_status from public.channel_credentials c join public.social_channels s on s.id = c.channel_id where c.channel_id = ${q(tgId)}`);
+    check(cred === "1|true|true|active", `credential stored as ciphertext (no plaintext), version 1, status active (db: ${cred})`);
+    await owner.page.goto(chUrl);
+    check(await shown(channelRow(owner.page, tgId).filter({ hasText: "đã lưu (v1)" })), "UI shows only 'đã lưu (v1)' for the token");
+    check(!(await owner.page.content()).includes(DUMMY_TOKEN), "token is never rendered back into the page");
+    // Rotate, then revoke.
+    await channelRow(owner.page, tgId).locator(tid("credential-open")).click();
+    await channelRow(owner.page, tgId).locator('input[name="token"]').fill(`${DUMMY_TOKEN}-rotated`);
+    await channelRow(owner.page, tgId).locator(`${tid("credential-form")} button[type="submit"]`).click();
+    await channelRow(owner.page, tgId).filter({ hasText: "đã lưu (v2)" }).waitFor({ timeout: 15000 });
+    check(sql(`select version from public.channel_credentials where channel_id = ${q(tgId)}`) === "2", "rotation bumps the credential version to 2");
+    await channelRow(owner.page, tgId).locator(tid("credential-revoke")).click();
+    await channelRow(owner.page, tgId).filter({ hasText: "đã thu hồi" }).waitFor({ timeout: 15000 });
+    check(sql(`select (ciphertext is null)::text || '|' || (revoked_at is not null)::text from public.channel_credentials where channel_id = ${q(tgId)}`) === "true|true", "revocation wipes the ciphertext and keeps the metadata row");
+    // The health-check button is deliberately NOT clicked: it performs real GET requests to platform APIs (see CP04 doc, gaps).
+
+    // Groups, filters, bulk, pagination.
+    const grp = owner.page.locator(tid("group-create-form"));
+    await grp.locator('input[name="name"]').fill("Nhóm Telegram");
+    await grp.locator('select[name="platform"]').selectOption("telegram");
+    await grp.locator('button[type="submit"]').click();
+    await owner.page.locator(tid("group-list")).locator("text=Nhóm Telegram").first().waitFor({ timeout: 15000 });
+    check(sql(`select count(*) from public.channel_groups where hub_id = ${q(golfId)} and platform = 'telegram'`) === "1", "group created");
+    await owner.page.goto(chUrl);
+    await channelRow(owner.page, tgId).locator('input[type="checkbox"]').check();
+    await owner.page.locator(`${tid("channel-bulk")} select`).selectOption({ label: "Nhóm Telegram · Telegram" });
+    await owner.page.locator(`${tid("channel-bulk")} button`, { hasText: "Thêm vào nhóm" }).click();
+    check(await shown(owner.page.locator("text=Đã cập nhật 1 kênh trong nhóm")), "bulk: add 1 channel to group");
+    check(sql(`select count(*) from public.channel_group_members where channel_id = ${q(tgId)}`) === "1", "group membership stored");
+    // A Discord channel cannot join a Telegram group (database rule): generic error, nothing stored.
+    const dcId = sql(`select id from public.social_channels where hub_id = ${q(golfId)} and platform = 'discord'`);
+    await owner.page.goto(chUrl);
+    await channelRow(owner.page, dcId).locator('input[type="checkbox"]').check();
+    await owner.page.locator(`${tid("channel-bulk")} select`).selectOption({ label: "Nhóm Telegram · Telegram" });
+    await owner.page.locator(`${tid("channel-bulk")} button`, { hasText: "Thêm vào nhóm" }).click();
+    check(await shown(owner.page.locator(`${tid("channel-bulk")} [role="alert"]`)) && sql(`select count(*) from public.channel_group_members where channel_id = ${q(dcId)}`) === "0", "platform mismatch is refused (generic error, nothing stored)");
+    await owner.page.goto(`${chUrl}?platform=discord`);
+    check((await owner.page.locator(tid("channel-item")).count()) === 1 && await shown(owner.page.locator(tid("channel-item")).filter({ hasText: "Discord Chat" })), "platform filter shows only Discord");
+    await owner.page.goto(`${chUrl}?platform=not-a-platform&page=-5&group=nope`);
+    check(await shown(owner.page.locator(tid("channel-list"))), "tampered query params are ignored (no crash)");
+    // Pagination: 21 more channels by SQL (local disposable DB), page size is 20.
+    sql(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) select ${q(ws)}, ${q(golfId)}, 'discord', 'Bulk ' || g, (900000 + g)::text from generate_series(1, 21) g`);
+    await owner.page.goto(chUrl);
+    check((await owner.page.locator(tid("channel-item")).count()) === 20 && await shown(owner.page.locator(tid("channel-next"))), "pagination: 20 per page with 'Trang sau'");
+    await owner.page.locator(tid("channel-next")).click();
+    await owner.page.waitForURL(/page=2/);
+    check(await shown(owner.page.locator(tid("channel-item"))) && (await owner.page.locator(tid("channel-item")).count()) === channelCount() - 20, "page 2 lists the remainder");
+    sql(`delete from public.social_channels where hub_id = ${q(golfId)} and name like 'Bulk %'`);
+    // Bulk archive (rows are kept).
+    await owner.page.goto(chUrl);
+    await channelRow(owner.page, dcId).locator('input[type="checkbox"]').check();
+    await owner.page.locator(`${tid("channel-bulk")} button`, { hasText: "Lưu trữ đã chọn" }).click();
+    check(await until(() => sql(`select status from public.social_channels where id = ${q(dcId)}`) === "archived"), "bulk archive keeps the row (status archived)");
+
+    // Per-HUB access: a plain member with no grant is denied (fail closed).
+    await expectDenied(member, "member", chUrl, "member WITHOUT a grant gets a denial for the HUB channels page", {
+      sensitive: ["Kênh Tin nhanh", "Discord Chat", "Pagerấtdài"],
+      dbDenied: () => rlsCount(member.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0" && rlsCount(member.id, `select count(*) from public.channel_credentials where hub_id = ${q(golfId)}`) === "0",
+    });
+    await member.page.goto(`${BASE_URL}/w/${ws}/hubs/${golfId}`);
+    check((await member.page.locator(tid("hub-channels-link")).count()) === 0, "member without a grant sees no channels link on the HUB page");
+    // Owner grants viewer.
+    const accessItem = owner.page.locator(tid("access-item"));
+    const grantRole = () => sql(`select coalesce((select role from public.hub_members where hub_id = ${q(golfId)} and user_id = ${q(member.id)}), 'none')`);
+    await owner.page.goto(chUrl);
+    check((await accessItem.count()) === 1, "access manager lists exactly the ordinary member");
+    await accessItem.locator("button", { hasText: "Chỉ xem" }).click();
+    check(await until(() => grantRole() === "viewer"), "grant 'viewer' stored");
+    await member.page.goto(chUrl);
+    check(await shown(member.page.locator(tid("channel-list"))) && await shown(member.page.locator("text=Bạn chỉ có quyền xem kênh của HUB này")), "viewer reads the channel list with a read-only notice");
+    check((await member.page.locator(tid("channel-create-form")).count()) === 0 && (await member.page.locator(tid("credential-open")).count()) === 0 && (await member.page.locator(tid("hub-access")).count()) === 0, "viewer: no create/credential/access controls");
+    check(rlsCount(member.id, `select count(*) from public.channel_credentials where hub_id = ${q(golfId)}`) === "0", "viewer cannot read credentials via RLS (0 rows)");
+    check(!(await member.page.content()).includes(DUMMY_TOKEN), "viewer page does not contain any token");
+    // The grant is HUB-specific: it does not open another HUB (here the archived Tennis HUB).
+    await expectDenied(member, "member", archivedChUrl, "grant on one HUB does not extend to another HUB", {
+      sensitive: ["Tennis Pro"],
+      dbDenied: () => rlsCount(member.id, `select count(*) from public.social_channels where hub_id = ${q(hubId)}`) === "0",
+    });
+    // Upgrade to manager.
+    await owner.page.goto(chUrl);
+    await accessItem.locator("button", { hasText: "Quản lý kênh" }).click();
+    check(await until(() => grantRole() === "manager"), "grant upgraded to 'manager'");
+    await member.page.goto(chUrl);
+    check(await shown(member.page.locator(tid("channel-create-form"))), "manager sees the create-channel form");
+    check((await member.page.locator(tid("hub-access")).count()) === 0, "manager of one HUB cannot manage HUB access (Owner/Admin only)");
+    // Revoke => denied again.
+    await owner.page.goto(chUrl);
+    await accessItem.locator("button", { hasText: "Thu hồi" }).click();
+    check(await until(() => grantRole() === "none"), "revoke removes the grant");
+    await expectDenied(member, "member", chUrl, "after revoke the member is denied again", {
+      sensitive: ["Kênh Tin nhanh"],
+      dbDenied: () => rlsCount(member.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0",
+    });
+    // Cross-workspace and archived HUB.
+    await expectDenied(outsider, "outsider", chUrl, "user of another workspace gets 404 for the channels page");
+    await expectDenied(outsider, "outsider", `${BASE_URL}/w/${foreignWs}/hubs/${golfId}/channels`, "own workspace + foreign HUB id => channels denied", {
+      sensitive: ["Kênh Tin nhanh"],
+      dbDenied: () => rlsCount(outsider.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0",
+    });
+    await expectDenied(owner, "owner", archivedChUrl, "even the Owner gets a denial for an ARCHIVED HUB's channels", {
+      sensitive: ["Tennis Pro"],
+      dbDenied: () => rlsCount(owner.id, `select count(*) from public.social_channels where hub_id = ${q(hubId)}`) === "0",
+    });
+    check(sql(`select count(*) from public.publishing_destinations where workspace_id = ${q(ws)}`) === destBefore, "CP04 flows still created zero publishing_destinations");
+
+    console.log("8b. Channels page responsive + theme (desktop/mobile x Light/Dark)");
+    for (const [label, size] of [["desktop", { width: 1280, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
+      await owner.page.setViewportSize(size);
+      for (const theme of ["light", "dark"]) {
+        await owner.page.goto(settings);
+        await shown(owner.page.locator(tid("theme-control")));
+        await owner.page.selectOption(tid("theme-control"), theme);
+        await owner.page.goto(chUrl);
+        check(await shown(owner.page.locator(tid("channel-list"))), `${label}/${theme}: channels page renders`);
+        check((await hasDark(owner.page)) === (theme === "dark"), `${label}/${theme}: theme persists on the channels page`);
+        check(await noHorizontalOverflow(owner.page), `${label}/${theme}: no horizontal overflow on the channels page (long unbroken name)`);
+        check(await owner.page.locator(`${tid("channel-create-form")} button[type="submit"]`).isVisible(), `${label}/${theme}: primary action visible`);
+        if (SHOTS) await owner.page.screenshot({ path: `${SHOTS}/hub-channels-${label}-${theme}.png`, fullPage: true });
+      }
+    }
+    await owner.page.goto(settings);
+    await owner.page.selectOption(tid("theme-control"), "system");
+    await owner.page.setViewportSize({ width: 1280, height: 900 });
 
     console.log("7. Responsive + theme (desktop/mobile x Light/Dark)");
     await owner.page.goto(settings);

@@ -55,6 +55,8 @@ export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$SUPABASE_KEY"
 export OPENAI_API_KEY="sk-test-local-dummy-00000000000000000000"
 export OPENAI_MODEL="test-model"
 export OPENAI_BASE_URL="http://127.0.0.1:9/v1"
+# CP04: throw-away local-only 32-byte key (all zero bytes, base64) so the channel credential form is enabled. E2E tokens are dummies.
+export CHANNEL_CREDENTIAL_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 # Fixed local-only ids so the Automation page (FN08) is available to the automation-qa suite.
 export SPORTS_NEWS_WORKSPACE_ID="7c000000-0000-4000-8000-000000000001"
 export SPORTS_NEWS_PROJECT_ID="7c100000-0000-4000-8000-000000000001"
