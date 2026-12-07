@@ -1,9 +1,11 @@
 name: Database backup
 
-# Manual validation first. Enable weekly schedule only after the first encrypted
-# backup has been verified and uploaded to the approved Drive folder.
+# Weekly backup: Saturday 09:00 Singapore time (01:00 UTC).
+# End-to-end encrypted backup + Drive readback passed in run 47826425790.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 1 * * 6'
 
 permissions:
   contents: read
