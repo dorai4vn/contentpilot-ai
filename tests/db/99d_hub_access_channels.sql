@@ -194,7 +194,7 @@ select pg_temp.check_mode((select count(*) from public.social_channels where cre
 -- 11. inert guarantees: channels are not destinations and touch no automation
 select pg_temp.check_mode((select count(*) from public.publishing_destinations) = :dest0, 'channels create/alter no publishing destination (legacy destinations untouched)');
 select pg_temp.check_mode((select count(*) from contentpilot_private.sports_automation_modes) = :modes0, 'creating HUBs and channels adds no automation row');
-select pg_temp.check_mode((select count(*) from public.hubs where inert) = 3, 'HUBs stay inert');
+select pg_temp.check_mode((select count(*) = 3 and bool_and(inert) from public.hubs where id in (:'hub_a', :'hub_b', :'hub_f')), 'the three CP04-created HUBs (including the archived one) stay inert');
 
 -- 12. bounded: per-HUB channel cap (1000)
 insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref)
