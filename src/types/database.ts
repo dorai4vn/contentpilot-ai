@@ -233,6 +233,26 @@ export type Database = {
           },
         ];
       };
+      hubs: {
+        Row: {
+          id: string;
+          workspace_id: string;
+          project_id: string;
+          name: string;
+          slug: string;
+          description: string | null;
+          status: "active" | "archived";
+          inert: boolean;
+          created_by: string | null;
+          archived_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        // Read-only for API roles: every write goes through create_hub / update_hub / archive_hub (Owner/Admin).
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       content_posts: {
         Row: ContentPostRow;
         // Only these columns are granted to `authenticated` for INSERT.
@@ -601,6 +621,18 @@ export type Database = {
       has_workspace_role: {
         Args: { p_workspace_id: string; p_roles: WorkspaceRole[] };
         Returns: boolean;
+      };
+      create_hub: {
+        Args: { p_workspace_id: string; p_name: string; p_slug: string; p_description?: string | null };
+        Returns: string;
+      };
+      update_hub: {
+        Args: { p_workspace_id: string; p_hub_id: string; p_name: string; p_description?: string | null };
+        Returns: undefined;
+      };
+      archive_hub: {
+        Args: { p_workspace_id: string; p_hub_id: string };
+        Returns: undefined;
       };
       update_content_post: {
         Args: {

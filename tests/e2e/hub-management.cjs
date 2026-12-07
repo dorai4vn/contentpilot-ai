@@ -1,0 +1,339 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+/**
+ * CP03 Settings & HUB management in a real browser against a LOCAL app and a LOCAL, disposable Supabase stack.
+ * Owner: create / edit / archive (with confirmation) a HUB, sidebar entry, detail page, active vs archived routes.
+ * Member + foreign-workspace user: denial. Desktop/mobile x Light/Dark, long text overflow, keyboard focus.
+ * Direct SQL is used only for memberships, to read stored state and to seed one legacy "Football" project.
+ * REFUSES to run unless BASE_URL and LOCAL_DB_URL are localhost. No OpenAI, no RSS, no sends.
+ *
+ *   npm run test:e2e:local -- hub-management
+ *   (or) BASE_URL=http://127.0.0.1:3100 LOCAL_DB_URL=postgresql://...@127.0.0.1:54322/postgres node tests/e2e/hub-management.cjs
+ */
+const { execFileSync } = require("node:child_process");
+const playwright = require("playwright");
+const { shown } = require("./lib/wait.cjs");
+const { createFirstWorkspace } = require("./lib/workspace.cjs");
+
+const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+const DB_URL = process.env.LOCAL_DB_URL || "";
+const SHOTS = process.env.SCREENSHOT_DIR || "";
+const LOCAL = /^(https?:\/\/|postgres(ql)?:\/\/[^@]*@)(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/;
+if (!LOCAL.test(BASE_URL) || !LOCAL.test(DB_URL)) {
+  console.error("Refusing to run: BASE_URL and LOCAL_DB_URL must both point to localhost / 127.0.0.1.");
+  process.exit(2);
+}
+
+const BROWSER = process.env.E2E_BROWSER || "chromium";
+if (!["chromium", "firefox", "webkit"].includes(BROWSER)) {
+  console.error("Refusing to run: E2E_BROWSER must be chromium, firefox or webkit.");
+  process.exit(2);
+}
+
+const stamp = Date.now();
+const PASSWORD = "e2e-password-123";
+let failures = 0;
+const browserErrors = []; // genuine, unexplained problems (pageerror, unexplained console errors)
+const pages = []; // [label, page] for failure screenshots
+const diag = { requests: [], consoleErrors: [], failed: [], responses: [], expectedDenials: [], pageErrors: [] };
+const CANCELLED = /abort|cancel|NS_BINDING_ABORTED|ERR_ABORTED/i;
+const check = (ok, message) => {
+  if (ok) console.log(`  ok - ${message}`);
+  else { failures += 1; console.log(`  FAIL - ${message}`); }
+};
+const sql = (query) => execFileSync("psql", [DB_URL, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-c", query], { encoding: "utf8" }).trim();
+const q = (v) => `'${String(v).replace(/'/g, "''")}'`;
+const tid = (id) => `[data-testid="${id}"]`;
+const hasDark = (page) => page.evaluate(() => document.documentElement.classList.contains("dark"));
+const noHorizontalOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+
+// Navigate to a URL that MUST be denied: verifies the target document response is 404 AND the denial UI is rendered,
+// then registers that exact (actor, url) so only its own "Failed to load resource ... 404" console line is excused.
+// Server-side denial evidence: the same visibility query as the app, run as the given user under RLS (authenticated role).
+const rlsCount = (userId, query) => {
+  // statements via stdin so psql prints every result regardless of server/client version (-c prints only the last on older psql)
+  const script = `begin;\nset local role authenticated;\nselect set_config('request.jwt.claims', '{"sub":"${userId}","role":"authenticated"}', true);\n${query};\nrollback;\n`;
+  const out = execFileSync("psql", [DB_URL, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"], { encoding: "utf8", input: script });
+  return out.split("\n").filter((l) => /^\d+$/.test(l.trim())).pop();
+};
+const DENIAL_UI = "text=/404|could not be found|không tìm thấy/i";
+const LEAK_TESTIDS = ["hub-title", "hub-inert-state", "hub-archived", "hub-page"];
+
+// Next.js App Router: notFound() before the response starts => HTTP 404; once the layout already streamed, the status stays 200
+// and the not-found UI replaces the content (next docs: not-found.md, "Calling notFound() after streaming has started").
+//  - default (strict): document status MUST be 404 (cross-workspace case).
+//  - streamed200 = { sensitive, dbDenied }: 200 is accepted ONLY with ALL of: final URL is the target, not-found UI rendered,
+//    no HUB title/detail/archived/sensitive text in DOM or HTML, and server-side RLS evidence that the row is invisible.
+async function expectDenied(actor, label, url, message, streamed200 = null) {
+  const response = await actor.page.goto(url);
+  const status = response ? response.status() : 0;
+  const rendered = await shown(actor.page.locator(DENIAL_UI));
+  let ok = response !== null && rendered;
+  let detail = `document status ${status}, denial rendered: ${rendered}`;
+  if (status === 404) {
+    // genuine HTTP 404
+  } else if (streamed200 && status === 200) {
+    const leaked = [];
+    for (const id of LEAK_TESTIDS) if ((await actor.page.locator(tid(id)).count()) > 0) leaked.push(id);
+    const html = await actor.page.content();
+    for (const needle of streamed200.sensitive || []) if (html.includes(needle)) leaked.push(`text:${needle}`);
+    const urlOk = actor.page.url() === url;
+    const noindex = /<meta[^>]+name="robots"[^>]+noindex/i.test(html);
+    const dbDenied = streamed200.dbDenied();
+    detail += `; streamed not-found (200 after headers committed): url=${urlOk}, noindex=${noindex}, leaked=[${leaked.join(",")}], db/RLS denied=${dbDenied}`;
+    ok = ok && urlOk && leaked.length === 0 && dbDenied;
+  } else {
+    ok = false;
+  }
+  check(ok, `${message} (${detail})`);
+  diag.expectedDenials.push({ label, url, at: Date.now(), consumed: false });
+}
+
+// Parse the target of a WebKit "<url> due to access control checks" message. WebKit may print a full URL or a slash-host form
+// ("/127.0.0.1:3100/w/<id>?_rsc=..."). The host:port MUST equal BASE_URL's host; the exact same-origin URL is reconstructed.
+function parseAccessControlTarget(text) {
+  const m = /([^\s"']+) due to access control checks/i.exec(text);
+  if (!m) return "";
+  const base = new URL(BASE_URL);
+  const raw = m[1].replace(/^https?:/i, "").replace(/^\/+/, "");
+  const slash = raw.indexOf("/");
+  const hostPart = slash === -1 ? raw : raw.slice(0, slash);
+  const rest = slash === -1 ? "/" : raw.slice(slash);
+  if (hostPart.toLowerCase() !== base.host.toLowerCase()) return "";
+  return `${base.origin}${rest}`;
+}
+const lifecycle = (target) => JSON.stringify({
+  requests: diag.requests.filter((r) => r.url === target),
+  responses: diag.responses.filter((r) => r.url === target).map((r) => ({ label: r.label, status: r.status, at: r.at })),
+  failed: diag.failed.filter((f) => f.url === target).map((f) => ({ label: f.label, failure: f.failure, at: f.at })),
+});
+
+// Classify console errors at the end, against network evidence. Nothing is matched by a generic regex alone.
+function classifyConsoleErrors() {
+  const origin = new URL(BASE_URL).origin;
+  // WebKit reports a cancelled same-origin RSC prefetch as a pageerror "<url> due to access control checks". Excused ONLY when that
+  // exact request has a requestfailed abort/cancel event and no HTTP >= 400 response; everything else stays fatal.
+  for (const e of diag.pageErrors) {
+    const target = parseAccessControlTarget(e.text);
+    if (target.startsWith(origin) && /[?&]_rsc=/.test(target)) {
+      const cancelled = diag.failed.some((f) => f.label === e.label && f.url === target && CANCELLED.test(f.failure));
+      const httpError = diag.responses.some((r) => r.label === e.label && r.url === target && r.status >= 400);
+      if (cancelled && !httpError) { console.log(`  info - cancelled RSC request (pageerror, requestfailed abort) explained: ${e.label} ${target}`); continue; }
+      browserErrors.push(`${e.label}: pageerror ${e.text} [NOT explained: cancelled=${cancelled}, httpError=${httpError}, failures=${JSON.stringify(diag.failed.filter((f) => f.url === target).map((f) => f.failure))}, pageerror at=${e.at}, lifecycle=${lifecycle(target)}]`);
+      continue;
+    }
+    browserErrors.push(`${e.label}: pageerror ${e.text} [target not parsed as same-origin RSC request for ${BASE_URL}]`);
+  }
+  for (const e of diag.consoleErrors) {
+    const describe = `${e.label}: ${e.text}${e.url ? ` [resource ${e.url}]` : ""}`;
+    // (a) intentional denial: the browser's own resource line for the exact document URL, backed by a 404 navigation response, near the visit
+    const denial = diag.expectedDenials.find((d) => !d.consumed && d.label === e.label && e.url === d.url && /404/.test(e.text) && /Failed to load resource/i.test(e.text)
+      && diag.responses.some((r) => r.label === d.label && r.url === d.url && r.status === 404 && r.nav) && Math.abs(e.at - d.at) <= 30000);
+    if (denial) { denial.consumed = true; console.log(`  info - expected document 404 explained: ${e.label} ${e.url}`); continue; }
+    // (b) WebKit "due to access control checks" on a same-origin ?_rsc= prefetch: excused ONLY when that exact request has a
+    // requestfailed event with a cancellation reason and no HTTP >= 400 response was received for it.
+    const m = parseAccessControlTarget(e.text);
+    const target = m || e.url;
+    if (m && target.startsWith(origin) && /[?&]_rsc=/.test(target)) {
+      const cancelled = diag.failed.some((f) => f.label === e.label && f.url === target && CANCELLED.test(f.failure));
+      const httpError = diag.responses.some((r) => r.label === e.label && r.url === target && r.status >= 400);
+      if (cancelled && !httpError) { console.log(`  info - cancelled RSC request (requestfailed abort) explained: ${e.label} ${target}`); continue; }
+      browserErrors.push(`${describe} [NOT explained: cancelled=${cancelled}, httpError=${httpError}, failures=${JSON.stringify(diag.failed.filter((f) => f.url === target).map((f) => f.failure))}]`);
+      continue;
+    }
+    browserErrors.push(describe);
+  }
+  for (const d of diag.expectedDenials) if (!d.consumed) console.log(`  info - denial ${d.label} ${d.url}: no matching console line (browser-specific)`);
+  for (const f of diag.failed) if (!CANCELLED.test(f.failure)) browserErrors.push(`${f.label}: requestfailed ${f.url} (${f.failure})`);
+  for (const r of diag.responses) if (r.status >= 500) browserErrors.push(`${r.label}: HTTP ${r.status} ${r.url}`);
+}
+
+async function signUp(browser, label, options = {}) {
+  const context = await browser.newContext({ timezoneId: "Asia/Ho_Chi_Minh", locale: "en-GB", ...options });
+  const page = await context.newPage();
+  pages.push([label, page]);
+  // Track in-flight RSC (?_rsc=) requests so deliberate full navigations wait for them to settle instead of cancelling them.
+  const inflight = new Set();
+  let lastRscActivity = Date.now();
+  page.on("request", (r) => {
+    if (/[?&]_rsc=/.test(r.url())) { inflight.add(r); lastRscActivity = Date.now(); }
+    diag.requests.push({ label, url: r.url(), type: r.resourceType(), nav: r.isNavigationRequest(), at: Date.now() });
+  });
+  page.on("requestfinished", (r) => { inflight.delete(r); lastRscActivity = Date.now(); });
+  page.on("requestfailed", (r) => { inflight.delete(r); lastRscActivity = Date.now(); });
+  const realGoto = page.goto.bind(page);
+  page.goto = async (url, opts) => {
+    const deadline = Date.now() + 8000;
+    // Quiet window: zero in-flight alone can race a scheduled-but-unsent prefetch, so also require no RSC request
+    // start/finish/fail for 700ms before a deliberate full navigation.
+    while ((inflight.size > 0 || Date.now() - lastRscActivity < 700) && Date.now() < deadline) await new Promise((res) => setTimeout(res, 100));
+    return realGoto(url, opts);
+  };
+  page.on("pageerror", (e) => diag.pageErrors.push({ label, text: e.message, at: Date.now() }));
+  page.on("console", (m) => { if (m.type() === "error") diag.consoleErrors.push({ label, text: m.text(), url: m.location().url || "", at: Date.now() }); });
+  page.on("requestfailed", (r) => diag.failed.push({ label, url: r.url(), failure: r.failure()?.errorText || "", nav: r.isNavigationRequest(), at: Date.now() }));
+  page.on("response", (r) => diag.responses.push({ label, url: r.url(), status: r.status(), nav: r.request().isNavigationRequest(), at: Date.now() }));
+  const email = `hub-${label}-${stamp}@example.test`;
+  await page.goto(`${BASE_URL}/signup`);
+  await page.fill('input[name="email"]', email);
+  await page.fill('input[name="password"]', PASSWORD);
+  await page.click('button[type="submit"]');
+  await page.waitForURL(/\/dashboard/, { timeout: 20000 });
+  return { context, page, email, id: sql(`select id from auth.users where email = ${q(email)}`) };
+}
+
+(async () => {
+  console.log(`HUB management E2E against ${BASE_URL}`);
+  console.log(`Browser: ${BROWSER}`);
+  const browser = await playwright[BROWSER].launch({ executablePath: BROWSER === "chromium" ? process.env.CHROMIUM_PATH || undefined : undefined });
+  try {
+    const owner = await signUp(browser, "owner", { viewport: { width: 1280, height: 900 } });
+    const member = await signUp(browser, "member");
+    const outsider = await signUp(browser, "outsider");
+    const ws = await createFirstWorkspace(owner.page, `E2E HUB ${stamp}`);
+    sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(ws)}, ${q(member.id)}, 'member')`);
+    // A second, foreign workspace owned by the outsider (never visible to the owner/member).
+    const foreignWs = await createFirstWorkspace(outsider.page, `E2E HUB foreign ${stamp}`);
+    const settings = `${BASE_URL}/w/${ws}/settings`;
+    const wsCounts = () => sql(`select (select count(*) from public.publishing_destinations where workspace_id = ${q(ws)}), (select count(*) from public.hubs where workspace_id = ${q(ws)})`);
+    const before = wsCounts().split("|");
+
+    console.log("1. Owner creates a HUB");
+    await owner.page.goto(settings);
+    check(await shown(owner.page.locator(tid("hub-management"))), "Settings shows 'Quản lý HUB'");
+    check((await owner.page.locator(tid("hub-access-note")).textContent()).includes("chưa phải ranh giới phân quyền"), "access note is honest (workspace-level, HUB not a per-HUB boundary)");
+    const longName = "HUB " + "Tennis-rất-dài ".repeat(6).trim(); // < 100 chars
+    const longDesc = "Mô tả " + "rấtdàikhôngkhoảngtrắng".repeat(20);
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="name"]', longName);
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="slug"]', "tennis");
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="description"]', longDesc);
+    await owner.page.click('[data-testid="hub-create-form"] button[type="submit"]');
+    await owner.page.locator(tid("hub-item")).filter({ hasText: "tennis" }).first().waitFor({ timeout: 15000 });
+    const row = sql(`select inert, status, (select count(*) from contentpilot_private.sports_automation_modes m where m.project_id = h.project_id),
+                            0
+                     from public.hubs h where workspace_id = ${q(ws)} and slug = 'tennis'`);
+    check(row === "t|active|0|0", `new HUB is inert/active with no automation row (db: ${row})`);
+    const after = wsCounts().split("|");
+    check(after[0] === before[0], `workspace destination count unchanged by creating a HUB (${before[0]} -> ${after[0]})`);
+    check(Number(after[1]) === Number(before[1]) + 1, `workspace HUB count grew by exactly 1 (${before[1]} -> ${after[1]})`);
+    // Duplicate slug => generic error, no DB leak.
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="name"]', "Tennis 2");
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="slug"]', "tennis");
+    await owner.page.click('[data-testid="hub-create-form"] button[type="submit"]');
+    check(await shown(owner.page.locator(tid("hub-create-error"))), "duplicate slug shows a generic error");
+    check(!/duplicate key|violates|hubs_workspace/i.test((await owner.page.locator(tid("hub-create-error")).textContent()) ?? ""), "error does not leak DB text");
+
+    // A second HUB that stays ACTIVE for the whole run: active-member visibility and the real mobile drawer.
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="name"]', "Golf");
+    await owner.page.fill('[data-testid="hub-create-form"] input[name="slug"]', "golf");
+    await owner.page.click('[data-testid="hub-create-form"] button[type="submit"]');
+    await owner.page.locator(tid("hub-item")).filter({ hasText: "golf" }).first().waitFor({ timeout: 15000 });
+    const golfId = sql(`select id from public.hubs where workspace_id = ${q(ws)} and slug = 'golf'`);
+    check(sql(`select count(*) from public.publishing_destinations where workspace_id = ${q(ws)}`) === before[0], "second HUB also created zero destinations (workspace delta)");
+
+    console.log("2. Sidebar + detail");
+    const hubId = sql(`select id from public.hubs where workspace_id = ${q(ws)} and slug = 'tennis'`);
+    await owner.page.goto(`${BASE_URL}/w/${ws}`);
+    check(await shown(owner.page.locator(tid(`nav-hub-${hubId}`))), "sidebar lists the new HUB");
+    await owner.page.locator(tid(`nav-hub-${hubId}`)).click();
+    await owner.page.waitForURL(new RegExp(`/hubs/${hubId}$`));
+    const detail = (await owner.page.locator(tid("hub-inert-state")).textContent()) ?? "";
+    check(/Off/.test(detail) && /Không kế thừa/.test(detail), "detail shows Off / no inherited credential (no fabricated KPI)");
+    check(await noHorizontalOverflow(owner.page), "detail: no horizontal overflow with long text (desktop)");
+    if (SHOTS) await owner.page.screenshot({ path: `${SHOTS}/hub-detail-desktop-light.png`, fullPage: true });
+
+    await member.page.goto(settings);
+    check(await shown(member.page.locator(`${tid("hub-item")}[data-hub-id="${hubId}"]`)), "active: member sees the active HUB in the registry");
+    const activeResp = await member.page.goto(`${BASE_URL}/w/${ws}/hubs/${hubId}`);
+    check(activeResp !== null && activeResp.status() === 200 && (await shown(member.page.locator(tid("hub-inert-state")))), "active: member opens the active HUB detail (200)");
+    check(await shown(member.page.locator(tid(`nav-hub-${hubId}`))), "active: member sidebar lists the active HUB");
+
+    console.log("3. Edit");
+    await owner.page.goto(settings);
+    const hubItem = (extra) => owner.page.locator(`${tid("hub-item")}[data-hub-id="${hubId}"]`).filter(extra ? { hasText: extra } : {}); // stable id: visible text changes while editing/archiving
+    const item = hubItem();
+    await item.locator(tid("hub-edit")).click();
+    const editName = item.locator('[data-testid="hub-edit-form"] input[name="name"]');
+    check(await shown(editName), "edit form opens");
+    await editName.fill("Tennis Pro");
+    await item.locator('[data-testid="hub-edit-form"] button[type="submit"]').click();
+    await hubItem("Tennis Pro").waitFor({ timeout: 15000 });
+    check(sql(`select name from public.hubs where id = ${q(hubId)}`) === "Tennis Pro", "edit stored (hub)");
+    check(sql(`select p.name from public.content_projects p join public.hubs h on (h.workspace_id, h.project_id) = (p.workspace_id, p.id) where h.id = ${q(hubId)}`) === "Tennis Pro", "edit kept 1-1 project name in sync");
+
+    console.log("4. Keyboard / focus");
+    const archiveBtn = hubItem().locator(tid("hub-archive"));
+    await archiveBtn.focus();
+    check(await archiveBtn.evaluate((el) => el === document.activeElement), "archive button is focusable");
+    await owner.page.keyboard.press("Enter");
+    const confirm = owner.page.locator(tid("hub-archive-confirm"));
+    check(await shown(confirm), "Enter on 'Lưu trữ' opens the confirmation (no archive yet)");
+    check(sql(`select status from public.hubs where id = ${q(hubId)}`) === "active", "nothing archived before confirmation");
+    await confirm.locator("button", { hasText: "Hủy" }).focus();
+    await owner.page.keyboard.press("Enter");
+    check((await confirm.count()) === 0, "keyboard Cancel closes the confirmation");
+
+    console.log("5. Archive");
+    await archiveBtn.click();
+    await confirm.locator("button", { hasText: "Xác nhận lưu trữ" }).click();
+    await hubItem("Đã lưu trữ").waitFor({ timeout: 15000 });
+    check(sql(`select status || (archived_at is not null) from public.hubs where id = ${q(hubId)}`) === "archivedtrue", "archived (row kept)");
+    check(sql(`select count(*) from public.content_projects p join public.hubs h on (h.workspace_id, h.project_id) = (p.workspace_id, p.id) where h.id = ${q(hubId)} and p.archived_at is not null`) === "1", "project archived, not deleted");
+    await owner.page.goto(`${BASE_URL}/w/${ws}`);
+    check((await owner.page.locator(tid(`nav-hub-${hubId}`)).count()) === 0, "archived HUB leaves the sidebar");
+    await owner.page.goto(`${BASE_URL}/w/${ws}/hubs/${hubId}`);
+    check(await shown(owner.page.locator(tid("hub-archived"))), "Owner still opens the archived HUB route (read-only notice)");
+
+    console.log("6. Roles and isolation");
+    await member.page.goto(settings);
+    check(await shown(member.page.locator(tid("hub-management"))), "member sees the registry");
+    check((await member.page.locator(tid("hub-create-form")).count()) === 0 && (await member.page.locator(tid("hub-edit")).count()) === 0, "member has no create/edit/archive controls");
+    await expectDenied(member, "member", `${BASE_URL}/w/${ws}/hubs/${hubId}`, "member gets a denial for the archived HUB", {
+      sensitive: ["Tennis Pro", longName],
+      dbDenied: () => rlsCount(member.id, `select count(*) from public.hubs where workspace_id = ${q(ws)} and id = ${q(hubId)}`) === "0",
+    });
+    const direct = sql(`select count(*) from public.hubs where workspace_id = ${q(ws)}`);
+    check(Number(direct) >= 1, "registry row exists for the workspace");
+    await expectDenied(outsider, "outsider", `${BASE_URL}/w/${ws}/hubs/${hubId}`, "user of another workspace gets 404");
+    await expectDenied(outsider, "outsider", `${BASE_URL}/w/${foreignWs}/hubs/${hubId}`, "own workspace + foreign hub id => denied (composite lookup)", {
+      sensitive: ["Tennis Pro", longName],
+      dbDenied: () => rlsCount(outsider.id, `select count(*) from public.hubs where workspace_id = ${q(foreignWs)} and id = ${q(hubId)}`) === "0",
+    });
+
+    console.log("7. Responsive + theme (desktop/mobile x Light/Dark)");
+    await owner.page.goto(settings);
+    for (const [label, size] of [["desktop", { width: 1280, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
+      await owner.page.setViewportSize(size);
+      for (const theme of ["light", "dark"]) {
+        await owner.page.goto(settings);
+        await shown(owner.page.locator(tid("theme-control")));
+        await owner.page.selectOption(tid("theme-control"), theme);
+        check((await hasDark(owner.page)) === (theme === "dark"), `${label}/${theme}: theme applied`);
+        check(await noHorizontalOverflow(owner.page), `${label}/${theme}: no horizontal overflow in Settings`);
+        if (label === "mobile") {
+          // The HUB sidebar entry is reached through the mobile drawer.
+          await owner.page.locator(tid("nav-menu-button")).click();
+          check(await shown(owner.page.locator(tid("nav-close"))), `mobile/${theme}: drawer opens (close control visible)`);
+          check(await shown(owner.page.locator(tid("nav-hubs"))), `mobile/${theme}: HUB group visible in the drawer`);
+          check(await shown(owner.page.locator(tid(`nav-hub-${golfId}`))), `mobile/${theme}: active HUB link visible in the drawer`);
+          check((await owner.page.locator(tid(`nav-hub-${hubId}`)).count()) === 0, `mobile/${theme}: archived HUB not in the drawer`);
+          await owner.page.locator(tid("nav-close")).click();
+        }
+        if (SHOTS) await owner.page.screenshot({ path: `${SHOTS}/hub-settings-${label}-${theme}.png`, fullPage: true });
+      }
+    }
+    await owner.page.selectOption(tid("theme-control"), "system");
+
+    classifyConsoleErrors();
+    check(browserErrors.length === 0, `no browser errors${browserErrors.length ? `: ${browserErrors.join(" | ")}` : ""}`);
+  } catch (error) {
+    failures += 1;
+    console.log(`  FAIL - unexpected error: ${error.message}`);
+    if (SHOTS) for (const [label, page] of pages) await page.screenshot({ path: `${SHOTS}/FAILURE-${BROWSER}-${label}.png`, fullPage: true }).catch(() => {});
+    console.log(`  diag - console errors: ${JSON.stringify(diag.consoleErrors.map(({ label, text, url }) => ({ label, text, url })))}`);
+    console.log(`  diag - failed requests: ${JSON.stringify(diag.failed)}`);
+  } finally {
+    await browser.close();
+  }
+  console.log(failures === 0 ? "All HUB E2E checks passed." : `${failures} HUB E2E check(s) failed.`);
+  process.exit(failures === 0 ? 0 : 1);
+})();

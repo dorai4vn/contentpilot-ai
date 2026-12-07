@@ -82,3 +82,22 @@ describe("WorkspaceNav", () => {
     expect(html).not.toContain("dashboard?all=1");
   });
 });
+
+describe("WorkspaceNav HUB group (CP03)", () => {
+  const hubs = [{ id: "f", name: "Football", inert: false }, { id: "t", name: "Tennis", inert: true }];
+  const withHubs = (legacy = false) => {
+    mockPath = "/w/ws1/hubs/t";
+    return renderToStaticMarkup(<WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Owner" pendingCount={0} automationAvailable hubs={hubs} legacy={legacy} />);
+  };
+  it("lists new HUBs only (the existing Football HUB keeps its own group) and marks the active one", () => {
+    const html = withHubs();
+    expect(html).toContain('href="/w/ws1/hubs/t"');
+    expect(html).not.toContain('href="/w/ws1/hubs/f"');
+    expect(html).toMatch(/aria-current="page"[^>]*data-testid="nav-hub-t"/);
+    for (const id of ["news", "approvals", "automation", "studio", "agent", "settings"]) expect(html).toContain(`data-testid="nav-${id}"`);
+  });
+  it("renders no HUB group without new HUBs or in legacy mode", () => {
+    expect(render("/w/ws1")).not.toContain('data-testid="nav-hubs"');
+    expect(withHubs(true)).not.toContain('data-testid="nav-hubs"');
+  });
+});

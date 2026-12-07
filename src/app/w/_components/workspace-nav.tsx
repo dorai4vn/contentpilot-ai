@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Bot, ClipboardCheck, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { SoccerBall } from "./soccer-ball-icon";
 import { usePathname } from "next/navigation";
@@ -28,12 +28,16 @@ const COMING_SOON = ["Social Channels", "Content Profiles", "Publishing Queue", 
 
 type NavItem = { href: string; label: string; icon: LucideIcon; testId: string; match: (path: string) => boolean };
 
-export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCount, automationAvailable, legacy = false }: {
+export type NavHub = { id: string; name: string; inert: boolean };
+
+export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCount, automationAvailable, hubs = [], legacy = false }: {
   workspaceId: string;
   workspaceName: string;
   roleLabel: string;
   pendingCount: number | null;
   automationAvailable: boolean;
+  /** Active HUBs of the workspace (CP03). Inert HUBs link to their detail page; the existing Football HUB keeps its pages. */
+  hubs?: NavHub[];
   /** Rollback: CONTROL_CENTER_ENTRY=off renders the pre-CP01 navigation (old labels/groups, no drawer, no roadmap items). */
   legacy?: boolean;
 }) {
@@ -73,6 +77,11 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
     { href: `${base}/approvals`, label: "Chờ duyệt", icon: ClipboardCheck, testId: "nav-approvals", match: (path) => path.startsWith(`${base}/approvals`) },
     ...(automationAvailable ? [{ href: `${base}/automation`, label: "Auto Post", icon: Settings2, testId: "nav-automation", match: (path: string) => path.startsWith(`${base}/automation`) }] : []),
   ];
+  // Existing (non-inert) Football HUB is already covered by the Social Automation group above; only list new HUBs here.
+  const hubItems: NavItem[] = hubs.filter((h) => h.inert).map((h) => {
+    const href = `${base}/hubs/${h.id}`;
+    return { href, label: h.name, icon: Layers, testId: `nav-hub-${h.id}`, match: (path: string) => path.startsWith(href) };
+  });
   const studioItems: NavItem[] = [
     { href: `${base}/studio`, label: "Nội dung", icon: PanelsTopLeft, testId: "nav-studio", match: (path) => path.startsWith(`${base}/studio`) || path.startsWith(`${base}/p/`) || path.startsWith(`${base}/posts/`) },
     { href: `${base}/agent`, label: legacy ? "Trợ lý AI" : "AI Agent", icon: Bot, testId: "nav-agent", match: (path) => path.startsWith(`${base}/agent`) },
@@ -103,6 +112,7 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
           {COMING_SOON.map((label) => <li key={label} data-testid="nav-soon"><span>{label}</span><small>Sắp có</small></li>)}
         </ul>}
       </div>
+      {legacy || hubItems.length === 0 ? null : <div className="football-nav-group" data-testid="nav-hubs"><p>HUB</p>{links(hubItems)}</div>}
       <div className="football-nav-group"><p>Content Studio</p>{links(studioItems)}</div>
     </nav>
   );

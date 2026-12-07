@@ -1,0 +1,81 @@
+name: E2E on demand
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Suite to run
+        type: choice
+        default: hub-management
+        options: [hub-management, smoke, entry-routing, content, agent-ui, approval-ui, bulk-approval, profiles, automation-qa]
+      browser:
+        description: Browser
+        type: choice
+        default: chromium
+        options: [chromium, firefox, webkit]
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-on-demand-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    # Manual dispatch, or a label named exactly "e2e-on-demand" on a same-repo PR.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'e2e-on-demand' &&
+       github.event.sender.id == 359064900 &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: ${{ fromJSON(github.event_name == 'pull_request' && '["chromium","firefox","webkit"]' || format('["{0}"]', inputs.browser || 'chromium')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUITE: ${{ inputs.suite || 'hub-management' }}
+      E2E_BROWSER: ${{ matrix.browser }}
+      SCREENSHOT_DIR: ${{ github.workspace }}/e2e-artifacts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact SHA
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          case "$SUITE" in hub-management|smoke|entry-routing|content|agent-ui|approval-ui|bulk-approval|profiles|automation-qa) ;; *) exit 2 ;; esac
+          case "$E2E_BROWSER" in chromium|firefox|webkit) ;; *) exit 2 ;; esac
+          if [ "$SUITE" != hub-management ] && [ "$E2E_BROWSER" != chromium ]; then exit 2; fi
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install browser
+        run: |
+          npm install --no-save --package-lock=false playwright@1.63.0
+          npx --no-install playwright install --with-deps "$E2E_BROWSER"
+      - name: Start local Supabase (disposable, Docker)
+        run: npx supabase start -x studio,imgproxy,storage-api,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor,mailpit
+      - name: Run E2E
+        run: |
+          mkdir -p "$SCREENSHOT_DIR"
+          set -o pipefail
+          bash scripts/e2e-local.sh "$SUITE" 2>&1 | tee "$SCREENSHOT_DIR/e2e.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: e2e-${{ env.SUITE }}-${{ env.E2E_BROWSER }}
+          path: e2e-artifacts
+          retention-days: 3
+      - name: Cleanup
+        if: always()
+        run: npx supabase stop --no-backup || true
