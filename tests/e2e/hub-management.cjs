@@ -9,7 +9,7 @@
  *   npm run test:e2e:local -- hub-management
  *   (or) BASE_URL=http://127.0.0.1:3100 LOCAL_DB_URL=postgresql://...@127.0.0.1:54322/postgres node tests/e2e/hub-management.cjs
  */
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const playwright = require("playwright");
 const { shown } = require("./lib/wait.cjs");
 const { createFirstWorkspace } = require("./lib/workspace.cjs");
@@ -55,6 +55,16 @@ const rlsCount = (userId, query) => {
   const out = execFileSync("psql", [DB_URL, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"], { encoding: "utf8", input: script });
   return out.split("\n").filter((l) => /^\d+$/.test(l.trim())).pop();
 };
+// Credential table: `authenticated` intentionally has NO SELECT privilege, so the ONLY acceptable outcome is SQLSTATE 42501
+// (insufficient_privilege). Unexpected success (rows or zero rows) or any other error => returns something else => check fails.
+const rlsSqlState = (userId, query) => {
+  const script = `begin;\nset local role authenticated;\nselect set_config('request.jwt.claims', '{"sub":"${userId}","role":"authenticated"}', true);\n${query};\nrollback;\n`;
+  const r = spawnSync("psql", [DB_URL, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=sqlstate"], { encoding: "utf8", input: script });
+  if (r.status === 0) return "success";
+  const m = /ERROR:\s+([0-9A-Z]{5})/.exec(r.stderr || "");
+  return m ? m[1] : `unparsed:${(r.stderr || "").slice(0, 80)}`;
+};
+const credentialsDenied = (userId, hubId) => rlsSqlState(userId, `select count(*) from public.channel_credentials where hub_id = ${q(hubId)}`) === "42501";
 const DENIAL_UI = "text=/404|could not be found|không tìm thấy/i";
 const LEAK_TESTIDS = ["hub-title", "hub-inert-state", "hub-archived", "hub-page"];
 
@@ -409,7 +419,7 @@ async function signUp(browser, label, options = {}) {
     // Per-HUB access: a plain member with no grant is denied (fail closed).
     await expectDenied(member, "member", chUrl, "member WITHOUT a grant gets a denial for the HUB channels page", {
       sensitive: ["Kênh Tin nhanh", "Discord Chat", "Pagerấtdài"],
-      dbDenied: () => rlsCount(member.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0" && rlsCount(member.id, `select count(*) from public.channel_credentials where hub_id = ${q(golfId)}`) === "0",
+      dbDenied: () => rlsCount(member.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0" && credentialsDenied(member.id, golfId),
     });
     await member.page.goto(`${BASE_URL}/w/${ws}/hubs/${golfId}`);
     check((await member.page.locator(tid("hub-channels-link")).count()) === 0, "member without a grant sees no channels link on the HUB page");
@@ -423,7 +433,7 @@ async function signUp(browser, label, options = {}) {
     await member.page.goto(chUrl);
     check(await shown(member.page.locator(tid("channel-list"))) && await shown(member.page.locator("text=Bạn chỉ có quyền xem kênh của HUB này")), "viewer reads the channel list with a read-only notice");
     check((await member.page.locator(tid("channel-create-form")).count()) === 0 && (await member.page.locator(tid("credential-open")).count()) === 0 && (await member.page.locator(tid("hub-access")).count()) === 0, "viewer: no create/credential/access controls");
-    check(rlsCount(member.id, `select count(*) from public.channel_credentials where hub_id = ${q(golfId)}`) === "0", "viewer cannot read credentials via RLS (0 rows)");
+    check(credentialsDenied(member.id, golfId), "viewer cannot read credentials: SELECT not granted to authenticated (SQLSTATE 42501)");
     check(!(await member.page.content()).includes(DUMMY_TOKEN), "viewer page does not contain any token");
     // The grant is HUB-specific: it does not open another HUB (here the archived Tennis HUB).
     await expectDenied(member, "member", archivedChUrl, "grant on one HUB does not extend to another HUB", {
