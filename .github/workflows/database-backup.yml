@@ -65,6 +65,59 @@ jobs:
           path: ${{ runner.temp }}/encrypted-backup/
           if-no-files-found: error
           retention-days: 3
+      - name: Upload verified encrypted backup to Google Drive
+        shell: bash
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.parse, pathlib, hashlib, secrets
+          def request(url, data=None, headers=None, method=None):
+              req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+              with urllib.request.urlopen(req, timeout=180) as response:
+                  return json.load(response)
+          try:
+              env = {k: os.environ[k] for k in ("GDRIVE_CLIENT_ID", "GDRIVE_CLIENT_SECRET", "GDRIVE_REFRESH_TOKEN", "GDRIVE_FOLDER_ID")}
+              if not all(env.values()):
+                  raise ValueError("Missing configuration")
+              token = request("https://oauth2.googleapis.com/token", urllib.parse.urlencode({
+                  "client_id": env["GDRIVE_CLIENT_ID"], "client_secret": env["GDRIVE_CLIENT_SECRET"],
+                  "refresh_token": env["GDRIVE_REFRESH_TOKEN"], "grant_type": "refresh_token"
+              }).encode())["access_token"]
+              auth = {"Authorization": "Bearer " + token}
+              folder = env["GDRIVE_FOLDER_ID"]
+              api = "https://www.googleapis.com/drive/v3/files"
+              query = urllib.parse.urlencode({"fields": "id,mimeType,trashed,capabilities(canAddChildren)"})
+              target = request(api + "/" + urllib.parse.quote(folder, safe="") + "?" + query, headers=auth)
+              assert target["mimeType"] == "application/vnd.google-apps.folder" and not target.get("trashed") and target["capabilities"]["canAddChildren"]
+              root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "encrypted-backup"
+              files = list(root.glob("*.dump.gpg"))
+              assert len(files) == 1
+              encrypted = files[0]
+              checksum = root / (encrypted.name + ".sha256")
+              assert checksum.is_file()
+              for path in (encrypted, checksum):
+                  payload = path.read_bytes()
+                  boundary = secrets.token_hex(24)
+                  metadata = json.dumps({"name": path.name, "parents": [folder]}).encode()
+                  body = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode() + metadata +
+                          f"\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n".encode() + payload +
+                          f"\r\n--{boundary}--\r\n".encode())
+                  fields = "id,name,size,md5Checksum,parents,trashed"
+                  created = request("https://www.googleapis.com/upload/drive/v3/files?" + urllib.parse.urlencode({"uploadType": "multipart", "fields": fields}),
+                                    body, {**auth, "Content-Type": "multipart/related; boundary=" + boundary})
+                  saved = request(api + "/" + urllib.parse.quote(created["id"], safe="") + "?" + urllib.parse.urlencode({"fields": fields}), headers=auth)
+                  assert saved["name"] == path.name and saved["parents"] == [folder] and not saved.get("trashed")
+                  assert int(saved["size"]) == len(payload) and saved["md5Checksum"] == hashlib.md5(payload).hexdigest()
+                  print("Drive readback verified:", path.name)
+          except Exception as exc:
+              print("Drive upload/verification failed:", type(exc).__name__, getattr(exc, "code", ""))
+              raise SystemExit(1) from None
+          PY
       - name: Cleanup
         if: always()
         run: rm -rf "$RUNNER_TEMP/encrypted-backup"
