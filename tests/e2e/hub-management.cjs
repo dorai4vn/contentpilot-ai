@@ -457,8 +457,11 @@ async function signUp(browser, label, options = {}) {
     const grantRole = () => sql(`select coalesce((select role::text from public.hub_members where hub_id = ${q(golfId)} and user_id = ${q(member.id)}), 'none')`);
     await owner.page.goto(chUrl);
     check((await allAccess.count()) === 2 && (await accessItem.count()) === 1 && (await allAccess.filter({ hasText: admin.email }).count()) === 1, "access manager lists exactly the workspace's Admin and Member (not the Owner), each identified by name/email");
-    const accessHtml = await owner.page.content();
-    check(accessHtml.includes(member.email) && accessHtml.includes(admin.email) && !accessHtml.includes(outsider.email) && !accessHtml.includes(owner.email), "identity is scoped: members' emails shown to the Owner only, no foreign-workspace email and no raw user id as the label");
+    // Scope to the access manager's visible rows only: the Owner's own email may legitimately appear elsewhere (account menu).
+    const accessTexts = (await allAccess.allTextContents()).join(" | ");
+    const accessScopeText = (await owner.page.locator(tid("hub-access")).textContent()) || "";
+    const rawIdLabel = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    check(accessTexts.includes(member.email) && accessTexts.includes(admin.email) && !accessScopeText.includes(outsider.email) && !accessScopeText.includes(owner.email) && !rawIdLabel.test(accessScopeText), "identity is scoped to the access manager rows: Member/Admin emails shown to the Owner only, no foreign-workspace or Owner email in the list, no raw user id as a label");
     check((await accessItem.textContent())?.includes("Không có quyền") === true, "ungranted Member shows 'Không có quyền' (no grant)");
     await accessItem.locator("button", { hasText: "Chỉ xem" }).click();
     check(await until(() => grantRole() === "viewer"), "grant 'viewer' stored");
@@ -497,7 +500,10 @@ async function signUp(browser, label, options = {}) {
     check(await shown(admin.page.locator(tid(`nav-channels-${golfId}`))), "granted Admin sidebar shows the authorized Social Channels link");
     check(rlsSqlState(admin.id, `select count(*) from public.channel_credentials where hub_id = ${q(golfId)}`) === "42501", "Admin cannot SELECT credential rows directly");
     sql(`delete from public.hub_members where hub_id = ${q(golfId)} and user_id = ${q(admin.id)}`);
-    await expectDenied(admin, "admin", chUrl, "Admin denied again after the grant is removed", { sensitive: ["Kênh Tin nhanh"] });
+    await expectDenied(admin, "admin", chUrl, "Admin denied again after the grant is removed", {
+      sensitive: ["Kênh Tin nhanh"],
+      dbDenied: () => rlsCount(admin.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0" && credentialsDenied(admin.id, golfId),
+    });
     // Revoke => denied again.
     await owner.page.goto(chUrl);
     await accessItem.locator("button", { hasText: "Thu hồi" }).click();
