@@ -51,6 +51,7 @@ describe("runChannelHealthCheck", () => {
     expect(r.result?.health).toBe("ok");
     expect(health).toHaveBeenCalledWith(expect.objectContaining({ token: TOKEN, platform: "telegram" }));
     const rec = rpc.mock.calls.find((c) => c[0] === "record_channel_health")![1];
+    expect(rec.p_credential_version).toBe(2);
     expect(JSON.stringify(rec)).not.toContain("ABC-secret");
     expect(JSON.stringify(r)).not.toContain("ABC-secret");
   });
@@ -61,6 +62,20 @@ describe("runChannelHealthCheck", () => {
     rpc.mockResolvedValue({ data: [], error: null });
     expect(await runChannelHealthCheck(WS, HUB, CH)).toEqual({ error: "not_found" });
     expect(health).not.toHaveBeenCalled();
+  });
+});
+
+describe("stale health result", () => {
+  it("maps a database version conflict to a safe 'conflict' and returns no result", async () => {
+    const { encryptCredential } = await import("./crypto");
+    const sealed = encryptCredential(TOKEN, { workspaceId: WS, hubId: HUB, channelId: CH, version: 2 });
+    const row = { platform: "telegram", target_ref: "-1001234567", status: "active", last_health_at: null };
+    from.mockReturnValue({ select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) }) }) }) });
+    rpc.mockImplementation(async (name: string) => name === "read_channel_credential_ciphertext"
+      ? { data: [{ version: 2, key_id: sealed.keyId, ciphertext: sealed.ciphertext }], error: null }
+      : { data: null, error: { code: "40001", message: "Stale health result" } });
+    health.mockResolvedValue({ health: "ok", code: null, identity: "ok", target: "ok", publishPermission: "unverified" });
+    expect(await runChannelHealthCheck(WS, HUB, CH)).toEqual({ error: "conflict" });
   });
 });
 

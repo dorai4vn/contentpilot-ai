@@ -174,7 +174,7 @@ export async function runChannelHealthCheck(ws: string, hub: string, channelId: 
     return { error: e instanceof CredentialKeyError ? "key_missing" : e instanceof CredentialDecryptError ? "failed" : "failed" };
   }
   const result = await checkChannelHealth({ platform: row.platform, targetRef: row.target_ref, token, graphVersion: process.env.FACEBOOK_GRAPH_VERSION });
-  const rec = await supabase.rpc("record_channel_health", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_health: result.health,
+  const rec = await supabase.rpc("record_channel_health", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_credential_version: cred.version, p_health: result.health,
     p_code: result.code, p_identity: result.identity, p_target: result.target, p_publish: result.publishPermission });
   return rec.error ? { error: toChannelWriteError(rec.error) } : { result };
 }

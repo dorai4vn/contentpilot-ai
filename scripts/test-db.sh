@@ -76,4 +76,10 @@ for f in "$TESTS"/concurrency/*.sh; do
   TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
 done
 
+# Destructive rollback regression: runs LAST and only inside its own scratch database (see the script header).
+for f in "$TESTS"/rollback/*.sh; do
+  echo "==> Running rollback regression $(basename "$f")"
+  TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
+done
+
 echo "==> Database tests passed"

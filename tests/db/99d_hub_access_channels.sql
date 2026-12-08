@@ -14,6 +14,9 @@ exception when others then
   if sqlstate <> expected then raise exception 'ASSERTION FAILED: % (got % %)', message, sqlstate, sqlerrm; end if;
   raise notice 'ok - %', message;
 end $$;
+-- Dummy ciphertext ENVELOPE (same shape as src/lib/channels/crypto.ts: v1.<keyId>.<salt22>.<iv16>.<tag22>.<body>). Not real GCM output.
+create function pg_temp.env(k text, body text) returns text language sql as $$
+  select 'v1.' || k || '.' || repeat('S', 22) || '.' || repeat('I', 16) || '.' || repeat('T', 22) || '.' || body $$;
 create function pg_temp.as_user(u text) returns void language sql as $$ select set_config('request.jwt.claim.sub', u, false) $$;
 
 \set ws 'cd400000-0000-0000-0000-000000000001'
@@ -146,22 +149,35 @@ select pg_temp.check_mode(public.set_channels_status(:'ws', :'hub_a', array[:'ch
 -- 7. credentials: ciphertext only, rotation, revocation
 select pg_temp.as_user(:'mgr');
 select pg_temp.check_mode(public.next_credential_version(:'ws', :'hub_a', :'ch_tg') = 1, 'first credential version is 1');
-select public.store_channel_credential(:'ws', :'hub_a', :'ch_tg', 1, 'k1abcd', 'v1.k1abcd.CIPHERTEXT-MARKER-' || repeat('A', 40));
-select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', repeat('B', 50)), '40001', 'stale version does not overwrite a newer credential');
-select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_b', :'ch_tg', repeat('B', 50)), '42501', 'credential cannot be stored through another HUB');
+-- envelope validation (negative cases first: none of them may change the channel)
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw-0123456789'), '22023', 'a raw Telegram-style token is refused as ciphertext');
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', repeat('B', 50)), '22023', 'free text of valid length is refused');
 select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', 'short'), '22023', 'ciphertext shape validated');
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', replace(pg_temp.env('k1abcd', 'BODY'), 'v1.', 'v2.')), '22023', 'unknown envelope version refused');
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', pg_temp.env('k9zzzz', 'BODY')), '22023', 'envelope key id must equal p_key_id');
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', pg_temp.env('k1abcd', 'BODY') || '.extra'), '22023', 'envelope with an extra segment refused');
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', pg_temp.env('k1abcd', 'BO DY+/=')), '22023', 'non base64url characters refused');
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', 'v1.k1abcd.' || repeat('S', 21) || '.' || repeat('I', 16) || '.' || repeat('T', 22) || '.BODYBODY'), '22023', 'wrong salt length refused');
+select pg_temp.check_mode((select credential_status = 'none' and credential_version = 0 from public.social_channels where id = :'ch_tg'), 'refused envelopes leave the channel untouched');
+select public.store_channel_credential(:'ws', :'hub_a', :'ch_tg', 1, 'k1abcd', pg_temp.env('k1abcd', 'CIPHERTEXT-MARKER-' || repeat('A', 40)));
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_a', :'ch_tg', pg_temp.env('k1abcd', repeat('B', 30))), '40001', 'stale version does not overwrite a newer credential');
+select pg_temp.denied(format('select public.store_channel_credential(%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_b', :'ch_tg', pg_temp.env('k1abcd', repeat('B', 30))), '42501', 'credential cannot be stored through another HUB');
 select pg_temp.check_mode((select credential_status = 'active' and credential_version = 1 and health_status = 'unknown' from public.social_channels where id = :'ch_tg'), 'channel shows credential status/version only');
 select pg_temp.check_mode((select ciphertext like '%CIPHERTEXT-MARKER%' from public.read_channel_credential_ciphertext(:'ws', :'hub_a', :'ch_tg')), 'manager server session reads opaque ciphertext');
-select public.store_channel_credential(:'ws', :'hub_a', :'ch_tg', public.next_credential_version(:'ws', :'hub_a', :'ch_tg'), 'k2abcd', repeat('R', 60));
+select public.store_channel_credential(:'ws', :'hub_a', :'ch_tg', public.next_credential_version(:'ws', :'hub_a', :'ch_tg'), 'k2abcd', pg_temp.env('k2abcd', repeat('R', 30)));
 select pg_temp.check_mode((select version = 2 and key_id = 'k2abcd' from public.read_channel_credential_ciphertext(:'ws', :'hub_a', :'ch_tg')), 'rotation replaces the credential and bumps the version');
-select public.record_channel_health(:'ws', :'hub_a', :'ch_tg', 'ok', null, 'ok', 'ok', 'unverified');
-select pg_temp.denied(format('select public.record_channel_health(%L,%L,%L,''ok'',''bad code!'',''ok'',''ok'',''unverified'')', :'ws', :'hub_a', :'ch_tg'), '22023', 'health result uses a fixed vocabulary');
+select pg_temp.denied(format('select public.record_channel_health(%L,%L,%L,1,''ok'',null,''ok'',''ok'',''unverified'')', :'ws', :'hub_a', :'ch_tg'), '40001', 'stale health (rotated-away version 1) is refused');
+select pg_temp.check_mode((select health_status = 'unknown' and last_health_at is null from public.social_channels where id = :'ch_tg'), 'stale health did not overwrite the reset status');
+select public.record_channel_health(:'ws', :'hub_a', :'ch_tg', 2, 'ok', null, 'ok', 'ok', 'unverified');
+select pg_temp.denied(format('select public.record_channel_health(%L,%L,%L,2,''ok'',''bad code!'',''ok'',''ok'',''unverified'')', :'ws', :'hub_a', :'ch_tg'), '22023', 'health result uses a fixed vocabulary');
+select pg_temp.denied(format('select public.record_channel_health(%L,%L,%L,3,''ok'',null,''ok'',''ok'',''unverified'')', :'ws', :'hub_a', :'ch_tg'), '40001', 'health for a future/unknown version is refused');
 select pg_temp.check_mode((select health_status = 'ok' and publish_permission = 'unverified' and last_health_at is not null from public.social_channels where id = :'ch_tg'), 'health stored; publish permission stays unverified');
 select public.revoke_channel_credential(:'ws', :'hub_a', :'ch_tg');
 select pg_temp.check_mode((select count(*) from public.read_channel_credential_ciphertext(:'ws', :'hub_a', :'ch_tg')) = 0, 'revoked credential returns nothing');
 select pg_temp.denied(format('select public.revoke_channel_credential(%L,%L,%L)', :'ws', :'hub_a', :'ch_tg'), 'CP404', 'double revoke is not found');
+select pg_temp.denied(format('select public.record_channel_health(%L,%L,%L,2,''ok'',null,''ok'',''ok'',''unverified'')', :'ws', :'hub_a', :'ch_tg'), '40001', 'stale health after revoke is refused');
 select pg_temp.check_mode((select credential_status = 'revoked' and health_status = 'unknown' from public.social_channels where id = :'ch_tg'), 'revoke resets health');
-select public.store_channel_credential(:'ws', :'hub_a', :'ch_tg', public.next_credential_version(:'ws', :'hub_a', :'ch_tg'), 'k2abcd', repeat('S', 60));
+select public.store_channel_credential(:'ws', :'hub_a', :'ch_tg', public.next_credential_version(:'ws', :'hub_a', :'ch_tg'), 'k2abcd', pg_temp.env('k2abcd', repeat('V', 30)));
 select pg_temp.check_mode((select version = 3 from public.read_channel_credential_ciphertext(:'ws', :'hub_a', :'ch_tg')), 'credential can be re-created after revoke (version continues)');
 
 reset role;

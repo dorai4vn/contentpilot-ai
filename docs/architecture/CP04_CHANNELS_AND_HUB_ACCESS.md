@@ -2,7 +2,8 @@
 
 Status: implemented on branch `claude/issue-94-20261207-2044` (draft PR, not merged, **no production migration**). Base: `main` da8ca6e.
 Migrations: `20261207090000_hub_access_control.sql` (authorization FIRST), `20261207100000_social_channels.sql`.
-Manual down scripts: `supabase/rollback/20261207100000_social_channels_down.sql` then `…090000_hub_access_control_down.sql`.
+Later migrations: `20261208090000_channel_group_rename.sql`, `20261208100000_channel_credential_envelope_health_version.sql`.
+Manual down scripts (disposable DB only; production rollback is app-only, see §10): `supabase/rollback/*_down.sql`, applied in reverse migration order.
 
 ## 1. Authorization model (new CP04 data only)
 | Actor | Access to a HUB's channels/groups/credentials |
@@ -82,6 +83,16 @@ Covered: exact approved HUB copy (title, new-HUB note, access note, placeholders
 No live platform request was made. Nothing here is claimed as verified live.
 
 **Issue 94 acceptance (what this PR can show):** per-HUB ACL (DB-enforced), channels/groups lifecycle incl. rename/restore/bulk, encrypted credentials with no plaintext path, inert HUB (channels disabled, no destinations), approved HUB copy, desktop/mobile Light/Dark E2E. **Open:** live platform verification, Meta App Review status, `CHANNEL_CREDENTIAL_KEY` set by the owner in Vercel, "Kiểm tra kết nối" not E2E-exercised (no fetch mock), owner visual UX acceptance.
+
+## 10. Final QC (round 8) — hardening and rollback policy
+
+**Migration `20261208100000_channel_credential_envelope_health_version.sql`** (additive; replaces two RPC bodies, no table/data change):
+- `store_channel_credential` now accepts only the app's envelope `v1.<keyId>.<salt22>.<iv16>.<tag22>.<body>` (base64url segments of 16/12/16-byte salt/iv/tag) and `p_key_id` must equal the envelope key id. A raw platform token or free text is refused (`22023`). **Limitation:** the database has no key, so it validates shape only and cannot prove the bytes are valid AES-GCM; a manager calling the RPC directly can store a well-formed but undecryptable envelope, which only breaks that channel's own health check (decrypt fails closed). Authenticity is enforced solely by the app-side GCM tag/AAD.
+- `record_channel_health` takes `p_credential_version` (the version the check decrypted). If the credential was rotated or revoked meanwhile, the result is refused with `40001` (mapped to the safe `conflict` category) and cannot overwrite the reset status. Health remains informational, never an authorization/publish gate; only fixed codes/vocabularies, no plaintext.
+
+**Rollback policy.** Production default rollback is **app-only**: deploy the previous code and keep every CP04 table and its data (all changes are additive and inert; channels cannot be enabled). The four `supabase/rollback/*_down.sql` scripts (order: `20261208100000` → `20261208090000` → `20261207100000` → `20261207090000`) are for **disposable databases only**; against a real database they destroy channels, groups, credential ciphertext and HUB grants/audit and require explicit owner approval plus a prior export.
+
+**Rollback regression (in the existing harness, no workflow change):** `tests/db/rollback/cp04_rollback.sh`, invoked last by `scripts/test-db.sh` after the normal suite and the concurrency tests. It creates its own scratch database (dropped on exit; never touches the main test DB), builds the pre-CP04 schema with the legacy-data hooks, fingerprints schema (columns, ACLs, RLS, policies, function bodies, triggers, constraints, indexes, types) and every legacy table (row count + checksum), applies the 4 CP04 migrations, runs the 4 down scripts in reverse, requires identical fingerprints, re-applies the migrations, runs `99d_hub_access_channels.sql` on top, and rolls back again with CP04 data present (schema must again equal the pre-CP04 state). It fails if a new migration newer than the first CP04 one is not listed in the script. **Evidence status:** not executed locally (shell execution restricted on this bot PR); the independent CI DB job is the evidence.
 
 ## 7. Tests
 `tests/db/99d_hub_access_channels.sql` (no-grant member, viewer/manager, cross-HUB, cross-workspace, archived HUB, direct table/RPC access, grant/revoke, credential non-disclosure/rotation/revocation, composite FKs, bulk/caps), unit tests in `src/lib/channels/*.test.ts` and the action/UI tests, e2e cases appended to `tests/e2e/hub-management.cjs`.

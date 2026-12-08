@@ -672,7 +672,7 @@ export type Database = {
       store_channel_credential: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_version: number; p_key_id: string; p_ciphertext: string }; Returns: undefined };
       revoke_channel_credential: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string }; Returns: undefined };
       read_channel_credential_ciphertext: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string }; Returns: { version: number; key_id: string; ciphertext: string }[] };
-      record_channel_health: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_health: string; p_code: string | null; p_identity: string; p_target: string; p_publish: string }; Returns: undefined };
+      record_channel_health: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_credential_version: number; p_health: string; p_code: string | null; p_identity: string; p_target: string; p_publish: string }; Returns: undefined };
       hub_access_role: { Args: { p_workspace_id: string; p_hub_id: string }; Returns: string | null };
       create_hub: {
         Args: { p_workspace_id: string; p_name: string; p_slug: string; p_description?: string | null };
