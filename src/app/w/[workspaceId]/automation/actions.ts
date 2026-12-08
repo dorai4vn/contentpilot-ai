@@ -103,8 +103,12 @@ export async function resetScoring(formData: FormData) {
   await saveScoring(formData);
 }
 
-const routeSchema = z.object({ route: z.enum(["legacy", "dynamic"]), channelId: z.uuid().optional() })
-  .refine((value) => (value.route === "dynamic") === Boolean(value.channelId));
+// The shared form always submits the selected channel. An explicit legacy rollback ignores it (channel -> null);
+// a dynamic selection still requires a valid channel id. The RPC keeps strict (legacy, null) / (dynamic, channel) semantics.
+const routeSchema = z.discriminatedUnion("route", [
+  z.object({ route: z.literal("legacy") }).transform(() => ({ route: "legacy" as const, channelId: null })),
+  z.object({ route: z.literal("dynamic"), channelId: z.uuid() }),
+]);
 
 /** Owner-only route switch. The database enforces Owner, mode Off and no outstanding deliveries; this never falls back automatically. */
 export async function setDeliveryRoute(formData: FormData) {
@@ -118,7 +122,7 @@ export async function setDeliveryRoute(formData: FormData) {
   if (!parsed.success) redirect(`${path}?error=route`);
   const client = await createClient();
   const { error } = await client.rpc("set_sports_delivery_route", {
-    p_workspace_id: target.workspaceId, p_project_id: target.projectId, p_route: parsed.data.route, p_channel_id: parsed.data.channelId ?? null,
+    p_workspace_id: target.workspaceId, p_project_id: target.projectId, p_route: parsed.data.route, p_channel_id: parsed.data.channelId,
   });
   if (error) redirect(`${path}?error=${(error as { code?: string }).code === "CP409" ? "route-blocked" : "route"}`);
   revalidatePath(path);
