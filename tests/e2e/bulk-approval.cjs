@@ -206,7 +206,7 @@ const rows = (page) => page.locator(tid("approval-item"));
       return { dark: document.documentElement.classList.contains("dark"), toolbar: bg("bulk-toolbar"), confirm: bg("bulk-confirm"), confirmFg: fg("bulk-confirm") };
     });
     check(dark.dark && dark.toolbar === "rgb(27, 28, 31)", `dark: toolbar uses --surface #1b1c1f, CP02.2 approved (${dark.toolbar})`);
-    check(dark.confirm === "rgb(42, 29, 21)" && dark.confirmFg === "rgb(244, 244, 245)", `dark: confirmation uses --accent #2a1d15 with light text #f4f4f5, CP02.2 approved (${dark.confirm} / ${dark.confirmFg})`);
+    check(dark.confirm === "rgb(23, 42, 77)" && dark.confirmFg === "rgb(244, 244, 245)", `dark: confirmation uses --accent #172a4d with light text #f4f4f5, UI-Blue approved (${dark.confirm} / ${dark.confirmFg})`);
     await shot(p, "bulk-confirm-dark");
     // Double submit: two rapid clicks must still approve exactly once.
     await p.evaluate(() => {

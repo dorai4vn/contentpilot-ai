@@ -13,8 +13,9 @@ import type { ComponentProps, ReactNode } from "react";
 import type { ContentPostStatus } from "@/types/database";
 
 /**
- * Presentational building blocks shared by every page (Modern SaaS light theme:
- * slate surfaces, indigo #4F46E5 primary, 10–14px radius, soft shadows).
+ * Presentational building blocks shared by every page (UI-Blue theme: slate
+ * surfaces, blue primary via the `indigo-*` scale mapped in globals.css, 10–14px
+ * radius, soft shadows). Button and status rules: docs/product/DESIGN_SYSTEM.md §4.
  * Pure styling: no data access, no behaviour.
  */
 
@@ -24,12 +25,23 @@ export const inputClass =
 const buttonBase =
   "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-medium transition active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:active:translate-y-0";
 
+/**
+ * Button variants (one `primary` per screen or dialog; dialog buttons right-aligned,
+ * primary last):
+ * - primary: Lưu, Xác nhận, Duyệt — the main action.
+ * - secondary: Hủy, Xem chi tiết.
+ * - ghost: Để sau, Bỏ qua, Bỏ lọc — low-emphasis.
+ * - warning: reversible but consequential (Lưu trữ).
+ * - danger: soft destructive — Từ chối, Thu hồi.
+ * - dangerSolid: irreversible — Xóa vĩnh viễn; always behind a confirmation.
+ */
 export const buttonClass = {
-  primary: `${buttonBase} bg-indigo-600 text-white shadow-sm shadow-indigo-600/20 hover:bg-indigo-500`,
-  secondary: `${buttonBase} border border-slate-200 bg-white text-slate-700 shadow-xs hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900`,
-  ghost: `${buttonBase} text-slate-600 hover:bg-slate-100 hover:text-slate-900`,
+  primary: `${buttonBase} bg-indigo-600 text-white shadow-sm shadow-indigo-600/20 hover:bg-indigo-500 active:bg-indigo-800`,
+  secondary: `${buttonBase} border border-slate-200 bg-white text-slate-700 shadow-xs hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:bg-slate-100`,
+  ghost: `${buttonBase} text-indigo-700 hover:bg-indigo-50 active:bg-indigo-100`,
   warning: `${buttonBase} border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100`,
-  danger: `${buttonBase} border border-red-200 bg-white text-red-700 shadow-xs hover:bg-red-50`,
+  danger: `${buttonBase} border border-red-200 bg-white text-red-700 shadow-xs hover:bg-red-50 active:bg-red-100`,
+  dangerSolid: `${buttonBase} bg-red-600 text-white shadow-sm hover:bg-red-700 active:bg-red-800`,
 } as const;
 
 export function Card({ className = "", ...props }: ComponentProps<"section">) {
@@ -142,8 +154,8 @@ export function FieldError({ id, message }: { id?: string; message?: string }) {
 
 const statusStyle: Record<ContentPostStatus, { badge: string; dot: string }> = {
   draft: { badge: "bg-slate-100 text-slate-700 ring-slate-200", dot: "bg-slate-400" },
-  ready: { badge: "bg-emerald-50 text-emerald-700 ring-emerald-200", dot: "bg-emerald-500" },
-  published: { badge: "bg-indigo-50 text-indigo-700 ring-indigo-200", dot: "bg-indigo-500" },
+  ready: { badge: "bg-violet-50 text-violet-700 ring-violet-200", dot: "bg-violet-500" },
+  published: { badge: "bg-emerald-50 text-emerald-700 ring-emerald-200", dot: "bg-emerald-500" },
 };
 
 /** Vietnamese status names, shared by badges, filters and history. */

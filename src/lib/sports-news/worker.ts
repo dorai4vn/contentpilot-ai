@@ -18,7 +18,7 @@ import { classifySourceRead } from "./rss-sources";
 import { dubaiDate, publishedToday } from "./publication-day";
 import { IMAGE_POLICY_VERSION, imageSkipReason } from "./image-policy";
 import { createImageBudget } from "./image-budget";
-import type { ImageQcOutcome } from "./image-acquisition";
+import { customSourceImageHosts, type ImageQcOutcome } from "./image-acquisition";
 import { findSourceSportsPhoto } from "./source-photo";
 import { readReviewNoticeConfig, sendReviewNotices } from "./review-notices";
 import { inspectTelegramSetup } from "./telegram-setup";
@@ -151,6 +151,7 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
     if (read.kind === "legacy") await obs.event("collect", "sources_legacy_schema").catch(() => undefined);
     else scanSources = read.sources;
   }
+  const sourceImageHosts = customSourceImageHosts(scanSources);
   await obs.stage("collect", { feedsTotal: scanSources.length });
   try { feed = await collectSportsNews(now, (progress) => obs.feed(progress), scanSources); } catch (error) { await reportScan(false).catch(() => undefined); throw error; }
   const { unavailableSources } = feed;
@@ -284,7 +285,7 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
     }
     const imageBudget = createImageBudget();
     const imageQc: ImageQcOutcome[] = [];
-    const photo = draft ? await findSourceSportsPhoto(item, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); }) : null;
+    const photo = draft ? await findSourceSportsPhoto(item, imageBudget, (outcome) => { if (imageQc.length < 10) imageQc.push(outcome); }, sourceImageHosts) : null;
     if (!testDate && !publishedToday(item.publishedAt)) return null;
     const manual = reportOf(entry);
     const result = await client.rpc("record_sports_news_event_assessment", {

@@ -13,7 +13,7 @@ describe("brand logo assets", () => {
     expect(svg).not.toContain("#141517");
   });
 
-  it("favicon.ico holds 16/32/48 PNG images with transparent corners and orange body", async () => {
+  it("favicon.ico holds 16/32/48 PNG images with transparent corners and blue body", async () => {
     const ico = readFileSync("src/app/favicon.ico");
     expect(ico.readUInt16LE(2)).toBe(1);
     const count = ico.readUInt16LE(4);
@@ -31,7 +31,8 @@ describe("brand logo assets", () => {
       for (const [x, y] of [[0, 0], [size - 1, 0], [0, size - 1], [size - 1, size - 1]]) expect(px(x, y)[3]).toBe(0);
       const mid = px(size >> 1, Math.round(size * 0.55));
       expect(mid[3]).toBeGreaterThan(200);
-      expect(mid[0]).toBeGreaterThan(220);
+      expect(mid[2]).toBeGreaterThan(220);
+      expect(mid[0]).toBeLessThan(120);
       found.push(size);
     }
     expect(found).toEqual([16, 32, 48]);

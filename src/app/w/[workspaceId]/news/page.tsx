@@ -7,7 +7,7 @@ import { NewsroomTabs, SourcesTable } from "../../_components/sources-tab";
 import { SemanticEventLog } from "../../_components/semantic-event-log";
 import { listNewsroom, recentEventDecisions } from "../../_lib/football-news";
 import { loadWorkspace } from "../../_lib/load";
-import { loadSources } from "../../_lib/sources";
+import { loadNewsroomSources, loadSources } from "../../_lib/sources";
 
 export const metadata: Metadata = { title: "Luồng tin bóng đá" };
 
@@ -27,7 +27,8 @@ export default async function NewsFeedPage({ params, searchParams }: PageProps<"
       </div>
     );
   }
-  const { query, rejected } = parseNewsroomQuery(raw);
+  const sources = await loadNewsroomSources(workspace.id);
+  const { query, rejected } = parseNewsroomQuery(raw, undefined, sources);
   const [page, decisions] = await Promise.all([listNewsroom(workspace.id, query, { projectId: sportsControlTarget(workspace.id)?.projectId ?? null }), recentEventDecisions(workspace.id, 20)]);
   return (
     <div className="football-page">
@@ -36,7 +37,7 @@ export default async function NewsFeedPage({ params, searchParams }: PageProps<"
       </div>
       <NewsroomTabs base={base} active="newsroom" />
       <section className="football-panel" aria-label="Tin RSS">
-        <NewsroomFilters query={query} action={base} />
+        <NewsroomFilters query={query} action={base} sources={sources} />
         {rejected.length ? <p className="cp-notice" role="status">Một số tham số lọc không hợp lệ nên đã bị bỏ qua: {rejected.join(", ")}.</p> : null}
         <NewsroomList page={page} workspaceId={workspace.id} />
         <NewsroomPager page={page} query={query} base={base} />

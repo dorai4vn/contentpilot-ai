@@ -6,7 +6,7 @@ import {
   type DedupEntry, type PublicationBadge, type ScoreEvidence,
   parseReasonCodes, publicationBadges, scoreEvidence,
 } from "@/lib/sports-news/newsroom-model";
-import { NEWSROOM_PAGE_SIZE, NEWSROOM_SOURCES, type NewsroomQuery } from "@/lib/sports-news/newsroom-query";
+import { NEWSROOM_PAGE_SIZE, type NewsroomQuery } from "@/lib/sports-news/newsroom-query";
 import { createClient } from "@/lib/supabase/server";
 
 export async function recentFootballNews(workspaceId: string, limit: number) {
@@ -115,7 +115,7 @@ export async function listNewsroom(workspaceId: string, query: NewsroomQuery, op
   let q = client.from("sports_news_items").select(LIST_COLUMNS + embed).eq("workspace_id", workspaceId);
   if (projectId) q = q.eq("project_id", projectId);
 
-  if (query.source) { const s = NEWSROOM_SOURCES.find((x) => x.host === query.source); if (s) q = q.like("source_url", `${s.origin}/%`); }
+  if (query.sourceOrigin) q = q.like("source_url", `${query.sourceOrigin}/%`);
   q = q.gte("created_at", query.fromInstant);
   if (query.toInstant) q = q.lt("created_at", query.toInstant);
   const cur = query.cursor;
