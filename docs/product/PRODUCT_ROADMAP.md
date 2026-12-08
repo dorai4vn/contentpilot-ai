@@ -5,10 +5,10 @@ ID milestone **giữ nguyên** theo Issue #63. Mỗi milestone cần: Owner phê
 ## Bản đồ phụ thuộc
 ```
 CP00 ─► CP01 ─► CP02
-  │       └──► CP03 ─► CP04 ─► CP05 ─► CP06 ─► CP07 ─► CP08 ─► CP09 ─► CP10
+  │       └──► CP03 ─► CP04 ─► CP04.1 ─► CP05 ─► CP06 ─► CP07 ─► CP08 ─► CP09 ─► CP10
   └────────────────────────────────────────────────────────────────────►(QC)
 ```
-CP02 cần dữ liệu FN12 (đã có); CP03 trước CP04 (HUB registry); CP04 trước CP05 (kênh để gắn profile); CP06 cần CP05; CP07 cần CP04+CP06; CP08 cần CP07 + FN12 mode; CP09 cần CP07/CP08; CP10 cuối cùng.
+CP02 cần dữ liệu FN12 (đã có); CP03 trước CP04 (HUB registry); CP04 → CP04.1 (một kênh Telegram động cho Football HUB, chưa cutover) → CP05 (kênh để gắn profile); CP06 cần CP05; CP07 cần CP04+CP06; CP08 cần CP07 + FN12 mode; CP09 cần CP07/CP08; CP10 cuối cùng.
 
 ## Chiến lược rollout & rollback chung
 - **Incremental:** migration cộng thêm (additive), feature-flag theo HUB (mặc định tắt), expand→migrate→contract; backfill sau.
@@ -38,6 +38,11 @@ AC: tạo HUB → 0 kênh enabled, mode Off (DB test); archive không xoá dữ 
 ## CP04 — Social Channels & Groups
 Kết nối động nhiều Telegram/Discord/Facebook Page, nhóm theo nền tảng/thương hiệu, bulk, phân trang, credential mã hoá có vòng đời (tạo/xoay/thu hồi), least privilege, **health-check không gửi tin**, thêm kênh không cần redeploy. Audit adapter hiện có so với tích hợp được hỗ trợ/xác minh thực tế.
 AC: thêm kênh qua UI không đổi ENV; credential không trả về client/log (test); health-check dùng endpoint đọc (vd. getMe/identity) — việc endpoint nào hợp lệ phải **xác minh từ tài liệu chính thức** ở milestone này [U]; Facebook: ghi rõ quyền/App Review còn thiếu thay vì giả định. Phụ thuộc CP03.
+
+## CP04.1 — Dynamic Channel Integration & UX Refinement (Issue #97; chưa hoàn tất)
+Trạng thái: **checkpoint thiết kế/tài liệu**; xem `docs/architecture/CP04_1_DYNAMIC_CHANNEL_DESIGN.md` (audit, thiết kế, blocker). Giữ nguyên ID milestone; CP08 vẫn là **multi-channel**.
+Phạm vi: (1) Auto Post động **một đích** cho Football HUB hiện có, chọn một kênh Telegram đã cấu hình ở CP04; Discord/Facebook chỉ quản lý kết nối. Route cũ (legacy, đích/ENV một kênh) vẫn là mặc định; legacy/dynamic loại trừ nhau; chỉ đổi khi mode **Off** và có Owner cho phép; rollback tường minh về Off; **không** tự fallback sang kênh test/ENV; **không cutover** trong PR này; không migrate kênh Telegram test; không fanout nhiều kênh. (2) Vai trò: Owner (toàn quyền, cấp quyền) / Admin (quản lý kênh trong HUB được cấp) / Member (chỉ đọc HUB được cấp), thực thi ở backend/RLS. (3) Sidebar Social Channels hoạt động (bỏ "Sắp có"), khoảng cách tiêu đề–mô tả 8px, hiển thị tên/email trong phạm vi thay vì member ID. (4) Cập nhật tài liệu. (5) Test DB/RLS/concurrency, harness rollback CP04 tách biên.
+Thứ tự: CP04 → CP04.1 → CP05 → CP06 → CP07 → CP08 → CP09 → CP10. Không Production nếu chưa có Owner GO.
 
 ## CP05 — Platform Intelligence & Content Profiles
 Kế thừa HUB → Platform → Brand → Channel, quy tắc biên tập có version, routing. Telegram: năng động/trực tiếp; Discord: cộng đồng/Markdown/không mass mention; Facebook: tiết chế/biên tập/QC thêm. Compliance bắt buộc không bị ghi đè.

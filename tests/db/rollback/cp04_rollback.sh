@@ -19,6 +19,9 @@ MIGRATIONS="$ROOT/supabase/migrations"
 ROLLBACK="$ROOT/supabase/rollback"
 TESTS="$ROOT/tests/db"
 FIRST_CP04="20261207090000"
+# CP04 boundary: the last CP04 migration. Later migrations (CP04.1+) are NOT part of this test; they get their own rollback test
+# (apply on top of CP04, roll back to the CP04 boundary). This keeps the CP04 coverage identical and explicit.
+LAST_CP04="20261208100000"
 CP04_MIGRATIONS=(20261207090000_hub_access_control 20261207100000_social_channels 20261208090000_channel_group_rename 20261208100000_channel_credential_envelope_health_version)
 SCRATCH="cp04_rollback_scratch"
 
@@ -50,6 +53,7 @@ done
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "${base%%_*}" < "$FIRST_CP04" ]] && continue
+  [[ "${base%%_*}" > "$LAST_CP04" ]] && continue # CP04.1+: covered by a separate rollback test
   printf '%s\n' "${CP04_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is not covered by the CP04 rollback test" >&2; exit 1; }
 done
 
