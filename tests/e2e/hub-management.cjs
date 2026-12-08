@@ -391,11 +391,32 @@ async function signUp(browser, label, options = {}) {
     await owner.page.locator(`${tid("channel-bulk")} button`, { hasText: "Thêm vào nhóm" }).click();
     check(await shown(owner.page.locator("text=Đã cập nhật 1 kênh trong nhóm")), "bulk: add 1 channel to group");
     check(sql(`select count(*) from public.channel_group_members where channel_id = ${q(tgId)}`) === "1", "group membership stored");
+    // Rename a channel and a group; archive then restore the group (UI, no external call).
+    await owner.page.goto(chUrl);
+    await channelRow(owner.page, tgId).locator(tid("channel-rename-open")).click();
+    await channelRow(owner.page, tgId).locator(`${tid("channel-rename-form")} input[name="name"]`).fill("Kênh Tin nhanh 2");
+    await channelRow(owner.page, tgId).locator(`${tid("channel-rename-form")} button[type="submit"]`).click();
+    await channelRow(owner.page, tgId).filter({ hasText: "Kênh Tin nhanh 2" }).waitFor({ timeout: 15000 });
+    check(sql(`select name from public.social_channels where id = ${q(tgId)}`) === "Kênh Tin nhanh 2", "channel renamed via UI");
+    const grpId = sql(`select id from public.channel_groups where hub_id = ${q(golfId)} and name = 'Nhóm Telegram'`);
+    await owner.page.goto(`${chUrl}?group=${grpId}`);
+    await owner.page.locator(tid("group-rename-open")).click();
+    await owner.page.locator(`${tid("group-rename-form")} input[name="name"]`).fill("Nhóm Telegram 2");
+    await owner.page.locator(`${tid("group-rename-form")} button[type="submit"]`).click();
+    await owner.page.locator(tid("group-list")).locator("text=Nhóm Telegram 2").first().waitFor({ timeout: 15000 });
+    check(sql(`select name from public.channel_groups where id = ${q(grpId)}`) === "Nhóm Telegram 2", "group renamed via UI");
+    await owner.page.locator(tid("group-archive")).click();
+    await owner.page.locator(tid("group-restore")).waitFor({ timeout: 15000 });
+    check(sql(`select status from public.channel_groups where id = ${q(grpId)}`) === "archived", "group archived via UI (row kept)");
+    await owner.page.locator(tid("group-restore")).click();
+    await owner.page.locator(tid("group-archive")).waitFor({ timeout: 15000 });
+    check(sql(`select status from public.channel_groups where id = ${q(grpId)}`) === "active", "group restored via UI");
+    await owner.page.goto(chUrl);
     // A Discord channel cannot join a Telegram group (database rule): generic error, nothing stored.
     const dcId = sql(`select id from public.social_channels where hub_id = ${q(golfId)} and platform = 'discord'`);
     await owner.page.goto(chUrl);
     await channelRow(owner.page, dcId).locator('input[type="checkbox"]').check();
-    await owner.page.locator(`${tid("channel-bulk")} select`).selectOption({ label: "Nhóm Telegram · Telegram" });
+    await owner.page.locator(`${tid("channel-bulk")} select`).selectOption({ label: "Nhóm Telegram 2 · Telegram" });
     await owner.page.locator(`${tid("channel-bulk")} button`, { hasText: "Thêm vào nhóm" }).click();
     check(await shown(owner.page.locator(`${tid("channel-bulk")} [role="alert"]`)) && sql(`select count(*) from public.channel_group_members where channel_id = ${q(dcId)}`) === "0", "platform mismatch is refused (generic error, nothing stored)");
     await owner.page.goto(`${chUrl}?platform=discord`);
@@ -406,6 +427,11 @@ async function signUp(browser, label, options = {}) {
     sql(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) select ${q(ws)}, ${q(golfId)}, 'discord', 'Bulk ' || g, (900000 + g)::text from generate_series(1, 21) g`);
     await owner.page.goto(chUrl);
     check((await owner.page.locator(tid("channel-item")).count()) === 20 && await shown(owner.page.locator(tid("channel-next"))), "pagination: 20 per page with 'Trang sau'");
+    // Select all on the CURRENT page only (20 of 24+), then toggle off.
+    await owner.page.locator(tid("select-all")).click();
+    check(await shown(owner.page.locator(`${tid("channel-bulk")} >> text=Đã chọn 20/100`)), "select-all selects only the current page (20)");
+    await owner.page.locator(tid("select-all")).click();
+    check(await shown(owner.page.locator(`${tid("channel-bulk")} >> text=Đã chọn 0/100`)), "select-all toggles off");
     await owner.page.locator(tid("channel-next")).click();
     await owner.page.waitForURL(/page=2/);
     check(await shown(owner.page.locator(tid("channel-item"))) && (await owner.page.locator(tid("channel-item")).count()) === channelCount() - 20, "page 2 lists the remainder");

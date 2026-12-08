@@ -121,6 +121,18 @@ select pg_temp.check_mode(public.change_group_members(:'ws', :'hub_a', :'g_mix',
 select pg_temp.denied(format('select public.change_group_members(%L,%L,%L,array[]::uuid[],''add'')', :'ws', :'hub_a', :'g_mix'), '22023', 'empty bulk refused');
 select pg_temp.denied(format('select public.change_group_members(%L,%L,%L,(select array_agg(gen_random_uuid()) from generate_series(1,101)),''add'')', :'ws', :'hub_a', :'g_mix'), '22023', 'bulk larger than 100 refused');
 select pg_temp.denied(format('select public.change_group_members(%L,%L,%L,array[gen_random_uuid()]::uuid[],''add'')', :'ws', :'hub_a', :'g_mix'), 'CP404', 'unknown channel in bulk aborts all');
+select public.update_channel_group(:'ws', :'hub_a', :'g_mix', 'Mixed renamed');
+select pg_temp.check_mode((select name from public.channel_groups where id = :'g_mix') = 'Mixed renamed', 'manager renames a group');
+select pg_temp.denied(format('select public.update_channel_group(%L,%L,%L,''telegram BRAND x'')', :'ws', :'hub_a', :'g_mix'), '23505', 'group rename keeps names unique per HUB (case-insensitive)');
+select pg_temp.denied(format('select public.update_channel_group(%L,%L,%L,''   '')', :'ws', :'hub_a', :'g_mix'), '22023', 'blank group name refused');
+select pg_temp.denied(format('select public.update_channel_group(%L,%L,%L,''x'')', :'ws', :'hub_b', :'g_mix'), '42501', 'manager of HUB A cannot rename through HUB B');
+select public.set_channel_group_status(:'ws', :'hub_a', :'g_mix', 'archived');
+select public.set_channel_group_status(:'ws', :'hub_a', :'g_mix', 'active');
+select pg_temp.check_mode((select status from public.channel_groups where id = :'g_mix') = 'active', 'group archive then restore');
+select pg_temp.as_user(:'viewer');
+select pg_temp.denied(format('select public.update_channel_group(%L,%L,%L,''v'')', :'ws', :'hub_a', :'g_mix'), '42501', 'viewer cannot rename a group');
+select pg_temp.as_user(:'nogrant');
+select pg_temp.denied(format('select public.update_channel_group(%L,%L,%L,''n'')', :'ws', :'hub_a', :'g_mix'), '42501', 'member without grant cannot rename a group');
 select pg_temp.as_user(:'owner');
 select public.create_channel(:'ws', :'hub_b', 'telegram', 'TG B', '-1002222222222') as ch_b \gset
 select pg_temp.denied(format('select public.change_group_members(%L,%L,%L,array[%L,%L]::uuid[],''add'')', :'ws', :'hub_a', :'g_mix', :'ch_tg', :'ch_b'), 'CP404', 'cross-HUB channel in a bulk call aborts the whole call');

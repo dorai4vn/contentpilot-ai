@@ -3,8 +3,8 @@
 import { revalidatePath } from "next/cache";
 
 import {
-  changeGroupMembers, createChannel, createGroup, grantHubMember, renameChannel, revokeChannelCredential, revokeHubMember,
-  runChannelHealthCheck, saveChannelCredential, setChannelsStatus, type ChannelWriteError,
+  changeGroupMembers, createChannel, createGroup, grantHubMember, renameChannel, renameGroup, revokeChannelCredential, revokeHubMember,
+  runChannelHealthCheck, saveChannelCredential, setChannelsStatus, setGroupStatus, type ChannelWriteError,
 } from "@/lib/channels/queries";
 import { bulkIdsSchema, channelCreateSchema, channelRenameSchema, credentialTokenSchema, groupCreateSchema } from "@/lib/validation/channels";
 import { uuidSchema } from "@/lib/validation/content";
@@ -100,6 +100,20 @@ export async function createGroupAction(workspaceId: string, hubId: string, _pre
   const parsed = groupCreateSchema.safeParse({ name: fd.get("name") ?? "", platform: fd.get("platform") ?? "", brand: fd.get("brand") ?? "" });
   if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
   return result(s.ws, s.hub, (await createGroup(s.ws, s.hub, parsed.data)).error, "Đã tạo nhóm.");
+}
+
+export async function renameGroupAction(workspaceId: string, hubId: string, groupId: string, _prev: ChannelActionState, fd: FormData): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const g = uuidSchema.safeParse(groupId);
+  if (!s || !g.success) return bad(MESSAGES.not_found);
+  const parsed = channelRenameSchema.safeParse({ name: fd.get("name") ?? "" });
+  if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  return result(s.ws, s.hub, (await renameGroup(s.ws, s.hub, g.data, parsed.data.name)).error, "Đã đổi tên nhóm.");
+}
+
+export async function groupStatusAction(workspaceId: string, hubId: string, groupId: string, status: "active" | "archived"): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const g = uuidSchema.safeParse(groupId);
+  if (!s || !g.success || (status !== "active" && status !== "archived")) return bad(MESSAGES.not_found);
+  return result(s.ws, s.hub, (await setGroupStatus(s.ws, s.hub, g.data, status)).error, status === "archived" ? "Đã lưu trữ nhóm." : "Đã khôi phục nhóm.");
 }
 
 export async function groupMembersAction(workspaceId: string, hubId: string, groupId: string, ids: string[], action: "add" | "remove"): Promise<ChannelActionState> {

@@ -65,5 +65,23 @@ Covered: exact approved HUB copy (title, new-HUB note, access note, placeholders
 **Not exercised (by design):** the "Kiểm tra kết nối" button — it issues real GET requests to platform APIs and the harness has no mock for server-side `fetch`; the health logic is covered by `src/lib/channels/health.test.ts` with a mocked `fetch`. No claim is made that platform endpoints work live.
 **Status of this round:** E2E written but **not executed** by the agent (the action refuses untrusted PR code execution); it must be run via the owner-triggered `e2e-on-demand` workflow. Platform-endpoint verification and Meta App Review/permission questions remain as listed in section 4 (unverified, no re-read of official docs this round).
 
+## 9. Round 7 — UI gaps closed, acceptance comparison, endpoint evidence
+**Added (not executed by the agent; independent CI/E2E must validate):**
+- Migration `20261208090000_channel_group_rename.sql`: `public.update_channel_group` (manager only via `assert_hub_access` first, composite lookup, `CP404` for foreign group/archived HUB, unique name → `23505`, audit code `group_renamed`; execute granted to `authenticated` only). Rollback: `supabase/rollback/20261208090000_channel_group_rename_down.sql` (run before the `social_channels` down script). Allowlist in `tests/db/20_content_management.sql` extended by exactly this one RPC (equality kept).
+- UI (`channels/channel-manager.tsx`): rename channel, rename group, archive/restore the selected group, "Chọn tất cả trang này" (current page only, max 100, toggles off). All hidden for viewers; the database enforces the real ACL.
+- Tests: DB assertions (rename, case-insensitive uniqueness, blank, cross-HUB, viewer, no-grant, archive/restore) in `99d_hub_access_channels.sql`; E2E cases for channel rename, group rename/archive/restore and select-all in `hub-management.cjs`.
+
+**Legacy FN11/FN12 audit:** no legacy file, RPC or table touched in this round (new function only; existing allowlist entries unchanged). Existing FN11/FN12 DB/unit suites run in the same independent CI. **Rollback coverage:** each CP04 migration has a manual down script (3 total, order: group_rename → social_channels → hub_access_control); not executed anywhere.
+
+**Official endpoint evidence (read 2026-12-08, partial):**
+| Item | Read | Not verified |
+|---|---|---|
+| Telegram | https://core.telegram.org/bots/api: "We support GET and POST", URL form `https://api.telegram.org/bot<token>/METHOD_NAME`, HTTPS only | Fetch covered only the first ~100k of 640k characters: getMe/getChat/getChatMember text and `ChatMemberAdministrator.can_post_messages` **not re-read**; `indicated` stays a hint |
+| Discord | https://docs.discord.com/developers/resources/channel: `GET /channels/{channel.id}` "Get a channel by ID. Returns a channel object." | No required permissions, error list or bot `Authorization` header format on the page read → SEND_MESSAGES remains `unverified` |
+| Meta | https://developers.facebook.com/docs/pages-api/posts: Page access token; permissions listed as a set: `pages_manage_engagement`, `pages_manage_posts`, `pages_read_engagement`, `pages_read_user_engagement` (+`publish_video` for video) | Page didn't mention App Review/Advanced Access (only the Page Public Content Access feature for other-Page reads) → **App Review requirement UNKNOWN**; Page-node read request and Bearer header not documented there |
+No live platform request was made. Nothing here is claimed as verified live.
+
+**Issue 94 acceptance (what this PR can show):** per-HUB ACL (DB-enforced), channels/groups lifecycle incl. rename/restore/bulk, encrypted credentials with no plaintext path, inert HUB (channels disabled, no destinations), approved HUB copy, desktop/mobile Light/Dark E2E. **Open:** live platform verification, Meta App Review status, `CHANNEL_CREDENTIAL_KEY` set by the owner in Vercel, "Kiểm tra kết nối" not E2E-exercised (no fetch mock), owner visual UX acceptance.
+
 ## 7. Tests
 `tests/db/99d_hub_access_channels.sql` (no-grant member, viewer/manager, cross-HUB, cross-workspace, archived HUB, direct table/RPC access, grant/revoke, credential non-disclosure/rotation/revocation, composite FKs, bulk/caps), unit tests in `src/lib/channels/*.test.ts` and the action/UI tests, e2e cases appended to `tests/e2e/hub-management.cjs`.

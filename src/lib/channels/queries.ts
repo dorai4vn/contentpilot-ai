@@ -122,6 +122,10 @@ export async function createGroup(ws: string, hub: string, input: { name: string
   const supabase = await createClient();
   return rpcVoid(supabase.rpc("create_channel_group", { p_workspace_id: ws, p_hub_id: hub, p_name: input.name, p_platform: input.platform, p_brand: input.brand }));
 }
+export async function renameGroup(ws: string, hub: string, groupId: string, name: string): Promise<Result> {
+  const supabase = await createClient();
+  return rpcVoid(supabase.rpc("update_channel_group", { p_workspace_id: ws, p_hub_id: hub, p_group_id: groupId, p_name: name }));
+}
 export async function setGroupStatus(ws: string, hub: string, groupId: string, status: "active" | "archived"): Promise<Result> {
   const supabase = await createClient();
   return rpcVoid(supabase.rpc("set_channel_group_status", { p_workspace_id: ws, p_hub_id: hub, p_group_id: groupId, p_status: status }));

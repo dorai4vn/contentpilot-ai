@@ -8,8 +8,8 @@ import type { Platform } from "@/lib/validation/channels";
 import { Badge, buttonClass, Card, inputClass } from "@/app/w/_components/ui";
 
 import {
-  bulkChannelsAction, createChannelAction, createGroupAction, grantAccessAction, groupMembersAction, healthCheckAction,
-  revokeAccessAction, revokeCredentialAction, saveCredentialAction, type ChannelActionState,
+  bulkChannelsAction, createChannelAction, createGroupAction, grantAccessAction, groupMembersAction, groupStatusAction, healthCheckAction,
+  renameChannelAction, renameGroupAction, revokeAccessAction, revokeCredentialAction, saveCredentialAction, type ChannelActionState,
 } from "./actions";
 
 const PLATFORM_LABEL: Record<Platform, string> = { telegram: "Telegram", discord: "Discord", facebook: "Facebook Page" };
@@ -25,6 +25,27 @@ function healthBadge(c: Channel) {
   if (c.credentialStatus !== "active") return <Badge tone="neutral">Chưa có token</Badge>;
   if (c.healthStatus === "unknown") return <Badge tone="neutral">Chưa kiểm tra</Badge>;
   return <Badge tone={c.healthStatus === "ok" ? "emerald" : c.healthStatus === "degraded" ? "amber" : "red"}>{c.healthStatus === "ok" ? "Kết nối được" : c.healthStatus === "degraded" ? "Cần chú ý" : "Lỗi kết nối"}</Badge>;
+}
+
+function RenameForm({ label, testId, current, run }: { label: string; testId: string; current: string; run: (p: ChannelActionState, fd: FormData) => Promise<ChannelActionState> }) {
+  const [open, setOpen] = useState(false);
+  const [state, action, pending] = useActionState<ChannelActionState, FormData>(async (p, fd) => {
+    const r = await run(p, fd);
+    if (r.ok) setOpen(false);
+    return r;
+  }, {});
+  return (
+    <div className="mt-2 space-y-2">
+      <button type="button" className={buttonClass.secondary} data-testid={`${testId}-open`} onClick={() => setOpen((v) => !v)}>{label}</button>
+      {open ? (
+        <form action={action} className="flex flex-col gap-2 sm:flex-row" data-testid={`${testId}-form`}>
+          <input name="name" required maxLength={100} defaultValue={current} aria-label={label} disabled={pending} className={inputClass} />
+          <button type="submit" disabled={pending} className={buttonClass.primary}>{pending ? "Đang lưu…" : "Lưu tên"}</button>
+        </form>
+      ) : null}
+      <Msg state={state} />
+    </div>
+  );
 }
 
 function CreateChannelForm({ workspaceId, hubId }: { workspaceId: string; hubId: string }) {
@@ -102,6 +123,9 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
   const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length >= 100 ? s : [...s, id]));
   const run = (fn: () => Promise<ChannelActionState>) => start(async () => { const r = await fn(); setBulk(r); if (r.ok) setSelected([]); });
   const activeGroups = groups.filter((g) => g.status === "active");
+  const pageIds = channels.map((c) => c.id).slice(0, 100);
+  const allSelected = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
+  const selectedGroup = groups.find((g) => g.id === groupId) ?? null;
 
   return (
     <div className="space-y-6">
@@ -131,6 +155,7 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
                         Danh tính: {c.identityStatus === "ok" ? "đọc được" : "lỗi"} · Kênh: {c.targetStatus === "ok" ? "đọc được" : "lỗi"} ·
                         Quyền đăng: {c.publishPermission === "indicated" ? "nền tảng cho thấy có" : c.publishPermission === "denied" ? "chưa có" : "chưa xác minh"}
                       </p>) : null}
+                    {canManage && c.status === "active" ? <RenameForm label="Đổi tên kênh" testId="channel-rename" current={c.name} run={(p, fd) => renameChannelAction(workspaceId, hubId, c.id, p, fd)} /> : null}
                     {canManage && c.status === "active" ? <CredentialForm workspaceId={workspaceId} hubId={hubId} channel={c} keyConfigured={keyConfigured} /> : null}
                   </div>
                 </div>
@@ -144,6 +169,7 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
         {canManage && channels.length > 0 ? (
           <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:flex-wrap sm:items-center" data-testid="channel-bulk">
             <span className="text-xs text-slate-500">Đã chọn {selected.length}/100 (trên trang này)</span>
+            <button type="button" className={buttonClass.secondary} disabled={busy} data-testid="select-all" onClick={() => setSelected(allSelected ? [] : pageIds)}>{allSelected ? "Bỏ chọn tất cả" : "Chọn tất cả trang này"}</button>
             <button type="button" className={buttonClass.warning} disabled={busy || selected.length === 0} onClick={() => run(() => bulkChannelsAction(workspaceId, hubId, selected, "archived"))}>Lưu trữ đã chọn</button>
             <button type="button" className={buttonClass.secondary} disabled={busy || selected.length === 0} onClick={() => run(() => bulkChannelsAction(workspaceId, hubId, selected, "active"))}>Khôi phục đã chọn</button>
             <select aria-label="Nhóm" className={`${inputClass} sm:w-56`} value={target} onChange={(e) => setTarget(e.target.value)}>
@@ -164,11 +190,30 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
               <li key={g.id}><Link href={href(1, platform, g.id)} className={groupId === g.id ? buttonClass.primary : buttonClass.secondary}>
                 {g.name}{g.platform ? ` · ${PLATFORM_LABEL[g.platform]}` : ""}{g.brand ? ` · ${g.brand}` : ""}{g.status === "archived" ? " (lưu trữ)" : ""}</Link></li>))}
           </ul>)}
+        {canManage && selectedGroup ? <GroupAdmin workspaceId={workspaceId} hubId={hubId} group={selectedGroup} /> : null}
         {canManage ? <GroupForm workspaceId={workspaceId} hubId={hubId} /> : null}
       </Card>
 
       {canManage ? <Card><h2 className="mb-3 text-base font-semibold text-slate-900">Thêm kênh</h2><CreateChannelForm workspaceId={workspaceId} hubId={hubId} /></Card>
         : <p className="text-xs text-slate-500">Bạn chỉ có quyền xem kênh của HUB này.</p>}
+    </div>
+  );
+}
+
+function GroupAdmin({ workspaceId, hubId, group }: { workspaceId: string; hubId: string; group: ChannelGroup }) {
+  const [note, setNote] = useState<ChannelActionState>({});
+  const [busy, start] = useTransition();
+  const archived = group.status === "archived";
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 p-3" data-testid="group-admin">
+      <p className="text-sm font-medium text-slate-800 [overflow-wrap:anywhere]">Nhóm đang chọn: {group.name}{archived ? " (đã lưu trữ)" : ""}</p>
+      <RenameForm label="Đổi tên nhóm" testId="group-rename" current={group.name} run={(p, fd) => renameGroupAction(workspaceId, hubId, group.id, p, fd)} />
+      <div className="mt-2">
+        <button type="button" disabled={busy} data-testid={archived ? "group-restore" : "group-archive"} className={archived ? buttonClass.secondary : buttonClass.warning}
+          onClick={() => start(async () => setNote(await groupStatusAction(workspaceId, hubId, group.id, archived ? "active" : "archived")))}>
+          {archived ? "Khôi phục nhóm" : "Lưu trữ nhóm"}</button>
+        <Msg state={note} />
+      </div>
     </div>
   );
 }

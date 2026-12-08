@@ -665,6 +665,7 @@ export type Database = {
       update_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_name: string }; Returns: undefined };
       set_channels_status: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_ids: string[]; p_status: "active" | "archived" }; Returns: number };
       create_channel_group: { Args: { p_workspace_id: string; p_hub_id: string; p_name: string; p_platform?: string | null; p_brand?: string | null }; Returns: string };
+      update_channel_group: { Args: { p_workspace_id: string; p_hub_id: string; p_group_id: string; p_name: string }; Returns: undefined };
       set_channel_group_status: { Args: { p_workspace_id: string; p_hub_id: string; p_group_id: string; p_status: "active" | "archived" }; Returns: undefined };
       change_group_members: { Args: { p_workspace_id: string; p_hub_id: string; p_group_id: string; p_channel_ids: string[]; p_action: "add" | "remove" }; Returns: number };
       next_credential_version: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string }; Returns: number };
