@@ -195,7 +195,7 @@ select pg_temp.denied(format('insert into public.channel_group_members (workspac
 select pg_temp.denied(format('insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (%L,%L,''telegram'',''x'',''-1003333333333'')', :'ws2', :'hub_a'), '23503', 'channel: hub of another workspace refused');
 select pg_temp.denied(format('insert into public.channel_credentials (workspace_id, hub_id, channel_id, version, key_id, ciphertext) values (%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_b', :'ch_dc', repeat('z', 50)), '23503', 'credential: channel of another HUB refused (composite FK)');
 select pg_temp.denied(format('insert into public.hub_members (workspace_id, hub_id, user_id, role) values (%L,%L,%L,''viewer'')', :'ws', :'hub_a', :'outsider'), '23503', 'hub_members: grantee of another workspace refused');
-select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'ch_tg'), '23514', 'channels cannot be enabled in CP04');
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'ch_tg'), 'CP409', 'channels cannot be enabled outside a dynamic route (CP04.1 guard; CP04 blanket CHECK replaced)');
 select pg_temp.denied(format('update public.channel_credentials set ciphertext = null where channel_id = %L', :'ch_tg'), '23514', 'revoked <=> wiped invariant');
 
 -- 9. archived HUB denies everyone, data kept

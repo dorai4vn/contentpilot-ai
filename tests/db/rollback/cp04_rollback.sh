@@ -22,7 +22,7 @@ FIRST_CP04="20261207090000"
 # CP04 boundary: the last CP04 migration. Later migrations (CP04.1+) are NOT part of this test; they get their own rollback test
 # (apply on top of CP04, roll back to the CP04 boundary). This keeps the CP04 coverage identical and explicit.
 LAST_CP04="20261208100000"
-CP041_MIGRATIONS=(20261209090000_cp04_1_roles_and_delivery_route)
+CP041_MIGRATIONS=(20261209090000_cp04_1_roles_and_delivery_route 20261209120000_cp04_1_worker_route_credential)
 CP04_MIGRATIONS=(20261207090000_hub_access_control 20261207100000_social_channels 20261208090000_channel_group_rename 20261208100000_channel_credential_envelope_health_version)
 SCRATCH="cp04_rollback_scratch"
 
@@ -144,8 +144,9 @@ rollback_cp04
 apply_cp04
 apply_cp041
 echo "  re-applied CP04 + CP04.1 migrations after rollback; running the CP04 and CP04.1 SQL suites"
-for t in 99d_hub_access_channels.sql 99e_cp04_1_roles_and_route.sql; do
-  "${PSQL[@]}" -o /dev/null -f "$TESTS/$t" 2>&1 | sed -E 's/^psql:[^ ]+ NOTICE:  /    /' | grep -c 'ok - ' >/dev/null
+for t in 99d_hub_access_channels.sql 99e_cp04_1_roles_and_route.sql 99f_cp04_1_worker_route.sql; do
+  out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/$t" 2>&1)" || { echo "$out" >&2; echo "CP04 suite $t failed on the re-applied schema" >&2; exit 1; }
+  printf '%s\n' "$out" | grep -q 'ok - ' || { echo "$out" >&2; echo "CP04 suite $t produced no assertions" >&2; exit 1; }
 done
 
 # --- 4. rollback with CP04/CP04.1 data present (route is legacy again) -------------------------------------------------------

@@ -8,6 +8,7 @@ import { requireRssImage } from "./image-gate";
 import { publishedToday } from "./publication-day";
 import { assertAutomationNotOff, readAutomationMode } from "./automation-mode";
 import { permitsTemporaryAutoPublish } from "./temporary-auto-publish";
+import { revalidateRouteSend, type RouteBinding } from "./route-resolution";
 
 type Client = SupabaseClient<Database>;
 type Destination = { workspaceId: string; projectId: string; destinationId: string };
@@ -27,7 +28,7 @@ export type AutoSendOutcome = "delivered" | "delivery_failed" | "image_rejected"
 
 export async function sendTemporarySportsPost(client: Client, target: Destination, token: string, post: {
   id: string; title: string; body: string; publishedAt: number;
-}, onOutcome?: (outcome: AutoSendOutcome) => void) {
+}, onOutcome?: (outcome: AutoSendOutcome) => void, binding: RouteBinding | null = null) {
   const note = (outcome: AutoSendOutcome) => { try { onOutcome?.(outcome); } catch { /* observability never affects delivery */ } };
   // Prepare bytes before reserving the send so a failed crop can still go through human review.
   await assertAutomationNotOff(client, target.workspaceId, target.projectId);
@@ -58,12 +59,14 @@ export async function sendTemporarySportsPost(client: Client, target: Destinatio
   // Final checkpoint before the external call. The lease is already reserved, so an Off switch here is
   // reported as an unsent, failed outcome (never a duplicate-able send).
   const off = allowed && await readAutomationMode(client, target.workspaceId, target.projectId) === "off";
+  // CP04.1: route/version/channel/credential/mode revalidated in the database right before the external call (fail closed).
+  const routeState = allowed && !off ? await revalidateRouteSend(client, target.workspaceId, target.destinationId, binding) : "ok";
   const publisher = getPublisher("telegram");
-  const result = allowed && !off ? await publisher.publish(publisher.render({
+  const result = allowed && !off && routeState === "ok" ? await publisher.publish(publisher.render({
     postId: post.id, postVersion: 1, title: post.title, body: post.body, image,
   }), {
     targetRef: lease.target_ref, credentials: new PublisherSecret(token), idempotencyKey: `rss-auto:${lease.id}`,
-  }) : { ok: false as const, code: off ? "automation_off" : "window_expired" };
+  }) : { ok: false as const, code: off ? "automation_off" : routeState !== "ok" ? routeState : "window_expired" };
 
   const finish = await client.rpc("finish_sports_auto_publish", {
     p_workspace_id: target.workspaceId, p_id: lease.id,

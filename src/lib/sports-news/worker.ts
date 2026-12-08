@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 import type { Json } from "@/types/database";
 import { AutomationOffError, assertAutomationNotOff, readAutomationMode } from "./automation-mode";
-import { DELIVERY_TIME_BUDGET_MS, connectWorker, purgeAutomationHistory, runSportsDelivery, sendApproved, type Config } from "./delivery-worker";
+import { DELIVERY_TIME_BUDGET_MS, connectWorker, purgeAutomationHistory, resolveDeliveryTokens, runSportsDelivery, sendApproved, telegramTargetId, type Config } from "./delivery-worker";
 import { getTemporaryAutoWindow, sendTemporarySportsPost } from "./auto-delivery";
 import { AUTO_PUBLISH_MAX_PER_RUN } from "./temporary-auto-publish";
 import { assessSportsNews, writeSportsDraft } from "./editor";
@@ -113,19 +113,12 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
     freshness: scoring.freshness_weight / 100,
     engagement: scoring.engagement_weight / 100,
   } : SPORTS_SCORING_RUBRIC.weights;
-  const tokens = { ...config.tokens };
-  if (config.telegramDestinationId && !tokens[config.telegramDestinationId]) {
-    const { data, error } = await client.from("publishing_destinations").select("id")
-      .eq("workspace_id", config.workspaceId).eq("id", config.telegramDestinationId)
-      .eq("kind", "telegram").eq("status", "active").maybeSingle();
-    if (error || !data || !notices) throw new Error("sports_news_telegram_destination_unavailable");
-    tokens[data.id] = notices.botToken;
-  }
+  const { tokens, route } = await resolveDeliveryTokens(client, config, notices);
   const destinations = testDate
-    ? Object.keys(tokens).filter((id) => id === config.telegramDestinationId)
+    ? Object.keys(tokens).filter((id) => id === telegramTargetId(route, config.telegramDestinationId))
     : Object.keys(tokens);
   if (testDate && destinations.length !== 1) throw new Error("sports_news_test_destination_required");
-  const telegramId = config.telegramDestinationId;
+  const telegramId = telegramTargetId(route, config.telegramDestinationId);
   const autoTarget = !testDate && telegramId && tokens[telegramId]
     ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
   const autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
@@ -133,7 +126,7 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
   if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
   const obs = holder.obs;
   await obs.stage("deliver");
-  const delivery = await sendApproved(client, config, testDate ? {} : approvedTokens);
+  const delivery = await sendApproved(client, config, testDate ? {} : approvedTokens, route.mode === "dynamic" ? route.binding : null);
   await obs.counters({ claimed: delivery.claimed, delivered: delivery.delivered, deliveryFailures: delivery.deliveryFailures, staleSkipped: delivery.staleSkipped });
   const alert = () => sendReviewNotices(client, config.workspaceId, config.projectId, notices);
   const now = Date.now();
@@ -416,7 +409,7 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
     const sent = await Promise.allSettled(eligible.slice(0, autoWindow.persistent ? postsPerScan : AUTO_PUBLISH_MAX_PER_RUN).map(async (draft) => {
       let fate: keyof typeof fates = "autoErrored";
       try {
-        return await sendTemporarySportsPost(client, autoTarget, tokens[autoTarget.destinationId], draft, (outcome) => { fate = fateKey[outcome]; });
+        return await sendTemporarySportsPost(client, autoTarget, tokens[autoTarget.destinationId], draft, (outcome) => { fate = fateKey[outcome]; }, route.mode === "dynamic" ? route.binding : null);
       } finally { fates[fate] += 1; }
     }));
     report.autoPublished = sent.filter((item) => item.status === "fulfilled" && item.value).length;

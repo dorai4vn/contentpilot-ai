@@ -22,7 +22,7 @@ function thenable(rows: () => Row[], fails = false) {
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     auth: { signInWithPassword: async () => ({ error: null }) },
-    rpc: (name: string, args: unknown) => name === "get_sports_automation_mode" ? Promise.resolve(db.mode) : db.rpc(name, args),
+    rpc: (name: string, args: unknown) => name === "get_sports_delivery_route" ? Promise.resolve({ data: [{ route: "legacy", channel_id: null, version: 0 }], error: null }) : name === "get_sports_automation_mode" ? Promise.resolve(db.mode) : db.rpc(name, args),
     from: (table: string) => table === "sports_news_items" ? thenable(() => db.items, db.historyFails)
       : table === "content_posts" ? thenable(() => db.posts)
       : table === "content_publish_requests" ? thenable(() => db.requests)
