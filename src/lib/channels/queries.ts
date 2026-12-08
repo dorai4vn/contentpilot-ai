@@ -83,7 +83,7 @@ export async function listGroups(workspaceId: string, hubId: string): Promise<Ch
   return (data ?? []) as ChannelGroup[];
 }
 
-/** Explicit HUB grants (Owner/Admin only by RLS; anyone else gets only their own row). */
+/** Explicit HUB grants (Owner only by RLS (CP04.1); anyone else gets only their own row). */
 export async function listGrants(workspaceId: string, hubId: string): Promise<HubGrant[]> {
   const supabase = await createClient();
   const { data, error } = await supabase.from("hub_members").select("user_id, role").eq("workspace_id", workspaceId).eq("hub_id", hubId).limit(500);

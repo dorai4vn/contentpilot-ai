@@ -660,6 +660,8 @@ export type Database = {
         Returns: boolean;
       };
       grant_hub_member: { Args: { p_workspace_id: string; p_hub_id: string; p_user_id: string; p_role: "viewer" | "manager" }; Returns: undefined };
+      get_sports_delivery_route: { Args: { p_workspace_id: string; p_project_id: string }; Returns: { route: "legacy" | "dynamic"; channel_id: string | null; version: number }[] };
+      set_sports_delivery_route: { Args: { p_workspace_id: string; p_project_id: string; p_route: "legacy" | "dynamic"; p_channel_id?: string | null }; Returns: number };
       revoke_hub_member: { Args: { p_workspace_id: string; p_hub_id: string; p_user_id: string }; Returns: undefined };
       create_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_platform: string; p_name: string; p_target_ref: string }; Returns: string };
       update_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_name: string }; Returns: undefined };

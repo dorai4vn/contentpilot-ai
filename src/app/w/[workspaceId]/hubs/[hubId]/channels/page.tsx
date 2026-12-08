@@ -18,7 +18,7 @@ import { AccessManager, ChannelManager } from "./channel-manager";
 export const metadata: Metadata = { title: "Kênh của HUB" };
 
 /**
- * Channels of one HUB (CP04). Access is decided by the database: `hub_access_role` (Owner/Admin = manager; ordinary member
+ * Channels of one HUB (CP04). Access is decided by the database: `hub_access_role` (Owner = manager; Admin only in granted HUBs; ordinary member read-only
  * only with an explicit grant). Without access the page is a 404 (no hint that the HUB or its channels exist).
  */
 export default async function HubChannelsPage({ params, searchParams }: PageProps<"/w/[workspaceId]/hubs/[hubId]/channels">) {

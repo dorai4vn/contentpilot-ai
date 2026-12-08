@@ -22,6 +22,7 @@ FIRST_CP04="20261207090000"
 # CP04 boundary: the last CP04 migration. Later migrations (CP04.1+) are NOT part of this test; they get their own rollback test
 # (apply on top of CP04, roll back to the CP04 boundary). This keeps the CP04 coverage identical and explicit.
 LAST_CP04="20261208100000"
+CP041_MIGRATIONS=(20261209090000_cp04_1_roles_and_delivery_route)
 CP04_MIGRATIONS=(20261207090000_hub_access_control 20261207100000_social_channels 20261208090000_channel_group_rename 20261208100000_channel_credential_envelope_health_version)
 SCRATCH="cp04_rollback_scratch"
 
@@ -53,7 +54,7 @@ done
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "${base%%_*}" < "$FIRST_CP04" ]] && continue
-  [[ "${base%%_*}" > "$LAST_CP04" ]] && continue # CP04.1+: covered by a separate rollback test
+  [[ "${base%%_*}" > "$LAST_CP04" ]] && { printf '%s\n' "${CP041_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is covered by neither the CP04 nor the CP04.1 rollback test" >&2; exit 1; }; continue; }
   printf '%s\n' "${CP04_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is not covered by the CP04 rollback test" >&2; exit 1; }
 done
 
@@ -103,6 +104,11 @@ rollback_cp04() {
   local i
   for ((i = ${#CP04_MIGRATIONS[@]} - 1; i >= 0; i--)); do "${PSQL[@]}" -f "$ROLLBACK/${CP04_MIGRATIONS[$i]}_down.sql"; done
 }
+apply_cp041() { for m in "${CP041_MIGRATIONS[@]}"; do "${PSQL[@]}" -f "$MIGRATIONS/$m.sql"; done; }
+rollback_cp041() {
+  local i
+  for ((i = ${#CP041_MIGRATIONS[@]} - 1; i >= 0; i--)); do "${PSQL[@]}" -f "$ROLLBACK/${CP041_MIGRATIONS[$i]}_down.sql"; done
+}
 assert_same() { # <expected file> <actual file> <label>
   if ! diff -u "$1" "$2" >"$WORK/diff.txt"; then echo "ROLLBACK REGRESSION: $3 differs from the pre-CP04 state:" >&2; head -60 "$WORK/diff.txt" >&2; exit 1; fi
   echo "  ok - $3 identical to the pre-CP04 state"
@@ -125,12 +131,25 @@ fingerprint_schema >"$WORK/schema1.txt"; fingerprint_data >"$WORK/data1.txt"
 assert_same "$WORK/schema0.txt" "$WORK/schema1.txt" "schema (tables, grants, policies, functions, triggers, constraints, types)"
 assert_same "$WORK/data0.txt" "$WORK/data1.txt" "legacy data (row counts + checksums)"
 
+# --- 2b. CP04.1 on top of CP04, rolled back to the exact CP04 state --------------------------------------------------------
+apply_cp04
+fingerprint_schema >"$WORK/cp04_schema.txt"
+apply_cp041
+rollback_cp041
+fingerprint_schema >"$WORK/cp04_schema1.txt"
+assert_same "$WORK/cp04_schema.txt" "$WORK/cp04_schema1.txt" "schema after CP04.1 apply + rollback (CP04 boundary)"
+rollback_cp04
+
 # --- 3. re-apply + CP04 suite on top of the legacy data --------------------------------------------------------------------
 apply_cp04
-echo "  re-applied CP04 migrations after rollback; running the CP04 SQL suite"
-"${PSQL[@]}" -o /dev/null -f "$TESTS/99d_hub_access_channels.sql" 2>&1 | sed -E 's/^psql:[^ ]+ NOTICE:  /    /' | grep -c 'ok - ' >/dev/null
+apply_cp041
+echo "  re-applied CP04 + CP04.1 migrations after rollback; running the CP04 and CP04.1 SQL suites"
+for t in 99d_hub_access_channels.sql 99e_cp04_1_roles_and_route.sql; do
+  "${PSQL[@]}" -o /dev/null -f "$TESTS/$t" 2>&1 | sed -E 's/^psql:[^ ]+ NOTICE:  /    /' | grep -c 'ok - ' >/dev/null
+done
 
-# --- 4. rollback with CP04 data present -------------------------------------------------------------------------------------
+# --- 4. rollback with CP04/CP04.1 data present (route is legacy again) -------------------------------------------------------
+rollback_cp041
 rollback_cp04
 fingerprint_schema >"$WORK/schema2.txt"
 assert_same "$WORK/schema0.txt" "$WORK/schema2.txt" "schema after rolling back with CP04 data present"
