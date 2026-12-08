@@ -4,16 +4,13 @@ import Link from "next/link";
 import { useActionState, useState } from "react";
 
 import { Badge, buttonClass, inputClass } from "@/app/w/_components/ui";
+import { FOOTBALL_HUB_DESCRIPTION, FOOTBALL_HUB_TITLE, hubDisplayDescription, hubDisplayName } from "@/lib/hubs/display";
 
 import { archiveHubAction, createHubAction, updateHubAction, type HubActionState } from "./hub-actions";
 
 export type HubRow = { id: string; name: string; slug: string; description: string | null; status: "active" | "archived"; inert: boolean };
 
-/** Display copy of the legacy Football HUB. Presentation only: the stored name/description are never overwritten. */
-export const FOOTBALL_HUB_TITLE = "Football HUB";
-export const FOOTBALL_HUB_DESCRIPTION = "Quản lý và đăng tải tin tức bóng đá.";
-export const hubDisplayName = (hub: Pick<HubRow, "name" | "inert">) => (hub.inert ? hub.name : FOOTBALL_HUB_TITLE);
-export const hubDisplayDescription = (hub: Pick<HubRow, "description" | "inert">) => (hub.inert ? hub.description : FOOTBALL_HUB_DESCRIPTION);
+export { FOOTBALL_HUB_DESCRIPTION, FOOTBALL_HUB_TITLE, hubDisplayDescription, hubDisplayName };
 
 /** "HUB active" and "Auto Post" are two different things: the second is only claimed for HUBs that cannot run it. */
 export function hubStateLabel(hub: Pick<HubRow, "status" | "inert">): { label: string; tone: "emerald" | "neutral" | "indigo" } {
