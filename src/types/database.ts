@@ -29,6 +29,7 @@ export type PublishingDestinationRow = {
   kind: PublishingDestinationKind;
   name: string;
   target_ref: string | null;
+  channel_id?: string | null;
   status: PublishingDestinationStatus;
   created_by: string | null;
   created_at: string;

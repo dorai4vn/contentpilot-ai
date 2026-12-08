@@ -1,7 +1,7 @@
 import { AlertTriangle, ChartColumn, History, MonitorDot, SlidersHorizontal, Send } from "lucide-react";
 import type { Metadata } from "next";
 
-import { sportsControlTarget } from "@/lib/sports-news/control-target";
+import { resolveRoutedTarget } from "@/lib/sports-news/control-target";
 import { createClient } from "@/lib/supabase/server";
 
 import { loadWorkspace } from "../../_lib/load";
@@ -9,7 +9,7 @@ import { parseAnalytics, parseMonitor } from "@/lib/sports-news/monitor-view";
 import { readStored, summarizeSources } from "@/lib/sports-news/rss-sources";
 import { LiveMonitor } from "./live-monitor";
 import { PublicationAnalytics } from "./publication-analytics";
-import { emergencyStop, resetScoring, saveScoring, setAutomationMode } from "./actions";
+import { emergencyStop, resetScoring, saveScoring, setAutomationMode, setDeliveryRoute } from "./actions";
 
 export const metadata: Metadata = { title: "Auto Post" };
 
@@ -17,10 +17,13 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   const { workspaceId } = await params;
   const query = await searchParams;
   const { workspace } = await loadWorkspace(workspaceId, `/w/${workspaceId}/automation`);
-  const target = sportsControlTarget(workspace.id);
+  const client = await createClient();
+  const target = await resolveRoutedTarget(client, workspace.id);
   if (!target) return <div className="football-page"><h1 className="text-2xl font-bold">Auto Post</h1><p className="mt-3">RSS chưa được cấu hình cho không gian này.</p></div>;
 
-  const client = await createClient();
+  const channelsResult = workspace.role === "owner"
+    ? await client.from("social_channels").select("id,name,target_ref").eq("workspace_id", workspace.id).eq("platform", "telegram").eq("status", "active").eq("credential_status", "active").order("name").limit(50)
+    : null;
   const [windowResult, projectResult, destinationResult, scoringResult, modeResult, eventsResult, monitorResult, analyticsResult, sourcesResult] = await Promise.all([
     client.rpc("read_sports_auto_publish_control", {
       p_workspace_id: target.workspaceId, p_project_id: target.projectId, p_destination_id: target.destinationId,
@@ -50,7 +53,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   return (
     <div className="football-page space-y-6">
       <div className="football-page-header"><div><p className="football-eyebrow">Social Automation</p><h1>Auto Post</h1><p>Tự động đăng tin mỗi ngày trên các kênh social brand</p></div></div>
-      {query.status ? <p role="status" className="football-feedback">{query.status === "mode-auto" ? "Đã chuyển sang Auto Publish. Chỉ áp dụng cho bài tạo từ bây giờ." : query.status === "mode-semi" ? "Đã chuyển sang Semi Publish. Bài mới chờ duyệt trước khi gửi." : query.status === "mode-off" ? "Đã tắt Auto Post. Không quét RSS, không gọi AI và không gửi bài." : query.status === "scoring" ? "Đã lưu tiêu chuẩn xuất bản. Áp dụng từ lượt quét tiếp theo." : "Đã lưu."}</p> : null}
+      {query.status ? <p role="status" className="football-feedback">{query.status === "mode-auto" ? "Đã chuyển sang Auto Publish. Chỉ áp dụng cho bài tạo từ bây giờ." : query.status === "mode-semi" ? "Đã chuyển sang Semi Publish. Bài mới chờ duyệt trước khi gửi." : query.status === "mode-off" ? "Đã tắt Auto Post. Không quét RSS, không gọi AI và không gửi bài." : query.status === "route-dynamic" ? "Đã chọn kênh Telegram làm tuyến gửi. Auto Post vẫn Off." : query.status === "route-legacy" ? "Đã quay về tuyến cũ. Auto Post vẫn Off." : query.status === "scoring" ? "Đã lưu tiêu chuẩn xuất bản. Áp dụng từ lượt quét tiếp theo." : "Đã lưu."}</p> : null}
       {query.error ? <p role="alert" className="football-feedback is-error">Không lưu được cấu hình. Kiểm tra quyền và giới hạn rồi thử lại.</p> : null}
       <section className="football-group" aria-labelledby="group-live-monitor">
         <h2 id="group-live-monitor" className="football-group-title"><MonitorDot size={24} strokeWidth={2} aria-hidden="true" />Live Monitor</h2>
@@ -89,6 +92,20 @@ export default async function AutomationPage({ params, searchParams }: PageProps
           </div>
           <button type="submit" className="football-action">Lưu</button>
         </form>
+      </section> : null}
+      {workspace.role === "owner" ? <section className="football-panel p-6" aria-label="Tuyến gửi">
+        <h3 className="football-feature-title"><Send size={18} strokeWidth={2} aria-hidden="true" />Tuyến gửi Telegram</h3>
+        <p className="mt-2 text-sm text-slate-600">Hiện tại: {target.route === "dynamic" ? "Social Channel đã chọn" : "Tuyến cũ (mặc định)"}. Chỉ đổi được khi Auto Post đang Off và không còn bài chờ gửi. Không tự động quay lại tuyến cũ.</p>
+        <form action={setDeliveryRoute} className="football-control-form" data-testid="route-form">
+          <input type="hidden" name="workspaceId" value={workspace.id} />
+          <label>Kênh Telegram<select name="channelId" defaultValue={target.channelId ?? ""} disabled={mode !== "off"}>
+            <option value="">Tuyến cũ (legacy)</option>
+            {(channelsResult?.data ?? []).map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
+          </select></label>
+          <button type="submit" name="route" value="dynamic" className="football-action" disabled={mode !== "off"}>Dùng kênh đã chọn</button>
+          <button type="submit" name="route" value="legacy" className="football-reset" disabled={mode !== "off" || target.route === "legacy"}>Quay về tuyến cũ</button>
+        </form>
+        {target.route === "dynamic" ? <p className="mt-2 text-xs text-slate-500">Semi/Auto trên tuyến kênh vẫn bị khóa cho đến khi CI độc lập xác nhận tích hợp worker.</p> : null}
       </section> : null}
       {canManage && mode === "auto" ? <section className="football-panel p-6" aria-label="Dừng khẩn cấp"><h3 className="football-feature-title"><AlertTriangle size={18} strokeWidth={2} aria-hidden="true" /> Emergency Stop</h3><p className="mt-2 text-sm text-slate-600">Dừng tự đăng ngay và chuyển về Off: không quét RSS, không gọi AI, không gửi bài.</p><form action={emergencyStop} className="mt-4"><input type="hidden" name="workspaceId" value={workspace.id} /><input type="hidden" name="dailyQuota" value={current.daily_quota} /><input type="hidden" name="scanIntervalHours" value={current.scan_interval_hours} /><input type="hidden" name="postsPerScan" value={current.posts_per_scan} /><button type="submit" className="football-stop">Dừng khẩn cấp (Off)</button></form></section> : null}
       </section>

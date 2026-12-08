@@ -57,3 +57,11 @@ Worker credential RPC `read_route_channel_credential` + `enabled` relaxation (`s
 - Tests: `tests/db/99f_cp04_1_worker_route.sql`, `src/lib/sports-news/route-resolution.test.ts`; exact `SECURITY DEFINER` allowlist in `tests/db/20_content_management.sql` extended by exactly `read_route_channel_credential` and `revalidate_route_send`.
 ### Remaining gaps
 Lifting CP503 (needs independent CI evidence); route-aware control target in the automation UI (`sportsControlTarget` still resolves the legacy ENV target; on a dynamic route the mode setter is refused by the database); route-switch/grant UI, sidebar/spacing/role labels/name-email; unit test for the Auto-path revalidation; Telegram adapter target-shape check (B3) and `CHANNEL_CREDENTIAL_KEY` in the worker runtime (owner-side, B4).
+
+## 8. Checkpoint 5 (implemented, partial)
+- `resolveRoutedTarget` (`control-target.ts`): route-aware control target. Legacy ⇒ ENV target unchanged; dynamic ⇒ channel destination; any read error ⇒ `null` (fail closed, no legacy fallback). Used by the automation page and the mode/emergency-stop actions. Other callers only use `projectId`, which the route does not change, so they keep `sportsControlTarget`.
+- Owner-only route form on the Auto Post page (`setDeliveryRoute`): select an active Telegram channel with an active credential, or explicit rollback to legacy; disabled unless mode is Off; the database still enforces Owner/Off/no outstanding deliveries (`CP409` ⇒ `route-blocked`).
+- Tests: `control-target.test.ts` (legacy, dynamic, fail-closed, other workspace); automation page test updated.
+- **CP503 guard RETAINED** (Semi/Auto on a dynamic route still refused). Reason: the audit of the dispatch/test-date/Auto entrypoints and the dynamic Semi/Auto mocked end-to-end regression are not done, and there is no independent CI evidence for this head.
+### Remaining gaps (not done)
+Sidebar active "Social Channels", 8px/1.5 spacing, Owner/Admin/Member role labels with scoped name/email, Owner grant/revoke UI, light/dark desktop/mobile checks, Auto-path revalidation unit test, Telegram adapter target-shape test (B3), dynamic Semi/Auto mocked E2E, hub-management E2E and rollback additions, lifting CP503. Not run locally: `npm run test:db`, build, e2e.

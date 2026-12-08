@@ -5,16 +5,17 @@ const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), rpc: vi.fn(), from: vi
 vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
-vi.mock("@/lib/sports-news/control-target", () => ({ sportsControlTarget: () => ({
-  workspaceId: "workspace-1", projectId: "project-1", destinationId: "destination-1",
+vi.mock("@/lib/sports-news/control-target", () => ({ resolveRoutedTarget: async () => ({
+  workspaceId: "workspace-1", projectId: "project-1", destinationId: "destination-1", route: "legacy", channelId: null,
 }) }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: mocks.rpc, from: mocks.from }) }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: mocks.rpc, from: (table: string) => table === "social_channels" ? chain() : mocks.from(table) }) }));
 vi.mock("@/app/w/[workspaceId]/automation/actions", () => ({
-  setAutomationMode: vi.fn(), emergencyStop: vi.fn(), saveScoring: vi.fn(), resetScoring: vi.fn(),
+  setAutomationMode: vi.fn(), setDeliveryRoute: vi.fn(), emergencyStop: vi.fn(), saveScoring: vi.fn(), resetScoring: vi.fn(),
 }));
 
 import AutomationPage from "./[workspaceId]/automation/page";
 
+function chain(): unknown { return new Proxy({}, { get: (_t, key) => key === "limit" ? async () => ({ data: [], error: null }) : () => chain() }); }
 const rpcFor = (mode: string) => async (name: string) => {
   if (name === "get_sports_automation_mode") return { data: [{ mode, daily_quota: 25, version: 2, updated_at: "2026-11-28T08:00:00Z", scan_interval_hours: 4, posts_per_scan: 3, last_scan_at: null }], error: null };
   if (name === "list_sports_automation_events") return { data: [{ from_mode: "semi", to_mode: mode, daily_quota: 25, created_at: "2026-11-28T08:00:00Z" }], error: null };
