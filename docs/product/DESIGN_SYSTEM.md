@@ -5,30 +5,40 @@ Kế thừa **Design System V1.0** đã duyệt (`docs/FOOTBALL_NEWS_PRODUCT_DIR
 ## 1. Hướng thị giác
 60% Premium SaaS / 40% Sports Editorial; chức năng trước; không neon, glassmorphism, nền sân vận động trang trí. Ảnh bóng đá chỉ ở thẻ bài viết, không làm nền dashboard.
 
-## 2. Token (CP02.2 — Visual Identity Refresh, owner-approved) [V]
-Thay bảng V1.0 (xanh lục) bằng bảng cam/charcoal đã duyệt. Mọi màu đi qua biến ngữ nghĩa trong `src/app/globals.css`; không dùng hex rời trong component mới.
+## 2. Token (UI-Blue — Blue refresh, owner-approved) [V]
+Thay dải cam của CP02.2 bằng xanh dương cho mọi vai trò tương tác (nút, liên kết, mục đang chọn, focus). Bề mặt Light/Dark giữ nguyên; logo giữ màu cam đã duyệt (xem Logo). Mọi màu đi qua biến ngữ nghĩa trong `src/app/globals.css`; không dùng hex rời trong component mới.
 | Token | Light | Dark |
 |---|---|---|
-| background | `#FBF8F5` | `#0F0F11` |
+| background | `#F8F9FB` | `#0F0F11` |
 | sidebar / topbar | `#FFFFFF` | `#141517` |
 | surface (card) | `#FFFFFF` | `#1B1C1F` |
-| border | `#E8DFD6` | `#2C2D30` |
-| foreground | `#1F1B16` | `#F4F4F5` |
-| muted | `#6B6259` | `#A9AAB0` |
-| primary (chữ/icon cam) | `#B83B06` | `#FF7538` |
-| primary-strong / accent-fg | `#9A3004` | `#FFAB76` |
-| brand (logo, viền nhấn) | `#FF7538` | `#FF7538` |
-| action-bg / action-fg (nút đặc) | `#C2410C` / `#FFFFFF` | `#FF7538` / `#1A0F08` |
-| accent (nền active ấm) | `#FFEDE0` | `#2A1D15` |
+| border | `#E3E6EB` | `#2C2D30` |
+| foreground | `#171A21` | `#F4F4F5` |
+| muted | `#5B6472` | `#A9AAB0` |
+| primary (chữ/icon xanh) | `#1D4ED8` | `#60A5FA` |
+| primary-strong / accent-fg | `#1E40AF` / `#1D4ED8` | `#93C5FD` |
+| brand (vạch nhấn, focus) | `#2563EB` | `#60A5FA` |
+| action-bg / hover / nhấn / action-fg (nút đặc) | `#2563EB` / `#1D4ED8` / `#1E40AF` / `#FFFFFF` | `#60A5FA` / `#93C5FD` / `#3B82F6` / `#0B1A33` |
+| accent (nền mục đang chọn) | `#EAF1FE` | `#172A4D` |
 | success (ngữ nghĩa) | `#15803D` | `#4ADE80` |
-Hero Overview: gradient ấm nhẹ `--hero-from → --hero-to`. Class Tailwind `indigo-*` của Content Studio cũ được ánh xạ sang dải cam qua `@theme` để giữ nguyên markup. Trạng thái success/warning/danger giữ nghĩa xanh lục/hổ phách/đỏ.
+Class Tailwind `indigo-*` của Content Studio cũ được ánh xạ sang dải xanh dương qua `@theme` để giữ nguyên markup (`indigo-500` là sắc hover/ring, đủ 6,7:1 với chữ trắng).
 
-Tương phản đã tính (WCAG, tỉ lệ): Light — primary/surface 5.73, primary/background 5.41, accent-fg/accent 6.59, chữ trắng/action 5.18, muted/background 5.64, success/trắng 5.02. Dark — primary/surface 6.37, primary/background 7.16, accent-fg/accent 8.82, action-fg/action 7.04, muted/surface 7.35, foreground/surface 15.5. Tất cả ≥ 4,5:1.
+Tương phản (WCAG, tỉ lệ): Light — primary/surface 6.70, primary/background 6.36, chữ trắng/action 5.17, chữ trắng/hover 6.70, chữ trắng/nhấn 8.72, accent-fg/accent 5.91. Dark — primary/surface 6.70, action-fg/action 6.83, action-fg/nhấn 4.72, accent-fg/accent 7.90. Badge: violet 6.48 (Light) / 7.88 (Dark), xanh lá 8.22 (Dark). Nút đỏ: chữ trắng/`#DC2626` 4.83, chữ tối/`#F87171` 6.62. Tất cả ≥ 4,5:1.
+
+### Màu trạng thái (UI-Blue)
+Xanh dương chỉ dành cho hành động và mục đang chọn; trạng thái dùng màu riêng, luôn kèm chữ (và chấm tròn ở badge bài viết), không chỉ dựa vào màu.
+| Ý nghĩa | Dùng cho | Light (nền / chữ) | Dark (nền / chữ) |
+|---|---|---|---|
+| Trung tính | Bản nháp, Đã hủy, Hết hạn | slate-100 / slate-700 | `#263645` / muted |
+| Hổ phách | Chờ duyệt, Đang gửi, cảnh báo | amber-50 / amber-800 | `#3A301C` / `#FBD38D` |
+| Tím | Sẵn sàng (đã lên lịch) | violet-50 / violet-700 | `#2A2250` / `#C4B5FD` |
+| Xanh lá | Đã xuất bản, Đã phê duyệt, Đã gửi | emerald-50 / emerald-700 | `#12301D` / `#4ADE80` |
+| Đỏ | Từ chối, Gửi thất bại, lỗi | red-50 / red-700 | `#42272D` / `#FCA5A5` |
 
 Phông Inter; Lucide icons; radius 8–14 px; bóng nhẹ `--shadow-card`; chuyển động 150–200 ms, tôn trọng `prefers-reduced-motion`.
 
 ### Logo
-Biểu tượng đã duyệt: kim cương isometric bo góc, tô cam, nằm trên hai chevron mở hướng xuống xếp chồng. Cùng một biểu tượng ở cả hai theme (`LogoSymbol` trong `app-header.tsx`, `src/app/icon.svg`); chỉ wordmark "ContentPilot AI" đổi màu theo theme. SVG `aria-hidden`, tên truy cập nằm ở wordmark. Không tạo biến thể thương hiệu khác. `src/app/favicon.ico` đã được tạo lại từ đúng `icon.svg` này (không còn icon cũ).
+Biểu tượng đã duyệt: kim cương isometric bo góc, tô cam (giữ nguyên ở UI-Blue), nằm trên hai chevron mở hướng xuống xếp chồng. Cùng một biểu tượng ở cả hai theme (`LogoSymbol` trong `app-header.tsx`, `src/app/icon.svg`); chỉ wordmark "ContentPilot AI" đổi màu theo theme. SVG `aria-hidden`, tên truy cập nằm ở wordmark. Không tạo biến thể thương hiệu khác. `src/app/favicon.ico` đã được tạo lại từ đúng `icon.svg` này (không còn icon cũ).
 
 ### Phạm vi CP02.2
 Chỉ giao diện: không có tìm kiếm/health giả, không Create HUB / Social Channels (thuộc CP03/04).
@@ -52,6 +62,17 @@ Settings                       (toàn cục; quản lý HUB — CP03)
 Mục chưa có milestone triển khai không hiển thị số liệu giả: ẩn hoặc trạng thái "Chưa có dữ liệu"/"Sắp có", không placeholder KPI. AI Agent giữ nguyên là điều hướng phụ (đóng băng). Chọn HUB: ghi nhớ mặc định hợp lệ phía server.
 
 ## 4. Thành phần
+### Nút (UI-Blue) — `buttonClass` trong `src/app/w/_components/ui.tsx`
+| Biến thể | Dùng cho | Ghi chú |
+|---|---|---|
+| `primary` | Lưu, Xác nhận, Duyệt | Một nút chính mỗi màn hình/hộp thoại |
+| `secondary` | Hủy, Xem chi tiết | Viền xám |
+| `ghost` | Để sau, Bỏ qua, Bỏ lọc | Chữ xanh, không viền |
+| `warning` | Lưu trữ (đảo ngược được nhưng có hệ quả) | Hổ phách |
+| `danger` | Từ chối, Thu hồi | Viền đỏ nhạt, chữ đỏ |
+| `dangerSolid` / `.football-stop` | Xóa vĩnh viễn, Dừng khẩn cấp | Nền đỏ; luôn qua hộp xác nhận |
+Trạng thái: hover, nhấn (`active:`), focus bàn phím (outline 2px màu primary), vô hiệu hóa (mờ 60%, con trỏ cấm), đang xử lý (`SubmitButton`: vòng xoay + nhãn "Đang …", `aria-busy`). Trong hộp xác nhận, nút xếp bên phải, nút chính ở ngoài cùng.
+
 Thẻ bài viết (thumbnail thật, điểm + bằng chứng, trạng thái xuất bản); bảng kênh có phân trang server, bộ lọc, thao tác hàng loạt có xác nhận; badge trạng thái (enabled/disabled/health/unknown); hộp thoại xác nhận cho thao tác nguy hiểm (bật Auto, Emergency Stop) hiển thị phạm vi (HUB/nhóm/kênh); trạng thái loading/empty/error cho mọi danh sách.
 
 ## 5. Quy tắc dữ liệu
@@ -72,3 +93,8 @@ Chụp Light/Dark × desktop/mobile cho từng màn hình; kiểm tương phản
 - **Theme**: Sáng/Tối/Hệ thống lưu bền sau reload và điều hướng; chế độ Hệ thống theo đổi OS trực tiếp.
 - **Ảnh**: `docs/product/cp02.2-screenshots/` (Overview dark mobile, Overview light tablet, Studio dark mobile, Auto Post light desktop, Newsroom tablet dark, …). Log E2E: `e2e-run-fresh-db.log`.
 - **Lỗi đã biết, có sẵn ở baseline `main` c366304**: `tests/e2e/rss-sources.cjs` — 3 assertion chiều cao hàng Dedup Log (reason cell 55px so với ngưỡng ≤40/≤48). Baseline cho kết quả giống hệt (55/37/55/55/74/55), không phải regression CP02.2; assertion không bị nới lỏng.
+
+## 9. UI-Blue — Blue refresh: bằng chứng kiểm chứng
+- **Phạm vi**: chỉ đổi màu (token, trạng thái, nút) — bố cục, dữ liệu, auth, agent không đổi. Logo giữ màu cam.
+- **Ảnh** (1440×900, Light/Dark, Supabase cục bộ, workspace trống): `docs/product/ui-blue-screenshots/`.
+- **Kiểm thử**: `npm run check` đạt; E2E cục bộ `smoke`, `approval-ui`, `content`, `bulk-approval` đạt (assertion màu `--accent` Dark trong `bulk-approval.cjs` cập nhật từ `#2a1d15` sang `#172a4d`).
