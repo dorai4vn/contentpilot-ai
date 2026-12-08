@@ -1,9 +1,28 @@
 -- MANUAL rollback of 20261209090000_cp04_1_roles_and_delivery_route.sql (back to the CP04 schema + role semantics).
 -- Never auto-applied; never run against a live DB without owner approval. Run BEFORE the CP04 down scripts.
--- Data: drops the route tables/events and the destination<->channel binding column. Destination rows minted for channels are KEPT as
--- ordinary (unbound) telegram destinations; hub_members rows are untouched. Restores the CP04 behaviour where workspace Admin is an
+-- Data: drops the route tables/events and the destination<->channel binding column. Destination rows minted for channels are KEPT but QUARANTINED
+-- (disabled, mode Off, '[quarantined]' name) and refused while they have outstanding work; hub_members rows are untouched. Restores the CP04 behaviour where workspace Admin is an
 -- implicit manager of every HUB and Admin/Owner may grant. Only valid while every route is legacy (switch back first, while Off).
 begin;
+-- Safety: a channel-minted destination must never survive as an ordinary legacy destination that could be claimed.
+-- Refuse while any such destination still has outstanding work or the route is not legacy; otherwise QUARANTINE it (data kept):
+-- status 'disabled', every automation mode row forced to 'off', name prefixed. Nothing is deleted.
+do $q$
+begin
+  if exists (select 1 from contentpilot_private.sports_delivery_routes where route <> 'legacy') then
+    raise exception 'rollback refused: a dynamic route is still active (switch to legacy while Off first)';
+  end if;
+  if exists (select 1 from public.publishing_destinations d
+             where d.channel_id is not null and contentpilot_private.destination_has_outstanding(d.workspace_id, d.id)) then
+    raise exception 'rollback refused: a channel destination still has queued/approved/sending/unconfirmed work';
+  end if;
+end $q$;
+update contentpilot_private.sports_automation_modes m set mode = 'off'
+ where m.destination_id in (select d.id from public.publishing_destinations d where d.channel_id is not null) and m.mode <> 'off';
+update public.publishing_destinations d
+   set status = 'disabled',
+       name = left('[quarantined] ' || regexp_replace(d.name, '^\[quarantined\] ', ''), 100)
+ where d.channel_id is not null;
 drop trigger if exists sports_automation_modes_route_guard on contentpilot_private.sports_automation_modes;
 drop function if exists contentpilot_private.guard_mode_route();
 drop function if exists public.set_sports_delivery_route(uuid, uuid, text, uuid);

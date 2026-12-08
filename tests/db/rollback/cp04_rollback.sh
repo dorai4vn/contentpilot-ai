@@ -150,6 +150,10 @@ done
 
 # --- 4. rollback with CP04/CP04.1 data present (route is legacy again) -------------------------------------------------------
 rollback_cp041
+# quarantine: a channel-minted destination is kept (no data loss) but inert (disabled, never in Semi/Auto, so never claimable)
+"${PSQL[@]}" -At -c "select count(*) from public.publishing_destinations where name like '[quarantined] %' and status = 'disabled'" | grep -qx '[1-9][0-9]*'
+"${PSQL[@]}" -At -c "select count(*) from public.publishing_destinations d where d.name like '[quarantined] %' and (d.status <> 'disabled' or exists (select 1 from contentpilot_private.sports_automation_modes m where m.destination_id = d.id and m.mode <> 'off'))" | grep -qx 0
+echo "  quarantined channel destinations are disabled and Off (inert), none deleted"
 rollback_cp04
 fingerprint_schema >"$WORK/schema2.txt"
 assert_same "$WORK/schema0.txt" "$WORK/schema2.txt" "schema after rolling back with CP04 data present"
