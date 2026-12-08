@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
-import { acquireSourceImage, configuredImageHosts, discoverCandidates, isPrivateAddress, rejectCandidateReason, type ImageQcOutcome } from "./image-acquisition";
+import { acquireSourceImage, configuredImageHosts, customSourceImageHosts, discoverCandidates, isPrivateAddress, rejectCandidateReason, type ImageQcOutcome } from "./image-acquisition";
 import { IMAGE_POLICY_VERSION, imageSkipReason, provenanceRejection } from "./image-policy";
 
 vi.mock("server-only", () => ({}));
@@ -191,5 +191,29 @@ describe("missing / invalid image => null with a structured reason (never a text
     const out = await acquireSourceImage({ ...item, imageUrl: "https://images2.thanhnien.vn/r.jpg" }, { fetchImpl, resolveHost: publicDns, allowedHosts: [], budget, onOutcome: (o) => log.push(o) });
     expect(out).toBeNull();
     expect(log.map((o) => o.reason)).toEqual(["bad_signature", "candidate_budget_exhausted"]);
+  });
+});
+
+describe("custom RSS sources (CP02.1) in the image step", () => {
+  const sources = [
+    { name: "Thanh Niên", url: "https://thanhnien.vn/rss/the-thao.rss" },
+    { name: "VN Express", url: "https://vnexpress.net/rss/the-thao.rss", custom: true as const },
+    { name: "Soha", url: "https://soha.vn/the-thao.rss", custom: true as const },
+    { name: "Blog", url: "https://www.example-sport.com/feed", custom: true as const },
+  ];
+  it("allows each custom source host (no www.) and its publisher CDN; built-ins add nothing", () => {
+    expect(customSourceImageHosts(sources)).toEqual(["vnexpress.net", "vnecdn.net", "soha.vn", "sohacdn.com", "example-sport.com"]);
+    expect(customSourceImageHosts(sources.slice(0, 1))).toEqual([]);
+  });
+  it("a custom-source article gets its og:image from the publisher CDN (still all IPL checks)", async () => {
+    const article = { ...item, url: "https://vnexpress.net/arsenal-thang-123.html" };
+    const none = vi.fn<typeof fetch>();
+    expect(await acquireSourceImage(article, { fetchImpl: none, resolveHost: publicDns, allowedHosts: [] })).toBeNull();
+    expect(none).not.toHaveBeenCalled();
+    const { fetchImpl } = router({ "arsenal-thang-123": () => html('<meta property="og:image" content="https://i1-thethao.vnecdn.net/2026/12/08/a.jpg">'), "/a.jpg": () => img() });
+    const out = await run(article, fetchImpl, { allowedHosts: customSourceImageHosts(sources) });
+    expect(out.image?.metadata.source).toBe("https://i1-thethao.vnecdn.net/2026/12/08/a.jpg");
+    const other = router({ "arsenal-thang-123": () => html('<meta property="og:image" content="https://cdn.unrelated.example/a.jpg">'), "/a.jpg": () => img() });
+    expect((await run(article, other.fetchImpl, { allowedHosts: customSourceImageHosts(sources) })).reasons).toContain("host_not_allowed");
   });
 });
