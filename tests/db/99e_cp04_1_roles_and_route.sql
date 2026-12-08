@@ -118,7 +118,7 @@ select pg_temp.denied(format('update public.publishing_destinations set channel_
 -- fail closed: no Semi/Auto on the dynamic route yet, no re-pointing to legacy through the mode setter
 set role authenticated;
 select pg_temp.as_user(:'owner');
-select pg_temp.denied(format('select public.set_sports_automation_mode(%L,%L,(select id from public.publishing_destinations where channel_id=%L),''semi'',40)', :'ws', :'project', :'ch'), 'CP503', 'Semi on a dynamic route is refused until worker integration');
+select pg_temp.denied(format('select public.set_sports_automation_mode(%L,%L,(select id from public.publishing_destinations where channel_id=%L),''semi'',40)', :'ws', :'project', :'ch'), 'CP503', 'Semi on a dynamic route is refused while the channel has no active credential (activation conditions)');
 select pg_temp.denied(format('select public.set_sports_automation_mode(%L,%L,%L,''off'',40)', :'ws', :'project', :'legacy_dest'), 'CP409', 'mode setter cannot silently re-point the dynamic route to legacy');
 -- explicit rollback while Off
 select pg_temp.check_mode(public.set_sports_delivery_route(:'ws', :'project', 'legacy') >= 2, 'explicit rollback to legacy while Off');

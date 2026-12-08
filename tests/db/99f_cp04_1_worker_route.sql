@@ -78,11 +78,23 @@ select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'cdest') = 'autom
 select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'legacy_dest') = 'legacy_destination_inactive', 'legacy destination is inert on a dynamic route (no fallback)');
 select pg_temp.check_mode(public.revalidate_route_send(:'ws', gen_random_uuid()) = 'destination_unknown', 'unknown destination refused');
 
--- mode Semi/Auto is still blocked by the CP503 guard (kept); for the revalidation/claim tests it is disabled in this disposable DB only
+-- activation: Semi/Auto on the dynamic route is allowed only while every condition holds (guard replaces the temporary CP503 Off-only block)
 reset role;
-select pg_temp.denied(format('update contentpilot_private.sports_automation_modes set mode = ''semi'' where project_id = %L', :'project'), 'CP503', 'CP503 guard kept: Semi on a dynamic route is still refused');
-alter table contentpilot_private.sports_automation_modes disable trigger sports_automation_modes_route_guard;
+update public.social_channels set credential_status = 'revoked' where id = :'ch';
+select pg_temp.denied(format('update contentpilot_private.sports_automation_modes set mode = ''semi'' where project_id = %L', :'project'), 'CP503', 'activation denied: credential not active');
+update public.social_channels set credential_status = 'active' where id = :'ch';
+update public.publishing_destinations set status = 'disabled' where id = :'cdest';
+select pg_temp.denied(format('update contentpilot_private.sports_automation_modes set mode = ''auto'' where project_id = %L', :'project'), 'CP503', 'activation denied: destination not active');
+update public.publishing_destinations set status = 'active' where id = :'cdest';
+update public.hubs set status = 'archived' where id = :'hub';
+select pg_temp.denied(format('update contentpilot_private.sports_automation_modes set mode = ''semi'' where project_id = %L', :'project'), 'CP503', 'activation denied: HUB not active');
+update public.hubs set status = 'active' where id = :'hub';
 update contentpilot_private.sports_automation_modes set mode = 'semi' where project_id = :'project';
+select pg_temp.check_mode((select mode = 'semi' from contentpilot_private.sports_automation_modes where project_id = :'project'), 'normal activation: Semi allowed when every condition holds');
+update contentpilot_private.sports_automation_modes set mode = 'auto' where project_id = :'project';
+select pg_temp.check_mode((select mode = 'auto' from contentpilot_private.sports_automation_modes where project_id = :'project'), 'normal activation: Auto allowed when every condition holds');
+update contentpilot_private.sports_automation_modes set mode = 'semi' where project_id = :'project';
+select pg_temp.denied(format('update contentpilot_private.sports_automation_modes set destination_id = %L where project_id = %L', :'legacy_dest', :'project'), 'CP409', 'mode row cannot be re-pointed away from the dynamic route (no fallback)');
 set role authenticated;
 select pg_temp.as_user(:'worker');
 select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'cdest', :rv, 1) = 'ok', 'all conditions hold => ok');
@@ -123,7 +135,6 @@ select pg_temp.check_mode((select status = 'sending' from public.publish_deliver
 update public.publish_deliveries set status = 'failed', completed_at = now(), last_error_code = 'delivery_unconfirmed' where id = 'cf400000-0000-0000-0000-0000000000d1';
 select pg_temp.check_mode(contentpilot_private.destination_has_outstanding(:'ws', :'cdest'), 'unknown outcome (delivery_unconfirmed) blocks switching');
 
-alter table contentpilot_private.sports_automation_modes enable trigger sports_automation_modes_route_guard;
 update contentpilot_private.sports_automation_modes set mode = 'off' where project_id = :'project';
 set role authenticated;
 select pg_temp.as_user(:'owner');
