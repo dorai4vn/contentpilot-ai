@@ -26,7 +26,7 @@ const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1
 /** Roadmap items without a backend yet: shown as non-interactive text, never as links (no fake data). */
 const COMING_SOON = ["Content Profiles", "Publishing Queue", "Analytics"];
 
-type NavItem = { href: string; label: string; icon: LucideIcon; testId: string; match: (path: string) => boolean };
+type NavItem = { hint?: string; href: string; label: string; icon: LucideIcon; testId: string; match: (path: string) => boolean };
 
 export type NavHub = { id: string; name: string; inert: boolean };
 
@@ -76,8 +76,8 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
   const newsItems: NavItem[] = [
     ...(legacy ? [{ href: base, label: "Tổng quan", icon: LayoutDashboard, testId: "nav-overview", match: (path: string) => path === base }] : []),
     { href: `${base}/news`, label: legacy ? "Luồng tin" : "Newsroom", icon: SoccerBall, testId: "nav-news", match: (path) => path.startsWith(`${base}/news`) },
-    { href: `${base}/approvals`, label: "Chờ duyệt", icon: ClipboardCheck, testId: "nav-approvals", match: (path) => path.startsWith(`${base}/approvals`) },
     ...(automationAvailable ? [{ href: `${base}/automation`, label: "Auto Post", icon: Settings2, testId: "nav-automation", match: (path: string) => path.startsWith(`${base}/automation`) }] : []),
+    { href: `${base}/approvals`, label: legacy ? "Chờ duyệt" : "Bài chờ duyệt", icon: ClipboardCheck, testId: "nav-approvals", match: (path) => path.startsWith(`${base}/approvals`) },
   ];
   // Existing (non-inert) Football HUB is already covered by the Social Automation group above; only list new HUBs here.
   const hubItems: NavItem[] = hubs.filter((h) => h.inert).map((h) => {
@@ -86,7 +86,7 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
   });
   const channelItems: NavItem[] = channelHubs.map((h) => {
     const href = `${base}/hubs/${h.id}/channels`;
-    return { href, label: h.name, icon: Radio, testId: `nav-channels-${h.id}`, match: (path: string) => path.startsWith(href) };
+    return { href, label: "Quản lý kênh", hint: channelHubs.length > 1 ? h.name : undefined, icon: Radio, testId: `nav-channels-${h.id}`, match: (path: string) => path.startsWith(href) };
   });
   const studioItems: NavItem[] = [
     { href: `${base}/studio`, label: "Nội dung", icon: PanelsTopLeft, testId: "nav-studio", match: (path) => path.startsWith(`${base}/studio`) || path.startsWith(`${base}/p/`) || path.startsWith(`${base}/posts/`) },
@@ -97,12 +97,12 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
   ];
 
   function links(items: NavItem[]) {
-    return items.map(({ href, label, icon: Icon, testId, match }) => {
+    return items.map(({ href, label, hint, icon: Icon, testId, match }) => {
       const active = match(pathname);
       return (
         <Link key={href} href={href} aria-current={active ? "page" : undefined} data-testid={testId}
           className={`football-nav-link ${active ? "is-active" : ""}`}>
-          <Icon size={18} aria-hidden="true" /><span>{label}</span>
+          <Icon size={18} aria-hidden="true" /><span>{label}{hint ? <small className="football-nav-hint"> · {hint}</small> : null}</span>
           {testId === "nav-approvals" && pendingCount ? <span className="football-nav-count" data-testid="nav-approvals-count" aria-label={`${pendingCount} yêu cầu chờ duyệt`}>{pendingCount}</span> : null}
         </Link>
       );

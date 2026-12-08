@@ -58,9 +58,11 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
   return (
     <div className="space-y-6" data-testid="hub-channels-page">
       <div>
-        <Breadcrumbs items={[{ label: "Cài đặt", href: `/w/${workspace.id}/settings` }, { label: hub.name, href: `/w/${workspace.id}/hubs/${hub.id}` }, { label: "Kênh" }]} />
+        <Breadcrumbs items={[{ label: "Football HUB", href: `/w/${workspace.id}/hubs/${hub.id}` }, { label: "Quản lý kênh" }]} />
         <PageHeader icon={Radio} title="Kênh của HUB" titleTestId="channels-title"
-          description={`Kết nối kênh Telegram, Discord, Facebook Page cho “${hub.name}”. Kênh mới ở trạng thái tắt.`} />
+          description="Quản lý các kênh social kết nối với HUB để phân phối nội dung thủ công hoặc tự động." />
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300" data-testid="channels-hub-context">HUB: {hub.name}</p>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300" data-testid="channels-capability-note">Kênh mới ở trạng thái tắt. Hiện tại chỉ hỗ trợ gửi tự động qua Telegram; Discord và Facebook Page chưa gửi trực tiếp.</p>
       </div>
       <ChannelManager workspaceId={workspace.id} hubId={hub.id} channels={items} groups={groups} canManage={canManage}
         keyConfigured={credentialKeyConfigured()} page={page} hasMore={hasMore}

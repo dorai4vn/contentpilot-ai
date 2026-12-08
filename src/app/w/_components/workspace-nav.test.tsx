@@ -95,6 +95,23 @@ describe("WorkspaceNav Social Channels (CP04.1)", () => {
     expect(html).toMatch(/aria-current="page"[^>]*data-testid="nav-channels-h2"/);
     expect(html).not.toMatch(/Social Channels<\/span><small>Sắp có/);
   });
+  it("labels the link 'Quản lý kênh' (not the HUB name) and keeps HUB context only when several HUBs are authorized", () => {
+    const multi = renderWith(channelHubs);
+    expect(multi).toContain("Quản lý kênh");
+    expect(multi).toContain("Football</small>");
+    expect(multi).toContain("Tennis</small>");
+    const single = renderWith([channelHubs[0]]);
+    expect(single).toContain("Quản lý kênh");
+    expect(single).not.toContain("Football</small>");
+  });
+  it("orders Social Automation as Newsroom → Auto Post → Bài chờ duyệt", () => {
+    const html = renderWith(channelHubs);
+    const i = (t: string) => html.indexOf(t);
+    expect(i('data-testid="nav-news"')).toBeGreaterThan(-1);
+    expect(i('data-testid="nav-news"')).toBeLessThan(i('data-testid="nav-automation"'));
+    expect(i('data-testid="nav-automation"')).toBeLessThan(i('data-testid="nav-approvals"'));
+    expect(html).toContain("Bài chờ duyệt");
+  });
   it("renders nothing for Social Channels without an authorized HUB, and in legacy mode", () => {
     expect(renderWith([])).not.toContain("nav-social-channels");
     expect(renderWith(channelHubs, true)).not.toContain("nav-social-channels");

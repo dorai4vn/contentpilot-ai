@@ -492,3 +492,4 @@ html:not(.dark) .football-shell .hover\:bg-indigo-500:hover { background-color: 
 html:not(.dark) .football-shell .active\:bg-indigo-800:active { background-color: var(--action-bg-active); }
 html:not(.dark) .football-monitor-running { color: var(--accent-fg); }
 html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]), select, textarea) { border-color: var(--control-border); }
+.football-nav-hint { opacity: 0.7; font-size: 0.75em; }
