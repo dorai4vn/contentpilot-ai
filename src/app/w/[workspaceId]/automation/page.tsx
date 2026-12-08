@@ -105,7 +105,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
           <button type="submit" name="route" value="dynamic" className="football-action" disabled={mode !== "off"}>Dùng kênh đã chọn</button>
           <button type="submit" name="route" value="legacy" className="football-reset" disabled={mode !== "off" || target.route === "legacy"}>Quay về tuyến cũ</button>
         </form>
-        {target.route === "dynamic" ? <p className="mt-2 text-xs text-slate-500">Semi/Auto trên tuyến kênh vẫn bị khóa cho đến khi CI độc lập xác nhận tích hợp worker.</p> : null}
+        {target.route === "dynamic" ? <p className="mt-2 text-xs text-slate-500">Semi/Auto trên tuyến kênh chỉ gửi bằng token của kênh đã chọn và được kiểm tra lại (tuyến, phiên bản, thông tin xác thực, Off) ngay trước mỗi lần gửi.</p> : null}
       </section> : null}
       {canManage && mode === "auto" ? <section className="football-panel p-6" aria-label="Dừng khẩn cấp"><h3 className="football-feature-title"><AlertTriangle size={18} strokeWidth={2} aria-hidden="true" /> Emergency Stop</h3><p className="mt-2 text-sm text-slate-600">Dừng tự đăng ngay và chuyển về Off: không quét RSS, không gọi AI, không gửi bài.</p><form action={emergencyStop} className="mt-4"><input type="hidden" name="workspaceId" value={workspace.id} /><input type="hidden" name="dailyQuota" value={current.daily_quota} /><input type="hidden" name="scanIntervalHours" value={current.scan_interval_hours} /><input type="hidden" name="postsPerScan" value={current.posts_per_scan} /><button type="submit" className="football-stop">Dừng khẩn cấp (Off)</button></form></section> : null}
       </section>

@@ -231,3 +231,29 @@ it("FN12-R3: CSS keeps three equal desktop columns, stacks on mobile, and uses t
   expect(css).toMatch(/\.football-group \{[^}]*var\(--border\)/);
   expect(css).not.toMatch(/\.football-group[^{]*\{[^}]*#[0-9a-f]{3,6}/i);
 });
+
+it("CP04.1 route selection: Owner-only control, locked unless Off, absent for Admin/Member", async () => {
+  mocks.from.mockImplementation(() => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "Tin bóng đá" }, error: null }) }) }) }) }));
+  const input = { params: Promise.resolve({ workspaceId: "workspace-1" }), searchParams: Promise.resolve({}) };
+  const render = async (role: string, mode: string) => {
+    mocks.rpc.mockImplementation(rpcFor(mode));
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Sports", role } });
+    return renderToStaticMarkup(await AutomationPage(input as never));
+  };
+  for (const mode of ["auto", "semi"]) {
+    const locked = await render("owner", mode);
+    expect(locked).toContain('data-testid="route-form"');
+    expect(locked).toMatch(/<select name="channelId"[^>]*disabled/);
+    expect(locked).toMatch(/<button[^>]*value="dynamic"[^>]*disabled/);
+  }
+  const off = await render("owner", "off");
+  expect(off).toContain('data-testid="route-form"');
+  expect(off).not.toMatch(/<select name="channelId"[^>]*disabled/);
+  expect(off).not.toMatch(/<button[^>]*value="dynamic"[^>]*disabled/);
+  for (const role of ["admin", "member"]) {
+    const html = await render(role, "off");
+    expect(html).not.toContain('data-testid="route-form"');
+    expect(html).not.toContain("Tuyến gửi Telegram");
+  }
+  expect(off).not.toContain("vẫn bị khóa");
+});
