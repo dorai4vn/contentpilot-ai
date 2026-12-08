@@ -425,7 +425,7 @@ async function signUp(browser, label, options = {}) {
     check((await member.page.locator(tid("hub-channels-link")).count()) === 0, "member without a grant sees no channels link on the HUB page");
     // Owner grants viewer.
     const accessItem = owner.page.locator(tid("access-item"));
-    const grantRole = () => sql(`select coalesce((select role from public.hub_members where hub_id = ${q(golfId)} and user_id = ${q(member.id)}), 'none')`);
+    const grantRole = () => sql(`select coalesce((select role::text from public.hub_members where hub_id = ${q(golfId)} and user_id = ${q(member.id)}), 'none')`);
     await owner.page.goto(chUrl);
     check((await accessItem.count()) === 1, "access manager lists exactly the ordinary member");
     await accessItem.locator("button", { hasText: "Chỉ xem" }).click();
