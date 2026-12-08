@@ -195,3 +195,28 @@ select pg_temp.check_mode(not has_function_privilege('anon', 'public.set_sports_
   and not has_function_privilege('authenticated', 'contentpilot_private.destination_has_outstanding(uuid,uuid)', 'execute')
   and not has_table_privilege('authenticated', 'contentpilot_private.sports_delivery_routes', 'select')
   and not has_table_privilege('service_role', 'contentpilot_private.sports_delivery_routes', 'select'), 'route RPC limited to authenticated; route tables private');
+
+-- C. checkpoint 13: Owner-only member identities (display name + email), scoped to the caller's own workspace
+reset role;
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000ce4f1', 'ce4-foreign-owner@example.test'), ('00000000-0000-0000-0000-0000000ce4f2', 'ce4-outsider@example.test');
+insert into public.workspaces (id, name, created_by) values ('ce400000-0000-0000-0000-0000000000f1', 'CP04.1 foreign WS', '00000000-0000-0000-0000-0000000ce4f1');
+insert into public.user_profiles (user_id, display_name) values (:'mem_view', 'Thành Viên Xem') on conflict do nothing;
+set role authenticated;
+select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((select count(*) = 6 from public.list_workspace_member_identities(:'ws')), 'Owner lists exactly the 6 members of own workspace');
+select pg_temp.check_mode((select bool_and(email like 'ce4-%@example.test') from public.list_workspace_member_identities(:'ws')), 'Owner sees member emails (fallback identity)');
+select pg_temp.check_mode(not exists (select 1 from public.list_workspace_member_identities(:'ws') where email like '%foreign%' or email like '%outsider%'), 'no cross-tenant identity in the result');
+select pg_temp.check_mode((select display_name from public.list_workspace_member_identities(:'ws') where user_id = :'mem_view') = 'Thành Viên Xem', 'meaningful display name is returned when a profile exists');
+select pg_temp.denied(format('select * from public.list_workspace_member_identities(%L)', 'ce400000-0000-0000-0000-0000000000f1'), '42501', 'Owner of ANOTHER workspace cannot list this/foreign identities (cross-tenant)');
+select pg_temp.as_user(:'adm_granted');
+select pg_temp.denied(format('select * from public.list_workspace_member_identities(%L)', :'ws'), '42501', 'Admin (even HUB-granted) cannot list identities');
+select pg_temp.as_user(:'mem_view');
+select pg_temp.denied(format('select * from public.list_workspace_member_identities(%L)', :'ws'), '42501', 'Member cannot list identities');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000ce4f2');
+select pg_temp.denied(format('select * from public.list_workspace_member_identities(%L)', :'ws'), '42501', 'outsider (no membership) cannot list identities');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000ce4f1');
+select pg_temp.denied(format('select * from public.list_workspace_member_identities(%L)', :'ws'), '42501', 'foreign Owner cannot list this workspace');
+select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(not has_function_privilege('anon', 'public.list_workspace_member_identities(uuid)', 'execute')
+  and not has_function_privilege('service_role', 'public.list_workspace_member_identities(uuid)', 'execute')
+  and has_function_privilege('authenticated', 'public.list_workspace_member_identities(uuid)', 'execute'), 'identity RPC: authenticated only (not anon/service_role)');

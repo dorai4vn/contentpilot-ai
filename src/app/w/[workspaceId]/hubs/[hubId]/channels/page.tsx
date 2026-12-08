@@ -4,9 +4,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { credentialKeyConfigured } from "@/lib/channels/crypto";
-import { getHubRole, listChannels, listGrants, listGroups } from "@/lib/channels/queries";
+import { getHubRole, listChannels, listGrants, listGroups, listMemberIdentities } from "@/lib/channels/queries";
 import { getHub } from "@/lib/hubs/queries";
-import { listDisplayNames } from "@/lib/profiles/profiles";
 import { pageSchema, platformSchema } from "@/lib/validation/channels";
 import { uuidSchema } from "@/lib/validation/content";
 import { listWorkspaceMembers } from "@/lib/workspaces/queries";
@@ -46,9 +45,14 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
   const isOwner = workspace.role === "owner";
   if (isOwner) {
     const [all, grants] = await Promise.all([listWorkspaceMembers(workspace.id), listGrants(workspace.id, hubId)]);
-    const names = await listDisplayNames(all.map((m) => m.userId)).catch(() => new Map<string, string>());
+    const identities = await listMemberIdentities(workspace.id);
+    // Meaningful identity only: display name, else the email of a member of THIS workspace (Owner-scoped RPC), else a neutral label.
+    const labelOf = (id: string) => {
+      const i = identities.get(id);
+      return i?.displayName?.trim() ? (i.email ? `${i.displayName} (${i.email})` : i.displayName) : i?.email ?? `Thành viên ${id.slice(0, 6)}`;
+    };
     const granted = new Map(grants.map((g) => [g.userId, g.role]));
-    members = all.flatMap((m) => (m.role === "owner" ? [] : [{ userId: m.userId, label: names.get(m.userId) ?? `Thành viên ${m.userId.slice(0, 6)}`, workspaceRole: m.role, role: granted.get(m.userId) ?? null }]));
+    members = all.flatMap((m) => (m.role === "owner" ? [] : [{ userId: m.userId, label: labelOf(m.userId), workspaceRole: m.role, role: granted.get(m.userId) ?? null }]));
   }
 
   return (

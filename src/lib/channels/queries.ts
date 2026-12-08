@@ -91,6 +91,17 @@ export async function listGrants(workspaceId: string, hubId: string): Promise<Hu
   return (data ?? []).map((r) => ({ userId: r.user_id, role: r.role }));
 }
 
+/**
+ * Owner-only identities (display name, email) of THIS workspace's members for the HUB access screen. The RPC itself enforces Owner of
+ * the workspace (42501 otherwise); anything else here yields an empty list (the caller then falls back to a neutral label).
+ */
+export async function listMemberIdentities(workspaceId: string): Promise<Map<string, { displayName: string | null; email: string | null }>> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("list_workspace_member_identities", { p_workspace_id: workspaceId });
+  if (error) return new Map();
+  return new Map((data ?? []).map((r) => [r.user_id, { displayName: r.display_name, email: r.email }]));
+}
+
 async function rpcVoid(call: PromiseLike<{ error: { code?: string } | null }>): Promise<Result> {
   const { error } = await call;
   return error ? { error: toChannelWriteError(error) } : {};

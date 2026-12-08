@@ -22,7 +22,7 @@ FIRST_CP04="20261207090000"
 # CP04 boundary: the last CP04 migration. Later migrations (CP04.1+) are NOT part of this test; they get their own rollback test
 # (apply on top of CP04, roll back to the CP04 boundary). This keeps the CP04 coverage identical and explicit.
 LAST_CP04="20261208100000"
-CP041_MIGRATIONS=(20261209090000_cp04_1_roles_and_delivery_route 20261209120000_cp04_1_worker_route_credential 20261209150000_cp04_1_dynamic_activation)
+CP041_MIGRATIONS=(20261209090000_cp04_1_roles_and_delivery_route 20261209120000_cp04_1_worker_route_credential 20261209150000_cp04_1_dynamic_activation 20261209180000_cp04_1_member_identities)
 CP04_MIGRATIONS=(20261207090000_hub_access_control 20261207100000_social_channels 20261208090000_channel_group_rename 20261208100000_channel_credential_envelope_health_version)
 SCRATCH="cp04_rollback_scratch"
 
