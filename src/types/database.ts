@@ -253,6 +253,43 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      hub_members: {
+        Row: { workspace_id: string; hub_id: string; user_id: string; role: "viewer" | "manager"; granted_by: string | null; created_at: string; updated_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      hub_audit_events: {
+        Row: { id: string; workspace_id: string; hub_id: string; actor_id: string | null; action: string; target_id: string | null; detail: string | null; created_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      channel_groups: {
+        Row: { id: string; workspace_id: string; hub_id: string; name: string; platform: "telegram" | "discord" | "facebook" | null; brand: string | null; status: "active" | "archived"; created_by: string | null; created_at: string; updated_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      social_channels: {
+        Row: {
+          id: string; workspace_id: string; hub_id: string; platform: "telegram" | "discord" | "facebook"; name: string; target_ref: string;
+          status: "active" | "archived"; enabled: boolean; credential_status: "none" | "active" | "revoked"; credential_version: number;
+          credential_updated_at: string | null; health_status: "unknown" | "ok" | "degraded" | "failing"; health_code: string | null;
+          identity_status: "unknown" | "ok" | "failed"; target_status: "unknown" | "ok" | "failed";
+          publish_permission: "unverified" | "indicated" | "denied"; last_health_at: string | null; created_by: string | null; created_at: string; updated_at: string;
+        };
+        // Read-only for API roles; no credential column exists here (ciphertext lives in an unreadable table).
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      channel_group_members: {
+        Row: { workspace_id: string; hub_id: string; group_id: string; channel_id: string; added_by: string | null; created_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       content_posts: {
         Row: ContentPostRow;
         // Only these columns are granted to `authenticated` for INSERT.
@@ -622,6 +659,21 @@ export type Database = {
         Args: { p_workspace_id: string; p_roles: WorkspaceRole[] };
         Returns: boolean;
       };
+      grant_hub_member: { Args: { p_workspace_id: string; p_hub_id: string; p_user_id: string; p_role: "viewer" | "manager" }; Returns: undefined };
+      revoke_hub_member: { Args: { p_workspace_id: string; p_hub_id: string; p_user_id: string }; Returns: undefined };
+      create_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_platform: string; p_name: string; p_target_ref: string }; Returns: string };
+      update_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_name: string }; Returns: undefined };
+      set_channels_status: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_ids: string[]; p_status: "active" | "archived" }; Returns: number };
+      create_channel_group: { Args: { p_workspace_id: string; p_hub_id: string; p_name: string; p_platform?: string | null; p_brand?: string | null }; Returns: string };
+      update_channel_group: { Args: { p_workspace_id: string; p_hub_id: string; p_group_id: string; p_name: string }; Returns: undefined };
+      set_channel_group_status: { Args: { p_workspace_id: string; p_hub_id: string; p_group_id: string; p_status: "active" | "archived" }; Returns: undefined };
+      change_group_members: { Args: { p_workspace_id: string; p_hub_id: string; p_group_id: string; p_channel_ids: string[]; p_action: "add" | "remove" }; Returns: number };
+      next_credential_version: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string }; Returns: number };
+      store_channel_credential: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_version: number; p_key_id: string; p_ciphertext: string }; Returns: undefined };
+      revoke_channel_credential: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string }; Returns: undefined };
+      read_channel_credential_ciphertext: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string }; Returns: { version: number; key_id: string; ciphertext: string }[] };
+      record_channel_health: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_credential_version: number; p_health: string; p_code: string | null; p_identity: string; p_target: string; p_publish: string }; Returns: undefined };
+      hub_access_role: { Args: { p_workspace_id: string; p_hub_id: string }; Returns: string | null };
       create_hub: {
         Args: { p_workspace_id: string; p_name: string; p_slug: string; p_description?: string | null };
         Returns: string;

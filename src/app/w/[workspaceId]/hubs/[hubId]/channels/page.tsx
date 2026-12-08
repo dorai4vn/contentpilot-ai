@@ -1,0 +1,70 @@
+import { Radio } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+
+import { credentialKeyConfigured } from "@/lib/channels/crypto";
+import { getHubRole, listChannels, listGrants, listGroups } from "@/lib/channels/queries";
+import { getHub } from "@/lib/hubs/queries";
+import { listDisplayNames } from "@/lib/profiles/profiles";
+import { pageSchema, platformSchema } from "@/lib/validation/channels";
+import { uuidSchema } from "@/lib/validation/content";
+import { listWorkspaceMembers } from "@/lib/workspaces/queries";
+
+import { Breadcrumbs, Card, EmptyState, PageHeader } from "../../../../_components/ui";
+import { loadWorkspace, routeId } from "../../../../_lib/load";
+import { AccessManager, ChannelManager } from "./channel-manager";
+
+export const metadata: Metadata = { title: "Kênh của HUB" };
+
+/**
+ * Channels of one HUB (CP04). Access is decided by the database: `hub_access_role` (Owner/Admin = manager; ordinary member
+ * only with an explicit grant). Without access the page is a 404 (no hint that the HUB or its channels exist).
+ */
+export default async function HubChannelsPage({ params, searchParams }: PageProps<"/w/[workspaceId]/hubs/[hubId]/channels">) {
+  const { workspaceId, hubId: hubParam } = await params;
+  const sp = await searchParams;
+  const { workspace, permissions } = await loadWorkspace(workspaceId, `/w/${workspaceId}/hubs/${hubParam}/channels`);
+  const hubId = routeId(hubParam);
+  const role = await getHubRole(workspace.id, hubId);
+  if (!role) notFound();
+  const hub = await getHub(workspace.id, hubId);
+  if (!hub) notFound();
+
+  const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+  const page = pageSchema.parse(first(sp.page));
+  const platform = platformSchema.safeParse(first(sp.platform));
+  const groupParam = uuidSchema.safeParse(first(sp.group));
+  const groupId = groupParam.success ? groupParam.data : null;
+  const [{ items, hasMore }, groups] = await Promise.all([
+    listChannels(workspace.id, hubId, { page, platform: platform.success ? platform.data : null, groupId }),
+    listGroups(workspace.id, hubId),
+  ]);
+  const canManage = role === "manager";
+
+  let members: { userId: string; label: string; role: "viewer" | "manager" | null }[] = [];
+  if (permissions.manageProjects) {
+    const [all, grants] = await Promise.all([listWorkspaceMembers(workspace.id), listGrants(workspace.id, hubId)]);
+    const names = await listDisplayNames(all.map((m) => m.userId)).catch(() => new Map<string, string>());
+    const granted = new Map(grants.map((g) => [g.userId, g.role]));
+    members = all.filter((m) => m.role === "member").map((m) => ({ userId: m.userId, label: names.get(m.userId) ?? `Thành viên ${m.userId.slice(0, 6)}`, role: granted.get(m.userId) ?? null }));
+  }
+
+  return (
+    <div className="space-y-6" data-testid="hub-channels-page">
+      <div>
+        <Breadcrumbs items={[{ label: "Cài đặt", href: `/w/${workspace.id}/settings` }, { label: hub.name, href: `/w/${workspace.id}/hubs/${hub.id}` }, { label: "Kênh" }]} />
+        <PageHeader icon={Radio} title="Kênh của HUB" titleTestId="channels-title"
+          description={`Kết nối kênh Telegram, Discord, Facebook Page cho “${hub.name}”. Kênh mới ở trạng thái tắt.`} />
+      </div>
+      <ChannelManager workspaceId={workspace.id} hubId={hub.id} channels={items} groups={groups} canManage={canManage}
+        keyConfigured={credentialKeyConfigured()} page={page} hasMore={hasMore}
+        platform={platform.success ? platform.data : null} groupId={groupId} />
+      {permissions.manageProjects ? (
+        <Card><AccessManager workspaceId={workspace.id} hubId={hub.id} members={members} /></Card>
+      ) : null}
+      {items.length === 0 && page === 1 && !canManage ? <EmptyState title="Chưa có kênh">Quản lý HUB sẽ thêm kênh khi cần.</EmptyState> : null}
+      <Link href={`/w/${workspace.id}/settings`} className="text-sm font-medium text-indigo-600 hover:underline">Quay lại Quản lý HUB</Link>
+    </div>
+  );
+}

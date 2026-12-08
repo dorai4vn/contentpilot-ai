@@ -14,6 +14,8 @@ Status: owner-approved closure decisions for CP03.
   archived directly. A pre-existing archived project backfilled as an active Football HUB is left as-is (never mutated by migration);
   an Owner/Admin may restore it, and re-archiving is refused.
 
+> **Update (CP04):** the mandatory gate below is now implemented for CP04 data only — see `CP04_CHANNELS_AND_HUB_ACCESS.md`. The workspace-level statements above still hold for the CP03 registry itself and for all legacy data.
+
 ## MANDATORY before CP04 (channels / credentials per HUB)
 CP04 must NOT attach channels, credentials, RSS sources or publishing to a HUB under workspace-level visibility alone. Before any such
 data is stored per HUB, CP04 must first add:

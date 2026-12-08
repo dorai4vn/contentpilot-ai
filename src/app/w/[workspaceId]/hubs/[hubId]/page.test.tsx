@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), getHub: vi.fn() }));
+const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), getHub: vi.fn(), getHubRole: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_NOT_FOUND"); } }));
 vi.mock("../../../_lib/load", async () => {
@@ -9,6 +9,7 @@ vi.mock("../../../_lib/load", async () => {
   return { loadWorkspace: mocks.loadWorkspace, routeId: (v: string) => { if (!uuidSchema.safeParse(v).success) throw new Error("NEXT_NOT_FOUND"); return v; } };
 });
 vi.mock("@/lib/hubs/queries", () => ({ getHub: mocks.getHub }));
+vi.mock("@/lib/channels/queries", () => ({ getHubRole: mocks.getHubRole }));
 
 import { contentPermissions } from "@/lib/content/permissions";
 
@@ -21,6 +22,7 @@ const render = async (hubId = HUB) => renderToStaticMarkup(await HubPage({ param
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.getHubRole.mockResolvedValue(null);
   mocks.loadWorkspace.mockResolvedValue({ workspace: { id: WS, name: "W", role: "member" }, permissions: contentPermissions("member") });
 });
 
@@ -30,7 +32,9 @@ describe("HUB page", () => {
     const html = await render();
     expect(mocks.getHub).toHaveBeenCalledWith(WS, HUB);
     expect(html).toContain("hub-inert-state");
-    expect(html).toContain("Chưa có đích đăng đủ điều kiện");
+    expect(html).toContain("HUB mới chưa được cấu hình kênh và đăng bài tự động.");
+    expect(html.replace(/<[^>]+>/g, " ")).not.toMatch(/credential|RSS|worker|inert|bước sau/i);
+    expect(html).not.toContain("hub-channels-link");
     expect(html).not.toContain("Quản lý HUB trong Cài đặt");
   });
   it("is a 404 for an unknown / foreign / hidden-archived HUB and malformed ids", async () => {
@@ -48,7 +52,7 @@ describe("HUB page", () => {
     mocks.getHub.mockResolvedValue(hub({ status: "archived" }));
     const archivedHtml = await render();
     expect(archivedHtml).toContain("Đã lưu trữ");
-    expect(archivedHtml).not.toContain("Chưa kích hoạt");
+    expect(archivedHtml).not.toContain("HUB đang hoạt động");
     expect(archivedHtml).toContain("Quản lý HUB trong Cài đặt");
     // Responsive grid for the state cards.
     mocks.getHub.mockResolvedValue(hub());
@@ -57,5 +61,18 @@ describe("HUB page", () => {
     const html = await render();
     expect(html).toContain(`/w/${WS}/news`);
     expect(html).not.toContain("hub-inert-state");
+    expect(html).toContain("Football HUB");
+    expect(html).toContain("Quản lý và đăng tải tin tức bóng đá.");
+    expect(html).not.toContain("football</");
+  });
+  it("offers channel management only when the database grants a HUB role, never for archived HUBs", async () => {
+    mocks.getHub.mockResolvedValue(hub());
+    mocks.getHubRole.mockResolvedValue("viewer");
+    expect(await render()).toContain(`/hubs/${HUB}/channels`);
+    expect(mocks.getHubRole).toHaveBeenCalledWith(WS, HUB);
+    mocks.getHub.mockResolvedValue(hub({ status: "archived" }));
+    mocks.getHubRole.mockClear();
+    expect(await render()).not.toContain("hub-channels-link");
+    expect(mocks.getHubRole).not.toHaveBeenCalled();
   });
 });

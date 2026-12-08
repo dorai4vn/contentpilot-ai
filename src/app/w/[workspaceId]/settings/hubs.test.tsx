@@ -82,20 +82,36 @@ describe("HubManagement", () => {
   ];
   it("shows honest states; Football cannot be archived; archived has no actions", () => {
     const html = renderToStaticMarkup(<HubManagement workspaceId={WS} hubs={hubs} canManage />);
-    expect(html).toContain("Đang hoạt động");
-    expect(html).toContain("Mới · chưa kích hoạt");
+    expect(html).toContain("HUB đang hoạt động");
+    expect(html).toContain("Auto Post: chưa bật");
     expect(html).toContain("Đã lưu trữ");
     expect(html.match(/data-testid="hub-archive"/g)).toHaveLength(1);
-    expect(html.match(/data-testid="hub-edit"/g)).toHaveLength(2);
+    // Football is protected from editing (its legacy project name is never rewritten); other active HUBs stay editable.
+    expect(html.match(/data-testid="hub-edit"/g)).toHaveLength(1);
     expect(html).toContain(`href="/w/${WS}/news"`);
     expect(html).toContain(`href="/w/${WS}/hubs/b"`);
     expect(html).toContain("data-testid=\"hub-create-form\"");
   });
-  it("states honestly that access is workspace-level (no per-HUB isolation claim) and stays responsive", () => {
+  it("uses the approved copy, shows Football HUB without slugs, and hides technical jargon", () => {
+    const html = renderToStaticMarkup(<HubManagement workspaceId={WS} hubs={hubs} canManage />);
+    expect(html).toContain("Quản lý HUB");
+    expect(html).toContain("Tạo và quản lý các HUB nội dung theo từng chủ đề.");
+    expect(html).toContain("HUB mới chưa được cấu hình kênh và đăng bài tự động.");
+    expect(html).toContain("Football HUB");
+    expect(html).toContain("Quản lý và đăng tải tin tức bóng đá.");
+    expect(html).toContain('placeholder="Ví dụ: eSports, Showbiz, Phim ảnh"');
+    expect(html).toContain('placeholder="Tự động tạo từ tên HUB"');
+    expect(html).toContain('placeholder="Mô tả chủ đề và định hướng nội dung"');
+    const text = html.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, " ");
+    expect(text).not.toMatch(/\bfootball\b|\btennis\b|credential|worker|inert|RSS|bước sau/);
+    expect(text).toContain("Football HUB");
+  });
+  it("describes the actual per-HUB authorization (no obsolete workspace-only claim) and stays responsive", () => {
     const html = renderToStaticMarkup(<HubManagement workspaceId={WS} hubs={hubs} canManage />);
     expect(html).toContain("hub-access-note");
-    expect(html).toContain("chưa phải ranh giới phân quyền riêng");
-    expect(html).not.toMatch(/cô lập|isolated|riêng tư/i);
+    expect(html).toContain("cấp quyền riêng cho HUB");
+    expect(html).not.toContain("chưa phải ranh giới phân quyền riêng");
+    expect(html).not.toMatch(/Quyền truy cập theo không gian làm việc: mọi thành viên/);
     // Layout uses stacking/wrapping utilities only (no fixed widths) so it fits mobile and desktop; no dark-only colors.
     expect(html).toMatch(/sm:grid-cols-2|flex-wrap|space-y-/);
     expect(html).not.toMatch(/\bw-\[\d+px\]/);
