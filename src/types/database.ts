@@ -285,6 +285,33 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      channel_brand_assignments: {
+        Row: { workspace_id: string; hub_id: string; channel_id: string; brand_key: string; assigned_by: string | null; created_at: string; updated_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      content_profiles: {
+        Row: { id: string; workspace_id: string; hub_id: string; scope: "hub" | "platform" | "brand" | "channel"; platform: "telegram" | "discord" | "facebook" | null; brand_key: string | null;
+          channel_id: string | null; name: string; status: "active" | "archived"; current_revision: number; created_by: string | null; created_at: string; updated_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      content_profile_revisions: {
+        Row: { workspace_id: string; hub_id: string; profile_id: string; revision: number; kind: "create" | "edit" | "rule_toggle" | "editorial_all_off" | "editorial_all_on" | "restore_defaults";
+          rules: Json; rules_hash: string; created_by: string | null; created_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      content_profile_snapshots: {
+        Row: { id: string; workspace_id: string; hub_id: string; channel_id: string; platform: string; brand_key: string | null; policy_version: string; policy_hash: string;
+          ancestry_hash: string; created_by: string | null; created_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       channel_group_members: {
         Row: { workspace_id: string; hub_id: string; group_id: string; channel_id: string; added_by: string | null; created_at: string };
         Insert: never;
@@ -679,6 +706,17 @@ export type Database = {
       revoke_channel_credential: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string }; Returns: undefined };
       read_channel_credential_ciphertext: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string }; Returns: { version: number; key_id: string; ciphertext: string }[] };
       record_channel_health: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_credential_version: number; p_health: string; p_code: string | null; p_identity: string; p_target: string; p_publish: string }; Returns: undefined };
+      create_content_profile: { Args: { p_workspace_id: string; p_hub_id: string; p_scope: string; p_platform: string | null; p_brand_key: string | null; p_channel_id: string | null; p_name: string; p_use_preset?: boolean }; Returns: string };
+      save_content_profile_revision: { Args: { p_workspace_id: string; p_hub_id: string; p_profile_id: string; p_expected_revision: number; p_rules: Json }; Returns: number };
+      set_content_profile_rule_enabled: { Args: { p_workspace_id: string; p_hub_id: string; p_profile_id: string; p_expected_revision: number; p_field: string; p_enabled: boolean }; Returns: number };
+      set_content_profile_rule_mandatory: { Args: { p_workspace_id: string; p_hub_id: string; p_profile_id: string; p_expected_revision: number; p_field: string; p_mandatory: boolean }; Returns: number };
+      set_hub_editorial_disabled: { Args: { p_workspace_id: string; p_hub_id: string; p_expected_revision: number; p_disabled: boolean }; Returns: number };
+      restore_content_profile_defaults: { Args: { p_workspace_id: string; p_hub_id: string; p_profile_id: string; p_expected_revision: number }; Returns: number };
+      set_content_profile_status: { Args: { p_workspace_id: string; p_hub_id: string; p_profile_id: string; p_status: "active" | "archived" }; Returns: undefined };
+      assign_channel_brand: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_brand_key: string | null }; Returns: undefined };
+      get_channel_profile_ancestors: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string };
+        Returns: { scope: "hub" | "platform" | "brand" | "channel"; profile_id: string; revision: number; rules_hash: string; rules: Json; platform: string; brand_key: string | null }[] };
+      create_content_profile_snapshot: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_policy_version: string; p_policy_hash: string }; Returns: string };
       hub_access_role: { Args: { p_workspace_id: string; p_hub_id: string }; Returns: string | null };
       create_hub: {
         Args: { p_workspace_id: string; p_name: string; p_slug: string; p_description?: string | null };

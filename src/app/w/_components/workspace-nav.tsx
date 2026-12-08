@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Bot, Radio, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, Radio, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, SlidersHorizontal, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { SoccerBall } from "./soccer-ball-icon";
 import { usePathname } from "next/navigation";
@@ -24,7 +24,7 @@ export function trapIndex(count: number, current: number, shift: boolean): numbe
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Roadmap items without a backend yet: shown as non-interactive text, never as links (no fake data). */
-const COMING_SOON = ["Content Profiles", "Publishing Queue", "Analytics"];
+const COMING_SOON = ["Publishing Queue", "Analytics"];
 
 type NavItem = { hint?: string; href: string; label: string; icon: LucideIcon; testId: string; match: (path: string) => boolean };
 
@@ -88,6 +88,11 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
     const href = `${base}/hubs/${h.id}/channels`;
     return { href, label: "Quản lý kênh", hint: channelHubs.length > 1 ? h.name : undefined, icon: Radio, testId: `nav-channels-${h.id}`, match: (path: string) => path.startsWith(href) };
   });
+  // Content Profiles (CP05): same authorization as Social Channels (hub_access_role); no access => no entry (never a fake "coming soon").
+  const profileItems: NavItem[] = channelHubs.map((h) => {
+    const href = `${base}/hubs/${h.id}/profiles`;
+    return { href, label: "Hồ sơ nội dung", hint: channelHubs.length > 1 ? h.name : undefined, icon: SlidersHorizontal, testId: `nav-profiles-${h.id}`, match: (path: string) => path.startsWith(href) };
+  });
   const studioItems: NavItem[] = [
     { href: `${base}/studio`, label: "Nội dung", icon: PanelsTopLeft, testId: "nav-studio", match: (path) => path.startsWith(`${base}/studio`) || path.startsWith(`${base}/p/`) || path.startsWith(`${base}/posts/`) },
     { href: `${base}/agent`, label: legacy ? "Trợ lý AI" : "AI Agent", icon: Bot, testId: "nav-agent", match: (path) => path.startsWith(`${base}/agent`) },
@@ -117,6 +122,11 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
         {legacy || channelItems.length === 0 ? null : (
           <div className="football-nav-channels" data-testid="nav-social-channels" role="group" aria-label="Social Channels">
             <p>Social Channels</p>{links(channelItems)}
+          </div>
+        )}
+        {legacy || profileItems.length === 0 ? null : (
+          <div className="football-nav-channels" data-testid="nav-content-profiles" role="group" aria-label="Content Profiles">
+            <p>Content Profiles</p>{links(profileItems)}
           </div>
         )}
         {legacy ? null : <ul className="football-nav-soon" aria-label="Sắp có">

@@ -43,11 +43,13 @@ describe("WorkspaceNav", () => {
 
   it("shows roadmap items only as non-interactive 'Sắp có' text (no links, no fake data)", () => {
     const html = render("/w/ws1");
-    for (const label of ["Content Profiles", "Publishing Queue", "Analytics"]) {
+    for (const label of ["Publishing Queue", "Analytics"]) {
       expect(html).toContain(label);
       expect(html).not.toMatch(new RegExp(`<a[^>]*>[^<]*(<[^>]+>)*[^<]*${label}`));
     }
-    expect(html.match(/data-testid="nav-soon"/g)).toHaveLength(3);
+    expect(html.match(/data-testid="nav-soon"/g)).toHaveLength(2);
+    // CP05: Content Profiles is no longer a roadmap placeholder, and no entry exists without an authorized HUB.
+    expect(html).not.toContain("Content Profiles");
     expect(html).not.toContain("Football HUB");
     expect(html).toContain("Social Automation");
     expect(html).toContain('href="/dashboard?all=1"');
@@ -94,6 +96,18 @@ describe("WorkspaceNav Social Channels (CP04.1)", () => {
     expect(html).toContain('href="/w/ws1/hubs/h1/channels"');
     expect(html).toMatch(/aria-current="page"[^>]*data-testid="nav-channels-h2"/);
     expect(html).not.toMatch(/Social Channels<\/span><small>Sắp có/);
+  });
+  it("CP05: activates Content Profiles only for authorized HUBs, with HUB context only when several are authorized", () => {
+    const multi = renderWith(channelHubs);
+    expect(multi).toContain('href="/w/ws1/hubs/h1/profiles"');
+    expect(multi).toContain('data-testid="nav-content-profiles"');
+    expect(multi).toContain("Hồ sơ nội dung");
+    expect(multi).not.toMatch(/Content Profiles<\/span><small>Sắp có/);
+    const single = renderWith([channelHubs[0]]);
+    expect(single).toContain('href="/w/ws1/hubs/h1/profiles"');
+    expect(single.match(/Hồ sơ nội dung/g)).toHaveLength(1);
+    expect(renderWith([])).not.toContain("/profiles");
+    expect(renderWith(channelHubs, true)).not.toContain("Content Profiles");
   });
   it("labels the link 'Quản lý kênh' (not the HUB name) and keeps HUB context only when several HUBs are authorized", () => {
     const multi = renderWith(channelHubs);

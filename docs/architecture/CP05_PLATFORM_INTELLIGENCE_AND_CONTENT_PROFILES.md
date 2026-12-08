@@ -72,3 +72,11 @@ Feature default/rollback: no profile exists after migration (nothing is backfill
 - `policy_version` is registered by migration; the effective preview recomputes from code of the running deployment (a code-only change of system rules without a new version is caught by the hash unit test).
 - Snapshot UI/consumers arrive with CP06; here only the RPC + tests exist.
 - Profile configuration ≠ publication capability: Discord/Facebook remain connection/profile only.
+
+## 7. UI (CP05.4)
+Route `/w/:ws/hubs/:hub/profiles` (404 without a HUB role). Sidebar group "Content Profiles → Hồ sơ nội dung" is shown only for HUBs the user is authorized for (same `hub_access_role` as Social Channels; no entry, not even "Sắp có", otherwise; HUB name hint only when several HUBs). Overview/HUB/Platform/Brand/Channel tabs with paginated lists (20/page), create, edit (server rebuilds rules from the current revision, never trusting flags from the browser), revision history, brand assignment, effective preview with provenance/blocked entries/technical limit/warnings, locked system-rule list (with `[U]` flags) visually separate from editorial rules, Owner-only per-rule toggle/mandatory, HUB-wide switch (explicit confirmation to disable) and restore defaults (confirmation). Viewers see read-only pages. Existing Blue design system classes only; no new dependency.
+
+## 8. QC evidence (this branch, local, no network to platforms)
+- `npm run check` (lint + typecheck + vitest + build): pass (1736 tests; 2 pre-existing lint warnings in e2e files).
+- Disposable PostgreSQL (**18.x** — the only server available in the agent sandbox; the owner asked for 17, so a PG17 run must come from CI): CP05 suite `99g` 81 assertions, all earlier suites 10–99f pass, concurrency scripts (incl. new `content_profile_revision.sh`) pass, `cp04_rollback.sh` and new `cp05_rollback.sh` pass. `20_content_management.sql` fails on PG18 only at one pre-existing assertion (`23001` vs expected `23503` for `ON DELETE RESTRICT`), unrelated to CP05 and untouched.
+- Not run here: browser E2E (3 browsers) — requires a local Supabase/app; no new E2E suite was added and workflows were not edited, so the e2e-on-demand workflow exercises only existing suites. Gap: real UI create/edit/history/assignment/Owner-vs-Admin-vs-Member/theme/mobile flows are covered by page/action unit tests and DB tests only.
