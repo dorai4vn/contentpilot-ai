@@ -8,7 +8,7 @@ import { getHub } from "@/lib/hubs/queries";
 
 import { Badge, Breadcrumbs, Card, Notice, PageHeader } from "../../../_components/ui";
 import { loadWorkspace, routeId } from "../../../_lib/load";
-import { FOOTBALL_HUB_DESCRIPTION, FOOTBALL_HUB_TITLE } from "../../settings/hub-management";
+import { FOOTBALL_HUB_DESCRIPTION, FOOTBALL_HUB_TITLE } from "@/lib/hubs/display";
 
 export const metadata: Metadata = { title: "HUB" };
 
