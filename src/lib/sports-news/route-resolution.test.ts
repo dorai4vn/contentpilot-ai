@@ -128,3 +128,12 @@ describe("sendApproved on the dynamic route (CP04.1)", () => {
     expect(finished).toEqual([{ err: "route_target_mismatch", ext: null }]);
   });
 });
+
+describe("telegramTargetId (CP04.1 adapter target)", () => {
+  it("dynamic route targets only the channel destination; legacy keeps the configured one; no fallback when unset", () => {
+    expect(telegramTargetId({ mode: "legacy" }, LEGACY)).toBe(LEGACY);
+    expect(telegramTargetId({ mode: "legacy" }, undefined)).toBeUndefined();
+    expect(telegramTargetId({ mode: "dynamic", token: "t", binding }, LEGACY)).toBe(binding.destinationId);
+    expect(telegramTargetId({ mode: "dynamic", token: "t", binding }, undefined)).toBe(binding.destinationId);
+  });
+});

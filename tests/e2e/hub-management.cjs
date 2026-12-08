@@ -199,8 +199,10 @@ async function signUp(browser, label, options = {}) {
     const owner = await signUp(browser, "owner", { viewport: { width: 1280, height: 900 } });
     const member = await signUp(browser, "member");
     const outsider = await signUp(browser, "outsider");
+    const admin = await signUp(browser, "admin");
     const ws = await createFirstWorkspace(owner.page, `E2E HUB ${stamp}`);
     sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(ws)}, ${q(member.id)}, 'member')`);
+    sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(ws)}, ${q(admin.id)}, 'admin')`);
     // A second, foreign workspace owned by the outsider (never visible to the owner/member).
     const foreignWs = await createFirstWorkspace(outsider.page, `E2E HUB foreign ${stamp}`);
     const settings = `${BASE_URL}/w/${ws}/settings`;
@@ -466,13 +468,32 @@ async function signUp(browser, label, options = {}) {
       sensitive: ["Tennis Pro"],
       dbDenied: () => rlsCount(member.id, `select count(*) from public.social_channels where hub_id = ${q(hubId)}`) === "0",
     });
-    // Upgrade to manager.
+    // CP04.1: an ordinary Member can never be a channel manager (Owner-only grants, Admin may manage only explicitly assigned HUBs).
     await owner.page.goto(chUrl);
-    await accessItem.locator("button", { hasText: "Quản lý kênh" }).click();
-    check(await until(() => grantRole() === "manager"), "grant upgraded to 'manager'");
+    check((await accessItem.locator("button", { hasText: "Quản lý kênh" }).count()) === 0, "Owner UI offers no 'Quản lý kênh' grant for an ordinary Member");
+    // A pre-existing legacy manager grant of an ordinary Member is capped to read (data kept, no write access).
+    sql(`update public.hub_members set role = 'manager' where hub_id = ${q(golfId)} and user_id = ${q(member.id)}`);
     await member.page.goto(chUrl);
-    check(await shown(member.page.locator(tid("channel-create-form"))), "manager sees the create-channel form");
-    check((await member.page.locator(tid("hub-access")).count()) === 0, "manager of one HUB cannot manage HUB access (Owner/Admin only)");
+    check(await shown(member.page.locator(tid("channel-list"))) && (await member.page.locator(tid("channel-create-form")).count()) === 0 && (await member.page.locator(tid("credential-open")).count()) === 0, "legacy manager grant of a Member stays read-only (no create / credential controls)");
+    check((await member.page.locator(tid("hub-access")).count()) === 0, "Member never sees the HUB access manager");
+    check(!(await shown(member.page.locator(tid(`nav-channels-${hubId}`)))), "Member sidebar has no Social Channels link for an ungranted HUB");
+    sql(`update public.hub_members set role = 'viewer' where hub_id = ${q(golfId)} and user_id = ${q(member.id)}`);
+    // Admin: without grant denied; with grant manages channels of that HUB only; never manages access.
+    await expectDenied(admin, "admin", chUrl, "Admin WITHOUT a HUB grant is denied (narrowed)", {
+      sensitive: ["Kênh Tin nhanh"],
+      dbDenied: () => rlsCount(admin.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0",
+    });
+    check((await admin.page.locator(tid(`nav-channels-${golfId}`)).count()) === 0, "Admin sidebar has no Social Channels link for an ungranted HUB");
+    await owner.page.goto(chUrl);
+    check(await shown(owner.page.locator(tid(`nav-channels-${golfId}`))), "Owner sidebar lists Social Channels for the active HUB");
+    sql(`insert into public.hub_members (workspace_id, hub_id, user_id, role) values (${q(ws)}, ${q(golfId)}, ${q(admin.id)}, 'manager')`);
+    await admin.page.goto(chUrl);
+    check(await shown(admin.page.locator(tid("channel-create-form"))), "granted Admin manages channels of the assigned HUB");
+    check((await admin.page.locator(tid("hub-access")).count()) === 0, "Admin cannot grant/revoke HUB access (Owner-only)");
+    check(await shown(admin.page.locator(tid(`nav-channels-${golfId}`))), "granted Admin sidebar shows the authorized Social Channels link");
+    check(rlsSqlState(admin.id, `select count(*) from public.channel_credentials where hub_id = ${q(golfId)}`) === "42501", "Admin cannot SELECT credential rows directly");
+    sql(`delete from public.hub_members where hub_id = ${q(golfId)} and user_id = ${q(admin.id)}`);
+    await expectDenied(admin, "admin", chUrl, "Admin denied again after the grant is removed", { sensitive: ["Kênh Tin nhanh"] });
     // Revoke => denied again.
     await owner.page.goto(chUrl);
     await accessItem.locator("button", { hasText: "Thu hồi" }).click();
