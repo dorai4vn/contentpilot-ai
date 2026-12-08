@@ -601,6 +601,12 @@ async function signUp(browser, label, options = {}) {
     // Direct RPC while not Off is refused by the database too (CP409), not just by the disabled controls.
     check(rlsSqlState(owner.id, `select public.set_sports_delivery_route('${FB_WS}','${FB_PROJECT}','legacy')`) !== "success", "route switch refused by the database while Semi");
     check(routeRow() === `dynamic:${fbCh}`, "route unchanged after the refused switch (no fallback)");
+    // Auto on the same dynamic route: the route controls stay locked (not only in Semi), and the database still refuses the switch.
+    await owner.page.locator('input[name="mode"][value="auto"]').check();
+    await Promise.all([owner.page.waitForURL(/status=mode-auto/, { timeout: 15000 }), owner.page.click(`${tid("mode-form")} button[type="submit"]`)]);
+    check(modeNow() === "auto", "Auto activated on the dynamic route (dummy credential, no send)");
+    check(!(await owner.page.locator(`${tid("route-form")} select[name="channelId"]`).isEnabled()) && !(await owner.page.locator(`${tid("route-form")} button[value="dynamic"]`).isEnabled()) && !(await owner.page.locator(`${tid("route-form")} button[value="legacy"]`).isEnabled()), "route controls are locked while Auto");
+    check(rlsSqlState(owner.id, `select public.set_sports_delivery_route('${FB_WS}','${FB_PROJECT}','legacy')`) !== "success" && routeRow() === `dynamic:${fbCh}`, "route switch refused by the database while Auto; route unchanged (no fallback)");
     // Unauthorized roles on the same page.
     await admin.page.goto(autoUrl);
     check((await admin.page.locator(tid("route-form")).count()) === 0 && await shown(admin.page.locator(tid("mode-form"))), "Admin: route controls absent (Owner-only), mode form present");

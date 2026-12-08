@@ -78,3 +78,21 @@ Sidebar active "Social Channels", 8px/1.5 spacing, Owner/Admin/Member role label
 
 - `public.list_workspace_member_identities(workspace_id)` (migration `20261209180000`, down in `supabase/rollback/`): SECURITY DEFINER, empty `search_path`, **Owner of that workspace only** (42501 otherwise, incl. anon/Admin/Member/outsider/foreign Owner). Returns only `(user_id, display_name, email)` of that workspace's members (max 500); no credential/metadata. Used only by the HUB access screen: label = display name (+ email) → email → neutral `Thành viên xxxxxx`. Rollback = drop the function, no data change. Exact `authenticated` SECURITY DEFINER allowlist in `tests/db/20_content_management.sql` extended by this one function; denial tests in `99e`.
 - `tests/e2e/hub-management.cjs` section 9 seeds the fixed `SPORTS_NEWS_*` workspace/project/destination (see `scripts/e2e-local.sh`) plus a Football HUB, a Telegram channel and a DUMMY ciphertext credential (no token, no network) and drives the real Auto Post page: Owner route selection while Off, Semi on the dynamic route, controls locked while Semi, DB refusal, Admin/Member controls absent, explicit rollback, authorized sidebar links, desktop/mobile × Light/Dark/System.
+
+## Final QC — lock keys, ordering and concurrency evidence (migration `20261209210000_cp04_1_claim_route_serialization.sql`)
+
+**One lock key** serialises every state change that matters: `pg_advisory_xact_lock(hashtextextended('automation:' || workspace || project, 0))`.
+
+| Path | Lock / serialisation |
+|---|---|
+| `set_sports_automation_mode` | destination row `FOR UPDATE` → advisory **exclusive** → closes open window (row-locks vs auto claim) → mode upsert |
+| `set_sports_delivery_route` | advisory **exclusive** → mode row `FOR UPDATE` → route row `FOR UPDATE` → `destination_has_outstanding` (fresh statement snapshot) → channel row `FOR UPDATE` → upserts |
+| `claim_social_deliveries` (→ `publish_deliveries.status='sending'`) | candidate rows `FOR UPDATE SKIP LOCKED` → trigger takes advisory **shared** → re-checks Semi/Auto + `route_send_state` on a fresh snapshot |
+| queue creation (approval inserts `publish_deliveries`) | trigger `publish_deliveries_queue_route_guard`: advisory **shared**, rejects `legacy_destination_inactive` / `route_not_selected` |
+| `claim_sports_auto_publish` | window row `FOR UPDATE` (set_mode's window close blocks on it) → insert trigger re-runs `route_send_state` |
+
+Findings: (1) A queued, retryable-failed or approved-undelivered row is already "outstanding", so a claim cannot slip past a switch through an existing row. (2) Real gaps, now closed: approval **queue creation** racing a switch (the new row was invisible to the outstanding check) and **emergency stop** (a claim whose statement read Semi/Auto before Off committed could still start). Shared mode keeps claims concurrent with each other; only setters exclude them. Lock order claim-rows → shared advisory vs setter destination-row → advisory-X has no cycle (the setters never lock delivery rows).
+
+Evidence: `tests/db/concurrency/route_claim.sh` (two real sessions, `pg_sleep` barriers inside open transactions, `lock_timeout`/`statement_timeout` bounds, asserts that the second session actually waited): Off vs in-flight claim; in-flight claim vs route switch; duplicate claim; approval vs switch (request stays pending on its original destination, no retarget); claim after credential revocation. The Off scenario was verified to FAIL when the migration is rolled back. Rollback: `supabase/rollback/20261209210000_..._down.sql` (covered by `tests/db/rollback/cp04_rollback.sh`).
+
+**Residual (not claimed atomic):** an HTTP call to Telegram that has already started when Off/switch commits is in flight and cannot be undone by any DB lock; the app re-validates (`revalidate_route_send`) immediately before the call and an unknown outcome stays `delivery_unconfirmed` (blocks switching, never resent implicitly).
