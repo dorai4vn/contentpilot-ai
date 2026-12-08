@@ -200,7 +200,11 @@ select pg_temp.check_mode(not has_function_privilege('anon', 'public.set_sports_
 reset role;
 insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000ce4f1', 'ce4-foreign-owner@example.test'), ('00000000-0000-0000-0000-0000000ce4f2', 'ce4-outsider@example.test');
 insert into public.workspaces (id, name, created_by) values ('ce400000-0000-0000-0000-0000000000f1', 'CP04.1 foreign WS', '00000000-0000-0000-0000-0000000ce4f1');
-insert into public.user_profiles (user_id, display_name) values (:'mem_view', 'Thành Viên Xem') on conflict do nothing;
+-- user_profiles_before_write forces user_id := auth.uid(), so the profile must be created AS that member (authenticated, own row).
+set role authenticated;
+select pg_temp.as_user(:'mem_view');
+insert into public.user_profiles (display_name) values ('Thành Viên Xem');
+reset role;
 set role authenticated;
 select pg_temp.as_user(:'owner');
 select pg_temp.check_mode((select count(*) = 6 from public.list_workspace_member_identities(:'ws')), 'Owner lists exactly the 6 members of own workspace');
