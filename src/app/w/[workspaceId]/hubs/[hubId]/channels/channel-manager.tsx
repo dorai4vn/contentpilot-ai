@@ -6,6 +6,7 @@ import { useActionState, useState, useTransition } from "react";
 import type { Channel, ChannelGroup } from "@/lib/channels/queries";
 import type { Platform } from "@/lib/validation/channels";
 import { Badge, buttonClass, Card, inputClass } from "@/app/w/_components/ui";
+import { HUB_ACCESS_LABELS } from "@/lib/workspaces/labels";
 
 import {
   bulkChannelsAction, createChannelAction, createGroupAction, grantAccessAction, groupMembersAction, groupStatusAction, healthCheckAction,
@@ -234,24 +235,32 @@ function GroupForm({ workspaceId, hubId }: { workspaceId: string; hubId: string 
   );
 }
 
-export function AccessManager({ workspaceId, hubId, members }: { workspaceId: string; hubId: string; members: { userId: string; label: string; role: "viewer" | "manager" | null }[] }) {
+type AccessMember = { userId: string; label: string; workspaceRole: "admin" | "member"; role: "viewer" | "manager" | null };
+
+/** Owner-only per-HUB ACL (CP04.1). Admin: viewer or manager grant; Member: viewer only. The database enforces all of it; this only mirrors it. */
+export function AccessManager({ workspaceId, hubId, members }: { workspaceId: string; hubId: string; members: AccessMember[] }) {
   const [state, setState] = useState<ChannelActionState>({});
   const [busy, start] = useTransition();
   const run = (fn: () => Promise<ChannelActionState>) => start(async () => setState(await fn()));
+  const badge = (m: AccessMember) => {
+    if (!m.role) return "Không có quyền";
+    if (m.workspaceRole === "admin") return m.role === "manager" ? HUB_ACCESS_LABELS.admin : "Admin (Chỉ xem)";
+    return HUB_ACCESS_LABELS.member;
+  };
   return (
     <div className="space-y-3" data-testid="hub-access">
-      <div>
+      <div className="space-y-2 leading-[1.5]">
         <h2 className="text-base font-semibold text-slate-900">Quyền truy cập HUB</h2>
-        <p className="text-xs text-slate-500">Chủ sở hữu và Quản trị viên quản lý mọi HUB. Thành viên khác chỉ xem hoặc quản lý kênh của HUB này khi được cấp quyền tại đây; mặc định là không có quyền.</p>
+        <p className="text-xs text-slate-500">Chỉ Owner (Toàn quyền) cấp hoặc thu hồi quyền. Admin chỉ quản lý kênh của HUB được cấp; Member chỉ xem HUB được cấp. Mặc định không có quyền.</p>
       </div>
-      {members.length === 0 ? <p className="text-sm text-slate-600">Không có thành viên thường nào để cấp quyền.</p> : (
+      {members.length === 0 ? <p className="text-sm text-slate-600" data-testid="access-empty">Chưa có Admin hoặc Member nào để cấp quyền cho HUB này.</p> : (
         <ul className="divide-y divide-slate-100">
           {members.map((m) => (
             <li key={m.userId} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between" data-testid="access-item">
-              <span className="min-w-0 text-sm text-slate-800 [overflow-wrap:anywhere]">{m.label} <Badge tone={m.role ? "indigo" : "neutral"}>{m.role === "manager" ? "Quản lý kênh" : m.role === "viewer" ? "Chỉ xem" : "Không có quyền"}</Badge></span>
+              <span className="min-w-0 text-sm text-slate-800 [overflow-wrap:anywhere]">{m.label} <Badge tone={m.role ? "indigo" : "neutral"}>{badge(m)}</Badge></span>
               <span className="flex flex-wrap gap-2">
                 <button type="button" disabled={busy} className={buttonClass.secondary} onClick={() => run(() => grantAccessAction(workspaceId, hubId, m.userId, "viewer"))}>Chỉ xem</button>
-                <button type="button" disabled={busy} className={buttonClass.secondary} onClick={() => run(() => grantAccessAction(workspaceId, hubId, m.userId, "manager"))}>Quản lý kênh</button>
+                {m.workspaceRole === "admin" ? <button type="button" disabled={busy} className={buttonClass.secondary} onClick={() => run(() => grantAccessAction(workspaceId, hubId, m.userId, "manager"))}>Quản lý kênh</button> : null}
                 {m.role ? <button type="button" disabled={busy} className={buttonClass.danger} onClick={() => run(() => revokeAccessAction(workspaceId, hubId, m.userId))}>Thu hồi</button> : null}
               </span>
             </li>))}

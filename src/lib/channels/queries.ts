@@ -83,12 +83,23 @@ export async function listGroups(workspaceId: string, hubId: string): Promise<Ch
   return (data ?? []) as ChannelGroup[];
 }
 
-/** Explicit HUB grants (Owner/Admin only by RLS; anyone else gets only their own row). */
+/** Explicit HUB grants (Owner only by RLS (CP04.1); anyone else gets only their own row). */
 export async function listGrants(workspaceId: string, hubId: string): Promise<HubGrant[]> {
   const supabase = await createClient();
   const { data, error } = await supabase.from("hub_members").select("user_id, role").eq("workspace_id", workspaceId).eq("hub_id", hubId).limit(500);
   if (error) throw new Error("Could not load access");
   return (data ?? []).map((r) => ({ userId: r.user_id, role: r.role }));
+}
+
+/**
+ * Owner-only identities (display name, email) of THIS workspace's members for the HUB access screen. The RPC itself enforces Owner of
+ * the workspace (42501 otherwise); anything else here yields an empty list (the caller then falls back to a neutral label).
+ */
+export async function listMemberIdentities(workspaceId: string): Promise<Map<string, { displayName: string | null; email: string | null }>> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("list_workspace_member_identities", { p_workspace_id: workspaceId });
+  if (error) return new Map();
+  return new Map((data ?? []).map((r) => [r.user_id, { displayName: r.display_name, email: r.email }]));
 }
 
 async function rpcVoid(call: PromiseLike<{ error: { code?: string } | null }>): Promise<Result> {

@@ -199,8 +199,10 @@ async function signUp(browser, label, options = {}) {
     const owner = await signUp(browser, "owner", { viewport: { width: 1280, height: 900 } });
     const member = await signUp(browser, "member");
     const outsider = await signUp(browser, "outsider");
+    const admin = await signUp(browser, "admin");
     const ws = await createFirstWorkspace(owner.page, `E2E HUB ${stamp}`);
     sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(ws)}, ${q(member.id)}, 'member')`);
+    sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(ws)}, ${q(admin.id)}, 'admin')`);
     // A second, foreign workspace owned by the outsider (never visible to the owner/member).
     const foreignWs = await createFirstWorkspace(outsider.page, `E2E HUB foreign ${stamp}`);
     const settings = `${BASE_URL}/w/${ws}/settings`;
@@ -213,7 +215,7 @@ async function signUp(browser, label, options = {}) {
     check((await owner.page.locator(tid("hub-management")).locator("h2").first().textContent()) === "Quản lý HUB", "exact approved title 'Quản lý HUB'");
     check((await owner.page.locator(tid("hub-new-note")).textContent()) === "HUB mới chưa được cấu hình kênh và đăng bài tự động.", "exact approved new-HUB note");
     const accessNote = (await owner.page.locator(tid("hub-access-note")).textContent()) ?? "";
-    check(accessNote.includes("Chủ sở hữu và Quản trị viên quản lý mọi HUB") && accessNote.includes("khi được cấp quyền riêng cho HUB đó") && accessNote.includes("Football và Content Studio hiện có vẫn theo quyền của không gian làm việc"), "access note: per-HUB grants for CP04 data only; Football/Content Studio stay workspace-level (honest scope)");
+    check(accessNote.includes("Chủ sở hữu (Toàn quyền) quản lý mọi HUB") && accessNote.includes("chỉ quản lý kênh của HUB được Chủ sở hữu cấp quyền") && accessNote.includes("Football và Content Studio hiện có vẫn theo quyền của không gian làm việc"), "access note: per-HUB grants for CP04 data only; Football/Content Studio stay workspace-level (honest scope)");
     check((await owner.page.locator('[data-testid="hub-create-form"] input[name="name"]').getAttribute("placeholder")) === "Ví dụ: eSports, Showbiz, Phim ảnh", "approved name placeholder");
     check((await owner.page.locator('[data-testid="hub-create-form"] input[name="slug"]').getAttribute("placeholder")) === "Tự động tạo từ tên HUB", "approved slug placeholder (slug optional)");
     const longName = "HUB " + "Tennis-rất-dài ".repeat(6).trim(); // < 100 chars
@@ -450,10 +452,17 @@ async function signUp(browser, label, options = {}) {
     await member.page.goto(`${BASE_URL}/w/${ws}/hubs/${golfId}`);
     check((await member.page.locator(tid("hub-channels-link")).count()) === 0, "member without a grant sees no channels link on the HUB page");
     // Owner grants viewer.
-    const accessItem = owner.page.locator(tid("access-item"));
+    const allAccess = owner.page.locator(tid("access-item"));
+    const accessItem = allAccess.filter({ hasText: member.email }); // the ordinary Member's row (identity = display name and/or email)
     const grantRole = () => sql(`select coalesce((select role::text from public.hub_members where hub_id = ${q(golfId)} and user_id = ${q(member.id)}), 'none')`);
     await owner.page.goto(chUrl);
-    check((await accessItem.count()) === 1, "access manager lists exactly the ordinary member");
+    check((await allAccess.count()) === 2 && (await accessItem.count()) === 1 && (await allAccess.filter({ hasText: admin.email }).count()) === 1, "access manager lists exactly the workspace's Admin and Member (not the Owner), each identified by name/email");
+    // Scope to the access manager's visible rows only: the Owner's own email may legitimately appear elsewhere (account menu).
+    const accessTexts = (await allAccess.allTextContents()).join(" | ");
+    const accessScopeText = (await owner.page.locator(tid("hub-access")).textContent()) || "";
+    const rawIdLabel = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    check(accessTexts.includes(member.email) && accessTexts.includes(admin.email) && !accessScopeText.includes(outsider.email) && !accessScopeText.includes(owner.email) && !rawIdLabel.test(accessScopeText), "identity is scoped to the access manager rows: Member/Admin emails shown to the Owner only, no foreign-workspace or Owner email in the list, no raw user id as a label");
+    check((await accessItem.textContent())?.includes("Không có quyền") === true, "ungranted Member shows 'Không có quyền' (no grant)");
     await accessItem.locator("button", { hasText: "Chỉ xem" }).click();
     check(await until(() => grantRole() === "viewer"), "grant 'viewer' stored");
     await member.page.goto(chUrl);
@@ -466,13 +475,35 @@ async function signUp(browser, label, options = {}) {
       sensitive: ["Tennis Pro"],
       dbDenied: () => rlsCount(member.id, `select count(*) from public.social_channels where hub_id = ${q(hubId)}`) === "0",
     });
-    // Upgrade to manager.
+    // CP04.1: an ordinary Member can never be a channel manager (Owner-only grants, Admin may manage only explicitly assigned HUBs).
     await owner.page.goto(chUrl);
-    await accessItem.locator("button", { hasText: "Quản lý kênh" }).click();
-    check(await until(() => grantRole() === "manager"), "grant upgraded to 'manager'");
+    check((await accessItem.locator("button", { hasText: "Quản lý kênh" }).count()) === 0, "Owner UI offers no 'Quản lý kênh' grant for an ordinary Member");
+    // A pre-existing legacy manager grant of an ordinary Member is capped to read (data kept, no write access).
+    sql(`update public.hub_members set role = 'manager' where hub_id = ${q(golfId)} and user_id = ${q(member.id)}`);
     await member.page.goto(chUrl);
-    check(await shown(member.page.locator(tid("channel-create-form"))), "manager sees the create-channel form");
-    check((await member.page.locator(tid("hub-access")).count()) === 0, "manager of one HUB cannot manage HUB access (Owner/Admin only)");
+    check(await shown(member.page.locator(tid("channel-list"))) && (await member.page.locator(tid("channel-create-form")).count()) === 0 && (await member.page.locator(tid("credential-open")).count()) === 0, "legacy manager grant of a Member stays read-only (no create / credential controls)");
+    check((await member.page.locator(tid("hub-access")).count()) === 0, "Member never sees the HUB access manager");
+    check(!(await shown(member.page.locator(tid(`nav-channels-${hubId}`)))), "Member sidebar has no Social Channels link for an ungranted HUB");
+    sql(`update public.hub_members set role = 'viewer' where hub_id = ${q(golfId)} and user_id = ${q(member.id)}`);
+    // Admin: without grant denied; with grant manages channels of that HUB only; never manages access.
+    await expectDenied(admin, "admin", chUrl, "Admin WITHOUT a HUB grant is denied (narrowed)", {
+      sensitive: ["Kênh Tin nhanh"],
+      dbDenied: () => rlsCount(admin.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0",
+    });
+    check((await admin.page.locator(tid(`nav-channels-${golfId}`)).count()) === 0, "Admin sidebar has no Social Channels link for an ungranted HUB");
+    await owner.page.goto(chUrl);
+    check(await shown(owner.page.locator(tid(`nav-channels-${golfId}`))), "Owner sidebar lists Social Channels for the active HUB");
+    sql(`insert into public.hub_members (workspace_id, hub_id, user_id, role) values (${q(ws)}, ${q(golfId)}, ${q(admin.id)}, 'manager')`);
+    await admin.page.goto(chUrl);
+    check(await shown(admin.page.locator(tid("channel-create-form"))), "granted Admin manages channels of the assigned HUB");
+    check((await admin.page.locator(tid("hub-access")).count()) === 0, "Admin cannot grant/revoke HUB access (Owner-only)");
+    check(await shown(admin.page.locator(tid(`nav-channels-${golfId}`))), "granted Admin sidebar shows the authorized Social Channels link");
+    check(rlsSqlState(admin.id, `select count(*) from public.channel_credentials where hub_id = ${q(golfId)}`) === "42501", "Admin cannot SELECT credential rows directly");
+    sql(`delete from public.hub_members where hub_id = ${q(golfId)} and user_id = ${q(admin.id)}`);
+    await expectDenied(admin, "admin", chUrl, "Admin denied again after the grant is removed", {
+      sensitive: ["Kênh Tin nhanh"],
+      dbDenied: () => rlsCount(admin.id, `select count(*) from public.social_channels where hub_id = ${q(golfId)}`) === "0" && credentialsDenied(admin.id, golfId),
+    });
     // Revoke => denied again.
     await owner.page.goto(chUrl);
     await accessItem.locator("button", { hasText: "Thu hồi" }).click();
@@ -535,6 +566,98 @@ async function signUp(browser, label, options = {}) {
       }
     }
     await owner.page.selectOption(tid("theme-control"), "system");
+
+    console.log("9. CP04.1 route selection / Off lock / roles on the actual Auto Post page (dummy credential, no network, no send)");
+    // The app is started with fixed SPORTS_NEWS_* ids (scripts/e2e-local.sh); seed exactly that workspace/project/legacy destination.
+    const FB_WS = "7c000000-0000-4000-8000-000000000001", FB_PROJECT = "7c100000-0000-4000-8000-000000000001", FB_DEST = "7c600000-0000-4000-8000-000000000001";
+    const asOwnerSql = (stmt) => sql(`select set_config('request.jwt.claims','{"sub":"${owner.id}","role":"authenticated"}',true), set_config('request.jwt.claim.sub','${owner.id}',true); ${stmt}`);
+    sql(`insert into public.workspaces (id,name,created_by) values ('${FB_WS}','E2E Football ${stamp}','${owner.id}') on conflict do nothing`);
+    sql(`insert into public.workspace_members (workspace_id,user_id,role) values ('${FB_WS}','${owner.id}','owner'),('${FB_WS}','${admin.id}','admin'),('${FB_WS}','${member.id}','member') on conflict (workspace_id,user_id) do update set role = excluded.role`);
+    asOwnerSql(`insert into public.content_projects (id,workspace_id,name) values ('${FB_PROJECT}','${FB_WS}','RSS bóng đá') on conflict do nothing`);
+    asOwnerSql(`insert into public.publishing_destinations (id,workspace_id,kind,name,target_ref) values ('${FB_DEST}','${FB_WS}','telegram','Kênh cũ E2E','-100123456789') on conflict do nothing`);
+    const fbHub = asOwnerSql(`select public.create_hub('${FB_WS}','Football E2E','football-e2e')`).split("\n").pop();
+    const fbCh = asOwnerSql(`select public.create_channel('${FB_WS}','${fbHub}','telegram','Kênh Telegram E2E','-1001234567891')`).split("\n").pop();
+    sql(`insert into public.channel_credentials (workspace_id, hub_id, channel_id, version, key_id, ciphertext) values ('${FB_WS}','${fbHub}','${fbCh}',1,'k1abcd','v1.k1abcd.' || repeat('S',22) || '.' || repeat('I',16) || '.' || repeat('T',22) || '.DUMMYDUMMYDUMMY')`);
+    sql(`update public.social_channels set credential_status = 'active', credential_version = 1 where id = '${fbCh}'`);
+    check(/^[0-9a-f-]{36}$/.test(fbHub) && /^[0-9a-f-]{36}$/.test(fbCh), "fixture: Football HUB + Telegram channel with a DUMMY credential created");
+    const autoUrl = `${BASE_URL}/w/${FB_WS}/automation`;
+    const routeRow = () => sql(`select coalesce((select route::text || ':' || coalesce(channel_id::text,'') from contentpilot_private.sports_delivery_routes where project_id = '${FB_PROJECT}'), 'legacy:')`);
+    const modeNow = () => sql(`select coalesce((select mode::text from contentpilot_private.sports_automation_modes where project_id = '${FB_PROJECT}'), 'off')`);
+
+    await owner.page.setViewportSize({ width: 1280, height: 900 });
+    await owner.page.goto(autoUrl);
+    check(await shown(owner.page.locator(tid("route-form"))), "Owner sees the route selection form");
+    check(await owner.page.locator(`${tid("route-form")} select[name="channelId"]`).isEnabled(), "route selector is enabled while Off");
+    check(routeRow() === "legacy:", "default route is legacy (unchanged)");
+    await owner.page.selectOption(`${tid("route-form")} select[name="channelId"]`, fbCh);
+    await Promise.all([owner.page.waitForURL(/status=route-dynamic/, { timeout: 15000 }), owner.page.click(`${tid("route-form")} button[value="dynamic"]`)]);
+    check(routeRow() === `dynamic:${fbCh}` && modeNow() === "off", "Owner selected the dynamic channel while Off; automation stays Off");
+    check(sql(`select count(*) from public.publishing_destinations where channel_id = '${fbCh}'`) === "1", "one stable channel destination (no new queue)");
+    // Semi on the eligible dynamic route (activation guard satisfied by the dummy active credential).
+    await owner.page.locator('input[name="mode"][value="semi"]').check();
+    await Promise.all([owner.page.waitForURL(/status=mode-semi/, { timeout: 15000 }), owner.page.click(`${tid("mode-form")} button[type="submit"]`)]);
+    check(modeNow() === "semi", "Semi activated on the dynamic route");
+    check(!(await owner.page.locator(`${tid("route-form")} select[name="channelId"]`).isEnabled()) && !(await owner.page.locator(`${tid("route-form")} button[value="dynamic"]`).isEnabled()) && !(await owner.page.locator(`${tid("route-form")} button[value="legacy"]`).isEnabled()), "route controls are locked while Semi");
+    // Direct RPC while not Off is refused by the database too (CP409), not just by the disabled controls.
+    check(rlsSqlState(owner.id, `select public.set_sports_delivery_route('${FB_WS}','${FB_PROJECT}','legacy')`) !== "success", "route switch refused by the database while Semi");
+    check(routeRow() === `dynamic:${fbCh}`, "route unchanged after the refused switch (no fallback)");
+    // Auto on the same dynamic route: the route controls stay locked (not only in Semi), and the database still refuses the switch.
+    await owner.page.locator('input[name="mode"][value="auto"]').check();
+    await Promise.all([owner.page.waitForURL(/status=mode-auto/, { timeout: 15000 }), owner.page.click(`${tid("mode-form")} button[type="submit"]`)]);
+    check(modeNow() === "auto", "Auto activated on the dynamic route (dummy credential, no send)");
+    check(!(await owner.page.locator(`${tid("route-form")} select[name="channelId"]`).isEnabled()) && !(await owner.page.locator(`${tid("route-form")} button[value="dynamic"]`).isEnabled()) && !(await owner.page.locator(`${tid("route-form")} button[value="legacy"]`).isEnabled()), "route controls are locked while Auto");
+    check(rlsSqlState(owner.id, `select public.set_sports_delivery_route('${FB_WS}','${FB_PROJECT}','legacy')`) !== "success" && routeRow() === `dynamic:${fbCh}`, "route switch refused by the database while Auto; route unchanged (no fallback)");
+    // Unauthorized roles on the same page.
+    await admin.page.goto(autoUrl);
+    check((await admin.page.locator(tid("route-form")).count()) === 0 && await shown(admin.page.locator(tid("mode-form"))), "Admin: route controls absent (Owner-only), mode form present");
+    await member.page.goto(autoUrl);
+    check((await member.page.locator(tid("route-form")).count()) === 0 && (await member.page.locator(tid("mode-form")).count()) === 0, "Member: no route or mode controls");
+    check(rlsSqlState(admin.id, `select public.set_sports_delivery_route('${FB_WS}','${FB_PROJECT}','legacy')`) === "42501" && rlsSqlState(member.id, `select public.set_sports_delivery_route('${FB_WS}','${FB_PROJECT}','legacy')`) === "42501", "direct RPC: Admin and Member denied the route switch (42501)");
+    // Back to Off, then explicit rollback to legacy (no data lost).
+    await owner.page.goto(autoUrl);
+    await owner.page.locator('input[name="mode"][value="off"]').check();
+    await Promise.all([owner.page.waitForURL(/status=mode-off/, { timeout: 15000 }), owner.page.click(`${tid("mode-form")} button[type="submit"]`)]);
+    check(modeNow() === "off" && await owner.page.locator(`${tid("route-form")} select[name="channelId"]`).isEnabled(), "Off again: route controls unlock");
+    await Promise.all([owner.page.waitForURL(/status=route-legacy/, { timeout: 15000 }), owner.page.click(`${tid("route-form")} button[value="legacy"]`)]);
+    check(routeRow().startsWith("legacy:") && sql(`select count(*) from public.publishing_destinations where channel_id = '${fbCh}'`) === "1", "explicit rollback to legacy while Off; channel destination kept");
+    // Select the channel again and leave the route dynamic + Off for the visual checks.
+    await owner.page.selectOption(`${tid("route-form")} select[name="channelId"]`, fbCh);
+    await Promise.all([owner.page.waitForURL(/status=route-dynamic/, { timeout: 15000 }), owner.page.click(`${tid("route-form")} button[value="dynamic"]`)]);
+
+    // Sidebar: authorized Social Channels links only.
+    sql(`insert into public.hub_members (workspace_id, hub_id, user_id, role) values ('${FB_WS}','${fbHub}','${admin.id}','manager') on conflict (hub_id,user_id) do update set role = 'manager'`);
+    sql(`insert into public.hub_members (workspace_id, hub_id, user_id, role) values ('${FB_WS}','${fbHub}','${member.id}','viewer') on conflict (hub_id,user_id) do update set role = 'viewer'`);
+    for (const [who, label] of [[owner, "Owner"], [admin, "granted Admin"], [member, "granted Member"]]) {
+      await who.page.goto(`${BASE_URL}/w/${FB_WS}`);
+      check(await shown(who.page.locator(tid(`nav-channels-${fbHub}`))), `${label}: sidebar shows the authorized Social Channels link`);
+    }
+    sql(`delete from public.hub_members where hub_id = '${fbHub}' and user_id = '${member.id}'`);
+    await member.page.goto(`${BASE_URL}/w/${FB_WS}`);
+    check((await member.page.locator(tid(`nav-channels-${fbHub}`)).count()) === 0, "Member without a grant: no Social Channels link");
+
+    // desktop/mobile x Light/Dark/System on the route section.
+    for (const [label, size] of [["desktop", { width: 1280, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
+      await owner.page.setViewportSize(size);
+      for (const theme of ["light", "dark", "system"]) {
+        await owner.page.emulateMedia({ colorScheme: "dark" });
+        await owner.page.goto(settings);
+        await shown(owner.page.locator(tid("theme-control")));
+        await owner.page.selectOption(tid("theme-control"), theme);
+        await owner.page.goto(autoUrl);
+        check(await shown(owner.page.locator(tid("route-form"))), `${label}/${theme}: route controls render`);
+        check((await hasDark(owner.page)) === (theme !== "light"), `${label}/${theme}: theme applied (system follows the emulated dark scheme)`);
+        check(await noHorizontalOverflow(owner.page), `${label}/${theme}: no horizontal overflow on Auto Post`);
+        if (SHOTS) await owner.page.screenshot({ path: `${SHOTS}/autopost-route-${label}-${theme}.png`, fullPage: true });
+      }
+    }
+    await owner.page.emulateMedia({ colorScheme: null });
+    await owner.page.goto(settings);
+    await owner.page.selectOption(tid("theme-control"), "system");
+    // Leave the shared fixture inert: Off + legacy route.
+    await owner.page.goto(autoUrl);
+    await Promise.all([owner.page.waitForURL(/status=route-legacy/, { timeout: 15000 }), owner.page.click(`${tid("route-form")} button[value="legacy"]`)]);
+    check(modeNow() === "off" && routeRow().startsWith("legacy:"), "fixture left Off on the legacy route");
+
 
     classifyConsoleErrors();
     check(browserErrors.length === 0, `no browser errors${browserErrors.length ? `: ${browserErrors.join(" | ")}` : ""}`);

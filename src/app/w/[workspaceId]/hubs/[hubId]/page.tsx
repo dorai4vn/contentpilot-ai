@@ -23,7 +23,7 @@ export default async function HubPage({ params }: PageProps<"/w/[workspaceId]/hu
   const hub = await getHub(workspace.id, routeId(hubParam));
   if (!hub) notFound();
   const archived = hub.status === "archived";
-  // Channel management is offered only to who the database says has a grant on THIS HUB (Owner/Admin or explicit grant).
+  // Channel management is offered only to who the database says has a grant on THIS HUB (Owner, or an Admin/Member with an explicit grant; CP04.1).
   const role = archived ? null : await getHubRole(workspace.id, hub.id);
   const title = hub.inert ? hub.name : FOOTBALL_HUB_TITLE;
   const description = hub.inert ? hub.description ?? "Mô tả chủ đề và định hướng nội dung của HUB." : FOOTBALL_HUB_DESCRIPTION;

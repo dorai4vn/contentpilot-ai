@@ -22,6 +22,7 @@ import { readSportsPhoto } from "./photo-snapshot";
 import { createRunObserver, noopObserver } from "./run-monitor";
 import { readReviewNoticeConfig } from "./review-notices";
 import { sportsArticleIsCurrent } from "./publication-day";
+import { resolveDeliveryRoute, revalidateRouteSend, telegramTargetId, type ResolvedRoute, type RouteBinding } from "./route-resolution";
 
 const configSchema = z.object({
   workspaceId: z.uuid(),
@@ -57,7 +58,7 @@ export const DELIVERY_TIME_BUDGET_MS = 100_000;
 /** Post-approval dispatch runs inside the server action's function (after()), so it gets a much smaller budget. */
 export const DISPATCH_TIME_BUDGET_MS = 40_000;
 
-export async function sendApproved(client: Client, config: Config, tokens: Config["tokens"]) {
+export async function sendApproved(client: Client, config: Config, tokens: Config["tokens"], binding: RouteBinding | null = null) {
   const destinations = Object.keys(tokens);
   if (!destinations.length) return { claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0 };
   const { data, error } = await client.rpc("claim_social_deliveries", {
@@ -77,7 +78,13 @@ export async function sendApproved(client: Client, config: Config, tokens: Confi
     const gate = isRss ? await requireRssImage(client, delivery.post_id, delivery.post_version, config.workspaceId) : null;
     const stale = article.data !== null && !sportsArticleIsCurrent(article.data.assessment);
     let outcome: { ok: true; externalId: string | null } | { ok: false; code: string };
+    // CP04.1: a channel-route delivery is revalidated (route, version, mode/stop, channel, credential) right before the external call.
+    const routeState = stale || (gate && !gate.ok) ? "ok" : await revalidateRouteSend(client, config.workspaceId, delivery.destination_id, binding);
     if (stale) outcome = { ok: false, code: "stale_article" };
+    else if (routeState !== "ok") outcome = { ok: false, code: routeState };
+    else if (binding && delivery.destination_id === binding.destinationId && delivery.target_ref !== binding.targetRef) {
+      outcome = { ok: false, code: "route_target_mismatch" };
+    }
     else if (gate && !gate.ok) {
       outcome = { ok: false, code: gate.code };
       // FN11-B2: bounded structured skip log (code only, deduplicated by the database). Never blocks the finish below.
@@ -112,9 +119,19 @@ export async function sendApproved(client: Client, config: Config, tokens: Confi
   return { claimed: data.length, delivered, staleSkipped, deliveryFailures: results.length - delivered - staleSkipped };
 }
 
-/** Resolves the destination tokens for this worker (env tokens + the configured Telegram destination). */
-export async function resolveTokens(client: Client, config: Config, notices: ReturnType<typeof readReviewNoticeConfig>) {
+/**
+ * Resolves the destination tokens and the delivery route for this worker. Legacy route: env tokens + the configured Telegram destination
+ * (unchanged). Dynamic route: ONLY the selected channel's decrypted credential for its destination; the legacy Telegram destination and
+ * the review-bot token are NOT used (no fallback). Throws on any problem (fail closed).
+ */
+export async function resolveDeliveryTokens(client: Client, config: Config, notices: ReturnType<typeof readReviewNoticeConfig>) {
+  const route = await resolveDeliveryRoute(client, config);
   const tokens = { ...config.tokens };
+  if (route.mode === "dynamic") {
+    if (config.telegramDestinationId) delete tokens[config.telegramDestinationId];
+    tokens[route.binding.destinationId] = route.token;
+    return { tokens, route };
+  }
   if (config.telegramDestinationId && !tokens[config.telegramDestinationId]) {
     const { data, error } = await client.from("publishing_destinations").select("id")
       .eq("workspace_id", config.workspaceId).eq("id", config.telegramDestinationId)
@@ -122,8 +139,15 @@ export async function resolveTokens(client: Client, config: Config, notices: Ret
     if (error || !data || !notices) throw new Error("sports_news_telegram_destination_unavailable");
     tokens[data.id] = notices.botToken;
   }
-  return tokens;
+  return { tokens, route };
 }
+
+export async function resolveTokens(client: Client, config: Config, notices: ReturnType<typeof readReviewNoticeConfig>) {
+  return (await resolveDeliveryTokens(client, config, notices)).tokens;
+}
+
+export { telegramTargetId };
+export type { ResolvedRoute };
 
 /**
  * Delivery-only run: sends already-approved deliveries (exact approved version,
@@ -162,8 +186,8 @@ export async function runSportsDelivery(
   let autoWindow: Awaited<ReturnType<typeof getTemporaryAutoWindow>> | null = null;
   try {
     await obs.stage("deliver");
-    const tokens = await resolveTokens(client, config, notices);
-    const telegramId = config.telegramDestinationId;
+    const { tokens, route } = await resolveDeliveryTokens(client, config, notices);
+    const telegramId = telegramTargetId(route, config.telegramDestinationId);
     const autoTarget = telegramId && tokens[telegramId]
       ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
     autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
@@ -176,7 +200,7 @@ export async function runSportsDelivery(
         total.truncated = true;
         break;
       }
-      const round = await sendApproved(client, config, approvedTokens);
+      const round = await sendApproved(client, config, approvedTokens, route.mode === "dynamic" ? route.binding : null);
       total.rounds += 1;
       total.claimed += round.claimed;
       total.delivered += round.delivered;

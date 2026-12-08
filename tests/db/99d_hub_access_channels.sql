@@ -33,7 +33,7 @@ insert into auth.users (id, email) select u::uuid, 'cd4-' || n || '@example.test
 from (values (:'owner', 1), (:'admin', 2), (:'viewer', 3), (:'nogrant', 4), (:'mgr', 5), (:'outsider', 6)) v(u, n);
 insert into public.workspaces (id, name, created_by) values (:'ws', 'CP04 WS', :'owner'), (:'ws2', 'CP04 other', :'outsider');
 insert into public.workspace_members (workspace_id, user_id, role) values
-  (:'ws', :'admin', 'admin'), (:'ws', :'viewer', 'member'), (:'ws', :'nogrant', 'member'), (:'ws', :'mgr', 'member');
+  (:'ws', :'admin', 'admin'), (:'ws', :'viewer', 'member'), (:'ws', :'nogrant', 'member'), (:'ws', :'mgr', 'admin');  -- CP04.1: a HUB manager must be a workspace Admin with an explicit grant
 
 select count(*) as dest0, (select count(*) from contentpilot_private.sports_automation_modes) as modes0 from public.publishing_destinations \gset
 -- 1. structure
@@ -78,11 +78,14 @@ select pg_temp.denied(format('select public.grant_hub_member(%L,%L,%L,''viewer''
 select pg_temp.as_user(:'owner');
 select public.grant_hub_member(:'ws', :'hub_a', :'viewer', 'viewer');
 select public.grant_hub_member(:'ws', :'hub_a', :'mgr', 'manager');
-select pg_temp.as_user(:'admin');
 select public.grant_hub_member(:'ws', :'hub_b', :'viewer', 'viewer');
 select public.revoke_hub_member(:'ws', :'hub_b', :'viewer');
-select pg_temp.check_mode((select count(*) from public.hub_members where hub_id = :'hub_b') = 0, 'admin can grant and revoke (explicit, per HUB)');
-select pg_temp.denied(format('select public.grant_hub_member(%L,%L,%L,''viewer'')', :'ws', :'hub_a', :'owner'), '22023', 'cannot grant to Owner/Admin (implicit managers)');
+select pg_temp.check_mode((select count(*) from public.hub_members where hub_id = :'hub_b') = 0, 'Owner can grant and revoke (explicit, per HUB)');
+select pg_temp.as_user(:'admin');
+select pg_temp.denied(format('select public.grant_hub_member(%L,%L,%L,''viewer'')', :'ws', :'hub_a', :'nogrant'), '42501', 'CP04.1: workspace Admin cannot grant');
+select pg_temp.denied(format('select public.revoke_hub_member(%L,%L,%L)', :'ws', :'hub_a', :'viewer'), '42501', 'CP04.1: workspace Admin cannot revoke');
+select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.grant_hub_member(%L,%L,%L,''viewer'')', :'ws', :'hub_a', :'owner'), '22023', 'cannot grant to the Owner (implicit manager)');
 select pg_temp.denied(format('select public.grant_hub_member(%L,%L,%L,''viewer'')', :'ws', :'hub_a', :'outsider'), '22023', 'grantee must belong to the same workspace');
 select pg_temp.denied(format('select public.grant_hub_member(%L,%L,%L,''viewer'')', :'ws', :'hub_f', :'nogrant'), 'CP404', 'a HUB of another workspace is not addressable');
 select pg_temp.as_user(:'outsider');
@@ -192,7 +195,7 @@ select pg_temp.denied(format('insert into public.channel_group_members (workspac
 select pg_temp.denied(format('insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (%L,%L,''telegram'',''x'',''-1003333333333'')', :'ws2', :'hub_a'), '23503', 'channel: hub of another workspace refused');
 select pg_temp.denied(format('insert into public.channel_credentials (workspace_id, hub_id, channel_id, version, key_id, ciphertext) values (%L,%L,%L,1,''k1abcd'',%L)', :'ws', :'hub_b', :'ch_dc', repeat('z', 50)), '23503', 'credential: channel of another HUB refused (composite FK)');
 select pg_temp.denied(format('insert into public.hub_members (workspace_id, hub_id, user_id, role) values (%L,%L,%L,''viewer'')', :'ws', :'hub_a', :'outsider'), '23503', 'hub_members: grantee of another workspace refused');
-select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'ch_tg'), '23514', 'channels cannot be enabled in CP04');
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'ch_tg'), 'CP409', 'channels cannot be enabled outside a dynamic route (CP04.1 guard; CP04 blanket CHECK replaced)');
 select pg_temp.denied(format('update public.channel_credentials set ciphertext = null where channel_id = %L', :'ch_tg'), '23514', 'revoked <=> wiped invariant');
 
 -- 9. archived HUB denies everyone, data kept

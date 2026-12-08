@@ -5,16 +5,17 @@ const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), rpc: vi.fn(), from: vi
 vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/app/w/_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
-vi.mock("@/lib/sports-news/control-target", () => ({ sportsControlTarget: () => ({
-  workspaceId: "workspace-1", projectId: "project-1", destinationId: "destination-1",
+vi.mock("@/lib/sports-news/control-target", () => ({ resolveRoutedTarget: async () => ({
+  workspaceId: "workspace-1", projectId: "project-1", destinationId: "destination-1", route: "legacy", channelId: null,
 }) }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: mocks.rpc, from: mocks.from }) }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: mocks.rpc, from: (table: string) => table === "social_channels" ? chain() : mocks.from(table) }) }));
 vi.mock("@/app/w/[workspaceId]/automation/actions", () => ({
-  setAutomationMode: vi.fn(), emergencyStop: vi.fn(), saveScoring: vi.fn(), resetScoring: vi.fn(),
+  setAutomationMode: vi.fn(), setDeliveryRoute: vi.fn(), emergencyStop: vi.fn(), saveScoring: vi.fn(), resetScoring: vi.fn(),
 }));
 
 import AutomationPage from "./[workspaceId]/automation/page";
 
+function chain(): unknown { return new Proxy({}, { get: (_t, key) => key === "limit" ? async () => ({ data: [], error: null }) : () => chain() }); }
 const rpcFor = (mode: string) => async (name: string) => {
   if (name === "get_sports_automation_mode") return { data: [{ mode, daily_quota: 25, version: 2, updated_at: "2026-11-28T08:00:00Z", scan_interval_hours: 4, posts_per_scan: 3, last_scan_at: null }], error: null };
   if (name === "list_sports_automation_events") return { data: [{ from_mode: "semi", to_mode: mode, daily_quota: 25, created_at: "2026-11-28T08:00:00Z" }], error: null };
@@ -229,4 +230,30 @@ it("FN12-R3: CSS keeps three equal desktop columns, stacks on mobile, and uses t
   expect(css).toMatch(/@media \(max-width: \d+px\) \{[\s\S]*?\.football-mode-limits \{ grid-template-columns: 1fr; \}/);
   expect(css).toMatch(/\.football-group \{[^}]*var\(--border\)/);
   expect(css).not.toMatch(/\.football-group[^{]*\{[^}]*#[0-9a-f]{3,6}/i);
+});
+
+it("CP04.1 route selection: Owner-only control, locked unless Off, absent for Admin/Member", async () => {
+  mocks.from.mockImplementation(() => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { name: "Tin bóng đá" }, error: null }) }) }) }) }));
+  const input = { params: Promise.resolve({ workspaceId: "workspace-1" }), searchParams: Promise.resolve({}) };
+  const render = async (role: string, mode: string) => {
+    mocks.rpc.mockImplementation(rpcFor(mode));
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "workspace-1", name: "Sports", role } });
+    return renderToStaticMarkup(await AutomationPage(input as never));
+  };
+  for (const mode of ["auto", "semi"]) {
+    const locked = await render("owner", mode);
+    expect(locked).toContain('data-testid="route-form"');
+    expect(locked).toMatch(/<select name="channelId"[^>]*disabled/);
+    expect(locked).toMatch(/<button[^>]*value="dynamic"[^>]*disabled/);
+  }
+  const off = await render("owner", "off");
+  expect(off).toContain('data-testid="route-form"');
+  expect(off).not.toMatch(/<select name="channelId"[^>]*disabled/);
+  expect(off).not.toMatch(/<button[^>]*value="dynamic"[^>]*disabled/);
+  for (const role of ["admin", "member"]) {
+    const html = await render(role, "off");
+    expect(html).not.toContain('data-testid="route-form"');
+    expect(html).not.toContain("Tuyến gửi Telegram");
+  }
+  expect(off).not.toContain("vẫn bị khóa");
 });

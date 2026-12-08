@@ -15,7 +15,7 @@ const TG = "88888888-8888-4888-8888-888888888888";
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     auth: { signInWithPassword: async () => ({ error: null }) },
-    rpc: (name: string, args: unknown) => name === "get_sports_automation_mode" ? Promise.resolve(mocks.mode) : mocks.rpc(name, args),
+    rpc: (name: string, args: unknown) => name === "get_sports_delivery_route" ? Promise.resolve({ data: [{ route: "legacy", channel_id: null, version: 0 }], error: null }) : name === "get_sports_automation_mode" ? Promise.resolve(mocks.mode) : mocks.rpc(name, args),
     from: (table: string) => {
       const chain: Record<string, unknown> = {};
       for (const m of ["select", "eq", "is"]) chain[m] = () => chain;

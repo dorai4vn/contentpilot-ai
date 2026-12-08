@@ -29,6 +29,7 @@ export type PublishingDestinationRow = {
   kind: PublishingDestinationKind;
   name: string;
   target_ref: string | null;
+  channel_id?: string | null;
   status: PublishingDestinationStatus;
   created_by: string | null;
   created_at: string;
@@ -660,6 +661,11 @@ export type Database = {
         Returns: boolean;
       };
       grant_hub_member: { Args: { p_workspace_id: string; p_hub_id: string; p_user_id: string; p_role: "viewer" | "manager" }; Returns: undefined };
+      list_workspace_member_identities: { Args: { p_workspace_id: string }; Returns: { user_id: string; display_name: string | null; email: string | null }[] };
+      get_sports_delivery_route: { Args: { p_workspace_id: string; p_project_id: string }; Returns: { route: "legacy" | "dynamic"; channel_id: string | null; version: number }[] };
+      revalidate_route_send: { Args: { p_workspace_id: string; p_destination_id: string; p_route_version?: number | null; p_credential_version?: number | null }; Returns: string };
+      read_route_channel_credential: { Args: { p_workspace_id: string; p_project_id: string }; Returns: { route_version: number; channel_id: string; hub_id: string; destination_id: string; target_ref: string; credential_version: number; key_id: string; ciphertext: string }[] };
+      set_sports_delivery_route: { Args: { p_workspace_id: string; p_project_id: string; p_route: "legacy" | "dynamic"; p_channel_id?: string | null }; Returns: number };
       revoke_hub_member: { Args: { p_workspace_id: string; p_hub_id: string; p_user_id: string }; Returns: undefined };
       create_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_platform: string; p_name: string; p_target_ref: string }; Returns: string };
       update_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_name: string }; Returns: undefined };

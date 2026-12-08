@@ -74,6 +74,7 @@ describe("approved/queued delivery gate", () => {
     let claimed = false;
     mocks.rpc.mockImplementation(async (n: string, a: Record<string, unknown>) => {
       if (n === "purge_sports_automation_history") return { data: 0, error: null };
+      if (n === "get_sports_delivery_route") return { data: [{ route: "legacy", channel_id: null, version: 0 }], error: null };
       if (n === "claim_social_deliveries") { const d = claimed ? [] : [row]; claimed = true; return { data: d, error: null }; }
       if (n === "verify_sports_image") return { data: verifyResult, error: null };
       if (n === "record_sports_image_skip") { skips.push(a); return { data: null, error: null }; }
