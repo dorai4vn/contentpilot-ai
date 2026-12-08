@@ -58,7 +58,7 @@ fingerprint_schema() {
 select 'col|' || table_schema || '.' || table_name || '.' || column_name || '|' || data_type || '|' || is_nullable || '|' || coalesce(column_default, '')
   from information_schema.columns where table_schema in ('public', 'contentpilot_private')
 union all
-select 'rel|' || n.nspname || '.' || c.relname || '|' || c.relkind || '|rls=' || c.relrowsecurity || '|' || coalesce(c.relacl::text, '')
+select 'rel|' || n.nspname || '.' || c.relname || '|' || c.relkind::text || '|rls=' || c.relrowsecurity::text || '|' || coalesce(c.relacl::text, '')
   from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public', 'contentpilot_private') and c.relkind in ('r', 'v', 'S')
 union all
 select 'fn|' || n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')|' || md5(pg_get_functiondef(p.oid)) || '|' || coalesce(p.proacl::text, '')
@@ -66,7 +66,7 @@ select 'fn|' || n.nspname || '.' || p.proname || '(' || pg_get_function_identity
  where n.nspname in ('public', 'contentpilot_private') and p.prokind = 'f'
    and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
 union all
-select 'pol|' || schemaname || '.' || tablename || '|' || policyname || '|' || cmd || '|' || coalesce(qual, '') || '|' || coalesce(with_check, '') from pg_policies
+select 'pol|' || schemaname || '.' || tablename || '|' || policyname || '|' || cmd::text || '|' || coalesce(qual, '') || '|' || coalesce(with_check, '') from pg_policies
  where schemaname in ('public', 'contentpilot_private')
 union all
 select 'trg|' || c.relname || '|' || t.tgname || '|' || pg_get_triggerdef(t.oid) from pg_trigger t join pg_class c on c.oid = t.tgrelid
@@ -77,7 +77,7 @@ select 'con|' || conrelid::regclass::text || '|' || conname || '|' || pg_get_con
 union all
 select 'idx|' || schemaname || '.' || tablename || '|' || indexname || '|' || indexdef from pg_indexes where schemaname in ('public', 'contentpilot_private')
 union all
-select 'typ|' || n.nspname || '.' || t.typname || '|' || t.typtype from pg_type t join pg_namespace n on n.oid = t.typnamespace
+select 'typ|' || n.nspname || '.' || t.typname || '|' || t.typtype::text from pg_type t join pg_namespace n on n.oid = t.typnamespace
  where n.nspname in ('public', 'contentpilot_private') and t.typtype in ('e', 'd', 'c') and not exists (select 1 from pg_class c where c.reltype = t.oid)
 order by 1;
 SQL
