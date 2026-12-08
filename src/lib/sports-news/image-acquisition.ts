@@ -100,6 +100,39 @@ export function configuredImageHosts(env: string | undefined = process.env.SPORT
     .filter((host) => /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(host));
 }
 
+/**
+ * Image CDNs of well-known publishers that serve article photos from a different registrable domain than the site
+ * (e.g. VnExpress -> *.vnecdn.net). Used only for owner-added custom sources of that publisher.
+ */
+const PUBLISHER_CDNS: Record<string, readonly string[]> = {
+  "vnexpress.net": ["vnecdn.net"],
+  "soha.vn": ["sohacdn.com"],
+  "dantri.com.vn": ["dantricdn.com"],
+  "vietnamnet.vn": ["vnncdn.net"],
+  "znews.vn": ["znews-photo.zingcdn.me"],
+  "24h.com.vn": ["24hstatic.com"],
+};
+
+/**
+ * CP02.1: an owner/admin-added RSS source is a site the owner chose to scan, so its articles (and their images) must be
+ * reachable by the image step exactly like a built-in site: the source host (without "www.") and its subdomains, plus the
+ * publisher's known image CDN. All other IPL checks (HTTPS, SSRF/public IP, size, MIME, signature, dimensions) still apply.
+ */
+export function customSourceImageHosts(sources: readonly { url: string; custom?: true }[]): string[] {
+  const hosts = new Set<string>();
+  for (const source of sources) {
+    if (!source.custom) continue;
+    let host: string;
+    try { host = new URL(source.url).hostname.toLowerCase(); } catch { continue; }
+    host = host.replace(/^www\./, "");
+    if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(host)) continue;
+    hosts.add(host);
+    const publisher = Object.keys(PUBLISHER_CDNS).find((site) => hostMatches(host, site));
+    if (publisher) for (const cdn of PUBLISHER_CDNS[publisher]) hosts.add(cdn);
+  }
+  return [...hosts];
+}
+
 function hostMatches(hostname: string, host: string) {
   return hostname === host || hostname.endsWith(`.${host}`);
 }
