@@ -57,9 +57,18 @@ export async function loadNewsroomSources(workspaceId: string): Promise<Newsroom
   if (!target) return NEWSROOM_SOURCES;
   try {
     const client = await createClient();
-    const read = readStored(await client.rpc("list_sports_rss_sources", { p_workspace_id: workspaceId, p_project_id: target.projectId }));
-    return read.kind === "stored" ? newsroomSources(listSources(read.rows).map((row) => row.source)) : NEWSROOM_SOURCES;
-  } catch {
+    const listed = await client.rpc("list_sports_rss_sources", { p_workspace_id: workspaceId, p_project_id: target.projectId });
+    if (listed.error) {
+      console.warn("newsroom_sources_read_failed", { code: listed.error.code });
+      return NEWSROOM_SOURCES;
+    }
+    // Same read as the RSS Sources tab (loadSources): listSources ignores malformed rows instead of dropping the whole list.
+    const rows = Array.isArray(listed.data) ? listed.data : [];
+    const strict = readStored(listed);
+    if (strict.kind !== "stored") console.warn("newsroom_sources_strict_read", { kind: strict.kind, sample: rows.slice(0, 3).map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v]))) });
+    return newsroomSources(listSources(rows).map((row) => row.source));
+  } catch (error) {
+    console.warn("newsroom_sources_read_threw", { message: error instanceof Error ? error.message : "unknown" });
     return NEWSROOM_SOURCES;
   }
 }
