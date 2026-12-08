@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { DEDUP_REASON_LABELS, decisionLabel } from "@/lib/sports-news/newsroom-model";
 import {
-  NEWSROOM_DAY_OPTIONS, NEWSROOM_DEFAULT_DAYS, NEWSROOM_MAX_RANGE_DAYS, NEWSROOM_SOURCES, NEWSROOM_STATUSES, STATUS_LABELS, newsroomHref, type NewsroomQuery,
+  NEWSROOM_DAY_OPTIONS, NEWSROOM_DEFAULT_DAYS, NEWSROOM_MAX_RANGE_DAYS, NEWSROOM_SOURCES, NEWSROOM_STATUSES, type NewsroomSource, STATUS_LABELS, newsroomHref, type NewsroomQuery,
 } from "@/lib/sports-news/newsroom-query";
 import { formatDubaiStamp } from "@/lib/sports-news/dubai-time";
 import type { NewsroomPage, NewsroomRow } from "../_lib/football-news";
@@ -22,14 +22,14 @@ export function newsroomScope(query: NewsroomQuery): string {
 }
 
 /** GET form: filters live in the URL, work without JS, and every submit drops the cursor (back to the newest page). */
-export function NewsroomFilters({ query, action }: { query: NewsroomQuery; action: string }) {
+export function NewsroomFilters({ query, action, sources = NEWSROOM_SOURCES }: { query: NewsroomQuery; action: string; sources?: readonly NewsroomSource[] }) {
   const active = query.q || query.source || query.days !== NEWSROOM_DEFAULT_DAYS || query.status;
   return (
     <form method="get" action={action} className="cp-filters" role="search" aria-label="Lọc tin">
       <label className="cp-field cp-field-wide"><span>Tìm kiếm</span>
         <span className="cp-search"><Search size={14} aria-hidden="true" /><input type="search" name="q" defaultValue={query.q ?? ""} maxLength={80} placeholder="Tiêu đề hoặc liên kết" /></span></label>
       <label className="cp-field"><span>Nguồn</span>
-        <select name="source" defaultValue={query.source ?? ""}><option value="">Tất cả</option>{NEWSROOM_SOURCES.map((s) => <option key={s.host} value={s.host}>{s.name} ({s.host})</option>)}</select></label>
+        <select name="source" defaultValue={query.source ?? ""}><option value="">Tất cả</option>{sources.map((s) => <option key={s.host} value={s.host}>{s.name} ({s.host})</option>)}</select></label>
       <label className="cp-field"><span>Phạm vi</span>
         <select name="days" defaultValue={String(query.days ?? NEWSROOM_DEFAULT_DAYS)}>{NEWSROOM_DAY_OPTIONS.map((d) => <option key={d} value={d}>{d} ngày gần nhất</option>)}</select></label>
       <label className="cp-field"><span>Hoặc từ ngày (Dubai)</span><input type="date" name="from" defaultValue={query.days === null ? query.from : ""} /></label>

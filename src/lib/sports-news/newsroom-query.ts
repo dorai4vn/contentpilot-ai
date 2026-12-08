@@ -2,7 +2,7 @@
  * CP02 Newsroom query parsing. Pure (no I/O): the page passes raw `searchParams`, gets back a validated, bounded
  * query or a list of rejected parameters. Dates are Asia/Dubai calendar days (UTC+4, no DST).
  */
-import { sportsFeeds } from "./sources";
+import { sportsFeeds, type SportsFeedSource } from "./sources";
 
 export const NEWSROOM_PAGE_SIZE = 25;
 export const NEWSROOM_MAX_SEARCH = 80;
@@ -18,11 +18,25 @@ const DAY_MS = 86_400_000;
 export const NEWSROOM_STATUSES = ["pending", "approved", "rejected", "cancelled", "sent", "failed"] as const;
 export type NewsroomStatus = (typeof NEWSROOM_STATUSES)[number];
 
-/** Source options come from the fixed RSS catalogue; the stored `source_url` is matched by origin prefix. */
-export const NEWSROOM_SOURCES = [...new Map(sportsFeeds.map((feed) => {
-  const origin = new URL(feed.url).origin;
-  return [new URL(feed.url).hostname, { host: new URL(feed.url).hostname, origin, name: feed.name }] as const;
-})).values()];
+export type NewsroomSource = { host: string; origin: string; name: string };
+
+/**
+ * Source filter options, one per host (the stored `source_url` is matched by origin prefix). The page passes the
+ * workspace's configured sources (built-in + custom, list_sports_rss_sources); without them, the built-in catalogue.
+ */
+export function newsroomSources(feeds: readonly SportsFeedSource[] = sportsFeeds): NewsroomSource[] {
+  const byHost = new Map<string, NewsroomSource>();
+  for (const feed of feeds) {
+    let url: URL;
+    try { url = new URL(feed.url); } catch { continue; }
+    if (url.protocol !== "https:" || byHost.has(url.hostname)) continue;
+    byHost.set(url.hostname, { host: url.hostname, origin: url.origin, name: feed.name });
+  }
+  return [...byHost.values()];
+}
+
+/** Built-in catalogue only (fallback when the workspace source store cannot be read). */
+export const NEWSROOM_SOURCES = newsroomSources();
 
 /** Keyset position: the last row the reader saw. `older` = rows after it (newest-first order), `newer` = rows before it. */
 export type NewsroomCursor = { dir: "older" | "newer"; createdAt: string; projectId: string; sourceUrl: string };
@@ -30,6 +44,8 @@ export type NewsroomCursor = { dir: "older" | "newer"; createdAt: string; projec
 export type NewsroomQuery = {
   q: string | null;
   source: string | null; // host
+  /** Origin of the selected source (`https://host`), used as the `source_url` prefix filter. */
+  sourceOrigin: string | null;
   /** Visible window, Asia/Dubai calendar days. `days` is set for the rolling presets, null for an explicit range. */
   days: number | null;
   from: string; // YYYY-MM-DD (Dubai), always resolved
@@ -86,7 +102,7 @@ export function decodeCursor(value: string): NewsroomCursor | null {
   } catch { return null; }
 }
 
-export function parseNewsroomQuery(raw: Raw, now: number = Date.now()): { query: NewsroomQuery; rejected: string[] } {
+export function parseNewsroomQuery(raw: Raw, now: number = Date.now(), sources: readonly NewsroomSource[] = NEWSROOM_SOURCES): { query: NewsroomQuery; rejected: string[] } {
   const rejected: string[] = [];
   const reject = (name: string) => { rejected.push(name); return null; };
 
@@ -94,7 +110,8 @@ export function parseNewsroomQuery(raw: Raw, now: number = Date.now()): { query:
   const q = rawQ ? sanitizeSearch(rawQ) || null : null;
 
   const rawSource = first(raw.source);
-  const source = rawSource === undefined ? null : NEWSROOM_SOURCES.some((s) => s.host === rawSource) ? rawSource : reject("source");
+  const picked = rawSource === undefined ? null : sources.find((s) => s.host === rawSource) ?? reject("source");
+  const source = picked?.host ?? null, sourceOrigin = picked?.origin ?? null;
 
   // Window: explicit range (<= 30 Dubai days) wins; otherwise a rolling 7 / 30 day preset (default 7).
   const rawFrom = first(raw.from), rawTo = first(raw.to), rawDays = first(raw.days);
@@ -128,7 +145,7 @@ export function parseNewsroomQuery(raw: Raw, now: number = Date.now()): { query:
   return {
     rejected,
     query: {
-      q, source, days, status, cursor,
+      q, source, sourceOrigin, days, status, cursor,
       from: dubaiDayOf(dubaiDayStartUtc(fromDay)),
       to: toDay === null ? null : dubaiDayOf(dubaiDayStartUtc(toDay)),
       fromInstant: new Date(dubaiDayStartUtc(fromDay)).toISOString(),

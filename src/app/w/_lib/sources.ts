@@ -2,7 +2,8 @@ import "server-only";
 
 import { sportsControlTarget } from "@/lib/sports-news/control-target";
 import { guardMonitor } from "@/lib/sports-news/overview-model";
-import { effectiveSources, listSources, type SourceListing } from "@/lib/sports-news/rss-sources";
+import { newsroomSources, NEWSROOM_SOURCES, type NewsroomSource } from "@/lib/sports-news/newsroom-query";
+import { effectiveSources, listSources, readStored, type SourceListing } from "@/lib/sports-news/rss-sources";
 import { parseMonitor, splitRuns, isStale, sourceRows, type MonitorRun, type SourceRow } from "@/lib/sports-news/monitor-view";
 import { createClient } from "@/lib/supabase/server";
 
@@ -44,5 +45,21 @@ export async function loadSources(workspaceId: string, role?: string): Promise<S
     return { configured: true, scan: { startedAt: run.started_at, finishedAt: run.finished_at, rows }, readFailed: false, ...extra };
   } catch {
     return { configured: true, scan: null, readFailed: true, listing: listSources([]), storeUnavailable: true, canManage: false };
+  }
+}
+
+/**
+ * Newsroom "Nguồn" filter options: every configured source of the workspace (built-in + custom, including disabled or
+ * archived ones, whose earlier items are still stored). One bounded RPC read; falls back to the built-in catalogue.
+ */
+export async function loadNewsroomSources(workspaceId: string): Promise<NewsroomSource[]> {
+  const target = sportsControlTarget(workspaceId);
+  if (!target) return NEWSROOM_SOURCES;
+  try {
+    const client = await createClient();
+    const read = readStored(await client.rpc("list_sports_rss_sources", { p_workspace_id: workspaceId, p_project_id: target.projectId }));
+    return read.kind === "stored" ? newsroomSources(listSources(read.rows).map((row) => row.source)) : NEWSROOM_SOURCES;
+  } catch {
+    return NEWSROOM_SOURCES;
   }
 }

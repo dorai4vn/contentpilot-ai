@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeCursor, encodeCursor, newsroomHref, parseDubaiDay, parseNewsroomQuery, sanitizeSearch } from "./newsroom-query";
+import { NEWSROOM_SOURCES, decodeCursor, encodeCursor, newsroomHref, newsroomSources, parseDubaiDay, parseNewsroomQuery, sanitizeSearch } from "./newsroom-query";
+import { sportsFeeds } from "./sources";
 
 // 2026-12-04 10:00 Dubai = 06:00 UTC
 const NOW = Date.parse("2026-12-04T06:00:00Z");
@@ -84,5 +85,24 @@ describe("parseNewsroomQuery", () => {
     expect(newsroomHref("/n", parse({}).query)).toBe("/n");
     expect(newsroomHref("/n", parse({ days: "30" }).query)).toBe("/n?days=30");
     expect(newsroomHref("/n", parse({ from: "2026-11-01", to: "2026-11-10" }).query)).toBe("/n?from=2026-11-01&to=2026-11-10");
+  });
+});
+
+describe("newsroom sources", () => {
+  const custom = [...sportsFeeds, { name: "VnExpress", url: "https://vnexpress.net/rss/the-thao.rss", custom: true as const },
+    { name: "Dân Trí", url: "https://dantri.com.vn/rss/the-thao.rss", custom: true as const }, { name: "Bad", url: "http://plain.example/rss" }];
+
+  it("lists one option per host, built-ins first, then custom sources (https only)", () => {
+    expect(NEWSROOM_SOURCES.map((s) => s.host)).toEqual(["bongda24h.vn", "bongda.com.vn", "thethao247.vn", "tuoitre.vn", "thanhnien.vn"]);
+    const hosts = newsroomSources(custom).map((s) => s.host);
+    expect(hosts).toEqual([...NEWSROOM_SOURCES.map((s) => s.host), "vnexpress.net", "dantri.com.vn"]);
+  });
+
+  it("accepts a custom source only when it is in the configured list, and resolves its origin", () => {
+    const sources = newsroomSources(custom);
+    expect(parseNewsroomQuery({ source: "vnexpress.net" }, NOW, sources)).toMatchObject({ rejected: [], query: { source: "vnexpress.net", sourceOrigin: "https://vnexpress.net" } });
+    expect(parseNewsroomQuery({ source: "vnexpress.net" }, NOW).rejected).toEqual(["source"]);
+    expect(parseNewsroomQuery({ source: "plain.example" }, NOW, sources).rejected).toEqual(["source"]);
+    expect(parseNewsroomQuery({ source: "tuoitre.vn" }, NOW).query.sourceOrigin).toBe("https://tuoitre.vn");
   });
 });
