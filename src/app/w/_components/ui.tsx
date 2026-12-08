@@ -67,7 +67,7 @@ export function PageHeader({
             </h1>
             {badge}
           </div>
-          {description ? <div className="mt-1 max-w-3xl text-sm leading-6 text-slate-600 [overflow-wrap:anywhere]">{description}</div> : null}
+          {description ? <div className="mt-2 max-w-3xl text-sm leading-[1.5] text-slate-600 [overflow-wrap:anywhere]">{description}</div> : null}
         </div>
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}

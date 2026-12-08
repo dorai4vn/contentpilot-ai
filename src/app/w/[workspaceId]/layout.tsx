@@ -1,4 +1,5 @@
 import { AppHeader } from "@/app/_components/app-header";
+import { getHubRole } from "@/lib/channels/queries";
 import { listHubs } from "@/lib/hubs/queries";
 import { controlCenterEntryEnabled } from "@/lib/workspaces/entry";
 import { ROLE_LABELS } from "@/lib/workspaces/labels";
@@ -17,6 +18,10 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
   // HUB list for navigation only (bounded, read-only under RLS); the shell stays usable if it fails.
   const hubs = await listHubs(workspace.id).then((all) => all.filter((h) => h.status === "active")).catch(() => []);
 
+  // Social Channels navigation: only HUBs the database grants this user (Owner = all; Admin/Member = explicit grants; CP04.1). Navigation only; pages re-check.
+  const channelHubs = workspace.role === "owner" ? hubs
+    : (await Promise.all(hubs.map(async (h) => ((await getHubRole(workspace.id, h.id)) ? h : null)))).filter((h) => h !== null);
+
   // CP01 rollback: CONTROL_CENTER_ENTRY=off restores the previous shell (and Overview, see page.tsx) as well as the entry list.
   const controlCenter = controlCenterEntryEnabled(process.env.CONTROL_CENTER_ENTRY);
 
@@ -31,6 +36,7 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
           pendingCount={pendingCount}
           automationAvailable={process.env.SPORTS_NEWS_WORKSPACE_ID === workspace.id}
           hubs={hubs.map((h) => ({ id: h.id, name: h.name, inert: h.inert }))}
+          channelHubs={channelHubs.map((h) => ({ id: h.id, name: h.name, inert: h.inert }))}
           legacy={!controlCenter}
         />
         <main id="main-content" className="football-main">{children}</main>

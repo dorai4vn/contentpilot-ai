@@ -110,11 +110,11 @@ function HubItem({ workspaceId, hub, canManage }: { workspaceId: string; hub: Hu
 export function HubManagement({ workspaceId, hubs, canManage }: { workspaceId: string; hubs: HubRow[]; canManage: boolean }) {
   return (
     <div className="space-y-4" data-testid="hub-management">
-      <div>
+      <div className="space-y-2 leading-[1.5]">
         <h2 className="text-base font-semibold text-slate-900">Quản lý HUB</h2>
         <p className="text-xs text-slate-500">Tạo và quản lý các HUB nội dung theo từng chủ đề.</p>
         <p className="text-xs text-slate-500" data-testid="hub-new-note">HUB mới chưa được cấu hình kênh và đăng bài tự động.</p>
-        <p className="text-xs text-slate-500" data-testid="hub-access-note">Chủ sở hữu và Quản trị viên quản lý mọi HUB. Thành viên khác chỉ truy cập kênh của một HUB khi được cấp quyền riêng cho HUB đó. Football và Content Studio hiện có vẫn theo quyền của không gian làm việc.</p>
+        <p className="text-xs text-slate-500" data-testid="hub-access-note">Chủ sở hữu (Toàn quyền) quản lý mọi HUB. Quản trị viên chỉ quản lý kênh của HUB được Chủ sở hữu cấp quyền; Thành viên chỉ xem HUB được cấp quyền. Football và Content Studio hiện có vẫn theo quyền của không gian làm việc.</p>
       </div>
       {hubs.length === 0 ? <p className="text-sm text-slate-600" data-testid="hub-empty">Chưa có HUB nào được đăng ký.</p> : (
         <ul className="min-w-0 divide-y divide-slate-100">{hubs.map((h) => <HubItem key={`${h.id}:${h.name}:${h.status}`} workspaceId={workspaceId} hub={h} canManage={canManage} />)}</ul>

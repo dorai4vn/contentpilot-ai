@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Bot, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, Radio, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { SoccerBall } from "./soccer-ball-icon";
 import { usePathname } from "next/navigation";
@@ -24,13 +24,13 @@ export function trapIndex(count: number, current: number, shift: boolean): numbe
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Roadmap items without a backend yet: shown as non-interactive text, never as links (no fake data). */
-const COMING_SOON = ["Social Channels", "Content Profiles", "Publishing Queue", "Analytics"];
+const COMING_SOON = ["Content Profiles", "Publishing Queue", "Analytics"];
 
 type NavItem = { href: string; label: string; icon: LucideIcon; testId: string; match: (path: string) => boolean };
 
 export type NavHub = { id: string; name: string; inert: boolean };
 
-export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCount, automationAvailable, hubs = [], legacy = false }: {
+export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCount, automationAvailable, hubs = [], channelHubs = [], legacy = false }: {
   workspaceId: string;
   workspaceName: string;
   roleLabel: string;
@@ -38,6 +38,8 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
   automationAvailable: boolean;
   /** Active HUBs of the workspace (CP03). Inert HUBs link to their detail page; the existing Football HUB keeps its pages. */
   hubs?: NavHub[];
+  /** HUBs whose Social Channels the current user may open (decided server-side by hub_access_role; Owner = all, Admin/Member = granted only). */
+  channelHubs?: NavHub[];
   /** Rollback: CONTROL_CENTER_ENTRY=off renders the pre-CP01 navigation (old labels/groups, no drawer, no roadmap items). */
   legacy?: boolean;
 }) {
@@ -82,6 +84,10 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
     const href = `${base}/hubs/${h.id}`;
     return { href, label: h.name, icon: Layers, testId: `nav-hub-${h.id}`, match: (path: string) => path.startsWith(href) };
   });
+  const channelItems: NavItem[] = channelHubs.map((h) => {
+    const href = `${base}/hubs/${h.id}/channels`;
+    return { href, label: h.name, icon: Radio, testId: `nav-channels-${h.id}`, match: (path: string) => path.startsWith(href) };
+  });
   const studioItems: NavItem[] = [
     { href: `${base}/studio`, label: "Nội dung", icon: PanelsTopLeft, testId: "nav-studio", match: (path) => path.startsWith(`${base}/studio`) || path.startsWith(`${base}/p/`) || path.startsWith(`${base}/posts/`) },
     { href: `${base}/agent`, label: legacy ? "Trợ lý AI" : "AI Agent", icon: Bot, testId: "nav-agent", match: (path) => path.startsWith(`${base}/agent`) },
@@ -108,6 +114,11 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
       {legacy ? null : <div className="football-nav-group">{links(globalItems)}</div>}
       <div className="football-nav-group">
         <p>{legacy ? "Bóng đá" : "Social Automation"}</p>{links(newsItems)}
+        {legacy || channelItems.length === 0 ? null : (
+          <div className="football-nav-channels" data-testid="nav-social-channels" role="group" aria-label="Social Channels">
+            <p>Social Channels</p>{links(channelItems)}
+          </div>
+        )}
         {legacy ? null : <ul className="football-nav-soon" aria-label="Sắp có">
           {COMING_SOON.map((label) => <li key={label} data-testid="nav-soon"><span>{label}</span><small>Sắp có</small></li>)}
         </ul>}

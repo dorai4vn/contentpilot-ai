@@ -24,7 +24,7 @@ export const metadata: Metadata = { title: "Kênh của HUB" };
 export default async function HubChannelsPage({ params, searchParams }: PageProps<"/w/[workspaceId]/hubs/[hubId]/channels">) {
   const { workspaceId, hubId: hubParam } = await params;
   const sp = await searchParams;
-  const { workspace, permissions } = await loadWorkspace(workspaceId, `/w/${workspaceId}/hubs/${hubParam}/channels`);
+  const { workspace } = await loadWorkspace(workspaceId, `/w/${workspaceId}/hubs/${hubParam}/channels`);
   const hubId = routeId(hubParam);
   const role = await getHubRole(workspace.id, hubId);
   if (!role) notFound();
@@ -42,12 +42,13 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
   ]);
   const canManage = role === "manager";
 
-  let members: { userId: string; label: string; role: "viewer" | "manager" | null }[] = [];
-  if (permissions.manageProjects) {
+  let members: { userId: string; label: string; workspaceRole: "admin" | "member"; role: "viewer" | "manager" | null }[] = [];
+  const isOwner = workspace.role === "owner";
+  if (isOwner) {
     const [all, grants] = await Promise.all([listWorkspaceMembers(workspace.id), listGrants(workspace.id, hubId)]);
     const names = await listDisplayNames(all.map((m) => m.userId)).catch(() => new Map<string, string>());
     const granted = new Map(grants.map((g) => [g.userId, g.role]));
-    members = all.filter((m) => m.role === "member").map((m) => ({ userId: m.userId, label: names.get(m.userId) ?? `Thành viên ${m.userId.slice(0, 6)}`, role: granted.get(m.userId) ?? null }));
+    members = all.flatMap((m) => (m.role === "owner" ? [] : [{ userId: m.userId, label: names.get(m.userId) ?? `Thành viên ${m.userId.slice(0, 6)}`, workspaceRole: m.role, role: granted.get(m.userId) ?? null }]));
   }
 
   return (
@@ -60,7 +61,7 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
       <ChannelManager workspaceId={workspace.id} hubId={hub.id} channels={items} groups={groups} canManage={canManage}
         keyConfigured={credentialKeyConfigured()} page={page} hasMore={hasMore}
         platform={platform.success ? platform.data : null} groupId={groupId} />
-      {permissions.manageProjects ? (
+      {isOwner ? (
         <Card><AccessManager workspaceId={workspace.id} hubId={hub.id} members={members} /></Card>
       ) : null}
       {items.length === 0 && page === 1 && !canManage ? <EmptyState title="Chưa có kênh">Quản lý HUB sẽ thêm kênh khi cần.</EmptyState> : null}

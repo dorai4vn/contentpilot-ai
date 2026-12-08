@@ -111,7 +111,7 @@ html:not(.dark) ::selection { background: var(--selection); color: var(--foregro
 .football-page-header { display: flex; justify-content: space-between; align-items: end; gap: 20px; margin-bottom: 28px; }
 .football-eyebrow { margin-bottom: 7px; color: var(--primary); font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .football-page-header h1 { font-size: clamp(26px, 3vw, 34px); line-height: 1.2; font-weight: 750; letter-spacing: -.035em; }
-.football-page-header p:last-child { margin-top: 7px; color: var(--muted); font-size: 14px; }
+.football-page-header p:last-child { margin-top: 8px; line-height: 1.5; color: var(--muted); font-size: 14px; }
 .football-action { display: inline-flex; align-items: center; gap: 8px; flex: none; padding: 10px 14px; border-radius: 9px; background: var(--action-bg); color: var(--action-fg); font-size: 13px; font-weight: 700; }
 .football-action:hover { background: var(--action-bg-hover); }
 .football-panel { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-card); }
@@ -270,6 +270,8 @@ html.dark .football-monitor-mismatch { color: #fda4af; }
 /* CP01 — compact sidebar + Operations Overview (flat surfaces, tokens only; Light/Dark via variables). */
 .football-sidebar { width: 232px; }
 .football-nav-group + .football-nav-group { margin-top: 0; }
+.football-nav-channels { display: grid; gap: 2px; }
+.football-nav-channels p { margin-top: 4px; }
 .football-nav-soon { display: grid; gap: 2px; margin-top: 4px; }
 .football-nav-soon li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 6px 11px; border-radius: 9px; color: var(--muted); font-size: 12px; font-weight: 600; opacity: .8; cursor: default; }
 .football-nav-soon small { padding: 1px 6px; border: 1px solid var(--border); border-radius: 99px; font-size: 10px; }

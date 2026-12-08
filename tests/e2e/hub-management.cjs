@@ -213,7 +213,7 @@ async function signUp(browser, label, options = {}) {
     check((await owner.page.locator(tid("hub-management")).locator("h2").first().textContent()) === "Quản lý HUB", "exact approved title 'Quản lý HUB'");
     check((await owner.page.locator(tid("hub-new-note")).textContent()) === "HUB mới chưa được cấu hình kênh và đăng bài tự động.", "exact approved new-HUB note");
     const accessNote = (await owner.page.locator(tid("hub-access-note")).textContent()) ?? "";
-    check(accessNote.includes("Chủ sở hữu và Quản trị viên quản lý mọi HUB") && accessNote.includes("khi được cấp quyền riêng cho HUB đó") && accessNote.includes("Football và Content Studio hiện có vẫn theo quyền của không gian làm việc"), "access note: per-HUB grants for CP04 data only; Football/Content Studio stay workspace-level (honest scope)");
+    check(accessNote.includes("Chủ sở hữu (Toàn quyền) quản lý mọi HUB") && accessNote.includes("chỉ quản lý kênh của HUB được Chủ sở hữu cấp quyền") && accessNote.includes("Football và Content Studio hiện có vẫn theo quyền của không gian làm việc"), "access note: per-HUB grants for CP04 data only; Football/Content Studio stay workspace-level (honest scope)");
     check((await owner.page.locator('[data-testid="hub-create-form"] input[name="name"]').getAttribute("placeholder")) === "Ví dụ: eSports, Showbiz, Phim ảnh", "approved name placeholder");
     check((await owner.page.locator('[data-testid="hub-create-form"] input[name="slug"]').getAttribute("placeholder")) === "Tự động tạo từ tên HUB", "approved slug placeholder (slug optional)");
     const longName = "HUB " + "Tennis-rất-dài ".repeat(6).trim(); // < 100 chars

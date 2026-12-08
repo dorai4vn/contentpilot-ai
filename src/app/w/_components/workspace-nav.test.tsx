@@ -43,11 +43,11 @@ describe("WorkspaceNav", () => {
 
   it("shows roadmap items only as non-interactive 'Sắp có' text (no links, no fake data)", () => {
     const html = render("/w/ws1");
-    for (const label of ["Social Channels", "Content Profiles", "Publishing Queue", "Analytics"]) {
+    for (const label of ["Content Profiles", "Publishing Queue", "Analytics"]) {
       expect(html).toContain(label);
       expect(html).not.toMatch(new RegExp(`<a[^>]*>[^<]*(<[^>]+>)*[^<]*${label}`));
     }
-    expect(html.match(/data-testid="nav-soon"/g)).toHaveLength(4);
+    expect(html.match(/data-testid="nav-soon"/g)).toHaveLength(3);
     expect(html).not.toContain("Football HUB");
     expect(html).toContain("Social Automation");
     expect(html).toContain('href="/dashboard?all=1"');
@@ -80,6 +80,24 @@ describe("WorkspaceNav", () => {
     for (const text of ["Newsroom", "Football HUB", "Sắp có", "nav-menu-button", "Social Automation"]) expect(html).not.toContain(text);
     expect(html).toContain('href="/dashboard"');
     expect(html).not.toContain("dashboard?all=1");
+  });
+});
+
+describe("WorkspaceNav Social Channels (CP04.1)", () => {
+  const channelHubs = [{ id: "h1", name: "Football", inert: false }, { id: "h2", name: "Tennis", inert: true }];
+  const renderWith = (hubsForChannels: typeof channelHubs, legacy = false) => {
+    mockPath = "/w/ws1/hubs/h2/channels";
+    return renderToStaticMarkup(<WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Admin" pendingCount={0} automationAvailable channelHubs={hubsForChannels} legacy={legacy} />);
+  };
+  it("activates Social Channels with links to authorized HUBs only and no 'Sắp có' for it", () => {
+    const html = renderWith(channelHubs);
+    expect(html).toContain('href="/w/ws1/hubs/h1/channels"');
+    expect(html).toMatch(/aria-current="page"[^>]*data-testid="nav-channels-h2"/);
+    expect(html).not.toMatch(/Social Channels<\/span><small>Sắp có/);
+  });
+  it("renders nothing for Social Channels without an authorized HUB, and in legacy mode", () => {
+    expect(renderWith([])).not.toContain("nav-social-channels");
+    expect(renderWith(channelHubs, true)).not.toContain("nav-social-channels");
   });
 });
 

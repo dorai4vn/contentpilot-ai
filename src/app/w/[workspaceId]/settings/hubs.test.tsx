@@ -109,7 +109,8 @@ describe("HubManagement", () => {
   it("describes the actual per-HUB authorization (no obsolete workspace-only claim) and stays responsive", () => {
     const html = renderToStaticMarkup(<HubManagement workspaceId={WS} hubs={hubs} canManage />);
     expect(html).toContain("hub-access-note");
-    expect(html).toContain("cấp quyền riêng cho HUB");
+    expect(html).toContain("chỉ quản lý kênh của HUB được Chủ sở hữu cấp quyền");
+    expect(html).toContain("leading-[1.5]");
     expect(html).not.toContain("chưa phải ranh giới phân quyền riêng");
     expect(html).not.toMatch(/Quyền truy cập theo không gian làm việc: mọi thành viên/);
     // Layout uses stacking/wrapping utilities only (no fixed widths) so it fits mobile and desktop; no dark-only colors.
