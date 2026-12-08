@@ -6,7 +6,7 @@ Kế thừa **Design System V1.0** đã duyệt (`docs/FOOTBALL_NEWS_PRODUCT_DIR
 60% Premium SaaS / 40% Sports Editorial; chức năng trước; không neon, glassmorphism, nền sân vận động trang trí. Ảnh bóng đá chỉ ở thẻ bài viết, không làm nền dashboard.
 
 ## 2. Token (UI-Blue — Blue refresh, owner-approved) [V]
-Thay dải cam của CP02.2 bằng xanh dương cho mọi vai trò tương tác (nút, liên kết, mục đang chọn, focus). Bề mặt Light/Dark giữ nguyên; logo giữ màu cam đã duyệt (xem Logo). Mọi màu đi qua biến ngữ nghĩa trong `src/app/globals.css`; không dùng hex rời trong component mới.
+Thay dải cam của CP02.2 bằng xanh dương cho mọi vai trò tương tác (nút, liên kết, mục đang chọn, focus). Bề mặt Light/Dark giữ nguyên; logo chuyển sang xanh dương (xem Logo). Mọi màu đi qua biến ngữ nghĩa trong `src/app/globals.css`; không dùng hex rời trong component mới.
 | Token | Light | Dark |
 |---|---|---|
 | background | `#F8F9FB` | `#0F0F11` |
@@ -38,7 +38,7 @@ Xanh dương chỉ dành cho hành động và mục đang chọn; trạng thái
 Phông Inter; Lucide icons; radius 8–14 px; bóng nhẹ `--shadow-card`; chuyển động 150–200 ms, tôn trọng `prefers-reduced-motion`.
 
 ### Logo
-Biểu tượng đã duyệt: kim cương isometric bo góc, tô cam (giữ nguyên ở UI-Blue), nằm trên hai chevron mở hướng xuống xếp chồng. Cùng một biểu tượng ở cả hai theme (`LogoSymbol` trong `app-header.tsx`, `src/app/icon.svg`); chỉ wordmark "ContentPilot AI" đổi màu theo theme. SVG `aria-hidden`, tên truy cập nằm ở wordmark. Không tạo biến thể thương hiệu khác. `src/app/favicon.ico` đã được tạo lại từ đúng `icon.svg` này (không còn icon cũ).
+Biểu tượng đã duyệt: kim cương isometric bo góc, tô xanh dương `#3B82F6` (UI-Blue; trước đó cam `#FF7538`; tương phản đồ họa ≥ 3:1 trên cả nền sáng và tối), nằm trên hai chevron mở hướng xuống xếp chồng. Cùng một biểu tượng ở cả hai theme (`LogoSymbol` trong `app-header.tsx`, `src/app/icon.svg`); chỉ wordmark "ContentPilot AI" đổi màu theo theme. SVG `aria-hidden`, tên truy cập nằm ở wordmark. Không tạo biến thể thương hiệu khác. `src/app/favicon.ico` đã được tạo lại từ đúng `icon.svg` này (không còn icon cũ).
 
 ### Phạm vi CP02.2
 Chỉ giao diện: không có tìm kiếm/health giả, không Create HUB / Social Channels (thuộc CP03/04).
@@ -95,6 +95,6 @@ Chụp Light/Dark × desktop/mobile cho từng màn hình; kiểm tương phản
 - **Lỗi đã biết, có sẵn ở baseline `main` c366304**: `tests/e2e/rss-sources.cjs` — 3 assertion chiều cao hàng Dedup Log (reason cell 55px so với ngưỡng ≤40/≤48). Baseline cho kết quả giống hệt (55/37/55/55/74/55), không phải regression CP02.2; assertion không bị nới lỏng.
 
 ## 9. UI-Blue — Blue refresh: bằng chứng kiểm chứng
-- **Phạm vi**: chỉ đổi màu (token, trạng thái, nút) — bố cục, dữ liệu, auth, agent không đổi. Logo giữ màu cam.
+- **Phạm vi**: chỉ đổi màu (token, trạng thái, nút) — bố cục, dữ liệu, auth, agent không đổi. Logo đổi sang xanh dương `#3B82F6`; `icon.svg` và `favicon.ico` tạo lại bằng `node scripts/generate-brand-assets.mjs`.
 - **Ảnh** (1440×900, Light/Dark, Supabase cục bộ, workspace trống): `docs/product/ui-blue-screenshots/`.
 - **Kiểm thử**: `npm run check` đạt; E2E cục bộ `smoke`, `approval-ui`, `content`, `bulk-approval` đạt (assertion màu `--accent` Dark trong `bulk-approval.cjs` cập nhật từ `#2a1d15` sang `#172a4d`).
