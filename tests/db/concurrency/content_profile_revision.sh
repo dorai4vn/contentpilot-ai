@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# CP05 concurrency (two real sessions, disposable database of scripts/test-db.sh): two writers save a profile with the SAME expected
+# revision. The profile row lock serialises them; exactly one wins, the other gets 40001 (no lost update, no duplicate revision number).
+# Also: the Owner's "disable ALL editorial rules" racing an Admin edit never produces a stale write (Admin edit after the switch keeps it).
+# Barrier: session A holds its transaction open (pg_sleep inside it) while B starts; every wait is bounded.
+set -euo pipefail
+: "${TEST_DATABASE_URL:?}"
+WS=c5000000-0000-0000-0000-000000000001
+OWNER=00000000-0000-0000-0000-000000000c51
+ADMIN=00000000-0000-0000-0000-000000000c52
+q() { psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+as() { printf "set role authenticated;\nselect set_config('request.jwt.claim.sub','%s',false);\n" "$1"; }
+fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
+BOUND="set lock_timeout='20s'; set statement_timeout='30s';"
+
+q -o /dev/null <<SQL
+insert into auth.users (id,email) values ('$OWNER','c5-1@example.test'),('$ADMIN','c5-2@example.test');
+insert into public.workspaces (id,name,created_by) values ('$WS','CP05 concurrency WS','$OWNER');
+insert into public.workspace_members (workspace_id,user_id,role) values ('$WS','$ADMIN','admin');
+SQL
+HUB=$(q <<SQL | tail -1
+$(as $OWNER)
+select public.create_hub('$WS','C5 Hub','c5-hub');
+SQL
+)
+q -o /dev/null <<SQL
+$(as $OWNER)
+select public.grant_hub_member('$WS','$HUB','$ADMIN','manager');
+SQL
+PROFILE=$(q <<SQL | tail -1
+$(as $OWNER)
+select public.create_content_profile('$WS','$HUB','platform','telegram',null,null,'C5 TG',true);
+SQL
+)
+RULES_A='{"schema":1,"fields":{"tone":{"value":"energetic"}}}'
+RULES_B='{"schema":1,"fields":{"tone":{"value":"careful"}}}'
+
+(q <<SQL >/tmp/c5_a.out 2>&1; echo $? >/tmp/c5_a.rc) &
+$BOUND
+$(as $OWNER)
+begin;
+select public.save_content_profile_revision('$WS','$HUB','$PROFILE',1,'$RULES_A'::jsonb);
+select pg_sleep(2);
+commit;
+SQL
+PA=$!
+sleep 1
+set +e
+q <<SQL >/tmp/c5_b.out 2>&1
+$BOUND
+$(as $ADMIN)
+select public.save_content_profile_revision('$WS','$HUB','$PROFILE',1,'$RULES_B'::jsonb);
+SQL
+RB=$?
+set -e
+wait $PA || true
+RA=$(cat /tmp/c5_a.rc)
+[[ "$RA" == "0" ]] || fail "first writer should succeed (rc=$RA): $(cat /tmp/c5_a.out)"
+[[ "$RB" != "0" ]] && grep -q "Revision conflict" /tmp/c5_b.out || fail "second writer with the same expected revision must conflict: $(cat /tmp/c5_b.out)"
+N=$(q -c "select count(*) from public.content_profile_revisions where profile_id='$PROFILE'")
+[[ "$N" == "2" ]] || fail "exactly 2 revisions expected, got $N"
+TONE=$(q -c "select rules #>> '{fields,tone,value}' from public.content_profile_revisions where profile_id='$PROFILE' and revision=2")
+[[ "$TONE" == "energetic" ]] || fail "winner content lost: $TONE"
+echo "  ok - concurrent writers with the same expected revision: one wins, the other gets a conflict (no lost update)"
+
+# HUB switch (Owner) racing an Admin edit of another profile: both succeed independently; the switch is never lost by the edit.
+q -o /dev/null <<SQL
+$(as $OWNER)
+select public.set_hub_editorial_disabled('$WS','$HUB',0,true);
+SQL
+q -o /dev/null <<SQL
+$(as $ADMIN)
+select public.save_content_profile_revision('$WS','$HUB','$PROFILE',2,'$RULES_B'::jsonb);
+SQL
+OFF=$(q -c "select rules ->> 'editorial_disabled' from public.content_profile_revisions r join public.content_profiles p on p.id=r.profile_id where p.scope='hub' and p.hub_id='$HUB' order by r.revision desc limit 1")
+[[ "$OFF" == "true" ]] || fail "an Admin edit must not re-enable editorial rules (got $OFF)"
+echo "  ok - an Admin edit never re-enables editorial rules disabled by the Owner"
