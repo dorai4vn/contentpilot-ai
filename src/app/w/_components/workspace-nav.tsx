@@ -23,8 +23,10 @@ export function trapIndex(count: number, current: number, shift: boolean): numbe
 
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/** Roadmap items without a backend yet: shown as non-interactive text, never as links (no fake data). */
-const COMING_SOON = ["Publishing Queue", "Analytics"];
+/**
+ * Roadmap items without a backend yet (Publishing Queue, Analytics) are intentionally NOT in the primary navigation
+ * (owner decision, #107); they stay on the roadmap (docs/product) and no route is removed.
+ */
 
 type NavItem = { hint?: string; href: string; label: string; icon: LucideIcon; testId: string; match: (path: string) => boolean };
 
@@ -71,7 +73,7 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
     return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = previousOverflow; opener?.focus(); };
   }, [drawerOpen]);
   const globalItems: NavItem[] = legacy ? [] : [
-    { href: base, label: "Overview", icon: LayoutDashboard, testId: "nav-overview", match: (path) => path === base },
+    { href: base, label: "Tổng quan", icon: LayoutDashboard, testId: "nav-overview", match: (path) => path === base },
   ];
   const newsItems: NavItem[] = [
     ...(legacy ? [{ href: base, label: "Tổng quan", icon: LayoutDashboard, testId: "nav-overview", match: (path: string) => path === base }] : []),
@@ -91,8 +93,10 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
   // Content Profiles (CP05): same authorization as Social Channels (hub_access_role); no access => no entry (never a fake "coming soon").
   const profileItems: NavItem[] = channelHubs.map((h) => {
     const href = `${base}/hubs/${h.id}/profiles`;
-    return { href, label: "Hồ sơ nội dung", hint: channelHubs.length > 1 ? h.name : undefined, icon: SlidersHorizontal, testId: `nav-profiles-${h.id}`, match: (path: string) => path.startsWith(href) };
+    return { href, label: "Thiết lập nội dung", hint: channelHubs.length > 1 ? h.name : undefined, icon: SlidersHorizontal, testId: `nav-profiles-${h.id}`, match: (path: string) => path.startsWith(href) };
   });
+  // Control Center: HUB-scoped management entries (same authorization: hub_access_role). Order: Quản lý kênh, Thiết lập nội dung.
+  const controlItems: NavItem[] = [...channelItems, ...profileItems];
   const studioItems: NavItem[] = [
     { href: `${base}/studio`, label: "Nội dung", icon: PanelsTopLeft, testId: "nav-studio", match: (path) => path.startsWith(`${base}/studio`) || path.startsWith(`${base}/p/`) || path.startsWith(`${base}/posts/`) },
     { href: `${base}/agent`, label: legacy ? "Trợ lý AI" : "AI Agent", icon: Bot, testId: "nav-agent", match: (path) => path.startsWith(`${base}/agent`) },
@@ -119,22 +123,14 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
       {legacy ? null : <div className="football-nav-group">{links(globalItems)}</div>}
       <div className="football-nav-group">
         <p>{legacy ? "Bóng đá" : "Social Automation"}</p>{links(newsItems)}
-        {legacy || channelItems.length === 0 ? null : (
-          <div className="football-nav-channels" data-testid="nav-social-channels" role="group" aria-label="Social Channels">
-            <p>Social Channels</p>{links(channelItems)}
-          </div>
-        )}
-        {legacy || profileItems.length === 0 ? null : (
-          <div className="football-nav-channels" data-testid="nav-content-profiles" role="group" aria-label="Content Profiles">
-            <p>Content Profiles</p>{links(profileItems)}
-          </div>
-        )}
-        {legacy ? null : <ul className="football-nav-soon" aria-label="Sắp có">
-          {COMING_SOON.map((label) => <li key={label} data-testid="nav-soon"><span>{label}</span><small>Sắp có</small></li>)}
-        </ul>}
       </div>
-      {legacy || hubItems.length === 0 ? null : <div className="football-nav-group" data-testid="nav-hubs"><p>HUB</p>{links(hubItems)}</div>}
       <div className="football-nav-group"><p>Content Studio</p>{links(studioItems)}</div>
+      {legacy || controlItems.length === 0 ? null : (
+        <div className="football-nav-group" data-testid="nav-control-center" role="group" aria-label="Control Center">
+          <p>Control Center</p>{links(controlItems)}
+        </div>
+      )}
+      {legacy || hubItems.length === 0 ? null : <div className="football-nav-group" data-testid="nav-hubs"><p>HUB</p>{links(hubItems)}</div>}
     </nav>
   );
 

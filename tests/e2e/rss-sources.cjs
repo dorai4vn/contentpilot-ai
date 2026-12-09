@@ -73,8 +73,8 @@ const hex = (i) => i.toString(16).padStart(64, "0");
 
   // Overview: sr-only h1, no large duplicate heading, RSS count link -> Sources tab
   await page.goto(home); await page.waitForLoadState("networkidle");
-  check((await page.locator("h1").count()) === 1 && /Your content\. Your control\./.test(await page.locator("h1").innerText()), "Overview has exactly one h1 (CP02.2 hero heading)");
-  check(await page.locator("h1").isVisible(), "Overview h1 is the visible CP02.2 hero heading");
+  check((await page.locator("h1").count()) === 1 && /^Tổng quan$/.test((await page.locator("h1").innerText()).trim()), "Overview has exactly one h1 (ModuleHeader, Tổng quan)");
+  check(await page.locator("h1").isVisible(), "Overview h1 is visible; CP02.2 hero tagline stays as non-H1 body");
   const count = page.locator('[data-testid="operations-overview"] a[href$="/news?tab=sources"]');
   const total = Number((await count.innerText()).match(/\d+/)?.[0]);
   check((await count.count()) === 1 && total > 0, `Overview RSS count is a link (${total} nguồn)`);

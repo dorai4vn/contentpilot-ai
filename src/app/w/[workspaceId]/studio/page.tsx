@@ -9,7 +9,8 @@ import { countPublishRequests } from "@/lib/content/publish-requests";
 import { ROLE_LABELS } from "@/lib/workspaces/labels";
 
 import { CreateProjectForm, ProjectCard } from "../../_components/project-forms";
-import { Badge, Breadcrumbs, Card, EmptyState, Notice, PageHeader, StatCard, buttonClass, segmentClass } from "../../_components/ui";
+import { Badge, Card, EmptyState, Notice, StatCard, buttonClass, segmentClass } from "../../_components/ui";
+import { ModuleHeader } from "../../_components/module-header";
 import { loadWorkspace } from "../../_lib/load";
 
 // Server Actions on this page run post-approval delivery dispatch in after(); keep it within a bounded function duration.
@@ -53,13 +54,12 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
   const tab = segmentClass;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <Breadcrumbs items={[{ label: "Bảng điều khiển", href: "/dashboard" }, { label: workspace.name }]} />
-        <PageHeader
+    <div className="module-page">
+        <ModuleHeader
           icon={LayoutDashboard}
-          title={workspace.name}
-          titleTestId="workspace-title"
+          title="Nội dung"
+          titleTestId="studio-title"
+          breadcrumbs={[{ label: workspace.name, href: contentPaths.workspace(workspace.id), testId: "workspace-title" }, { label: "Nội dung" }]}
           badge={<Badge tone="indigo">{ROLE_LABELS[workspace.role]}</Badge>}
           description="Tổng quan nội dung, yêu cầu xuất bản và các dự án trong không gian làm việc này."
           actions={
@@ -83,7 +83,6 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
             </nav>
           }
         />
-      </div>
 
       <section aria-label="Số liệu" className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="workspace-kpis">
         <StatCard

@@ -5,13 +5,13 @@ import { notFound } from "next/navigation";
 
 import { credentialKeyConfigured } from "@/lib/channels/crypto";
 import { getHubRole, listChannels, listGrants, listGroups, listMemberIdentities } from "@/lib/channels/queries";
-import { hubDisplayName } from "@/lib/hubs/display";
 import { getHub } from "@/lib/hubs/queries";
 import { pageSchema, platformSchema } from "@/lib/validation/channels";
 import { uuidSchema } from "@/lib/validation/content";
 import { listWorkspaceMembers } from "@/lib/workspaces/queries";
 
-import { Breadcrumbs, Card, EmptyState, PageHeader } from "../../../../_components/ui";
+import { ModuleHeader, hubModuleCrumbs } from "../../../../_components/module-header";
+import { Card, EmptyState } from "../../../../_components/ui";
 import { loadWorkspace, routeId } from "../../../../_lib/load";
 import { AccessManager, ChannelManager } from "./channel-manager";
 
@@ -41,7 +41,6 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
     listGroups(workspace.id, hubId),
   ]);
   const canManage = role === "manager";
-  const hubLabel = hubDisplayName(hub);
 
   let members: { userId: string; label: string; workspaceRole: "admin" | "member"; role: "viewer" | "manager" | null }[] = [];
   const isOwner = workspace.role === "owner";
@@ -58,14 +57,12 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
   }
 
   return (
-    <div className="space-y-6" data-testid="hub-channels-page">
-      <div>
-        <Breadcrumbs items={[{ label: hubLabel, href: `/w/${workspace.id}/hubs/${hub.id}` }, { label: "Quản lý kênh" }]} />
-        <PageHeader icon={Radio} title="Kênh của HUB" titleTestId="channels-title"
-          description="Quản lý các kênh social kết nối với HUB để phân phối nội dung thủ công hoặc tự động." />
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300" data-testid="channels-hub-context">HUB: {hubLabel}</p>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300" data-testid="channels-capability-note">Kênh mới ở trạng thái tắt. Hiện tại chỉ hỗ trợ gửi tự động qua Telegram; Discord và Facebook Page chưa gửi trực tiếp.</p>
-      </div>
+    <div className="module-page" data-testid="hub-channels-page">
+      <ModuleHeader icon={Radio} title="Quản lý kênh" titleTestId="channels-title"
+        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Quản lý kênh", "channels-hub-context")}
+        description="Kết nối và quản lý các kênh social của HUB."
+        help={{ summary: "Khả năng gửi hiện tại", testId: "channels-capability-note",
+          children: <p>Kênh mới ở trạng thái tắt. Hiện tại chỉ hỗ trợ gửi tự động qua Telegram; Discord và Facebook Page chưa gửi trực tiếp.</p> }} />
       <ChannelManager workspaceId={workspace.id} hubId={hub.id} channels={items} groups={groups} canManage={canManage}
         keyConfigured={credentialKeyConfigured()} page={page} hasMore={hasMore}
         platform={platform.success ? platform.data : null} groupId={groupId} />

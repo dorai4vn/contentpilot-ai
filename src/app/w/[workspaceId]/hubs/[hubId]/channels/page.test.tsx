@@ -32,14 +32,15 @@ describe("HUB channels page labels", () => {
     mocks.getHub.mockResolvedValue(hub({ name: "legacy", inert: false }));
     const html = await render();
     expect(html).toContain("Football HUB");
-    expect(html).toContain("HUB: Football HUB");
+    expect(html).toMatch(/data-testid="channels-hub-context"[^>]*>Football HUB<\/a>/);
     expect(html).toContain("Quản lý kênh");
   });
   it("uses the actual HUB name for a non-Football HUB (breadcrumb and context line)", async () => {
     mocks.getHub.mockResolvedValue(hub());
     const html = await render();
     expect(html).not.toContain("Football HUB");
-    expect(html).toContain("HUB: Tennis");
+    expect(html).toMatch(/data-testid="channels-hub-context"[^>]*>Tennis<\/a>/);
+    expect(html).not.toContain("HUB: Tennis"); // no duplicate HUB line next to the breadcrumb
     expect(html).toMatch(/<a [^>]*>Tennis<\/a>/);
   });
 });

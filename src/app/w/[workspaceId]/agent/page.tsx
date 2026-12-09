@@ -3,16 +3,16 @@ import type { Metadata } from "next";
 
 import { type AgentActionLogEntry, listAgentActions } from "@/lib/agent/actions-log";
 import { isAgentConfigured } from "@/lib/agent/config";
-import { contentPaths } from "@/lib/content/paths";
 import { listProjects } from "@/lib/content/projects";
 import { uuidSchema } from "@/lib/validation/content";
 
 import { ActionList, logEntryToView } from "../../_components/agent-actions";
 import { AgentChat } from "../../_components/agent-chat";
-import { Breadcrumbs, Card, EmptyState, Notice, PageHeader } from "../../_components/ui";
+import { ModuleHeader, globalModuleCrumbs } from "../../_components/module-header";
+import { Card, EmptyState, Notice } from "../../_components/ui";
 import { loadWorkspace } from "../../_lib/load";
 
-export const metadata: Metadata = { title: "Trợ lý AI" };
+export const metadata: Metadata = { title: "AI Agent" };
 
 export default async function AgentPage({ params, searchParams }: PageProps<"/w/[workspaceId]/agent">) {
   const { workspaceId } = await params;
@@ -34,22 +34,14 @@ export default async function AgentPage({ params, searchParams }: PageProps<"/w/
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <Breadcrumbs
-          items={[
-            { label: "Bảng điều khiển", href: "/dashboard" },
-            { label: workspace.name, href: contentPaths.workspace(workspace.id) },
-            { label: "Trợ lý AI" },
-          ]}
-        />
-        <PageHeader
+    <div className="module-page">
+      <ModuleHeader
           icon={Bot}
-          title="Trợ lý AI"
+          title="AI Agent"
           titleTestId="agent-title"
+          breadcrumbs={globalModuleCrumbs(workspace, "AI Agent")}
           description="Nhờ Trợ lý đọc dự án và bài viết, tạo bài nháp mới, chỉnh sửa bài đang ở trạng thái Bản nháp hoặc gửi yêu cầu xuất bản. Trợ lý không thể tự xuất bản, phê duyệt, xóa hay đổi trạng thái bài viết: mọi yêu cầu xuất bản đều chờ chủ sở hữu hoặc quản trị viên duyệt."
         />
-      </div>
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <Card className="min-w-0">

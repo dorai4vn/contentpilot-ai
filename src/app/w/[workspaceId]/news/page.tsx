@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 
+import { Newspaper } from "lucide-react";
+
 import { sportsControlTarget } from "@/lib/sports-news/control-target";
 import { parseNewsroomQuery } from "@/lib/sports-news/newsroom-query";
+import { ModuleHeader, globalModuleCrumbs } from "../../_components/module-header";
 import { NewsroomFilters, NewsroomList, NewsroomPager, newsroomScope } from "../../_components/newsroom";
 import { NewsroomTabs, SourcesTable } from "../../_components/sources-tab";
 import { SemanticEventLog } from "../../_components/semantic-event-log";
@@ -20,8 +23,8 @@ export default async function NewsFeedPage({ params, searchParams }: PageProps<"
     const sq = typeof raw.sq === "string" ? raw.sq.slice(0, 80) : "";
     const sources = await loadSources(workspace.id, workspace.role);
     return (
-      <div className="football-page">
-        <div className="football-page-header"><div><h1>Newsroom</h1></div></div>
+      <div className="football-page module-page">
+        <ModuleHeader icon={Newspaper} title="Newsroom" breadcrumbs={globalModuleCrumbs(workspace, "Newsroom")} description="Nguồn RSS và tin bóng đá đã ghi nhận." />
         <NewsroomTabs base={base} active="sources" />
         <section className="football-panel" aria-label="RSS Sources"><SourcesTable data={sources} search={sq} workspaceId={workspace.id} notice={typeof raw.notice === "string" ? raw.notice : undefined} /></section>
       </div>
@@ -31,10 +34,10 @@ export default async function NewsFeedPage({ params, searchParams }: PageProps<"
   const { query, rejected } = parseNewsroomQuery(raw, undefined, sources);
   const [page, decisions] = await Promise.all([listNewsroom(workspace.id, query, { projectId: sportsControlTarget(workspace.id)?.projectId ?? null }), recentEventDecisions(workspace.id, 20)]);
   return (
-    <div className="football-page">
-      <div className="football-page-header">
-        <div><h1>Newsroom</h1><p>Tin RSS đã ghi nhận, mới nhất trước, {newsroomScope(query)}. Tin cũ hơn vẫn được lưu — chọn khoảng ngày (tối đa 30 ngày) để xem.</p></div>
-      </div>
+    <div className="football-page module-page">
+      <ModuleHeader icon={Newspaper} title="Newsroom" breadcrumbs={globalModuleCrumbs(workspace, "Newsroom")}
+        description={<>Tin RSS mới nhất trước, {newsroomScope(query)}.</>}
+        help={{ summary: "Về dữ liệu hiển thị", children: <p>Tin cũ hơn vẫn được lưu — chọn khoảng ngày (tối đa 30 ngày) để xem.</p> }} />
       <NewsroomTabs base={base} active="newsroom" />
       <section className="football-panel" aria-label="Tin RSS">
         <NewsroomFilters query={query} action={base} sources={sources} />

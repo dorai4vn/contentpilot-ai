@@ -46,20 +46,22 @@ Chỉ giao diện: không có tìm kiếm/health giả, không Create HUB / Soci
 ## 3. Cấu trúc điều hướng 2.0
 Sidebar (CP01/CP03), giữ nhãn **Auto Post** đã được Owner duyệt:
 ```
-Overview                       (toàn cục)
-Social Automation
-  └ Football HUB
-      ├ Newsroom               (CP02)
-      ├ Chờ duyệt
-      ├ Auto Post              (Auto/Semi/Off — FN12)
-      ├ Social Channels        (CP04)
-      ├ Content Profiles       (CP05)
-      ├ Publishing Queue       (CP07)
-      └ Analytics              (CP09)
-Content Studio                 (toàn cục, đóng băng, giữ nguyên)
-Settings                       (toàn cục; quản lý HUB — CP03)
+Tổng quan                      (độc lập, toàn cục)
+SOCIAL AUTOMATION
+  ├ Newsroom                   (CP02)
+  ├ Auto Post                  (Auto/Semi/Off — FN12; chỉ khi khả dụng)
+  └ Bài chờ duyệt
+CONTENT STUDIO                 (toàn cục, đóng băng)
+  ├ Nội dung
+  └ AI Agent
+CONTROL CENTER                 (theo HUB, chỉ khi có quyền hub_access_role)
+  ├ Quản lý kênh               (CP04)
+  └ Thiết lập nội dung         (CP05; trước đây "Hồ sơ nội dung")
+HUB                            (chỉ các HUB mới đã có — CP03)
+Cài đặt                        (chân sidebar; quản lý HUB — CP03)
 ```
-Mục chưa có milestone triển khai không hiển thị số liệu giả: ẩn hoặc trạng thái "Chưa có dữ liệu"/"Sắp có", không placeholder KPI. AI Agent giữ nguyên là điều hướng phụ (đóng băng). Chọn HUB: ghi nhớ mặc định hợp lệ phía server.
+Cấu hình nav dùng chung trong `workspace-nav.tsx` (một kiểu hàng: icon Lucide 18px, `min-height` 42px, cùng padding/khoảng cách nhóm 24px, trạng thái active/hover/focus-visible và drawer mobile giống nhau); không thêm nhóm mới nếu chưa qua design review. **Publishing Queue (CP07) và Analytics (CP09) không còn hiển thị trong nav chính** (không "Sắp có", không link giả) nhưng vẫn nằm trong roadmap; không route nào bị xóa. Nhánh rollback `CONTROL_CENTER_ENTRY=off` giữ nav cũ nguyên vẹn.
+Mục chưa có milestone triển khai không hiển thị số liệu giả: ẩn hoặc trạng thái "Chưa có dữ liệu", không placeholder KPI. AI Agent giữ nguyên là điều hướng phụ (đóng băng). Chọn HUB: ghi nhớ mặc định hợp lệ phía server.
 
 ## 4. Thành phần
 ### Nút (UI-Blue) — `buttonClass` trong `src/app/w/_components/ui.tsx`
@@ -98,3 +100,32 @@ Chụp Light/Dark × desktop/mobile cho từng màn hình; kiểm tương phản
 - **Phạm vi**: chỉ đổi màu (token, trạng thái, nút) — bố cục, dữ liệu, auth, agent không đổi. Logo đổi sang xanh dương `#3B82F6`; `icon.svg` và `favicon.ico` tạo lại bằng `node scripts/generate-brand-assets.mjs`.
 - **Ảnh** (1440×900, Light/Dark, Supabase cục bộ, workspace trống): `docs/product/ui-blue-screenshots/`.
 - **Kiểm thử**: `npm run check` đạt; E2E cục bộ `smoke`, `approval-ui`, `content`, `bulk-approval` đạt (assertion màu `--accent` Dark trong `bulk-approval.cjs` cập nhật từ `#2a1d15` sang `#172a4d`).
+
+## 10. ModuleHeader — quy ước header module (CP05 UX hotfix)
+Một component duy nhất `src/app/w/_components/module-header.tsx` cho mọi module của workspace; CSS `.module-*` trong `globals.css` chỉ dùng token ngữ nghĩa (Blue, Inter, Lucide), không palette/logo/dependency mới.
+- **Số đo cuối (Owner duyệt, #107)**: H1 Inter **24px/600** (line-height 32px); breadcrumb **12px/400**; mô tả **14px/400**; ô icon **48px, bo 12px**, Lucide **24px**; khoảng icon–chữ **12px**; breadcrumb–tiêu đề **16px**; header–nội dung **24px**; gutter **24px desktop / 16px mobile** (≤767px) qua `.football-main:has(.module-page)`. Cấu trúc: breadcrumb (`nav[aria-label="Đường dẫn"]`, mục cuối `aria-current="page"`) → hàng [ô icon + **một H1** + badge | slot `actions` bên phải] → mô tả ngắn → `help` (thẻ `<details>` thu gọn cho lưu ý khả năng/cảnh báo an toàn, vẫn trong DOM). Tab/bộ lọc đặt dưới header. Không có điều chỉnh responsive nào ngoài đổi gutter và xếp dọc hàng actions ≤640px (không đổi cỡ chữ/icon). Nội dung rộng tối đa **1280px** dùng chung cho mọi module (`.module-page`, gồm cả Overview) và căn giữa nên mép trái header giống hệt nhau ở mọi trang; trên màn hình rộng gutter thực tế lớn hơn mức tối thiểu 24px.
+- **Breadcrumb ngắn gọn**: module thuộc HUB dùng `hubModuleCrumbs()` → `<HUB> › <Module>` (tên HUB thật qua `hubDisplayName`; Football HUB cho HUB gốc; không dòng "HUB: …"/nhóm lặp). Module toàn cục dùng `globalModuleCrumbs()` → `<Workspace> › <Module>`, không giả HUB. Tổng quan (gốc workspace) không có breadcrumb.
+- **Tên module = nhãn sidebar**: Tổng quan, Newsroom, Auto Post, Bài chờ duyệt, Nội dung (Studio), AI Agent, Quản lý kênh, Thiết lập nội dung, Cài đặt. Metadata `<title>` khớp.
+- **Mô tả ngắn**; ghi chú dài (khả năng gửi hiện tại chỉ Telegram, quy tắc phê duyệt, đổi tên workspace…) nằm trong `help` thu gọn — không bị xóa.
+
+### Kiểm kê header (module đang hoạt động)
+| Trang | Trước | Sau |
+|---|---|---|
+| Newsroom (`/news`, 2 tab) | `football-page-header`, h1 34px, không icon/breadcrumb | ModuleHeader, breadcrumb toàn cục |
+| Auto Post | eyebrow "Social Automation" + h1 34px | ModuleHeader (bỏ eyebrow); nhánh chưa cấu hình RSS cũng dùng header |
+| Bài chờ duyệt | `PageHeader` "Phê duyệt xuất bản" + breadcrumb "Bảng điều khiển" | ModuleHeader "Bài chờ duyệt" (khớp sidebar); quy tắc 7 ngày vào `help` |
+| Quản lý kênh | `PageHeader` "Kênh của HUB" + 2 dòng phụ | ModuleHeader "Quản lý kênh", breadcrumb HUB, ghi chú Telegram trong `help` |
+| Thiết lập nội dung (trước đây Hồ sơ nội dung) | "Content Profiles" + 2 dòng phụ + thẻ giải thích lớn | ModuleHeader "Thiết lập nội dung"; panel thu gọn (xem dưới) |
+| Trang HUB | `PageHeader` | ModuleHeader (breadcrumb `Social Automation › tên HUB (trang HUB chi tiết, giữ nguyên)`) |
+| Cài đặt | `PageHeader` | ModuleHeader toàn cục |
+| Nội dung (Studio, đóng băng) | `PageHeader` + Breadcrumbs, h1 = tên workspace | ModuleHeader h1 "Nội dung", breadcrumb `<Workspace> › Nội dung` (testid `workspace-title` chuyển sang mắt xích tên workspace); **chỉ phần trình bày**, logic/hành động giữ nguyên |
+| AI Agent (đóng băng) | `PageHeader` + Breadcrumbs "Trợ lý AI" | ModuleHeader h1 "AI Agent", breadcrumb toàn cục; mô tả/cảnh báo an toàn và hành vi giữ nguyên |
+| Tổng quan | hero h1 "Your content. Your control." (+ sr-only) | ModuleHeader h1 "Tổng quan"; hero thương hiệu CP02.2 giữ làm nội dung không phải H1 (`.cp-hero-tagline`) |
+
+**Ngoại lệ có chủ đích**: (1) nhánh rollback `CONTROL_CENTER_ENTRY=off` giữ nguyên Overview/nav cũ (nhãn cũ "Tổng quan", "Luồng tin", "Trợ lý AI"); (2) trang chi tiết (`p/[projectId]`, `posts/[postId]`, `approvals/[requestId]`) và trang HUB chi tiết giữ `PageHeader`/breadcrumb hiện có — không redesign; (3) **Dashboard (`/dashboard`) và Account (`/account`)** nằm ngoài workspace shell (không sidebar, không thuộc module workspace) nên dùng `PageHeader` / h1 riêng, chưa chuyển sang ModuleHeader — ngoại lệ được ghi nhận, cần quyết định riêng nếu muốn hợp nhất; (4) Cài đặt workspace đã dùng ModuleHeader.
+
+### Hồ sơ nội dung — rút gọn
+Tab phạm vi + danh sách/quản lý hồ sơ là nội dung chính. Hai panel `<details>` thu gọn mặc định ở cuối trang: **Cài đặt nâng cao** (giải thích biên tập vs hệ thống + công tắc Owner với xác nhận tường minh; summary luôn hiển thị trạng thái hiện tại) và **Quy tắc hệ thống** (tóm tắt: số quy tắc khóa + số mục [U]; khi mở: nhóm Telegram/Discord/Facebook Page/Bảo vệ nội bộ, tóm tắt tiếng Việt, liên kết nguồn chính thức, huy hiệu [U] chỉ ở mục chưa xác minh). Nhãn tiếng Việt chỉ là lớp trình bày (`SYSTEM_RULE_VI`); danh mục quy tắc, phiên bản và hash chính sách không đổi.
+
+### Kiểm chứng
+Unit: `module-header.test.tsx`, `profiles/page.test.tsx`, `channels/page.test.tsx`. E2E `tests/e2e/content-profiles.cjs`: panel thu gọn/mở bằng bàn phím, công tắc Owner chỉ thao tác được khi mở, và đo (desktop 1280 / tablet 820 / mobile 390) số đo chính xác (H1 24/600 Inter, icon 48/r12/24, gap 12, breadcrumb 12/400, gutter 24/16), không dòng HUB trùng, không tràn ngang trên Thiết lập nội dung, Quản lý kênh, Cài đặt, Bài chờ duyệt, Trang HUB, Tổng quan, Newsroom, Nội dung, AI Agent; thứ tự/nhóm sidebar và ẩn placeholder. `workspace-nav.test.tsx` kiểm tra nhóm/thứ tự/icon đồng nhất/ẩn roadmap/quyền (Control Center chỉ khi có HUB được phép). Bằng chứng E2E 3 trình duyệt + ảnh chụp Light/Dark/System do CI độc lập cung cấp.

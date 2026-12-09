@@ -1,9 +1,10 @@
-import { AlertTriangle, ChartColumn, History, MonitorDot, SlidersHorizontal, Send } from "lucide-react";
+import { AlertTriangle, ChartColumn, History, MonitorDot, Settings2, SlidersHorizontal, Send } from "lucide-react";
 import type { Metadata } from "next";
 
 import { resolveRoutedTarget } from "@/lib/sports-news/control-target";
 import { createClient } from "@/lib/supabase/server";
 
+import { ModuleHeader, globalModuleCrumbs } from "../../_components/module-header";
 import { loadWorkspace } from "../../_lib/load";
 import { parseAnalytics, parseMonitor } from "@/lib/sports-news/monitor-view";
 import { readStored, summarizeSources } from "@/lib/sports-news/rss-sources";
@@ -19,7 +20,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   const { workspace } = await loadWorkspace(workspaceId, `/w/${workspaceId}/automation`);
   const client = await createClient();
   const target = await resolveRoutedTarget(client, workspace.id);
-  if (!target) return <div className="football-page"><h1 className="text-2xl font-bold">Auto Post</h1><p className="mt-3">RSS chưa được cấu hình cho không gian này.</p></div>;
+  if (!target) return <div className="football-page module-page"><ModuleHeader icon={Settings2} title="Auto Post" breadcrumbs={globalModuleCrumbs(workspace, "Auto Post")} description="RSS chưa được cấu hình cho không gian này." /></div>;
 
   const channelsResult = workspace.role === "owner"
     ? await client.from("social_channels").select("id,name,target_ref").eq("workspace_id", workspace.id).eq("platform", "telegram").eq("status", "active").eq("credential_status", "active").order("name").limit(50)
@@ -51,8 +52,8 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   const canManage = workspace.role === "owner" || workspace.role === "admin";
 
   return (
-    <div className="football-page space-y-6">
-      <div className="football-page-header"><div><p className="football-eyebrow">Social Automation</p><h1>Auto Post</h1><p>Tự động đăng tin mỗi ngày trên các kênh social brand</p></div></div>
+    <div className="football-page module-page">
+      <ModuleHeader icon={Settings2} title="Auto Post" breadcrumbs={globalModuleCrumbs(workspace, "Auto Post")} description="Tự động đăng tin mỗi ngày trên các kênh social." />
       {query.status ? <p role="status" className="football-feedback">{query.status === "mode-auto" ? "Đã chuyển sang Auto Publish. Chỉ áp dụng cho bài tạo từ bây giờ." : query.status === "mode-semi" ? "Đã chuyển sang Semi Publish. Bài mới chờ duyệt trước khi gửi." : query.status === "mode-off" ? "Đã tắt Auto Post. Không quét RSS, không gọi AI và không gửi bài." : query.status === "route-dynamic" ? "Đã chọn kênh Telegram làm tuyến gửi. Auto Post vẫn Off." : query.status === "route-legacy" ? "Đã quay về tuyến cũ. Auto Post vẫn Off." : query.status === "scoring" ? "Đã lưu tiêu chuẩn xuất bản. Áp dụng từ lượt quét tiếp theo." : "Đã lưu."}</p> : null}
       {query.error ? <p role="alert" className="football-feedback is-error">Không lưu được cấu hình. Kiểm tra quyền và giới hạn rồi thử lại.</p> : null}
       <section className="football-group" aria-labelledby="group-live-monitor">

@@ -5,22 +5,21 @@ import { notFound } from "next/navigation";
 
 import { getHubRole, listChannels } from "@/lib/channels/queries";
 import { currentRules, getProfile, listBrandAssignments, listProfiles, listRevisions, previewChannel, type ContentProfile } from "@/lib/content-profiles/queries";
-import { SYSTEM_RULES } from "@/lib/content-profiles/system-rules";
 import { SCOPES, type FieldResolution, type Scope } from "@/lib/content-profiles/types";
-import { hubDisplayName } from "@/lib/hubs/display";
 import { getHub } from "@/lib/hubs/queries";
 import { pageSchema } from "@/lib/validation/channels";
 import { uuidSchema } from "@/lib/validation/content";
 
-import { Badge, Breadcrumbs, Card, EmptyState, Notice, PageHeader } from "../../../../_components/ui";
+import { ModuleHeader, hubModuleCrumbs } from "../../../../_components/module-header";
+import { Badge, Card, EmptyState, Notice } from "../../../../_components/ui";
 import { loadWorkspace, routeId } from "../../../../_lib/load";
+import { SystemRulesPanel } from "./system-rules-panel";
 import { BrandForm, CreateProfileForm, FIELD_LABELS, HubEditorialSwitch, ProfileEditor, ScopeLink } from "./profile-manager";
 
-export const metadata: Metadata = { title: "Content Profiles" };
+export const metadata: Metadata = { title: "Thiết lập nội dung" };
 
 const SCOPE_LABEL: Record<Scope, string> = { hub: "HUB", platform: "Platform", brand: "Brand", channel: "Channel" };
 const STATUS_TEXT: Record<FieldResolution["status"], string> = { value: "Giá trị", mandatory: "Bắt buộc (Owner)", disabled: "Đã tắt", disabled_all: "Tắt toàn bộ (Owner)", unset: "Chưa đặt" };
-const VERIFICATION_TEXT = { verified: "Đã xác minh nguồn chính thức", adapter: "Giới hạn adapter hiện tại", internal: "Bảo vệ nội bộ", unverified: "[U] Chưa xác minh" } as const;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 const show = (v: unknown) => (v === undefined ? "—" : Array.isArray(v) ? v.join(", ") || "—" : String(v));
 
@@ -64,36 +63,15 @@ export default async function HubProfilesPage({ params, searchParams }: PageProp
   const history = selected ? await listRevisions(workspace.id, hub.id, selected.id, 1) : null;
   const preview = channelParam.success ? await previewChannel(workspace.id, hub.id, channelParam.data, { hasImage, sensitiveTopic: sensitive }) : null;
   const activeChannels = channels.filter((c) => c.status === "active");
-  const hubLabel = hubDisplayName(hub);
   const profileLabel = (p: ContentProfile) => p.scope === "platform" ? p.platform : p.scope === "brand" ? p.brandKey : p.scope === "channel" ? channels.find((c) => c.id === p.channelId)?.name ?? "Kênh" : "HUB";
 
   return (
-    <div className="space-y-6" data-testid="hub-profiles-page">
-      <div>
-        <Breadcrumbs items={[{ label: hubLabel, href: `/w/${workspace.id}/hubs/${hub.id}` }, { label: "Content Profiles" }]} />
-        <PageHeader icon={SlidersHorizontal} title="Content Profiles" titleTestId="profiles-title"
-          description="Cấu hình giọng điệu, độ dài mục tiêu, emoji, hashtag, CTA theo HUB → Platform → Brand → Channel. Mỗi lần lưu tạo một revision bất biến." />
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300" data-testid="profiles-hub-context">HUB: {hubLabel}</p>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300" data-testid="profiles-capability-note">
-          Đây chỉ là cấu hình hồ sơ nội dung, không phải khả năng đăng bài. Hiện chỉ Telegram gửi tự động một kênh; Discord và Facebook Page mới ở mức kết nối/hồ sơ, chưa gửi trực tiếp.
-          {!canEdit ? " Bạn chỉ có quyền xem." : ""}
-        </p>
-      </div>
-
-      <Card className="space-y-3 p-4" data-testid="editorial-vs-system">
-        <h2 className="text-base font-semibold">Quy tắc biên tập và quy tắc hệ thống</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Biên tập</strong> (dữ liệu, có revision): Owner đặt bắt buộc, tắt từng rule hoặc tất cả, khôi phục mặc định; rule bắt buộc đang bật thắng các scope hẹp hơn.
-          <strong> Hệ thống</strong> (cố định trong mã, có phiên bản chính sách): luôn thắng và không ai tắt được.</p>
-        {isOwner ? <HubEditorialSwitch workspaceId={workspace.id} hubId={hub.id} disabled={disabledAll} expected={hubProfile?.currentRevision ?? 0} />
-          : <p className="text-sm" data-testid="hub-editorial-state">{disabledAll ? "Owner đã tắt tất cả quy tắc biên tập của HUB này." : "Quy tắc biên tập đang bật theo từng rule."}</p>}
-        <ul className="grid gap-1.5 sm:grid-cols-2" data-testid="system-rules" aria-label="Quy tắc hệ thống (khóa)">
-          {SYSTEM_RULES.map((r) => (
-            <li key={r.id} className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300" data-testid={`system-rule-${r.id}`}>
-              <Lock size={12} className="mt-0.5 shrink-0" aria-hidden /><span><Badge tone={r.verification === "unverified" ? "amber" : "neutral"}>{VERIFICATION_TEXT[r.verification]}</Badge> {r.summary}</span>
-            </li>
-          ))}
-        </ul>
-      </Card>
+    <div className="module-page" data-testid="hub-profiles-page">
+      <ModuleHeader icon={SlidersHorizontal} title="Thiết lập nội dung" titleTestId="profiles-title"
+        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Thiết lập nội dung", "profiles-hub-context")}
+        description={<>Giọng điệu, độ dài, emoji, hashtag, CTA theo HUB → Platform → Brand → Channel.{!canEdit ? " Bạn chỉ có quyền xem." : ""}</>}
+        help={{ summary: "Lưu ý về khả năng gửi", testId: "profiles-capability-note",
+          children: <p>Mỗi lần lưu tạo một revision bất biến. Đây chỉ là cấu hình hồ sơ nội dung, không phải khả năng đăng bài. Hiện chỉ Telegram gửi tự động một kênh; Discord và Facebook Page mới ở mức kết nối/hồ sơ, chưa gửi trực tiếp.</p> }} />
 
       <nav aria-label="Phạm vi hồ sơ" className="flex flex-wrap gap-2" data-testid="profile-scope-tabs">
         <ScopeLink href={base} active={scope === null}>Tổng quan</ScopeLink>
@@ -182,6 +160,19 @@ export default async function HubProfilesPage({ params, searchParams }: PageProp
           )}
         </Card>
       ) : null}
+      <details className="module-disclosure" data-testid="advanced-settings">
+          <summary data-testid="advanced-settings-summary">
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>Cài đặt nâng cao</span>
+            <small>Quy tắc biên tập: {disabledAll ? "TẤT CẢ đang tắt" : "đang bật theo từng rule"}</small>
+          </summary>
+          <div className="module-disclosure-body" data-testid="editorial-vs-system">
+            <p><strong>Biên tập</strong> (dữ liệu, có revision): Owner đặt bắt buộc, tắt từng rule hoặc tất cả, khôi phục mặc định; rule bắt buộc đang bật thắng các scope hẹp hơn. <strong>Hệ thống</strong> luôn thắng và không ai tắt được.</p>
+            {isOwner ? <HubEditorialSwitch workspaceId={workspace.id} hubId={hub.id} disabled={disabledAll} expected={hubProfile?.currentRevision ?? 0} />
+              : <p data-testid="hub-editorial-state">{disabledAll ? "Owner đã tắt tất cả quy tắc biên tập của HUB này." : "Quy tắc biên tập đang bật theo từng rule."}</p>}
+          </div>
+      </details>
+      <SystemRulesPanel />
       <Link href={`/w/${workspace.id}/hubs/${hub.id}/channels`} className="text-sm font-medium text-indigo-600 hover:underline">Quản lý kênh của HUB</Link>
     </div>
   );

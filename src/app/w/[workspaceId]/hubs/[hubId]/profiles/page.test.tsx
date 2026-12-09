@@ -46,7 +46,8 @@ describe("HUB content profiles page", () => {
   });
   it("viewer: read-only (no create form, no Owner switch), names the HUB with the canonical resolver, separates editorial from locked system rules", async () => {
     const html = await render();
-    expect(html).toContain("HUB: Tennis");
+    expect(html).toMatch(/data-testid="profiles-hub-context"[^>]*>Tennis<\/a>/);
+    expect(html).not.toContain("HUB: Tennis"); // no duplicate HUB line next to the breadcrumb
     expect(html).toContain("Bạn chỉ có quyền xem");
     expect(html).not.toContain('data-testid="create-form"');
     expect(html).not.toContain('data-testid="owner-switch"');
@@ -56,9 +57,33 @@ describe("HUB content profiles page", () => {
     expect(html).toContain("không phải khả năng đăng bài");
     expect(mocks.listProfiles).toHaveBeenCalledWith(WS, HUB, { scope: null, page: 1 });
   });
+  it("simplified layout: one H1, collapsed advanced + system panels, grouped Vietnamese summaries with official sources and [U] retained", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: WS, name: "W", role: "owner" } });
+    mocks.getHubRole.mockResolvedValue("manager");
+    const html = await render();
+    expect(html.match(/<h1/g)).toHaveLength(1);
+    expect(html).toContain("Thiết lập nội dung");
+    expect(html).not.toContain("Quy tắc biên tập và quy tắc hệ thống"); // bulky explainer card removed
+    expect(html).toMatch(/<details class="module-disclosure" data-testid="advanced-settings"(?![^>]*\sopen)/);
+    expect(html).toMatch(/<details class="module-disclosure" data-testid="system-rules-panel"(?![^>]*\sopen)/);
+    expect(html).toContain('data-testid="owner-switch"'); // Owner-only switch lives inside the collapsed advanced panel
+    expect(html.indexOf('data-testid="advanced-settings"')).toBeLessThan(html.indexOf('data-testid="owner-switch"'));
+    expect(html).toContain("Telegram"); // platform group
+    expect(html).toContain("Bảo vệ nội bộ");
+    expect(html).toContain("Chủ đề nhạy cảm");
+    expect(html).toContain('href="https://core.telegram.org/bots/api#sendmessage"');
+    expect(html).toContain("Nguồn chính thức");
+    expect((html.match(/\[U\] Chưa xác minh/g) ?? []).length).toBe(3); // exactly the unverified rules, no repeated badges on verified ones
+    expect(html).toContain("CHƯA được đọc");
+  });
+  it("non-owner sees the editorial state (no switch) inside advanced settings", async () => {
+    const html = await render();
+    expect(html).toContain('data-testid="hub-editorial-state"');
+    expect(html).not.toContain('data-testid="owner-switch"');
+  });
   it("uses the canonical Football HUB label for the legacy HUB", async () => {
     mocks.getHub.mockResolvedValue(hub({ name: "legacy", inert: false }));
-    expect(await render()).toContain("HUB: Football HUB");
+    expect(await render()).toMatch(/data-testid="profiles-hub-context"[^>]*>Football HUB<\/a>/);
   });
   it("manager sees the create form; Owner additionally sees the master editorial switch", async () => {
     mocks.getHubRole.mockResolvedValue("manager");
