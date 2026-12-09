@@ -75,3 +75,50 @@ SQL
 OFF=$(q -c "select rules ->> 'editorial_disabled' from public.content_profile_revisions r join public.content_profiles p on p.id=r.profile_id where p.scope='hub' and p.hub_id='$HUB' order by r.revision desc limit 1")
 [[ "$OFF" == "true" ]] || fail "an Admin edit must not re-enable editorial rules (got $OFF)"
 echo "  ok - an Admin edit never re-enables editorial rules disabled by the Owner"
+
+# Snapshot writer vs brand assignment (serialised by the per-channel advisory lock): the snapshot's brand_key and brand_revision always
+# come from ONE coherent view. A holds its snapshot transaction open while B reassigns the brand; B must wait, never interleave.
+PV=cp05-2026-12-08
+PH=40b3813a1c1416c3a96aa7312869a65822836078479a8fa425c0d3f25e9f8dbc
+CH=$(q <<SQL | tail -1
+$(as $OWNER)
+select public.create_channel('$WS','$HUB','telegram','C5 TG ch','-1005100000001');
+SQL
+)
+q -o /dev/null <<SQL
+$(as $OWNER)
+select public.create_content_profile('$WS','$HUB','brand',null,'c5-acme',null,'C5 acme',false);
+select public.create_content_profile('$WS','$HUB','brand',null,'c5-other',null,'C5 other',false);
+select public.assign_channel_brand('$WS','$HUB','$CH','c5-acme');
+SQL
+(q <<SQL >/tmp/c5_s.out 2>&1; echo $? >/tmp/c5_s.rc) &
+$BOUND
+$(as $OWNER)
+begin;
+select public.create_content_profile_snapshot('$WS','$HUB','$CH','$PV','$PH');
+select pg_sleep(2);
+commit;
+SQL
+PS=$!
+sleep 1
+START=$(date +%s%N)
+set +e
+q <<SQL >/tmp/c5_r.out 2>&1
+$BOUND
+$(as $ADMIN)
+select public.assign_channel_brand('$WS','$HUB','$CH','c5-other');
+SQL
+RR=$?
+set -e
+END=$(date +%s%N)
+wait $PS || true
+[[ "$(cat /tmp/c5_s.rc)" == "0" ]] || fail "snapshot writer failed: $(cat /tmp/c5_s.out)"
+[[ "$RR" == "0" ]] || fail "reassignment failed: $(cat /tmp/c5_r.out)"
+(( (END - START) / 1000000 >= 300 )) || fail "assignment did not wait for the snapshot transaction (not serialised)"
+BAD=$(q -c "select count(*) from public.content_profile_snapshots s left join public.content_profiles p on p.id = s.brand_profile_id where s.channel_id='$CH' and p.brand_key is distinct from s.brand_key")
+[[ "$BAD" == "0" ]] || fail "snapshot brand_key does not match its brand profile ($BAD)"
+SB=$(q -c "select brand_key from public.content_profile_snapshots where channel_id='$CH'")
+[[ "$SB" == "c5-acme" ]] || fail "the snapshot taken before the reassignment must keep the old brand, got $SB"
+CUR=$(q -c "select brand_key from public.channel_brand_assignments where channel_id='$CH'")
+[[ "$CUR" == "c5-other" ]] || fail "reassignment lost: $CUR"
+echo "  ok - brand assignment is serialised with the snapshot writer (coherent brand_key + brand_revision)"

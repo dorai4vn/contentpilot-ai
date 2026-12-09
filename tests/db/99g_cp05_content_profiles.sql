@@ -153,6 +153,10 @@ select pg_temp.check_mode((select count(*) from public.hub_audit_events where hu
 
 -- E. brand, ancestors, archived/ambiguous bindings -----------------------------------------------------------------------------
 select pg_temp.as_user(:'adm_mgr');
+select pg_temp.denied(format('select public.assign_channel_brand(%L,%L,%L,''other'')', :'ws', :'hub_a', :'tg_a'), '22023', 'a brand must have an active brand profile in this HUB (no free-text brand)');
+select pg_temp.as_user(:'owner');
+select public.create_content_profile(:'ws', :'hub_a', 'brand', null, 'other', null, 'Other brand', false) as p_br2 \gset
+select pg_temp.as_user(:'adm_mgr');
 select public.assign_channel_brand(:'ws', :'hub_a', :'tg_a', 'acme');
 select public.assign_channel_brand(:'ws', :'hub_a', :'tg_a', 'other');
 select pg_temp.check_mode((select count(*) from public.channel_brand_assignments where channel_id = :'tg_a') = 1 and (select brand_key from public.channel_brand_assignments where channel_id = :'tg_a') = 'other',
@@ -197,6 +201,75 @@ select pg_temp.as_user(:'owner');
 select public.set_channels_status(:'ws', :'hub_a', array[:'tg_a'::uuid], 'archived');
 select pg_temp.denied(format('select * from public.get_channel_profile_ancestors(%L,%L,%L)', :'ws', :'hub_a', :'tg_a'), 'CP404', 'archived channel: no resolution');
 select public.set_channels_status(:'ws', :'hub_a', array[:'tg_a'::uuid], 'active');
+
+-- J. expected revision: NULL and stale rejected on EVERY revision RPC (direct RPC) ------------------------------------------------
+select public.create_hub(:'ws', 'C05 Hub C', 'c05-hub-c') as hub_c \gset
+select public.create_channel(:'ws', :'hub_c', 'telegram', 'TG C', '-1005000000004') as tg_c \gset
+select pg_temp.denied(format('select public.set_hub_editorial_disabled(%L,%L,null,true)', :'ws', :'hub_c'), '22023', 'NULL expected revision rejected on the initial HUB toggle');
+select pg_temp.check_mode(not exists (select 1 from public.content_profiles where hub_id = :'hub_c'::uuid), 'rejected initial toggle created no HUB profile');
+select pg_temp.denied(format('select public.set_hub_editorial_disabled(%L,%L,5,true)', :'ws', :'hub_c'), '40001', 'stale (non-zero) expected revision rejected on the initial HUB toggle');
+select pg_temp.denied(format('select public.set_hub_editorial_disabled(%L,%L,null,true)', :'ws', :'hub_a'), '22023', 'NULL expected revision rejected on an existing HUB profile');
+select pg_temp.denied(format('select public.set_hub_editorial_disabled(%L,%L,99,true)', :'ws', :'hub_a'), '40001', 'stale expected revision rejected on the HUB toggle');
+select pg_temp.denied(format('select public.set_content_profile_rule_enabled(%L,%L,%L,null,''tone'',false)', :'ws', :'hub_a', :'p_dc'), '22023', 'NULL expected revision rejected: rule enabled');
+select pg_temp.denied(format('select public.set_content_profile_rule_enabled(%L,%L,%L,99,''tone'',false)', :'ws', :'hub_a', :'p_dc'), '40001', 'stale expected revision rejected: rule enabled');
+select pg_temp.denied(format('select public.set_content_profile_rule_mandatory(%L,%L,%L,null,''tone'',true)', :'ws', :'hub_a', :'p_dc'), '22023', 'NULL expected revision rejected: rule mandatory');
+select pg_temp.denied(format('select public.set_content_profile_rule_mandatory(%L,%L,%L,99,''tone'',true)', :'ws', :'hub_a', :'p_dc'), '40001', 'stale expected revision rejected: rule mandatory');
+select pg_temp.denied(format('select public.restore_content_profile_defaults(%L,%L,%L,null)', :'ws', :'hub_a', :'p_dc'), '22023', 'NULL expected revision rejected: restore defaults');
+select pg_temp.denied(format('select public.restore_content_profile_defaults(%L,%L,%L,99)', :'ws', :'hub_a', :'p_dc'), '40001', 'stale expected revision rejected: restore defaults');
+select pg_temp.as_user(:'adm_mgr');
+select pg_temp.denied(format('select public.save_content_profile_revision(%L,%L,%L,null,''{"schema":1,"fields":{}}'')', :'ws', :'hub_a', :'p_dc'), '22023', 'NULL expected revision rejected: save');
+select pg_temp.denied(format('select public.save_content_profile_revision(%L,%L,%L,99,''{"schema":1,"fields":{}}'')', :'ws', :'hub_a', :'p_dc'), '40001', 'stale expected revision rejected: save');
+select pg_temp.check_mode((select current_revision from public.content_profiles where id = :'p_dc') = 1, 'rejected writes created no revision');
+
+-- K. brand assignment: valid target, same HUB, active; Owner-controlled brand rules cannot be bypassed ------------------------------
+select pg_temp.as_user(:'owner');
+select public.create_content_profile(:'ws', :'hub_c', 'brand', null, 'hubc-only', null, 'HUB C brand', false);
+select public.create_content_profile(:'ws', :'hub_a', 'brand', null, 'zeta', null, 'Zeta (archived)', false) as p_zeta \gset
+select public.set_content_profile_status(:'ws', :'hub_a', :'p_zeta', 'archived');
+select pg_temp.as_user(:'adm_mgr');
+select pg_temp.denied(format('select public.assign_channel_brand(%L,%L,%L,''ghost'')', :'ws', :'hub_a', :'tg_a'), '22023', 'nonexistent brand rejected');
+select pg_temp.denied(format('select public.assign_channel_brand(%L,%L,%L,''hubc-only'')', :'ws', :'hub_a', :'tg_a'), '22023', 'brand of ANOTHER HUB rejected (no cross-HUB inheritance)');
+select pg_temp.denied(format('select public.assign_channel_brand(%L,%L,%L,''zeta'')', :'ws', :'hub_a', :'tg_a'), '22023', 'archived brand profile rejected as a target');
+select pg_temp.check_mode((select brand_key from public.channel_brand_assignments where channel_id = :'tg_a') = 'acme', 'rejected assignments left the assignment unchanged');
+-- Owner makes the Acme tone mandatory; the Admin can no longer move the channel away from it, clear it, or archive the brand profile.
+select pg_temp.as_user(:'owner');
+select current_revision as br_rev from public.content_profiles where id = :'p_br' \gset
+select public.set_content_profile_rule_mandatory(:'ws', :'hub_a', :'p_br', :br_rev, 'tone', true);
+select pg_temp.as_user(:'adm_mgr');
+select pg_temp.denied(format('select public.assign_channel_brand(%L,%L,%L,''other'')', :'ws', :'hub_a', :'tg_a'), '42501', 'Admin cannot reassign away from a brand with a mandatory rule');
+select pg_temp.denied(format('select public.assign_channel_brand(%L,%L,%L,null)', :'ws', :'hub_a', :'tg_a'), '42501', 'Admin cannot clear the assignment of a brand with a mandatory rule');
+select pg_temp.denied(format('select public.set_content_profile_status(%L,%L,%L,''archived'')', :'ws', :'hub_a', :'p_br'), '42501', 'Admin cannot archive a profile with a mandatory rule');
+select pg_temp.check_mode((select brand_key from public.channel_brand_assignments where channel_id = :'tg_a') = 'acme', 'assignment still on the mandatory brand');
+select public.assign_channel_brand(:'ws', :'hub_a', :'tg_a', 'acme');
+select pg_temp.check_mode((select brand_key from public.channel_brand_assignments where channel_id = :'tg_a') = 'acme', 'idempotent same-brand assignment is a no-op for the Admin');
+select pg_temp.as_user(:'owner');
+select public.assign_channel_brand(:'ws', :'hub_a', :'tg_a', 'other');
+select pg_temp.check_mode((select brand_key from public.channel_brand_assignments where channel_id = :'tg_a') = 'other', 'Owner may reassign');
+select pg_temp.as_user(:'adm_mgr');
+select public.assign_channel_brand(:'ws', :'hub_a', :'tg_a', 'acme');
+select pg_temp.check_mode((select brand_key from public.channel_brand_assignments where channel_id = :'tg_a') = 'acme', 'Admin may move INTO a brand (leaving an ordinary brand)');
+-- Disabled rule (not only mandatory) also makes archive/restore Owner-only.
+select pg_temp.as_user(:'owner');
+select public.set_content_profile_rule_enabled(:'ws', :'hub_a', :'p_dc', 1, 'tone', false);
+select pg_temp.as_user(:'adm_mgr');
+select pg_temp.denied(format('select public.set_content_profile_status(%L,%L,%L,''archived'')', :'ws', :'hub_a', :'p_dc'), '42501', 'Admin cannot archive a profile with a disabled rule');
+select pg_temp.as_user(:'owner');
+select public.set_content_profile_status(:'ws', :'hub_a', :'p_dc', 'archived');
+select pg_temp.as_user(:'adm_mgr');
+select pg_temp.denied(format('select public.set_content_profile_status(%L,%L,%L,''active'')', :'ws', :'hub_a', :'p_dc'), '42501', 'Admin cannot restore an Owner-archived profile with Owner controls');
+select pg_temp.as_user(:'owner');
+select public.set_content_profile_status(:'ws', :'hub_a', :'p_dc', 'active');
+-- Fail closed: no profile / dangling assignment => same 22023 for preview and snapshot.
+select pg_temp.denied(format('select * from public.get_channel_profile_ancestors(%L,%L,%L)', :'ws', :'hub_c', :'tg_c'), '22023', 'channel with no applicable profile: preview fails closed');
+select pg_temp.denied(format('select public.create_content_profile_snapshot(%L,%L,%L,%L,%L)', :'ws', :'hub_c', :'tg_c', :'pv', :'ph'), '22023', 'channel with no applicable profile: snapshot fails closed');
+reset role;
+insert into public.channel_brand_assignments (workspace_id, hub_id, channel_id, brand_key) values (:'ws', :'hub_a', :'dc_a', 'ghost');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select * from public.get_channel_profile_ancestors(%L,%L,%L)', :'ws', :'hub_a', :'dc_a'), '22023', 'dangling brand assignment: preview fails closed');
+select pg_temp.denied(format('select public.create_content_profile_snapshot(%L,%L,%L,%L,%L)', :'ws', :'hub_a', :'dc_a', :'pv', :'ph'), '22023', 'dangling brand assignment: snapshot fails closed');
+reset role;
+delete from public.channel_brand_assignments where channel_id = :'dc_a';
+set role authenticated; select pg_temp.as_user(:'owner');
 
 -- H. archived HUB denies everybody ---------------------------------------------------------------------------------------------
 select public.archive_hub(:'ws', :'hub_b');

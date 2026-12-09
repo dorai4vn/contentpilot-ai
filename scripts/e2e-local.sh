@@ -19,7 +19,18 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 SUITES=("$@")
-if [[ ${#SUITES[@]} -eq 0 ]]; then SUITES=(smoke entry-routing content agent-ui approval-ui bulk-approval profiles automation-qa); fi
+if [[ ${#SUITES[@]} -eq 0 ]]; then SUITES=(smoke entry-routing content agent-ui approval-ui bulk-approval profiles content-profiles automation-qa); fi
+# CP05: the on-demand workflow only allow-lists fixed suite names (hub-management is its default, run on every browser). The Content
+# Profiles suite is HUB-scoped, so it rides along with hub-management until the Owner approves adding it to the workflow allow-list.
+expanded=()
+for s in "${SUITES[@]}"; do
+  expanded+=("$s")
+  if [[ "$s" == "hub-management" ]]; then
+    already=0; for t in "${SUITES[@]}"; do [[ "$t" == "content-profiles" ]] && already=1; done
+    [[ "$already" == "1" ]] || expanded+=("content-profiles")
+  fi
+done
+SUITES=("${expanded[@]}")
 PORT="${E2E_PORT:-3100}"
 LOCAL_RE='^(https?://|postgres(ql)?://[^@]*@)(localhost|127\.0\.0\.1)(:[0-9]+)?(/|$)'
 

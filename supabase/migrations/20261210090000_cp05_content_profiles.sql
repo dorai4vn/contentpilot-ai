@@ -323,6 +323,17 @@ begin
                   or (p.scope = 'brand' and p.brand_key = v_brand) or (p.scope = 'channel' and p.channel_id = p_channel_id))) then
     raise exception 'Ancestor profile archived' using errcode = '22023';
   end if;
+  -- Fail closed: an assignment must point at an existing ACTIVE brand profile of this HUB (never a dangling/foreign brand) ...
+  if v_brand is not null and not exists (select 1 from public.content_profiles p where (p.workspace_id, p.hub_id) = (p_workspace_id, p_hub_id)
+                                          and p.scope = 'brand' and p.brand_key = v_brand and p.status = 'active') then
+    raise exception 'Invalid brand assignment' using errcode = '22023';
+  end if;
+  -- ... and at least one profile must apply (no profile => no effective policy, never an implicit empty one).
+  if not exists (select 1 from public.content_profiles p where (p.workspace_id, p.hub_id) = (p_workspace_id, p_hub_id) and p.status = 'active'
+                 and (p.scope = 'hub' or (p.scope = 'platform' and p.platform = v_ch.platform)
+                      or (p.scope = 'brand' and p.brand_key = v_brand) or (p.scope = 'channel' and p.channel_id = p_channel_id))) then
+    raise exception 'No profile applies to this channel' using errcode = '22023';
+  end if;
   return query
     select p.scope, p.id, r.revision, r.rules_hash, r.rules, v_ch.platform, v_brand
       from public.content_profiles p
@@ -333,7 +344,21 @@ begin
      order by case p.scope when 'hub' then 1 when 'platform' then 2 when 'brand' then 3 else 4 end;
 end $$;
 
+-- TRUE when the profile's CURRENT revision carries any Owner-controlled editorial state (a mandatory rule, a disabled rule or the HUB
+-- switch). Non-Owners may not archive/restore such a profile nor move a channel away from such a brand (no bypass by status or assignment).
+create function contentpilot_private.profile_has_owner_controls(p_profile_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.content_profiles p
+      join public.content_profile_revisions r on (r.profile_id, r.revision) = (p.id, p.current_revision)
+     where p.id = p_profile_id
+       and (coalesce((r.rules ->> 'editorial_disabled')::boolean, false)
+            or exists (select 1 from jsonb_each(r.rules -> 'fields') f
+                        where coalesce((f.value ->> 'mandatory')::boolean, false) or not coalesce((f.value ->> 'enabled')::boolean, true))))
+$$;
+
 revoke all on function contentpilot_private.sha256_hex(text), contentpilot_private.normalize_profile_rules(jsonb, text),
+  contentpilot_private.profile_has_owner_controls(uuid),
   contentpilot_private.assert_ordinary_edit(jsonb, jsonb), contentpilot_private.default_profile_rules(text, text),
   contentpilot_private.append_profile_revision(uuid, jsonb, text), contentpilot_private.channel_profile_ancestors(uuid, uuid, uuid)
   from public, anon, authenticated, service_role;
@@ -386,10 +411,11 @@ returns integer language plpgsql security definer set search_path = '' as $$
 declare v_p public.content_profiles; v_prev jsonb; v_new jsonb; v_rev integer;
 begin
   perform contentpilot_private.assert_hub_access(p_workspace_id, p_hub_id, 'manager');
+  if p_expected_revision is null then raise exception 'Invalid request' using errcode = '22023'; end if; -- NULL never matches a revision
   select * into v_p from public.content_profiles p where (p.workspace_id, p.hub_id, p.id) = (p_workspace_id, p_hub_id, p_profile_id) for update;
   if not found then raise exception 'Profile not found' using errcode = 'CP404'; end if;
   if v_p.status <> 'active' then raise exception 'Profile archived' using errcode = '22023'; end if;
-  if v_p.current_revision <> p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
+  if v_p.current_revision is distinct from p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
   v_new := contentpilot_private.normalize_profile_rules(p_rules, v_p.scope);
   select r.rules into v_prev from public.content_profile_revisions r where (r.profile_id, r.revision) = (v_p.id, v_p.current_revision);
   if not public.has_workspace_role(p_workspace_id, array['owner']::public.workspace_role[]) then
@@ -411,10 +437,11 @@ begin
     raise exception 'Only the Owner can toggle editorial rules' using errcode = '42501';
   end if;
   perform contentpilot_private.assert_hub_access(p_workspace_id, p_hub_id, 'manager');
+  if p_expected_revision is null then raise exception 'Invalid request' using errcode = '22023'; end if;
   select * into v_p from public.content_profiles p where (p.workspace_id, p.hub_id, p.id) = (p_workspace_id, p_hub_id, p_profile_id) for update;
   if not found then raise exception 'Profile not found' using errcode = 'CP404'; end if;
   if v_p.status <> 'active' then raise exception 'Profile archived' using errcode = '22023'; end if;
-  if v_p.current_revision <> p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
+  if v_p.current_revision is distinct from p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
   select r.rules into v_rules from public.content_profile_revisions r where (r.profile_id, r.revision) = (v_p.id, v_p.current_revision);
   if p_enabled is null or p_field is null or p_field !~ '^[a-z_]{1,32}$' or not (v_rules -> 'fields' ? p_field) then
     raise exception 'Invalid rule' using errcode = '22023';
@@ -437,10 +464,11 @@ begin
     raise exception 'Only the Owner can set mandatory editorial rules' using errcode = '42501';
   end if;
   perform contentpilot_private.assert_hub_access(p_workspace_id, p_hub_id, 'manager');
+  if p_expected_revision is null then raise exception 'Invalid request' using errcode = '22023'; end if;
   select * into v_p from public.content_profiles p where (p.workspace_id, p.hub_id, p.id) = (p_workspace_id, p_hub_id, p_profile_id) for update;
   if not found then raise exception 'Profile not found' using errcode = 'CP404'; end if;
   if v_p.status <> 'active' then raise exception 'Profile archived' using errcode = '22023'; end if;
-  if v_p.current_revision <> p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
+  if v_p.current_revision is distinct from p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
   select r.rules into v_rules from public.content_profile_revisions r where (r.profile_id, r.revision) = (v_p.id, v_p.current_revision);
   if p_mandatory is null or p_field is null or p_field !~ '^[a-z_]{1,32}$' or not (v_rules -> 'fields' ? p_field) then
     raise exception 'Invalid rule' using errcode = '22023';
@@ -464,18 +492,18 @@ begin
     raise exception 'Only the Owner can disable editorial rules' using errcode = '42501';
   end if;
   perform contentpilot_private.assert_hub_access(p_workspace_id, p_hub_id, 'manager');
-  if p_disabled is null then raise exception 'Invalid request' using errcode = '22023'; end if;
+  if p_disabled is null or p_expected_revision is null then raise exception 'Invalid request' using errcode = '22023'; end if;
   perform pg_advisory_xact_lock(hashtextextended('content_profiles:' || p_hub_id, 0));
   select * into v_p from public.content_profiles p where (p.workspace_id, p.hub_id, p.scope) = (p_workspace_id, p_hub_id, 'hub') for update;
   if not found then
-    if p_expected_revision <> 0 then raise exception 'Revision conflict' using errcode = '40001'; end if;
+    if p_expected_revision is distinct from 0 then raise exception 'Revision conflict' using errcode = '40001'; end if;
     insert into public.content_profiles (workspace_id, hub_id, scope, name, created_by)
     values (p_workspace_id, p_hub_id, 'hub', 'HUB profile', (select auth.uid())) returning id into v_id;
     v_rules := contentpilot_private.normalize_profile_rules(jsonb_build_object('schema', 1, 'fields', '{}'::jsonb, 'editorial_disabled', p_disabled), 'hub');
     v_rev := contentpilot_private.append_profile_revision(v_id, v_rules, case when p_disabled then 'editorial_all_off' else 'editorial_all_on' end);
   else
     if v_p.status <> 'active' then raise exception 'Profile archived' using errcode = '22023'; end if;
-    if v_p.current_revision <> p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
+    if v_p.current_revision is distinct from p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
     select r.rules into v_rules from public.content_profile_revisions r where (r.profile_id, r.revision) = (v_p.id, v_p.current_revision);
     if coalesce((v_rules ->> 'editorial_disabled')::boolean, false) = p_disabled then return v_p.current_revision; end if;
     v_rules := jsonb_set(v_rules, array['editorial_disabled'], to_jsonb(p_disabled));
@@ -495,10 +523,11 @@ begin
     raise exception 'Only the Owner can restore defaults' using errcode = '42501';
   end if;
   perform contentpilot_private.assert_hub_access(p_workspace_id, p_hub_id, 'manager');
+  if p_expected_revision is null then raise exception 'Invalid request' using errcode = '22023'; end if;
   select * into v_p from public.content_profiles p where (p.workspace_id, p.hub_id, p.id) = (p_workspace_id, p_hub_id, p_profile_id) for update;
   if not found then raise exception 'Profile not found' using errcode = 'CP404'; end if;
   if v_p.status <> 'active' then raise exception 'Profile archived' using errcode = '22023'; end if;
-  if v_p.current_revision <> p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
+  if v_p.current_revision is distinct from p_expected_revision then raise exception 'Revision conflict' using errcode = '40001'; end if;
   v_rules := contentpilot_private.normalize_profile_rules(
     contentpilot_private.default_profile_rules(v_p.scope, case when v_p.scope = 'platform' then v_p.platform end), v_p.scope);
   v_rev := contentpilot_private.append_profile_revision(v_p.id, v_rules, 'restore_defaults');
@@ -520,6 +549,10 @@ begin
     raise exception 'Only the Owner can change the HUB profile' using errcode = '42501';
   end if;
   if v_p.status = p_status then return; end if;
+  -- Archive/restore must not be a way around Owner controls: a profile with a mandatory/disabled rule is Owner-managed.
+  if not public.has_workspace_role(p_workspace_id, array['owner']::public.workspace_role[]) and contentpilot_private.profile_has_owner_controls(v_p.id) then
+    raise exception 'Owner-controlled change' using errcode = '42501';
+  end if;
   update public.content_profiles set status = p_status where id = v_p.id;
   perform contentpilot_private.audit_hub(p_workspace_id, p_hub_id, 'profile_' || p_status, v_p.id, null);
 end $$;
@@ -527,17 +560,37 @@ end $$;
 -- Explicit brand assignment of ONE channel (p_brand_key null = unassign). Never inferred from groups.
 create function public.assign_channel_brand(p_workspace_id uuid, p_hub_id uuid, p_channel_id uuid, p_brand_key text)
 returns void language plpgsql security definer set search_path = '' as $$
+declare v_old text; v_old_profile uuid; v_new_profile uuid; v_owner boolean;
 begin
   perform contentpilot_private.assert_hub_access(p_workspace_id, p_hub_id, 'manager');
   if not exists (select 1 from public.social_channels c where (c.workspace_id, c.hub_id, c.id) = (p_workspace_id, p_hub_id, p_channel_id) and c.status = 'active') then
     raise exception 'Channel not found' using errcode = 'CP404';
   end if;
+  if p_brand_key is not null and p_brand_key !~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$' then raise exception 'Invalid brand' using errcode = '22023'; end if;
+  -- Serialised with the snapshot writer (same per-channel lock): a snapshot never sees a half-changed assignment.
+  perform pg_advisory_xact_lock(hashtextextended('content_profile_snapshots:' || p_channel_id, 0));
+  v_owner := public.has_workspace_role(p_workspace_id, array['owner']::public.workspace_role[]);
+  select a.brand_key into v_old from public.channel_brand_assignments a where a.channel_id = p_channel_id and (a.workspace_id, a.hub_id) = (p_workspace_id, p_hub_id);
+  if v_old is not distinct from p_brand_key then return; end if; -- no-op
+  -- Target must be an existing ACTIVE brand profile of THIS HUB: brands are defined by their profile, never free text.
+  if p_brand_key is not null then
+    select p.id into v_new_profile from public.content_profiles p
+     where (p.workspace_id, p.hub_id, p.scope, p.brand_key) = (p_workspace_id, p_hub_id, 'brand', p_brand_key) and p.status = 'active';
+    if v_new_profile is null then raise exception 'Invalid brand' using errcode = '22023'; end if;
+  end if;
+  -- Leaving a brand whose profile carries Owner-controlled rules (mandatory/disabled) is Owner-only (covers reassign and unassign).
+  if v_old is not null and not v_owner then
+    select p.id into v_old_profile from public.content_profiles p
+     where (p.workspace_id, p.hub_id, p.scope, p.brand_key) = (p_workspace_id, p_hub_id, 'brand', v_old);
+    if v_old_profile is not null and contentpilot_private.profile_has_owner_controls(v_old_profile) then
+      raise exception 'Owner-controlled change' using errcode = '42501';
+    end if;
+  end if;
   if p_brand_key is null then
     delete from public.channel_brand_assignments a where a.channel_id = p_channel_id and (a.workspace_id, a.hub_id) = (p_workspace_id, p_hub_id);
-    if found then perform contentpilot_private.audit_hub(p_workspace_id, p_hub_id, 'brand_clear', p_channel_id, null); end if;
+    perform contentpilot_private.audit_hub(p_workspace_id, p_hub_id, 'brand_clear', p_channel_id, null);
     return;
   end if;
-  if p_brand_key !~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$' then raise exception 'Invalid brand' using errcode = '22023'; end if;
   insert into public.channel_brand_assignments (workspace_id, hub_id, channel_id, brand_key, assigned_by)
   values (p_workspace_id, p_hub_id, p_channel_id, p_brand_key, (select auth.uid()))
   on conflict (channel_id) do update set brand_key = excluded.brand_key, assigned_by = excluded.assigned_by;
@@ -574,7 +627,8 @@ begin
     v_seed := v_seed || '|' || a.o_scope || ':' || a.o_profile_id || ':' || a.o_revision || ':' || a.o_rules_hash;
   end loop;
   if v_ids = array[null, null, null, null]::uuid[] then raise exception 'No profile applies to this channel' using errcode = '22023'; end if;
-  select ba.brand_key into v_brand from public.channel_brand_assignments ba where ba.channel_id = p_channel_id;
+  -- The brand comes ONLY from the ancestor rows above (one coherent read under the per-channel lock that assign_channel_brand also
+  -- takes): brand_key and brand_revision can never come from different assignments.
   v_hash := contentpilot_private.sha256_hex(v_seed || '|brand:' || coalesce(v_brand, ''));
   select s.id into v_id from public.content_profile_snapshots s where (s.workspace_id, s.hub_id, s.ancestry_hash) = (p_workspace_id, p_hub_id, v_hash);
   if found then return v_id; end if;

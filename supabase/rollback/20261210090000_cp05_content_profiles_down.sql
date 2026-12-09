@@ -18,6 +18,7 @@ drop table if exists public.content_profiles;
 drop table if exists public.channel_brand_assignments;
 drop table if exists public.content_policy_versions;
 drop function if exists contentpilot_private.channel_profile_ancestors(uuid, uuid, uuid);
+drop function if exists contentpilot_private.profile_has_owner_controls(uuid);
 drop function if exists contentpilot_private.append_profile_revision(uuid, jsonb, text);
 drop function if exists contentpilot_private.default_profile_rules(text, text);
 drop function if exists contentpilot_private.assert_ordinary_edit(jsonb, jsonb);
