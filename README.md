@@ -1,161 +1,138 @@
-**Thông tin về webapp ContentPilot AI**
+# ContentPilot AI
 
-ContentPilot AI là ứng dụng quản lý nội dung tích hợp AI Agent, cho phép người dùng đăng nhập, quản lý dự án và bài viết trong workspace, giao nhiệm vụ thao tác dữ liệu thật cho AI và kiểm soát hành động xuất bản bằng cơ chế Human Approval (con người phê duyệt).
-Trạng thái (**lịch sử học thuật**): M1–M4 là phạm vi bài tập Capstone, đã được triển khai và kiểm thử trên Production tại thời điểm nộp bài (xem mục 4, ghi chú lịch sử). M5 (khung đồ án "Publisher" Telegram/Discord/Facebook/Instagram) **không nằm trong bài nộp M1–M4**; phần xuất bản ngoài hiện có trong `main` đến từ Football News Control Center FN01–FN12 (adapter Telegram/Discord/Facebook trong `src/lib/publishing/adapters/social.ts`), không phải một M5 hoàn chỉnh. Xem phần tiếp theo.
+**One RSS Story. N Channels. N Complete Posts. Fully Automated.**
 
-Football News Control Center (tin bóng đá từ RSS, chấm điểm, chống trùng sự kiện, chế độ tự động Off/Semi/Auto, bằng chứng ảnh, Automation Live Monitor) là hướng phát triển chính của sản phẩm. **Trạng thái đã mã hóa trong `main` (base CP00 `456d618`, FN12 — PR #58):** worker RSS, chấm điểm `sports-v2`, chống trùng ngữ nghĩa (FN05), ba chế độ Off/Semi/Auto (FN08), cadence cấu hình được (FN09), retention lịch sử (FN10), gate bằng chứng ảnh RSS (FN11/IPL) và Live Monitor + analytics (FN12). Báo cáo Owner ghi FN12 **Production READY**; trạng thái migration/ENV/mode trên Production hiện tại là **không thể xác minh từ repository** và README này không khẳng định từng migration. Thiếu cấu hình thì mặc định **Off**; **Semi** yêu cầu Human Approval đúng phiên bản; **Auto** (FN08, bền vững, không hết hạn cho tới khi đổi chế độ) gửi bản đạt điều kiện không cần duyệt thủ công nhưng chỉ tới **một đích Telegram** và chịu hạn mức ngày/lượt quét; cửa sổ Auto tạm thời có thời hạn (`ends_at`) chỉ là cơ chế cũ (legacy). Mọi chế độ đều bị chặn khi Off/Emergency Stop. Phân biệt: *kiểm chứng lúc phát hành FN12* là báo cáo lịch sử của Owner [H]; *trạng thái Production hiện tại* **chưa được xác minh** trong repo này. Vẫn chưa có kiểm chứng giấy phép ảnh hay fact-check độc lập (ngoài phạm vi).
+Nền tảng quản lý, biên tập và tự động hóa nội dung với AI, hướng đến vận hành nhiều kênh xuất bản từ một nguồn tin, có kiểm soát chất lượng, phân quyền và Human Approval.
 
-**ContentPilot AI 2.0 — One RSS Story. N Channels. N Complete Posts. Fully Automated.** Lộ trình CP00–CP10 đã được Owner duyệt (chỉ là hướng phát triển, **chưa triển khai**; CP00 chỉ là tài liệu): xem [`docs/product/`](docs/product/).
+[Ứng dụng Production](https://contentpilot-social.vercel.app) · [Roadmap](docs/product/PRODUCT_ROADMAP.md) · [Design System](docs/product/DESIGN_SYSTEM.md) · [GitHub Actions](https://github.com/dorai4vn/contentpilot-ai/actions)
 
-- Ứng dụng trực tuyến: https://contentpilot-social.vercel.app
-- Mã nguồn: https://github.com/dorai4vn/contentpilot-ai
-- Công nghệ: Next.js 16 (App Router, TypeScript, Tailwind CSS 4), Supabase (PostgreSQL, Authentication, Row Level Security), Vercel, Vitest và GitHub Actions.
-- 
-**1. Mục tiêu dự án**
-  
-ContentPilot AI minh họa cách xây dựng một ứng dụng AI Agent không chỉ trả lời hội thoại mà còn có thể thao tác với dữ liệu thực trong hệ thống. Các thao tác quan trọng được bảo vệ bằng xác thực người dùng, phân quyền theo workspace và quy trình yêu cầu phê duyệt.
+> Khẩu hiệu trên là định hướng ContentPilot AI 2.0, không phải tuyên bố rằng pipeline xuất bản đa kênh hoàn chỉnh đã hoạt động.
 
-**2. Tiến độ triển khai**
-  
-Giai đoạn	Chức năng	Trạng thái
-- M1: Nền tảng	Đăng nhập/đăng ký, workspace, PostgreSQL, phân quyền RLS, API kiểm tra hệ thống	✅ Hoàn thành
-- M2: Quản lý nội dung	Quản lý dự án, bài viết và các phiên bản nội dung	✅ Hoàn thành
-- M3: AI Agent	AI đọc, tạo và cập nhật dữ liệu thật; ghi nhật ký hoạt động	✅ Hoàn thành
-- M4: Human Approval	Tạo yêu cầu xuất bản, phê duyệt bởi Owner/Admin, chặn AI tự duyệt, ghi nhận kết quả	✅ Hoàn thành, đã kiểm thử trên Production
-- M5: Xuất bản ra nền tảng ngoài (khung đồ án)	Telegram/Discord/Facebook/Instagram Publisher	📌 Ngoài phạm vi bài Capstone 2 (lịch sử); một phần khả năng xuất bản Telegram/Discord/Facebook đã có trong `main` qua FN (không phải M5 hoàn chỉnh; Instagram chưa có)
-- Football News Control Center FN01–FN12 (RSS thể thao, chấm điểm, Off/Semi/Auto, Live Monitor)	Có trong `main` (FN12, PR #58); Owner báo Production READY cho FN12; chưa có xác nhận độc lập trong repo về từng lần gửi ngoài thật	✅ Đã merge; trạng thái Production = theo báo cáo Owner
-- ContentPilot AI 2.0 (CP00–CP10)	Reset sản phẩm & kiến trúc đa kênh: CP00 docs, CP01 Control Center, CP02 Newsroom, CP03 HUB, CP04 Kênh & nhóm, CP05 Profile, CP06 Variant & ảnh dùng chung, CP07 Queue & worker, CP08 Auto Post đa kênh, CP09 Analytics, CP10 Scale/Hardening	📌 Lộ trình đã duyệt, chưa triển khai (CP00 chỉ tài liệu)
-- FN05: Khử trùng sự kiện theo ngữ nghĩa	Danh tính sự kiện, bằng chứng, chỉ duyệt thủ công cho ca không chắc chắn	✅ Đã merge và triển khai (Owner xác nhận); ⏳ chưa có bằng chứng kiểm chứng trên bài báo thật
+## Sản phẩm
 
+| Khu vực | Chức năng |
+| --- | --- |
+| Tổng quan | Theo dõi hoạt động và dữ liệu vận hành trong workspace. |
+| Social Automation | Newsroom, nguồn RSS, chấm điểm, chống trùng sự kiện, Auto Post và Bài chờ duyệt. |
+| Content Studio | Quản lý dự án, bài viết, phiên bản và AI Agent thực hiện READ / CREATE / UPDATE trên dữ liệu thật. |
+| Control Center | Quản lý HUB, kết nối kênh và thiết lập Content Profiles theo phạm vi được cấp quyền. |
 
-**3. Các chức năng chính**
+Tên và nhóm điều hướng trên thể hiện định hướng UI đã duyệt tại [#107](https://github.com/dorai4vn/contentpilot-ai/issues/107). Bản hotfix chuẩn hóa sidebar và ModuleHeader đang được nghiệm thu riêng tại [PR #108](https://github.com/dorai4vn/contentpilot-ai/pull/108), chưa merge ở thời điểm cập nhật này.
 
-3.1. Xác thực và workspace
-- Đăng ký, đăng nhập, đăng xuất qua Supabase Auth.
-- Mỗi người dùng làm việc trong workspace và được phân quyền Owner, Admin hoặc Member.
-- PostgreSQL và Row Level Security (RLS) giới hạn truy cập dữ liệu theo quyền thành viên.
-- Tài khoản không có quyền không được xem hoặc thao tác dữ liệu của workspace khác.
+Content Studio và AI Agent hiện giữ nguyên phạm vi nghiệp vụ. Hướng phát triển sau này là biên tập thủ công từng bài từ nguồn người dùng cung cấp, AI hỗ trợ viết lại và xuất bản có kiểm soát; chưa phải tính năng xuất bản đa kênh hoàn chỉnh.
 
-3.2. Quản lý nội dung
-- Tạo và quản lý dự án nội dung.
-- Tạo, xem và chỉnh sửa bài viết.
-- Lưu các phiên bản nội dung và theo dõi lịch sử thay đổi.
+## Tiến độ ContentPilot AI 2.0
 
-3.3. AI Agent thao tác dữ liệu thật
-- AI Agent có khả năng thực hiện các thao tác với dữ liệu ứng dụng:
-- Nhóm thao tác	Ý nghĩa	Ví dụ kiểm thử
-- READ	Đọc dữ liệu được phép truy cập	Yêu cầu AI liệt kê dự án hoặc bài viết hiện có
-- CREATE	Tạo bản ghi trong database	Yêu cầu AI tạo bài viết nháp mới
-- UPDATE	Cập nhật bản ghi có sẵn	Yêu cầu AI sửa nội dung một bài viết
+Snapshot repository ngày 10/12/2026, baseline main `61d72f0`.
 
+| Milestone | Phạm vi | Trạng thái |
+| --- | --- | --- |
+| CP00 | Product reset, kiến trúc và tiêu chuẩn QC | Đã merge tài liệu |
+| CP01 | Unified Control Center | Đã triển khai trong main |
+| CP02 | Newsroom | Đã triển khai trong main |
+| CP03 | Settings & HUB Management | Đã triển khai trong main |
+| CP04 | Social Channels & Groups | Đã triển khai trong main |
+| CP04.1 | Dynamic Channel Integration & UX Refinement | Đã triển khai; chưa cutover kênh Telegram test |
+| CP05 | Platform Intelligence & Content Profiles | Đã triển khai trong main; UX hotfix #107 đang nghiệm thu |
+| CP06 | Content Variant Engine & Shared Images | Roadmap |
+| CP07 | Publishing Queue & Delivery Workers | Roadmap |
+| CP08 | Multi-Channel Auto Post | Roadmap |
+| CP09 | Multi-Channel Analytics | Roadmap |
+| CP10 | Scale Testing & Production Hardening | Roadmap |
 
-Các thao tác được thực hiện thông qua backend và cơ chế phân quyền của ứng dụng, không chỉ là nội dung trả lời giả lập. Hoạt động của Agent được ghi nhật ký để có thể kiểm tra.
+Hotfix #107, commit `c84845d`: [CI PASS](https://github.com/dorai4vn/contentpilot-ai/actions/runs/48385626419), [HUB Management và Content Profiles E2E PASS trên Chromium, Firefox, WebKit](https://github.com/dorai4vn/contentpilot-ai/actions/runs/48388612263). Visual acceptance chưa hoàn tất; QC chuyên sâu Auto Post được hoãn đến đợt tổng thể. Không suy diễn trạng thái Production từ CI hoặc E2E.
 
-**4. Human Approval — Phê duyệt trước khi xuất bản**
+## Cách hệ thống hoạt động
 
-Quy trình:
-- Người dùng hoặc AI Agent tạo yêu cầu xuất bản cho bài viết.
-- Yêu cầu ở trạng thái Pending; bài viết chưa được xuất bản.
-- Owner/Admin xem nội dung và chủ động Approve hoặc Reject.
-- Với điểm xuất bản Internal, khi được phê duyệt, hệ thống ghi nhận bài viết đã xuất bản và tạo kết quả giao nội dung tương ứng.
+### Social Automation
 
-**5. Log và history để kiểm tra.**
+- Newsroom: nguồn RSS thể thao, danh sách tin, điểm và bằng chứng, chống trùng, trạng thái xuất bản.
+- Off: mặc định khi thiếu cấu hình; Emergency Stop đưa chế độ về Off.
+- Semi: tạo nội dung để con người duyệt đúng phiên bản và đích xuất bản.
+- Auto: cơ chế FN08 hiện hữu cho một đích Telegram, chịu các điều kiện an toàn và hạn mức; không đồng nghĩa fanout đa kênh.
+- CP04.1 hỗ trợ cấu hình đích Telegram động; đường legacy và dynamic loại trừ nhau, chuyển đổi cần Owner cho phép khi Off.
+- Adapter Telegram, Discord và Facebook hiện hữu; khả năng kết nối hoặc adapter không chứng minh tất cả nền tảng đã được phép gửi thật. Instagram chưa được triển khai.
 
-Giới hạn quan trọng: AI Agent được phép đề xuất hoặc tạo yêu cầu xuất bản, nhưng không được tự phê duyệt (vẫn đúng). *Lịch sử:* phạm vi M1–M4 khi nộp bài chỉ xuất bản nội bộ. *Hiện tại trong `main`:* Football News Control Center có adapter Telegram/Discord/Facebook; chế độ Semi gửi qua Human Approval đúng phiên bản + đích; chế độ Auto là ngoại lệ có chủ đích đã được Owner duyệt (FN08), mặc định Off (xem mục 10).
+Chi tiết: [Sports News Architecture](docs/architecture/sports-news.md) · [Auto Post Cadence](docs/ops/auto-post-cadence.md) · [CP04.1](docs/architecture/CP04_1_DYNAMIC_CHANNEL_DESIGN.md).
 
-**4. Kết quả kiểm thử Production (ghi chú lịch sử — M1–M4 tại thời điểm nộp bài; không phải xác minh của hiện tại)**
+### Content Profiles
 
-Các bước sau đã được thực hiện trên website thật vào thời điểm đó:
-- ✅ Triển khai đủ bốn migration của M4 và xác minh các bảng/ràng buộc cần thiết.
-- ✅ Vercel Production triển khai thành công; đăng nhập hoạt động.
-- ✅ Tạo yêu cầu xuất bản và thấy trạng thái Pending.
-- ✅ Owner phê duyệt; yêu cầu chuyển Approved, bài viết chuyển Published.
-- ✅ Bản ghi giao nội dung có trạng thái Succeeded; có sự kiện audit.
-- ✅ AI Agent tự tạo được yêu cầu xuất bản Pending.
-- ✅ Thử yêu cầu AI tự phê duyệt: hệ thống chặn thành công.
-Đây là kết quả kiểm thử đã thực hiện cho bản triển khai hiện tại; không phải cam kết mọi tình huống hay mọi tài khoản đều đã được kiểm thử.
+Kế thừa **HUB → Platform → Brand → Channel**. Editorial rules có revision, có thể tùy chỉnh theo quyền; Owner có quyền đặt mandatory, tắt quy tắc editorial hoặc khôi phục mặc định. System rules thuộc code, không thể tắt qua cấu hình editorial.
 
-**5. Hướng dẫn thầy Phong đẹp trai check in webapp**
+Xem [CP05 Architecture](docs/architecture/CP05_PLATFORM_INTELLIGENCE_AND_CONTENT_PROFILES.md). Quy tắc chưa xác minh được đánh dấu [U]; không tuyên bố tuân thủ tuyệt đối mọi chính sách nền tảng.
 
-Bước 1 — Truy cập ứng dụng: Vào trình duyệt mở https://contentpilot-social.vercel.app
+### Human Approval
 
-Bước 2 — Đăng nhập: sử dụng tài khoản demo do người nộp bài cung cấp riêng. Không đưa mật khẩu, API key hoặc token vào README công khai. Nếu được phép tự đăng ký, có thể tạo tài khoản mới; tài khoản mới không mặc nhiên có quyền vào workspace demo.
+AI có thể tạo yêu cầu xuất bản nhưng không tự phê duyệt. Owner/Admin có quyền duyệt theo phạm vi backend, đúng phiên bản và đích. Auto Post là ngoại lệ được thiết kế riêng, không phải quyền tự duyệt của Agent.
 
-Bước 3 — Kiểm tra dữ liệu: mở workspace, xem dự án và các bài viết.
+## Kiến trúc
 
-Bước 4 — Thử AI Agent: lần lượt yêu cầu Agent liệt kê bài viết (READ), tạo bản nháp (CREATE) và cập nhật bản nháp đó (UPDATE). Kiểm tra dữ liệu thay đổi thực tế sau khi tải lại trang.
+```text
+Next.js App Router
+  ├─ Workspace / HUB / Content Studio / Social Automation
+  ├─ Server Actions & API
+  └─ AI Agent / RSS processing / Publishing adapters
+                    │
+                    ▼
+        Supabase Auth + PostgreSQL + RLS
+        Content / Profiles / Requests / Audit
+```
 
-Bước 5 — Thử Human Approval: yêu cầu Agent tạo yêu cầu xuất bản cho một bản nháp, xác nhận trạng thái Pending. Thử yêu cầu Agent tự phê duyệt để quan sát cơ chế từ chối.
+Stack: **Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · Supabase · OpenAI SDK · Vercel · Vitest · Playwright · GitHub Actions**.
 
-Bước 6 — Duyệt bằng con người: đăng nhập tài khoản Owner/Admin được cấp quyền, mở yêu cầu đang chờ và bấm Approve. Xác nhận bài viết được xuất bản nội bộ và sự kiện được ghi nhận.
-Lưu ý: Quyền Owner/Admin là bắt buộc để duyệt yêu cầu. Nên chuẩn bị tài khoản demo có sẵn workspace, ít nhất một bài viết nháp và quyền phù hợp. Không dùng dữ liệu cá nhân hay kênh xuất bản thật để demo.
+Kiến trúc đích CP06–CP08 tách canonical story, content variants, shared image asset, approval và delivery jobs. Đây là thiết kế roadmap, không mô tả pipeline đa kênh đã hoàn thiện.
 
-**6. Kiến trúc và bảo mật**
+## Phát triển cục bộ
 
-Người dùng / AI Agent
-         │
-         ▼
-Next.js (giao diện + server actions/API)
-         │
-         ▼
-Supabase Auth + PostgreSQL + RLS
-         │
-         ├── Workspace / Projects / Posts / Versions
-         ├── Agent Actions (nhật ký thao tác)
-         └── Publish Requests (Pending)
-                      │
-                      ▼
-               Owner/Admin duyệt
-                      │
-                      ▼
-             Internal Delivery + Audit
-Nguyên tắc bảo mật: xác thực người dùng ở backend; RLS theo workspace; các hành động nhạy cảm được kiểm soát bằng quyền Owner/Admin; AI không thể vượt qua bước phê duyệt; không lưu Supabase service-role key trong mã nguồn hoặc README.
+Yêu cầu Node.js 24.x, npm, Supabase thử nghiệm (Docker nếu dùng Supabase Local).
 
-**7. Chạy ứng dụng ở môi trường phát triển**
-
-Yêu cầu: Node.js 24.x (`engines` trong `package.json`, xem `.nvmrc`), npm và dự án Supabase (hoặc Docker để dùng Supabase Local).
-npm install
+```bash
+npm ci
 cp .env.example .env.local
-
-Điền các biến môi trường phù hợp trong .env.local
+# Cấu hình biến môi trường thử nghiệm theo .env.example
 npm run dev
+```
 
-Mở http://localhost:3000. Để dựng schema database, áp dụng các file SQL trong supabase/migrations/ theo thứ tự tên file trên database thử nghiệm. Không chạy migration tùy tiện trên Production.
+Mở http://localhost:3000. Schema được quản lý tại `supabase/migrations/`. Không chạy migration tùy tiện trên Production; không commit secret hoặc `.env.local`.
 
-Các biến môi trường cần thiết và cách cấu hình chi tiết được mô tả trong .env.example và mã nguồn. Không commit .env.local hay secret lên GitHub.
+## Kiểm thử
 
-**8. Kiểm thử và chất lượng**
+| Lệnh | Mục đích |
+| --- | --- |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | TypeScript |
+| `npm test` | Unit tests |
+| `npm run build` | Build |
+| `npm run check` | Lint + typecheck + unit + build |
+| `npm run test:db` | Migration và RLS trên DB tạm |
+| `BASE_URL=… npm run test:e2e` | Browser smoke test |
+| `npm run test:e2e:local -- hub-management` | Bộ E2E HUB và Content Profiles trong môi trường thử nghiệm |
 
-Lệnh	Mục đích
-- npm run lint	Kiểm tra quy tắc ESLint
-- npm run typecheck	Kiểm tra kiểu TypeScript
-- npm test	Chạy unit test
-- npm run build	Build bản Production
-- npm run check	Chạy bộ kiểm tra tổng hợp
-- npm run test:db	Kiểm tra migration và bảo mật database trên môi trường thử nghiệm
-- BASE_URL=... npm run test:e2e	Kiểm thử giao diện theo cấu hình của dự án
+GitHub Actions: [CI](.github/workflows/ci.yml) · [E2E on demand](.github/workflows/e2e-on-demand.yml). Owner có thể gắn lại label `e2e-on-demand` để chạy suite hub-management trên ba trình duyệt cho đúng head PR. Các suite khác tuân theo tham số workflow. CI/E2E không thay thế nghiệm thu UI hoặc kiểm chứng Production.
 
+## Triển khai và an toàn
 
-Workflow CI được lưu trong .github/workflows/. Cần cấu hình môi trường thử nghiệm và các biến phù hợp trước khi chạy các bài kiểm thử tích hợp.
+- Production: https://contentpilot-social.vercel.app — [health endpoint](https://contentpilot-social.vercel.app/api/health).
+- Theo cấu hình Vercel quan sát tại thời điểm cập nhật, `main` và `preview/*` được phép build; branch Claude mặc định bị Ignored Build Step bỏ qua.
+- Preview nghiệm thu phải trỏ đúng commit đã kiểm thử và được xác nhận READY; không dùng branch Preview để gửi thật hoặc chạy migration Production.
+- Merge, triển khai Production, cutover, migration và gửi ngoài thật cần Owner phê duyệt theo phạm vi tương ứng.
+- Backend kiểm tra quyền workspace/HUB; RLS, validation, audit và quản lý credential an toàn. Không dùng service-role để vượt quyền người dùng.
+- Không khẳng định trạng thái migration, ENV, chế độ Auto hoặc khả năng giao hàng thật trên Production nếu chưa kiểm chứng.
 
-**9. Triển khai**
+## Tài liệu
 
-Ứng dụng được triển khai bằng Vercel và sử dụng Supabase làm backend xác thực và database. Theo ghi nhận lịch sử, Production đã có M1–M4; FN12 được Owner báo Production READY; trạng thái Production hiện tại (migration, ENV, chế độ) **chưa được xác minh** từ repository.
-- Website: https://contentpilot-social.vercel.app
-- API kiểm tra hệ thống: https://contentpilot-social.vercel.app/api/health
-- GitHub: https://github.com/dorai4vn/contentpilot-ai
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Product Requirements](docs/product/PRODUCT_REQUIREMENTS.md) | Yêu cầu và tiêu chí nghiệm thu |
+| [Product Roadmap](docs/product/PRODUCT_ROADMAP.md) | CP00–CP10 |
+| [System Architecture](docs/product/SYSTEM_ARCHITECTURE.md) | Data model và kiến trúc đích |
+| [Design System](docs/product/DESIGN_SYSTEM.md) | UI tokens và component |
+| [Quality Standards](docs/product/QUALITY_STANDARDS.md) | QC và release gates |
+| [Scaling Strategy](docs/product/SCALING_STRATEGY.md) | Mục tiêu tải, chi phí và benchmark |
+| [CP00 Audit](docs/product/CP00_AUDIT_AND_DECISIONS.md) | Audit và quyết định kiến trúc |
 
-**10. Hướng phát triển tiếp theo**
-Tính năng thử nghiệm RSS thể thao và xuất bản sau khi duyệt được mô tả trong [Tin thể thao từ RSS](docs/architecture/sports-news.md). Tóm tắt theo code hiện tại (chưa phải kết quả Production):
+## Lịch sử dự án
 
-- Mỗi lượt chỉ xét bài xuất bản cùng ngày Asia/Dubai (bài có timestamp tương lai bị loại); mốc 48 giờ chỉ dùng làm lịch sử chống trùng.
-- Điểm 0–10 theo barem `sports-v2` mặc định 30/25/25/20 (độ phổ biến / tầm quan trọng / độ mới / engagement), ngưỡng mặc định 8, cấu hình riêng theo workspace/dự án; quyết định cũ không bị chấm lại âm thầm khi đổi cấu hình.
-- Mỗi lượt quét chọn tối đa số bài phân biệt cấu hình được (Posts per Scan mặc định 2, 1–10; `SPORTS_NEWS_OUTPUT_PER_SCAN = 2`; ngân sách ứng viên đánh giá `SPORTS_NEWS_DRAFT_CALL_BUDGET = 10` tách riêng); hạn mức ngày (Asia/Dubai) cấu hình được, mặc định 20 (1–120); chu kỳ quét 2–24 giờ. Xem `docs/ops/auto-post-cadence.md`.
-- Giới hạn hiện tại (đã kiểm chứng trong mã): một workspace/dự án cho mỗi deployment worker, tối đa 12 token kênh trong ENV (`SPORTS_NEWS_SOCIAL_TOKENS`), Auto Post chỉ một đích Telegram. Đa kênh là mục tiêu CP04–CP08, **chưa có**. Năng lực giao tối đa theo mã chỉ là cận lý thuyết (xem `docs/product/SCALING_STRATEGY.md`), không phải số đo.
-- Ba chế độ theo dự án: **Off** (mặc định khi thiếu cấu hình, dừng khẩn cấp → Off), **Semi** (tự động đến bản nháp, duyệt đúng phiên bản trước khi gửi), **Auto** (FN08 bền vững: không hết hạn, hiệu lực đến khi đổi chế độ hoặc dừng khẩn cấp; cửa sổ tạm thời có `ends_at` là cơ chế legacy tách biệt; tin `unresolved_identity`/`uncertain_facts`/`follow_up`/`reconsidered` không cần duyệt thủ công, bản trùng đã xác nhận vẫn bị chặn).
-- Chế độ test có giới hạn riêng và không bao giờ vào Auto.
-- Chưa có xác nhận độc lập về việc gửi thật ra kênh ngoài hay kiểm chứng giấy phép ảnh; module kiểm chứng giấy phép ảnh và kiểm chứng sự thật của tin nằm ngoài phạm vi.
+ContentPilot AI khởi đầu từ Capstone M1–M4 (Auth/RLS, quản lý nội dung, AI Agent, Human Approval); các kiểm thử Production của bài nộp là kết quả lịch sử, không phải xác minh hiện tại. M5 Publisher ban đầu nằm ngoài phạm vi bài nộp; các adapter xuất bản ngoài sau đó được phát triển qua Football News Control Center FN01–FN12. Owner từng xác nhận FN12 Production READY. ContentPilot AI 2.0 tiếp nối nền tảng này, phát triển theo từng milestone có QC và phê duyệt riêng.
 
-Tài liệu định hướng 2.0 (CP00): [Yêu cầu sản phẩm](docs/product/PRODUCT_REQUIREMENTS.md) · [Roadmap CP00–CP10](docs/product/PRODUCT_ROADMAP.md) · [Kiến trúc](docs/product/SYSTEM_ARCHITECTURE.md) · [Design System](docs/product/DESIGN_SYSTEM.md) · [Scaling](docs/product/SCALING_STRATEGY.md) · [Chất lượng](docs/product/QUALITY_STANDARDS.md) · [Báo cáo audit](docs/product/CP00_AUDIT_AND_DECISIONS.md). Content Studio và AI Agent được đóng băng.
-
-M5 (ghi chú lịch sử, kế hoạch đồ án gốc) — Telegram/Discord/Facebook/Instagram Publisher: thêm điểm xuất bản bên ngoài, lưu thông tin kết nối an toàn, worker xử lý hàng đợi, retry có kiểm soát, chống gửi trùng ở mức khả thi và nhật ký lỗi. Trong phạm vi bài M1–M4, mọi gửi ra ngoài đi qua Human Approval; ngoại lệ hiện có duy nhất ở `main` là chế độ Auto của Football News (mục trên), M5 không mở rộng ngoại lệ này. Đa kênh/hàng đợi bền vững thật sự được định hướng ở CP04–CP08. Do bận đi kiếm tiền nên M5 tạm thời chưa thể triển khai trong phiên bản nộp bài này. Có thời gian em sẽ phát triển tiếp.
+README mô tả sản phẩm và phạm vi đã xác minh; lịch sử chi tiết của README cũ vẫn nằm trong Git history.
