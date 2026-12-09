@@ -56,3 +56,20 @@ data (M3), and risky agent actions gated by human approval or restricted permiss
 - M1 (done): foundation. M2: content data model. M3: AI agent tools (READ/CREATE/UPDATE).
   M4: approval workflow for risky actions. Do not start a later milestone's features early.
 - Do not claim deployment works until the live URL has been tested (`/api/health` + e2e smoke test).
+
+## Claude Code plugins
+
+context-mode, ponytail, unslop and egm are commit-pinned in `.claude/settings.json` and load in cloud sessions and
+GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAUDE_CLOUD_PLUGINS.md`.
+
+- **context-mode** — send long logs, test/build output and large searches through it; print only the answer. It
+  indexes output with no secret filter: never route `.env*`, keys, tokens, cookies, env dumps or personal data
+  through it or any tool whose output it indexes; if that happens, run `ctx_purge` (scope `project`).
+- **ponytail** — simplest working change, reuse existing code, no new dependency or abstraction unless required;
+  never at the cost of security, validation, tests, error handling, backups or QC.
+- **unslop** — polish existing UI (layout, typography, hierarchy, responsive); `gemini-frontend-design` for new
+  screens; one design skill per task; keep branding, design system and business logic.
+- **egm** — `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-lite` for complex features,
+  architecture, large refactors, PRDs and independent review; not for small changes.
+- EGM artifact directory: docs/egm
+- Never change this repo's Node version to make a plugin work. A plugin check passes only with real output.
