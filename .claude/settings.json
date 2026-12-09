@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail",
+        "ref": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10"
+      }
+    },
+    "heydamir": {
+      "source": {
+        "source": "github",
+        "repo": "heydamir/unslop",
+        "ref": "8091f22aaf303843caf45528541f746b4767e3de"
+      }
+    },
+    "egm": {
+      "source": {
+        "source": "github",
+        "repo": "google/elephant-goldfish-model",
+        "ref": "fc9f3631c7708287358426948a11fe517d14e866"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ponytail@ponytail": true,
+    "unslop@heydamir": true,
+    "egm@egm": true
+  },
+  "env": {
+    "PONYTAIL_SUBAGENT_MATCHER": "^(?!egm)"
+  }
+}

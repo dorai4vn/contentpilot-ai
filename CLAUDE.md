@@ -56,3 +56,27 @@ data (M3), and risky agent actions gated by human approval or restricted permiss
 - M1 (done): foundation. M2: content data model. M3: AI agent tools (READ/CREATE/UPDATE).
   M4: approval workflow for risky actions. Do not start a later milestone's features early.
 - Do not claim deployment works until the live URL has been tested (`/api/health` + e2e smoke test).
+
+## Claude Code plugins (cloud)
+
+Project plugins are declared in `.claude/settings.json` (commit-pinned marketplaces: ponytail, unslop@heydamir,
+egm). context-mode comes from the claude.ai account plugin sync — do not add a second copy. Runtime, health check
+and rollback: `docs/CLAUDE_CLOUD_PLUGINS.md`. Superpowers, Playwright and the existing skills stay as they are.
+
+- **context-mode** — use `ctx_execute` / `ctx_batch` / `ctx_search` for long terminal, test, build and log output and
+  for codebase searches that would print more than ~20 lines; print only the answer. It indexes output on disk with no
+  secret filter, so never pass `.env*`, keys, tokens, cookies, `env`/`printenv` output or personal data through it or
+  through any tool whose output it indexes; run `ctx_purge` (scope `session`) if that happens. If `ctx_doctor` fails
+  on Node, run `bash .claude/cloud/setup.sh status` — never change this repo's Node version to fix the plugin.
+- **ponytail** — default to the simplest working change: reuse existing code, stdlib/framework first, no new
+  dependency or abstraction unless required. It never overrides security, validation, tests, error handling, backups,
+  migrations discipline or the QC steps in this file. It is not injected into `egm:*` reviewer agents.
+- **unslop** (`unslop:unslop`, heydamir) — use for UI/UX, layout, typography, visual hierarchy and responsive polish.
+  Pick one design skill per task: unslop for de-slopping/polishing existing screens, `gemini-frontend-design` for
+  new screens; `frontend-design` only when neither fits. Keep branding, the design system, copy meaning and
+  business logic unchanged.
+- **Elephant-Goldfish (egm)** — for complex features, architecture, large refactors, PRDs and independent technical
+  review: `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review` (`/egm:egm-lite` for a quick pass). Not needed for
+  small changes. EGM skills are slash commands only (not the Skill tool).
+- EGM artifact directory: docs/egm
+- A plugin check is PASS only with real command/tool output as evidence, never because a file or manifest exists.
