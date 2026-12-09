@@ -31,6 +31,40 @@ const stamp = Date.now();
 const PASSWORD = "e2e-password-123";
 let failures = 0;
 const browserErrors = [];
+const diag = { pageErrors: [], consoleErrors: [], failed: [], responses: [] };
+const CANCELLED = /abort|cancel|NS_BINDING_ABORTED|ERR_ABORTED/i;
+// WebKit prints "<url> due to access control checks" (url may be a full URL or the slash-host form "/127.0.0.1:3100/path").
+function parseAccessControlTarget(text) {
+  const m = /([^\s"']+) due to access control checks/i.exec(text);
+  if (!m) return "";
+  const base = new URL(BASE_URL);
+  const raw = m[1].replace(/^https?:/i, "").replace(/^\/+/, "");
+  const slash = raw.indexOf("/");
+  const hostPart = slash === -1 ? raw : raw.slice(0, slash);
+  if (hostPart.toLowerCase() !== base.host.toLowerCase()) return "";
+  return `${base.origin}${slash === -1 ? "/" : raw.slice(slash)}`;
+}
+// A same-origin ?_rsc= request is excused ONLY when that exact request has a requestfailed abort/cancel and no HTTP >= 400 response.
+function explainedRscCancel(label, text) {
+  const target = parseAccessControlTarget(text);
+  if (!target || !/[?&]_rsc=/.test(target)) return false;
+  const cancelled = diag.failed.some((f) => f.label === label && f.url === target && CANCELLED.test(f.failure));
+  const httpError = diag.responses.some((r) => r.label === label && r.url === target && r.status >= 400);
+  return cancelled && !httpError;
+}
+function classifyBrowserErrors() {
+  for (const e of diag.pageErrors) {
+    if (explainedRscCancel(e.label, e.text)) continue;
+    browserErrors.push(`${e.label}: pageerror ${e.text}`);
+  }
+  for (const e of diag.consoleErrors) {
+    // Intentional denials (404 documents) log a generic "Failed to load resource" line; everything else is a real error.
+    if (/Failed to load resource.*404/i.test(e.text) || explainedRscCancel(e.label, e.text)) continue;
+    browserErrors.push(`${e.label}: ${e.text}`);
+  }
+  for (const f of diag.failed) if (!CANCELLED.test(f.failure)) browserErrors.push(`${f.label}: requestfailed ${f.url} (${f.failure})`);
+  for (const r of diag.responses) if (r.status >= 500) browserErrors.push(`${r.label}: HTTP ${r.status} ${r.url}`);
+}
 const check = (ok, message) => {
   if (ok) console.log(`  ok - ${message}`);
   else { failures += 1; console.log(`  FAIL - ${message}`); }
@@ -50,11 +84,25 @@ const hasHubAccess = (userId, ws, hub) => {
 async function signUp(browser, label, options = {}) {
   const context = await browser.newContext({ timezoneId: "Asia/Ho_Chi_Minh", locale: "en-GB", ...options });
   const page = await context.newPage();
-  page.on("pageerror", (e) => browserErrors.push(`${label}: pageerror ${e.message}`));
-  page.on("console", (m) => {
-    // Intentional denials (404 documents) log a generic "Failed to load resource" line; everything else is a real error.
-    if (m.type() === "error" && !/Failed to load resource.*404/i.test(m.text())) browserErrors.push(`${label}: ${m.text()}`);
+  // Deliberate full navigations wait for in-flight Next RSC prefetches (?_rsc=) to settle instead of cancelling them (same lifecycle
+  // pattern as hub-management.cjs). Nothing is suppressed here: errors are classified against network evidence at the end.
+  const inflight = new Set();
+  let lastRscActivity = Date.now();
+  page.on("request", (r) => { if (/[?&]_rsc=/.test(r.url())) { inflight.add(r); lastRscActivity = Date.now(); } });
+  page.on("requestfinished", (r) => { inflight.delete(r); lastRscActivity = Date.now(); });
+  page.on("requestfailed", (r) => {
+    inflight.delete(r); lastRscActivity = Date.now();
+    diag.failed.push({ label, url: r.url(), failure: r.failure()?.errorText || "" });
   });
+  page.on("response", (r) => diag.responses.push({ label, url: r.url(), status: r.status() }));
+  const realGoto = page.goto.bind(page);
+  page.goto = async (target, opts) => {
+    const deadline = Date.now() + 8000;
+    while ((inflight.size > 0 || Date.now() - lastRscActivity < 700) && Date.now() < deadline) await new Promise((res) => setTimeout(res, 100));
+    return realGoto(target, opts);
+  };
+  page.on("pageerror", (e) => diag.pageErrors.push({ label, text: e.message }));
+  page.on("console", (m) => { if (m.type() === "error") diag.consoleErrors.push({ label, text: m.text() }); });
   const email = `cp05-${label}-${stamp}@example.test`;
   await page.goto(`${BASE_URL}/signup`);
   await page.fill('input[name="email"]', email);
@@ -121,14 +169,22 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
     const platformUrl = url(hubA, `?scope=platform&profile=${ids.platform}`);
     await op.goto(platformUrl);
     const before = revisions(ids.platform);
+    const revJson = (n) => sql(`select rules::text from public.content_profile_revisions where profile_id = ${q(ids.platform)} and revision = ${n}`);
+    const originalRevisionJson = revJson(before);
+    // The Telegram preset already uses tone "direct": the edit must switch to a genuinely different valid tone.
+    check(JSON.parse(originalRevisionJson).fields.tone.value === "direct", "precondition: the Telegram preset revision starts with tone direct");
     await op.fill("#f_audience", "Fan bóng đá");
-    await op.selectOption("#f_tone", "direct");
+    await op.selectOption("#f_tone", "energetic");
     await op.click(tid("profile-save"));
     await op.locator(tid(`revision-${before + 1}`)).waitFor({ timeout: 15000 }).catch(() => {});
     check(revisions(ids.platform) === before + 1, "saving appended exactly one immutable revision");
     await op.goto(platformUrl);
     check(await shown(op.locator(tid("revision-history"))) && (await op.locator(tid(`revision-${before}`)).count()) === 1 && (await op.locator(tid(`revision-${before + 1}`)).count()) === 1, "history lists the old and new revisions");
-    check(sql(`select count(*) from public.content_profile_revisions where profile_id = ${q(ids.platform)} and rules->'fields'->'tone'->>'value' = 'direct'`) === "1", "only the new revision holds the edited value; the previous revision is unchanged");
+    check(revJson(before) === originalRevisionJson, "the previous revision JSON is exactly unchanged (immutable history)");
+    const newRules = JSON.parse(revJson(before + 1));
+    check(newRules.fields.tone.value === "energetic" && newRules.fields.audience.value === "Fan bóng đá", "the new revision holds exactly the edited tone and audience");
+    check(sql(`select count(*) from public.content_profile_revisions where profile_id = ${q(ids.platform)} and rules->'fields'->'tone'->>'value' = 'energetic'`) === "1", "only the new revision holds the edited tone");
+    check(sql(`select current_revision from public.content_profiles where id = ${q(ids.platform)}`) === String(before + 1), "profile points at the new revision");
 
     // 3. Brand assignment + effective preview --------------------------------------------------------------------
     await op.goto(url(hubA));
@@ -140,7 +196,7 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
     check(await shown(op.locator(tid("preview-table"))), "effective preview renders for the channel");
     const meta = (await op.locator(tid("preview-meta")).textContent()) ?? "";
     check(/acme-football/.test(meta) && /HUB/.test(meta) && /Platform/.test(meta) && /Brand/.test(meta) && /Channel|Kênh/.test(meta), "preview shows the HUB → Platform → Brand → Channel ancestors and the brand");
-    check((await op.locator(tid("preview-tone")).textContent())?.includes("direct"), "preview resolves the edited Platform tone");
+    check((await op.locator(tid("preview-tone")).textContent())?.includes("energetic"), "preview resolves the edited Platform tone");
 
     // 4. Owner: mandatory / disable individual rule; narrower scope cannot override ------------------------------------
     await op.goto(url(hubA, `?scope=platform&profile=${ids.platform}`));
@@ -225,6 +281,7 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
     await op.goto(settings);
     await op.selectOption(tid("theme-control"), "system");
 
+    classifyBrowserErrors();
     check(browserErrors.length === 0, `no browser errors${browserErrors.length ? `: ${browserErrors.join(" | ")}` : ""}`);
   } catch (error) {
     failures += 1;
