@@ -23,6 +23,8 @@ FIRST_CP04="20261207090000"
 # (apply on top of CP04, roll back to the CP04 boundary). This keeps the CP04 coverage identical and explicit.
 LAST_CP04="20261208100000"
 CP041_MIGRATIONS=(20261209090000_cp04_1_roles_and_delivery_route 20261209120000_cp04_1_worker_route_credential 20261209150000_cp04_1_dynamic_activation 20261209180000_cp04_1_member_identities 20261209210000_cp04_1_claim_route_serialization)
+# CP05 migrations are covered by their own rollback test (cp05_rollback.sh), which applies them on top of the full CP04.1 schema.
+CP05_MIGRATIONS=(20261210090000_cp05_content_profiles)
 CP04_MIGRATIONS=(20261207090000_hub_access_control 20261207100000_social_channels 20261208090000_channel_group_rename 20261208100000_channel_credential_envelope_health_version)
 SCRATCH="cp04_rollback_scratch"
 
@@ -54,7 +56,7 @@ done
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "${base%%_*}" < "$FIRST_CP04" ]] && continue
-  [[ "${base%%_*}" > "$LAST_CP04" ]] && { printf '%s\n' "${CP041_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is covered by neither the CP04 nor the CP04.1 rollback test" >&2; exit 1; }; continue; }
+  [[ "${base%%_*}" > "$LAST_CP04" ]] && { printf '%s\n' "${CP041_MIGRATIONS[@]}" "${CP05_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is covered by neither the CP04, CP04.1 nor CP05 rollback test" >&2; exit 1; }; continue; }
   printf '%s\n' "${CP04_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is not covered by the CP04 rollback test" >&2; exit 1; }
 done
 

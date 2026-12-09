@@ -19,6 +19,7 @@
     "test:e2e:approval": "node tests/e2e/approval-ui.cjs",
     "test:e2e:bulk": "node tests/e2e/bulk-approval.cjs",
     "test:e2e:profiles": "node tests/e2e/profiles.cjs",
+    "test:e2e:content-profiles": "node tests/e2e/content-profiles.cjs",
     "test:e2e:automation": "node tests/e2e/automation-qa.cjs",
     "test:e2e:newsroom": "node tests/e2e/newsroom.cjs",
     "test:e2e:sources": "node tests/e2e/rss-sources.cjs",
