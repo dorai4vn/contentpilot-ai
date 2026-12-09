@@ -29,13 +29,15 @@ Node 24 its `.nvmrc`/engines ask for. GitHub Actions never runs this script.
 ## Cloud environment setup script
 
 Paste into claude.ai -> Code -> environment settings (the "Mandarin AI" and "ContentPilot AI" environments) ->
-Setup script. It runs before Claude starts, is idempotent and never fails the session:
+Setup script. It runs before Claude starts (about 10 s), is idempotent and never fails the session. Cloud sessions do
+not install project plugins from `.claude/settings.json` on their own, so the script also adds the pinned
+marketplaces and installs every plugin enabled there (`setup.sh plugins`), reading the pins from that file:
 
 ```bash
 #!/bin/bash
 # Claude Code plugins: Node router for context-mode (see docs/CLAUDE_CLOUD_PLUGINS.md)
 for r in mandarin-ai contentpilot-ai; do
-  if [ -f "$r/.claude/cloud/setup.sh" ]; then bash "$r/.claude/cloud/setup.sh" install; break; fi
+  if [ -f "$r/.claude/cloud/setup.sh" ]; then bash "$r/.claude/cloud/setup.sh" install; fi
 done
 exit 0
 ```
@@ -45,6 +47,7 @@ exit 0
 ```bash
 bash .claude/cloud/setup.sh status
 ```
+Re-install project plugins only: `bash .claude/cloud/setup.sh plugins`.
 Then in Claude: run `ctx_doctor` (D2 node must be PASS), and check `/plugin` lists ponytail, unslop, egm as enabled.
 
 ## Updating a plugin
