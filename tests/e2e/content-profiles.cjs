@@ -352,6 +352,28 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
       await op.goto(url(hubA));
       await op.screenshot({ path: `test-results/module-header-${label}.png` }).catch(() => {});
     }
+    // Approvals responsive regression (tablet/mobile): the tab nav must scroll locally, never widen the page; diagnose offending elements.
+    for (const [label, size] of [["tablet", { width: 820, height: 1000 }], ["mobile", { width: 390, height: 844 }]]) {
+      await op.setViewportSize(size);
+      for (const scope of ["", "?status=expired", "?status=declined"]) {
+        await op.goto(`${BASE_URL}/w/${ws}/approvals${scope}`);
+        await shown(op.locator(tid("approvals-title")));
+        const d = await op.evaluate(() => {
+          const vw = window.innerWidth;
+          const offenders = [...document.querySelectorAll("main *")].filter((e) => {
+            if (e.closest('[class*="overflow-x-auto"]') && !e.matches('[class*="overflow-x-auto"]')) return false;
+            const r = e.getBoundingClientRect();
+            return r.width > 0 && r.right > vw + 1;
+          }).slice(0, 5).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 60)}`);
+          const tabs = document.querySelector('nav[aria-label="Lọc yêu cầu"]');
+          return { overflow: document.documentElement.scrollWidth - vw, offenders, tabsScrollable: tabs ? tabs.scrollWidth >= tabs.clientWidth : null, tabsFits: tabs ? tabs.getBoundingClientRect().right <= vw + 1 : null };
+        });
+        console.log(`  [diag] approvals ${label}${scope || "?pending"}: ${JSON.stringify(d)}`);
+        check(d.overflow <= 0 && d.offenders.length === 0, `approvals ${label}${scope || "?pending"}: no horizontal overflow (${d.overflow}px; offenders=${d.offenders.join(",") || "none"})`);
+        check(d.tabsFits === true, `approvals ${label}${scope || "?pending"}: filter tabs stay inside viewport (scroll locally)`);
+        if (SHOTS) await op.screenshot({ path: `${SHOTS}/approvals-${label}${scope.replace(/\W+/g, "-") || "-pending"}.png`, fullPage: true });
+      }
+    }
     await op.setViewportSize({ width: 1280, height: 900 });
     await op.goto(url(hubA));
     // Sidebar structure. Auto Post is feature-gated server-side (SPORTS_NEWS_WORKSPACE_ID === workspace id); this fixture workspace is not

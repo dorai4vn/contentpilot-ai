@@ -490,7 +490,9 @@ html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="
 .football-nav-hint { opacity: 0.7; font-size: 0.75em; }
 
 /* ModuleHeader (CP05 UX hotfix): one header for every workspace module. Tokens only; same metrics on every page. */
-.module-page { max-width: 1280px; width: 100%; margin-inline: auto; display: grid; gap: 24px; }
+.module-page { max-width: 1280px; width: 100%; margin-inline: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+/* Grid items must be allowed to shrink below their min-content, otherwise wide nowrap children (approval tabs, tables) widen the track past the viewport; they scroll locally instead. */
+.module-page > * { min-width: 0; }
 /* Gutter 24px desktop / 16px mobile for pages that use ModuleHeader (one shared max content width 1280px on every module so the left edge is identical). */
 .football-main:has(.module-page) { padding-inline: 24px; }
 @media (max-width: 767px) { .football-main:has(.module-page) { padding-inline: 16px; } }
