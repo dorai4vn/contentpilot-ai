@@ -294,11 +294,7 @@ html.dark .football-monitor-mismatch { color: #fda4af; }
 /* CP01 — compact sidebar + Operations Overview (flat surfaces, tokens only; Light/Dark via variables). */
 .football-sidebar { width: 232px; }
 .football-nav-group + .football-nav-group { margin-top: 0; }
-.football-nav-channels { display: grid; gap: 2px; }
-.football-nav-channels p { margin-top: 4px; }
-.football-nav-soon { display: grid; gap: 2px; margin-top: 4px; }
-.football-nav-soon li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 6px 11px; border-radius: 9px; color: var(--muted); font-size: 12px; font-weight: 600; opacity: .8; cursor: default; }
-.football-nav-soon small { padding: 1px 6px; border: 1px solid var(--border); border-radius: 99px; font-size: 10px; }
+.football-nav-group { display: grid; gap: 2px; align-content: start; }
 .cp-overview { max-width: 1280px; margin-inline: auto; }
 .cp-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
 .cp-kpi { padding: 16px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); min-width: 0; }
@@ -475,11 +471,10 @@ html.dark .cp-action svg { color: #fbd38d; }
 @media (max-width: 720px) { .cp-sources td.cp-source-actions { flex: 1 0 100%; } .cp-source-form { min-width: 0; } }
 
 /* CP02.2 — Overview hero, brand mark, compact cards. Tokens only; no new data. */
-.cp-hero { margin-bottom: 18px; padding: 22px 24px; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(120deg, var(--hero-from), var(--hero-to) 70%); }
-.cp-hero h1 { font-size: clamp(22px, 3vw, 30px); line-height: 1.2; font-weight: 750; letter-spacing: -.03em; }
-.cp-hero h1 span { color: var(--headline); }
-.cp-hero p { margin-top: 6px; color: var(--muted); font-size: 13px; }
-@media (max-width: 480px) { .cp-hero { padding: 14px 16px; } .cp-hero p { display: none; } }
+.cp-hero { padding: 22px 24px; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(120deg, var(--hero-from), var(--hero-to) 70%); }
+.cp-hero .cp-hero-tagline { margin: 0; color: var(--foreground); font-size: clamp(18px, 2.4vw, 22px); line-height: 1.3; font-weight: 600; letter-spacing: -.02em; }
+.cp-hero .cp-hero-tagline span { color: var(--headline); }
+@media (max-width: 480px) { .cp-hero { padding: 14px 16px; } }
 .cp-kpi, .football-panel, .cp-panel { box-shadow: var(--shadow-card); }
 .brand-mark { display: inline-flex; align-items: center; gap: 8px; color: var(--foreground); font-weight: 650; letter-spacing: -.02em; }
 .brand-mark svg { flex: none; }
@@ -496,18 +491,22 @@ html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="
 
 /* ModuleHeader (CP05 UX hotfix): one header for every workspace module. Tokens only; same metrics on every page. */
 .module-page { max-width: 1100px; margin-inline: auto; display: grid; gap: 24px; }
-.module-header { display: grid; gap: 12px; }
-.module-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+/* Gutter 24px desktop / 16px mobile for pages that use ModuleHeader (max content width 1100px, centered). */
+.football-main:has(.module-page) { padding-inline: 24px; }
+@media (max-width: 767px) { .football-main:has(.module-page) { padding-inline: 16px; } }
+.cp-overview.module-page { max-width: 1280px; }
+.module-header { display: grid; gap: 16px; }
+.module-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); }
 .module-breadcrumb li { display: flex; min-width: 0; align-items: center; gap: 4px; }
 .module-breadcrumb a { padding: 0 2px; border-radius: 4px; color: var(--muted); }
 .module-breadcrumb a:hover { color: var(--foreground); text-decoration: underline; }
-.module-breadcrumb [aria-current="page"] { padding: 0 2px; color: var(--foreground); font-weight: 600; }
+.module-breadcrumb [aria-current="page"] { padding: 0 2px; color: var(--foreground); font-weight: 400; }
 .module-header-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .module-header-main { display: flex; min-width: 0; align-items: flex-start; gap: 12px; }
-.module-icon { display: inline-flex; flex: none; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 10px; background: var(--accent); color: var(--primary); }
+.module-icon { display: inline-flex; flex: none; width: 48px; height: 48px; align-items: center; justify-content: center; border-radius: 12px; background: var(--accent); color: var(--primary); }
 .module-header-text { min-width: 0; }
 .module-title-line { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 10px; }
-.module-title { font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -.02em; color: var(--foreground); overflow-wrap: anywhere; }
+.module-title { font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; color: var(--foreground); overflow-wrap: anywhere; }
 .module-description { margin-top: 4px; max-width: 72ch; font-size: 14px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 .module-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
 .module-help { font-size: 13px; color: var(--muted); }
@@ -515,8 +514,6 @@ html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="
 .module-help-body { margin-top: 8px; display: grid; gap: 6px; max-width: 80ch; line-height: 1.5; }
 @media (max-width: 640px) {
   .module-header-row { flex-direction: column; }
-  .module-icon { width: 36px; height: 36px; }
-  .module-title { font-size: 22px; }
 }
 
 /* Collapsed advanced / technical panels (Content Profiles). */

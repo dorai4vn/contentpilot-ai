@@ -41,14 +41,23 @@ describe("WorkspaceNav", () => {
     expect(render("/w/ws1/news")).not.toMatch(/aria-current="page"[^>]*data-testid="nav-settings"/);
   });
 
-  it("shows roadmap items only as non-interactive 'Sắp có' text (no links, no fake data)", () => {
+  it("#107: groups and order — Tổng quan standalone, Social Automation, Content Studio, Control Center, Settings footer; uniform rows", () => {
+    mockPath = "/w/ws1";
+    const html = renderToStaticMarkup(<WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Owner" pendingCount={0} automationAvailable
+      channelHubs={[{ id: "h1", name: "Football", inert: false }]} />);
+    const at = (t: string) => html.indexOf(t);
+    const order = ['data-testid="nav-overview"', ">Social Automation<", 'data-testid="nav-news"', 'data-testid="nav-automation"', 'data-testid="nav-approvals"',
+      ">Content Studio<", 'data-testid="nav-studio"', 'data-testid="nav-agent"', ">Control Center<", 'data-testid="nav-channels-h1"', 'data-testid="nav-profiles-h1"', 'data-testid="nav-settings"'];
+    order.forEach((t, i) => { expect(at(t), t).toBeGreaterThan(-1); if (i) expect(at(t), t).toBeGreaterThan(at(order[i - 1])); });
+    for (const label of ["Tổng quan", "Newsroom", "Auto Post", "Bài chờ duyệt", "Nội dung", "AI Agent", "Quản lý kênh", "Thiết lập nội dung"]) expect(html).toContain(`<span>${label}`);
+    const links = html.match(/<a [^>]*football-nav-link[^>]*>/g) ?? [];
+    expect(links.length).toBe(10);
+    expect(html.match(/<svg[^>]*width="18"/g)?.length).toBe(links.length); // one icon size for every row
+  });
+
+  it("#107: hides inactive roadmap placeholders (Publishing Queue, Analytics) from the primary nav — no 'Sắp có', no fake links", () => {
     const html = render("/w/ws1");
-    for (const label of ["Publishing Queue", "Analytics"]) {
-      expect(html).toContain(label);
-      expect(html).not.toMatch(new RegExp(`<a[^>]*>[^<]*(<[^>]+>)*[^<]*${label}`));
-    }
-    expect(html.match(/data-testid="nav-soon"/g)).toHaveLength(2);
-    // CP05: Content Profiles is no longer a roadmap placeholder, and no entry exists without an authorized HUB.
+    for (const label of ["Publishing Queue", "Analytics", "Sắp có", "nav-soon"]) expect(html).not.toContain(label);
     expect(html).not.toContain("Content Profiles");
     expect(html).not.toContain("Football HUB");
     expect(html).toContain("Social Automation");
@@ -91,23 +100,23 @@ describe("WorkspaceNav Social Channels (CP04.1)", () => {
     mockPath = "/w/ws1/hubs/h2/channels";
     return renderToStaticMarkup(<WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Admin" pendingCount={0} automationAvailable channelHubs={hubsForChannels} legacy={legacy} />);
   };
-  it("activates Social Channels with links to authorized HUBs only and no 'Sắp có' for it", () => {
+  it("activates Quản lý kênh with links to authorized HUBs only", () => {
     const html = renderWith(channelHubs);
     expect(html).toContain('href="/w/ws1/hubs/h1/channels"');
     expect(html).toMatch(/aria-current="page"[^>]*data-testid="nav-channels-h2"/);
-    expect(html).not.toMatch(/Social Channels<\/span><small>Sắp có/);
+    expect(html).not.toContain("Sắp có");
   });
-  it("CP05: activates Content Profiles only for authorized HUBs, with HUB context only when several are authorized", () => {
+  it("CP05/#107: activates Thiết lập nội dung only for authorized HUBs, with HUB context only when several are authorized", () => {
     const multi = renderWith(channelHubs);
     expect(multi).toContain('href="/w/ws1/hubs/h1/profiles"');
-    expect(multi).toContain('data-testid="nav-content-profiles"');
-    expect(multi).toContain("Hồ sơ nội dung");
-    expect(multi).not.toMatch(/Content Profiles<\/span><small>Sắp có/);
+    expect(multi).toContain('data-testid="nav-control-center"');
+    expect(multi).toContain("Thiết lập nội dung");
+    expect(multi).not.toContain("Hồ sơ nội dung");
     const single = renderWith([channelHubs[0]]);
     expect(single).toContain('href="/w/ws1/hubs/h1/profiles"');
-    expect(single.match(/Hồ sơ nội dung/g)).toHaveLength(1);
+    expect(single.match(/Thiết lập nội dung/g)).toHaveLength(1);
     expect(renderWith([])).not.toContain("/profiles");
-    expect(renderWith(channelHubs, true)).not.toContain("Content Profiles");
+    expect(renderWith(channelHubs, true)).not.toContain("Thiết lập nội dung");
   });
   it("labels the link 'Quản lý kênh' (not the HUB name) and keeps HUB context only when several HUBs are authorized", () => {
     const multi = renderWith(channelHubs);
@@ -127,8 +136,8 @@ describe("WorkspaceNav Social Channels (CP04.1)", () => {
     expect(html).toContain("Bài chờ duyệt");
   });
   it("renders nothing for Social Channels without an authorized HUB, and in legacy mode", () => {
-    expect(renderWith([])).not.toContain("nav-social-channels");
-    expect(renderWith(channelHubs, true)).not.toContain("nav-social-channels");
+    expect(renderWith([])).not.toContain("nav-control-center");
+    expect(renderWith(channelHubs, true)).not.toContain("nav-control-center");
   });
 });
 

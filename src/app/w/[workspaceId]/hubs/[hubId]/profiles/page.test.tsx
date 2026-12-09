@@ -62,7 +62,7 @@ describe("HUB content profiles page", () => {
     mocks.getHubRole.mockResolvedValue("manager");
     const html = await render();
     expect(html.match(/<h1/g)).toHaveLength(1);
-    expect(html).toContain("Hồ sơ nội dung");
+    expect(html).toContain("Thiết lập nội dung");
     expect(html).not.toContain("Quy tắc biên tập và quy tắc hệ thống"); // bulky explainer card removed
     expect(html).toMatch(/<details class="module-disclosure" data-testid="advanced-settings"(?![^>]*\sopen)/);
     expect(html).toMatch(/<details class="module-disclosure" data-testid="system-rules-panel"(?![^>]*\sopen)/);

@@ -26,9 +26,9 @@ describe("ModuleHeader", () => {
     expect(html).not.toContain("module-help");
   });
   it("HUB breadcrumb uses the canonical HUB label; global modules never fake a HUB", () => {
-    const legacy = hubModuleCrumbs("w1", { id: "h1", name: "legacy", inert: false }, "Hồ sơ nội dung", "ctx");
-    expect(legacy.map((c) => c.label)).toEqual(["Social Automation", "Football HUB", "Hồ sơ nội dung"]);
-    expect(legacy[1]).toMatchObject({ href: "/w/w1/hubs/h1", testId: "ctx" });
+    const legacy = hubModuleCrumbs("w1", { id: "h1", name: "legacy", inert: false }, "Thiết lập nội dung", "ctx");
+    expect(legacy.map((c) => c.label)).toEqual(["Football HUB", "Thiết lập nội dung"]);
+    expect(legacy[0]).toMatchObject({ href: "/w/w1/hubs/h1", testId: "ctx" });
     expect(hubModuleCrumbs("w1", { id: "h2", name: "Tennis", inert: true }, "Quản lý kênh")[1].label).toBe("Tennis");
     const global = globalModuleCrumbs({ id: "w1", name: "Workspace" }, "Newsroom");
     expect(global.map((c) => c.label)).toEqual(["Workspace", "Newsroom"]);

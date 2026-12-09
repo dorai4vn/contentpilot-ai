@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Activity, AlertTriangle, CheckCircle2, ClipboardCheck, Send, TriangleAlert } from "lucide-react";
+import { Activity, AlertTriangle, CheckCircle2, ClipboardCheck, LayoutDashboard, Send, TriangleAlert } from "lucide-react";
 import { SoccerBall } from "./soccer-ball-icon";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -11,6 +11,7 @@ import { buildActivity, formatDubaiStamp, epochOf } from "@/lib/sports-news/duba
 import { buildActionPanel, buildKpis, dubaiTodayRow } from "@/lib/sports-news/overview-model";
 import { MAX_SCAN_SOURCES } from "@/lib/sports-news/rss-sources";
 
+import { ModuleHeader } from "./module-header";
 import type { loadOverview } from "../_lib/overview";
 
 type Data = Awaited<ReturnType<typeof loadOverview>>;
@@ -98,11 +99,11 @@ export function OperationsOverview({ data, workspaceId }: { data: Data; workspac
   const readFailed = data.fn12Configured && (!data.monitor || !data.analytics);
 
   return (
-    <div className="cp-overview" data-testid="operations-overview">
-      <header className="cp-hero" data-testid="overview-hero">
-        <h1><span className="sr-only">Overview — </span>Your content. <span>Your control.</span></h1>
-        <p>Tin bóng đá, phê duyệt và tự động hóa trong một không gian làm việc.</p>
-      </header>
+    <div className="cp-overview module-page" data-testid="operations-overview">
+      <ModuleHeader icon={LayoutDashboard} title="Tổng quan" titleTestId="overview-title" description="Tin bóng đá, phê duyệt và tự động hóa trong một không gian làm việc." />
+      <div className="cp-hero" data-testid="overview-hero">
+        <p className="cp-hero-tagline">Your content. <span>Your control.</span></p>
+      </div>
       {readFailed ? <p role="alert" className="football-feedback is-error">Một số số liệu Auto Post chưa đọc được và được hiển thị là “Chưa có dữ liệu”, không phải 0.</p> : null}
       <section className="cp-kpis" aria-label="Chỉ số chính">
         <KpiCard label="Tin thu thập" kpi={kpis.collected} icon={SoccerBall} testId="kpi-collected" />

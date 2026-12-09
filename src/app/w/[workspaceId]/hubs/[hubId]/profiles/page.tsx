@@ -16,7 +16,7 @@ import { loadWorkspace, routeId } from "../../../../_lib/load";
 import { SystemRulesPanel } from "./system-rules-panel";
 import { BrandForm, CreateProfileForm, FIELD_LABELS, HubEditorialSwitch, ProfileEditor, ScopeLink } from "./profile-manager";
 
-export const metadata: Metadata = { title: "Hồ sơ nội dung" };
+export const metadata: Metadata = { title: "Thiết lập nội dung" };
 
 const SCOPE_LABEL: Record<Scope, string> = { hub: "HUB", platform: "Platform", brand: "Brand", channel: "Channel" };
 const STATUS_TEXT: Record<FieldResolution["status"], string> = { value: "Giá trị", mandatory: "Bắt buộc (Owner)", disabled: "Đã tắt", disabled_all: "Tắt toàn bộ (Owner)", unset: "Chưa đặt" };
@@ -67,8 +67,8 @@ export default async function HubProfilesPage({ params, searchParams }: PageProp
 
   return (
     <div className="module-page" data-testid="hub-profiles-page">
-      <ModuleHeader icon={SlidersHorizontal} title="Hồ sơ nội dung" titleTestId="profiles-title"
-        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Hồ sơ nội dung", "profiles-hub-context")}
+      <ModuleHeader icon={SlidersHorizontal} title="Thiết lập nội dung" titleTestId="profiles-title"
+        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Thiết lập nội dung", "profiles-hub-context")}
         description={<>Giọng điệu, độ dài, emoji, hashtag, CTA theo HUB → Platform → Brand → Channel.{!canEdit ? " Bạn chỉ có quyền xem." : ""}</>}
         help={{ summary: "Lưu ý về khả năng gửi", testId: "profiles-capability-note",
           children: <p>Mỗi lần lưu tạo một revision bất biến. Đây chỉ là cấu hình hồ sơ nội dung, không phải khả năng đăng bài. Hiện chỉ Telegram gửi tự động một kênh; Discord và Facebook Page mới ở mức kết nối/hồ sơ, chưa gửi trực tiếp.</p> }} />

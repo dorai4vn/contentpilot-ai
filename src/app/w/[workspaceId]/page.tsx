@@ -11,7 +11,7 @@ import { recentFootballNews } from "../_lib/football-news";
 import { loadWorkspace } from "../_lib/load";
 import { loadOverview } from "../_lib/overview";
 
-export const metadata: Metadata = { title: "Overview" };
+export const metadata: Metadata = { title: "Tổng quan" };
 
 export default async function WorkspaceOverview({ params }: PageProps<"/w/[workspaceId]">) {
   const { workspaceId } = await params;

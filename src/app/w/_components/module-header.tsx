@@ -13,7 +13,7 @@ import { hubDisplayName } from "@/lib/hubs/display";
  */
 export type ModuleCrumb = { label: string; href?: string; testId?: string };
 
-/** HUB-scoped modules: `Social Automation › <HUB> › <Module>`. Uses the canonical HUB label (hubDisplayName); never invents a HUB. */
+/** HUB-scoped modules: `<HUB> › <Module>`. Uses the canonical HUB label (hubDisplayName); never invents a HUB. */
 export function hubModuleCrumbs(
   workspaceId: string,
   hub: { id: string; name: string; inert: boolean },
@@ -21,7 +21,6 @@ export function hubModuleCrumbs(
   hubTestId?: string,
 ): ModuleCrumb[] {
   return [
-    { label: "Social Automation", href: `/w/${workspaceId}` },
     { label: hubDisplayName(hub), href: `/w/${workspaceId}/hubs/${hub.id}`, testId: hubTestId },
     { label: moduleLabel },
   ];
@@ -72,7 +71,7 @@ export function ModuleHeader({
       ) : null}
       <div className="module-header-row">
         <div className="module-header-main">
-          <span className="module-icon" data-testid="module-icon"><Icon size={20} aria-hidden="true" /></span>
+          <span className="module-icon" data-testid="module-icon"><Icon size={24} aria-hidden="true" /></span>
           <div className="module-header-text">
             <div className="module-title-line">
               <h1 className="module-title" data-testid={titleTestId}>{titleContent ?? title}</h1>

@@ -129,10 +129,11 @@ describe("Operations Overview", () => {
     expect(clear).not.toContain('data-testid="actions-partial"');
   });
 
-  it("CP01 hotfix: single H1 (CP02.2 hero with sr-only Overview prefix), no eyebrow/description, no repeated Dubai labels", async () => {
+  it("#107: single ModuleHeader H1 Tổng quan; CP02.2 hero kept as non-H1 body; no eyebrow, no repeated Dubai labels", async () => {
     const html = await render(base);
     expect(html.match(/<h1/g)).toHaveLength(1);
-    expect(html).toContain('<h1><span class="sr-only">Overview — </span>Your content. <span>Your control.</span></h1>');
+    expect(html).toContain('<h1 class="module-title" data-testid="overview-title">Tổng quan</h1>');
+    expect(html).toContain('<p class="cp-hero-tagline">Your content. <span>Your control.</span></p>');
     expect(html).not.toContain("football-page-header");
     expect(html).not.toContain("football-eyebrow");
     expect(html).not.toContain("Tổng quan vận hành");

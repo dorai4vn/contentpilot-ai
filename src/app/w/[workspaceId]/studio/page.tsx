@@ -57,9 +57,9 @@ export default async function WorkspacePage({ params, searchParams }: PageProps<
     <div className="module-page">
         <ModuleHeader
           icon={LayoutDashboard}
-          title={workspace.name}
-          titleTestId="workspace-title"
-          breadcrumbs={[{ label: "Bảng điều khiển", href: "/dashboard" }, { label: workspace.name }]}
+          title="Nội dung"
+          titleTestId="studio-title"
+          breadcrumbs={[{ label: workspace.name, href: contentPaths.workspace(workspace.id), testId: "workspace-title" }, { label: "Nội dung" }]}
           badge={<Badge tone="indigo">{ROLE_LABELS[workspace.role]}</Badge>}
           description="Tổng quan nội dung, yêu cầu xuất bản và các dự án trong không gian làm việc này."
           actions={

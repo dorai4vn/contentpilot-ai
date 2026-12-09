@@ -290,11 +290,17 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
       if (!h1 || !icon || !header || !main) return null;
       const cs = getComputedStyle(h1);
       const ib = icon.getBoundingClientRect();
-      return { h1Count: h1s.length, fontSize: cs.fontSize, fontWeight: cs.fontWeight, iconW: Math.round(ib.width), iconH: Math.round(ib.height),
+      const ics = getComputedStyle(icon);
+      const svg = icon.querySelector("svg")?.getBoundingClientRect();
+      const bc = crumb ? getComputedStyle(crumb.querySelector("ol")) : null;
+      const titleBox = h1.getBoundingClientRect();
+      return { h1Text: h1.textContent.trim(), radius: ics.borderTopLeftRadius, svgW: svg ? Math.round(svg.width) : 0, crumbSize: bc?.fontSize ?? null, crumbWeight: bc?.fontWeight ?? null,
+        textGap: Math.round(titleBox.left - ib.right), titleFamily: cs.fontFamily, h1Count: h1s.length, fontSize: cs.fontSize, fontWeight: cs.fontWeight, iconW: Math.round(ib.width), iconH: Math.round(ib.height),
         crumbLabel: crumb?.getAttribute("aria-label") ?? null, hubLines: document.querySelectorAll('[data-testid$="hub-context"]').length,
         gutter: Math.round(header.getBoundingClientRect().left - main.getBoundingClientRect().left), overflow: document.documentElement.scrollWidth - window.innerWidth };
     });
-    const modulePages = [["hồ sơ nội dung", url(hubA)], ["quản lý kênh", `${BASE_URL}/w/${ws}/hubs/${hubA}/channels`], ["cài đặt", `${BASE_URL}/w/${ws}/settings`], ["bài chờ duyệt", `${BASE_URL}/w/${ws}/approvals`], ["hub", `${BASE_URL}/w/${ws}/hubs/${hubA}`]];
+    const modulePages = [["hồ sơ nội dung", url(hubA)], ["quản lý kênh", `${BASE_URL}/w/${ws}/hubs/${hubA}/channels`], ["cài đặt", `${BASE_URL}/w/${ws}/settings`], ["bài chờ duyệt", `${BASE_URL}/w/${ws}/approvals`], ["hub", `${BASE_URL}/w/${ws}/hubs/${hubA}`],
+      ["tổng quan", `${BASE_URL}/w/${ws}`], ["newsroom", `${BASE_URL}/w/${ws}/news`], ["nội dung", `${BASE_URL}/w/${ws}/studio`], ["ai agent", `${BASE_URL}/w/${ws}/agent`]];
     for (const [label, size] of [["desktop", { width: 1280, height: 900 }], ["tablet", { width: 820, height: 1000 }], ["mobile", { width: 390, height: 844 }]]) {
       await op.setViewportSize(size);
       const measured = [];
@@ -308,9 +314,21 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
       check(new Set(ok.map(([, m]) => `${m.fontSize}/${m.fontWeight}`)).size === 1, `${label}: identical H1 size/weight (${ok.map(([n, m]) => `${n}=${m.fontSize}/${m.fontWeight}`).join(", ")})`);
       check(new Set(ok.map(([, m]) => `${m.iconW}x${m.iconH}`)).size === 1, `${label}: identical icon box (${ok.map(([, m]) => `${m.iconW}x${m.iconH}`)[0]})`);
       check(new Set(ok.map(([, m]) => m.gutter)).size === 1, `${label}: identical header gutter (${ok.map(([, m]) => m.gutter)[0]}px)`);
-      check(ok.every(([, m]) => m.crumbLabel === "Đường dẫn" && m.hubLines === 0 && m.overflow <= 0), `${label}: accessible breadcrumb, no duplicate HUB line, no horizontal overflow`);
+      const mobile = label === "mobile";
+      check(ok.every(([, m]) => m.fontSize === "24px" && m.fontWeight === "600" && /inter/i.test(m.titleFamily)), `${label}: H1 is Inter 24px/600`);
+      check(ok.every(([, m]) => m.iconW === 48 && m.iconH === 48 && m.radius === "12px" && m.svgW === 24), `${label}: icon box 48px radius 12px, Lucide 24px`);
+      check(ok.every(([, m]) => m.textGap === 12), `${label}: icon/text gap 12px`);
+      check(ok.every(([, m]) => m.crumbSize === null || (m.crumbSize === "12px" && m.crumbWeight === "400")), `${label}: breadcrumb 12px/400 where present`);
+      check(ok.every(([, m]) => m.gutter === (mobile ? 16 : 24)), `${label}: gutter ${mobile ? 16 : 24}px`);
+      check(ok.every(([, m]) => (m.crumbLabel === null || m.crumbLabel === "Đường dẫn") && m.hubLines === 0 && m.overflow <= 0), `${label}: accessible breadcrumb, no duplicate HUB line, no horizontal overflow`);
     }
     await op.setViewportSize({ width: 1280, height: 900 });
+    await op.goto(url(hubA));
+    const navLabels = await op.evaluate(() => [...document.querySelectorAll(".football-navigation > *")].map((g) => [...g.querySelectorAll("a")].map((a) => a.textContent.replace(/\s+/g, " ").trim().replace(/ ·.*$/, "")).join("|")));
+    check(navLabels[0] === "Tổng quan" && navLabels[1] === "Newsroom|Auto Post|Bài chờ duyệt" && navLabels[2] === "Nội dung|AI Agent" && navLabels[3].startsWith("Quản lý kênh") && navLabels[3].includes("Thiết lập nội dung"), `sidebar grouping/order: ${JSON.stringify(navLabels)}`);
+    check(!/Publishing Queue|Analytics|Sắp có/.test(await op.locator(".football-sidebar").innerText()), "sidebar hides inactive Publishing Queue/Analytics placeholders");
+    await op.keyboard.press("Tab");
+    check(await op.evaluate(() => document.activeElement !== document.body), "keyboard focus reaches the page via Tab");
 
     // 9. Desktop/mobile x Light/Dark/System --------------------------------------------------------------------------------------
     const settings = `${BASE_URL}/w/${ws}/settings`;
