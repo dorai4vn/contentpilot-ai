@@ -57,17 +57,20 @@ data (M3), and risky agent actions gated by human approval or restricted permiss
   M4: approval workflow for risky actions. Do not start a later milestone's features early.
 - Do not claim deployment works until the live URL has been tested (`/api/health` + e2e smoke test).
 
-## Claude Code plugins (cloud)
+## Claude Code plugins (cloud sessions + GitHub @claude)
 
 Project plugins are declared in `.claude/settings.json` (commit-pinned marketplaces: ponytail, unslop@heydamir,
-egm). context-mode comes from the claude.ai account plugin sync — do not add a second copy. Runtime, health check
-and rollback: `docs/CLAUDE_CLOUD_PLUGINS.md`. Superpowers, Playwright and the existing skills stay as they are.
+egm). In cloud sessions context-mode comes from the claude.ai account plugin sync — do not add a second copy; in the
+GitHub `@claude` workflow all four are installed from the same pins by `.claude/cloud/github-prepare.sh`. Runtime,
+health check and rollback: `docs/CLAUDE_CLOUD_PLUGINS.md`. Superpowers, Playwright and the existing skills stay as they are.
 
 - **context-mode** — use `ctx_execute` / `ctx_batch` / `ctx_search` for long terminal, test, build and log output and
   for codebase searches that would print more than ~20 lines; print only the answer. It indexes output on disk with no
   secret filter, so never pass `.env*`, keys, tokens, cookies, `env`/`printenv` output or personal data through it or
   through any tool whose output it indexes; run `ctx_purge` (scope `session`) if that happens. If `ctx_doctor` fails
-  on Node, run `bash .claude/cloud/setup.sh status` — never change this repo's Node version to fix the plugin.
+  on Node, run `bash .claude/cloud/setup.sh status` (cloud) — never change this repo's Node version to fix the
+  plugin. In GitHub runs only `ctx_search`, `ctx_stats` and `ctx_doctor` are allowed: `ctx_execute`/`ctx_batch`
+  would bypass the workflow's Bash allowlist, so use the allowed Bash commands there.
 - **ponytail** — default to the simplest working change: reuse existing code, stdlib/framework first, no new
   dependency or abstraction unless required. It never overrides security, validation, tests, error handling, backups,
   migrations discipline or the QC steps in this file. It is not injected into `egm:*` reviewer agents.

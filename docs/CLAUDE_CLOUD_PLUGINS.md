@@ -42,6 +42,28 @@ done
 exit 0
 ```
 
+## GitHub `@claude` workflow (`.github/workflows/claude.yml`)
+
+Runs on GitHub-hosted `ubuntu-latest` with `anthropics/claude-code-action` (pinned v1 SHA), from `main`, with the
+owner's subscription OAuth token — no extra billing. The action's `plugin_marketplaces` input only takes `*.git`
+URLs (no commit ref) or local paths, so the step **Prepare Claude plugins** runs `.claude/cloud/github-prepare.sh`:
+
+- clones each marketplace at its pinned commit into `$RUNNER_TEMP/cc-plugins/<repo>` (ponytail, unslop, egm pins
+  are read from `.claude/settings.json`; context-mode is pinned in the script to v2.2.7
+  `593777aeab0e5330e4ca127a29ab5fb0fd3e5347`, the version the cloud sync runs) and passes those paths and the plugin
+  names to the action, which runs `claude plugin marketplace add` / `claude plugin install`;
+- if the job's Node is older than 24.15 (Mandarin AI: `.nvmrc` 22), puts `node-router.sh` first on PATH with
+  `CC_NODE22`/`CC_NODE24` pointing at the two `actions/setup-node` installs, so only context-mode runs on Node 24.
+  ContentPilot AI already runs Node 24, so no router is installed there.
+
+`--allowedTools` gains only `ctx_search`, `ctx_stats` and `ctx_doctor`. `ctx_execute` / `ctx_batch` are left out on
+purpose: they run arbitrary code and would bypass the Bash allowlist. `Skill` and `Agent` (unslop, egm) need no
+extra permission. CLAUDE.md and `.claude/settings.json` (including `PONYTAIL_SUBAGENT_MATCHER`) are read from the
+checked-out `main`, so all of this takes effect only after the PR is merged.
+
+Evidence in the job log: step "Prepare Claude plugins" prints each `plugin <- repo@sha` and the router line; the
+action prints `Successfully installed plugin: …` for each of the four.
+
 ## Health check
 
 ```bash
@@ -60,4 +82,6 @@ in a PR. context-mode updates come from claude.ai; run `ctx_doctor` after each o
 - Runtime only: `bash .claude/cloud/setup.sh rollback` (restores the original Node 22 binary in this container);
   remove the setup script from the environment so new containers stay untouched.
 - One plugin: set it to `false` in `enabledPlugins` (or remove its marketplace entry) in `.claude/settings.json`.
-- Everything: revert the integration commit (`git revert <commit>`) and remove the environment setup script.
+- GitHub only: remove the "Prepare Claude plugins" step (and Mandarin's two Node 24 steps), the
+  `plugin_marketplaces`/`plugins` inputs and the three `ctx_*` entries from `--allowedTools` in `claude.yml`.
+- Everything: revert the integration commits (`git revert <commit>…`) and remove the environment setup script.

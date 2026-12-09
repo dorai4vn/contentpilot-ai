@@ -1,15 +1,16 @@
 #!/bin/bash
-# CC_NODE_ROUTER v1 — installed at /opt/node22/bin/node by .claude/cloud/setup.sh (Claude Code cloud only).
+# CC_NODE_ROUTER v2 — cloud: installed at /opt/node22/bin/node by .claude/cloud/setup.sh;
+# GitHub Actions: put first on PATH by claude.yml with CC_NODE22/CC_NODE24 set to setup-node paths.
 # Picks the Node runtime per call without touching any project's engines/.nvmrc:
-#   1. context-mode plugin scripts (*/.claude/plugins/*/context-mode/*.mjs) -> Node 24 (needs >= 24.15)
+#   1. context-mode plugin scripts (*/plugins/*/context-mode/*.mjs, or a local marketplace checkout */context-mode/plugins/claude-code/*.mjs) -> Node 24 (needs >= 24.15)
 #   2. CC_NODE_MAJOR=22|24 explicit override
 #   3. nearest .nvmrc from $PWD: "24" -> Node 24, anything else -> original Node 22
 # Rollback: bash .claude/cloud/setup.sh rollback
-REAL22=/opt/node22/bin/node.real
-NODE24=/opt/node24/bin/node
+REAL22=${CC_NODE22:-/opt/node22/bin/node.real}
+NODE24=${CC_NODE24:-/opt/node24/bin/node}
 for a in "$@"; do
   case "$a" in
-    */.claude/plugins/*/context-mode/*.mjs) [ -x "$NODE24" ] && exec "$NODE24" "$@" ;;
+    */plugins/*/context-mode/*.mjs|*/context-mode/plugins/claude-code/*.mjs) [ -x "$NODE24" ] && exec "$NODE24" "$@" ;;
   esac
 done
 case "${CC_NODE_MAJOR:-}" in
