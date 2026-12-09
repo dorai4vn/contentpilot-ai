@@ -572,7 +572,14 @@ begin
   v_owner := public.has_workspace_role(p_workspace_id, array['owner']::public.workspace_role[]);
   select a.brand_key into v_old from public.channel_brand_assignments a where a.channel_id = p_channel_id and (a.workspace_id, a.hub_id) = (p_workspace_id, p_hub_id);
   if v_old is not distinct from p_brand_key then return; end if; -- no-op
-  -- Target must be an existing ACTIVE brand profile of THIS HUB: brands are defined by their profile, never free text.
+  -- Lock the OLD and NEW brand profile rows (the same row locks the Owner RPCs / save / status take) in deterministic id order, so the
+  -- target validation and the Owner-controls check below read FRESH committed state: a concurrent uncommitted Owner change (mandatory /
+  -- disabled / archive) on either brand makes this call wait, then decide on the committed result. Lock order: channel advisory lock ->
+  -- profile rows by id. No other RPC takes a profile row lock and then the channel lock, so there is no deadlock cycle.
+  perform 1 from public.content_profiles p
+   where (p.workspace_id, p.hub_id, p.scope) = (p_workspace_id, p_hub_id, 'brand') and p.brand_key in (v_old, p_brand_key)
+   order by p.id for update;
+  -- Target must be an existing ACTIVE brand profile of THIS HUB (re-validated after the lock): brands are defined by their profile.
   if p_brand_key is not null then
     select p.id into v_new_profile from public.content_profiles p
      where (p.workspace_id, p.hub_id, p.scope, p.brand_key) = (p_workspace_id, p_hub_id, 'brand', p_brand_key) and p.status = 'active';

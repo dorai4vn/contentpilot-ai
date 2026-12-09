@@ -122,3 +122,143 @@ SB=$(q -c "select brand_key from public.content_profile_snapshots where channel_
 CUR=$(q -c "select brand_key from public.channel_brand_assignments where channel_id='$CH'")
 [[ "$CUR" == "c5-other" ]] || fail "reassignment lost: $CUR"
 echo "  ok - brand assignment is serialised with the snapshot writer (coherent brand_key + brand_revision)"
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# assign_channel_brand vs Owner changes on the OLD/NEW brand profile row (real two-session barriers, every wait bounded).
+# The assignment takes the same profile row locks as the Owner RPCs, so it waits for an uncommitted Owner change and then decides on the
+# COMMITTED state (fresh revalidation); the reverse order serialises the other way. Results are checked on the actual rows.
+# ---------------------------------------------------------------------------------------------------------------------------------
+ACME=$(q -c "select id from public.content_profiles where hub_id='$HUB' and scope='brand' and brand_key='c5-acme'")
+OTHER=$(q -c "select id from public.content_profiles where hub_id='$HUB' and scope='brand' and brand_key='c5-other'")
+CUR_REV() { q -c "select current_revision from public.content_profiles where id='$1'"; }
+ASSIGNED() { q -c "select coalesce((select brand_key from public.channel_brand_assignments where channel_id='$1'),'<none>')"; }
+
+# Brand profiles start empty: give both a tone rule (revision 2) so the mandatory toggle has a field to act on.
+q -o /dev/null <<SQL
+$(as $OWNER)
+select public.save_content_profile_revision('$WS','$HUB','$ACME',1,'$RULES_B'::jsonb);
+select public.save_content_profile_revision('$WS','$HUB','$OTHER',1,'$RULES_B'::jsonb);
+SQL
+
+# (A) Owner holds an UNCOMMITTED mandatory change on the brand the channel is assigned to; Admin unassign must wait, then be rejected.
+[[ "$(ASSIGNED "$CH")" == "c5-other" ]] || fail "precondition: channel should be assigned to c5-other"
+R0=$(CUR_REV "$OTHER")
+(q <<SQL >/tmp/c5_o1.out 2>&1; echo $? >/tmp/c5_o1.rc) &
+$BOUND
+$(as $OWNER)
+begin;
+select public.set_content_profile_rule_mandatory('$WS','$HUB','$OTHER',$R0,'tone',true);
+select pg_sleep(2);
+commit;
+SQL
+PO=$!
+sleep 1
+START=$(date +%s%N)
+set +e
+q <<SQL >/tmp/c5_a1.out 2>&1
+$BOUND
+$(as $ADMIN)
+select public.assign_channel_brand('$WS','$HUB','$CH',null);
+SQL
+RA1=$?
+set -e
+END=$(date +%s%N)
+wait $PO || true
+[[ "$(cat /tmp/c5_o1.rc)" == "0" ]] || fail "owner mandatory change failed: $(cat /tmp/c5_o1.out)"
+(( (END - START) / 1000000 >= 300 )) || fail "unassign did not wait for the Owner's uncommitted change"
+[[ "$RA1" != "0" ]] && grep -q "Owner-controlled change" /tmp/c5_a1.out || fail "unassign must be rejected after the Owner change commits: $(cat /tmp/c5_a1.out)"
+[[ "$(ASSIGNED "$CH")" == "c5-other" ]] || fail "rejected unassign must leave the assignment untouched, got $(ASSIGNED "$CH")"
+[[ "$(CUR_REV "$OTHER")" == "$((R0 + 1))" ]] || fail "Owner revision lost: $(CUR_REV "$OTHER")"
+[[ "$(q -c "select rules #>> '{fields,tone,mandatory}' from public.content_profile_revisions where profile_id='$OTHER' and revision=$((R0 + 1))")" == "true" ]] || fail "mandatory flag not stored"
+echo "  ok - Admin unassign waits for the Owner's uncommitted mandatory change, then is rejected (assignment + revision verified)"
+
+# (B) Same for REASSIGN away from the now Owner-controlled brand.
+set +e
+q <<SQL >/tmp/c5_a2.out 2>&1
+$BOUND
+$(as $ADMIN)
+select public.assign_channel_brand('$WS','$HUB','$CH','c5-acme');
+SQL
+RA2=$?
+set -e
+[[ "$RA2" != "0" ]] && grep -q "Owner-controlled change" /tmp/c5_a2.out || fail "reassign away from an Owner-controlled brand must be rejected: $(cat /tmp/c5_a2.out)"
+[[ "$(ASSIGNED "$CH")" == "c5-other" ]] || fail "rejected reassign changed the assignment"
+
+# (C) Reverse order: Admin holds an UNCOMMITTED reassign of CH2 away from c5-acme; the Owner's mandatory change on c5-acme must wait for it
+# and then apply on top (assignment moved first, then the rule locked). No lost update, coherent ancestry.
+CH2=$(q <<SQL | tail -1
+$(as $OWNER)
+select public.create_channel('$WS','$HUB','telegram','C5 TG ch2','-1005100000002');
+SQL
+)
+q -o /dev/null <<SQL
+$(as $OWNER)
+select public.assign_channel_brand('$WS','$HUB','$CH2','c5-acme');
+SQL
+A0=$(CUR_REV "$ACME")
+(q <<SQL >/tmp/c5_a3.out 2>&1; echo $? >/tmp/c5_a3.rc) &
+$BOUND
+$(as $ADMIN)
+begin;
+select public.assign_channel_brand('$WS','$HUB','$CH2','c5-other');
+select pg_sleep(2);
+commit;
+SQL
+PA3=$!
+sleep 1
+START=$(date +%s%N)
+set +e
+q <<SQL >/tmp/c5_o3.out 2>&1
+$BOUND
+$(as $OWNER)
+select public.set_content_profile_rule_mandatory('$WS','$HUB','$ACME',$A0,'tone',true);
+SQL
+RO3=$?
+set -e
+END=$(date +%s%N)
+wait $PA3 || true
+[[ "$(cat /tmp/c5_a3.rc)" == "0" ]] || fail "admin reassign failed: $(cat /tmp/c5_a3.out)"
+[[ "$RO3" == "0" ]] || fail "owner change should succeed after the reassignment commits: $(cat /tmp/c5_o3.out)"
+(( (END - START) / 1000000 >= 300 )) || fail "Owner change did not wait for the Admin's uncommitted reassignment"
+[[ "$(ASSIGNED "$CH2")" == "c5-other" ]] || fail "admin reassignment lost: $(ASSIGNED "$CH2")"
+[[ "$(CUR_REV "$ACME")" == "$((A0 + 1))" ]] || fail "owner revision lost on the old brand: $(CUR_REV "$ACME")"
+SNAP=$(q <<SQL | tail -1
+$(as $OWNER)
+select public.create_content_profile_snapshot('$WS','$HUB','$CH2','$PV','$PH');
+SQL
+)
+[[ "$(q -c "select brand_key || ':' || brand_revision from public.content_profile_snapshots where id='$SNAP'")" == "c5-other:$((R0 + 1))" ]] || fail "snapshot ancestry not coherent after the race"
+echo "  ok - Owner change waits for an uncommitted Admin reassignment; both applied, ancestry coherent"
+
+# (D) Target revalidation: Owner holds an UNCOMMITTED archive of c5-acme; Admin assigning a channel to it waits, then is rejected.
+CH3=$(q <<SQL | tail -1
+$(as $OWNER)
+select public.create_channel('$WS','$HUB','telegram','C5 TG ch3','-1005100000003');
+SQL
+)
+(q <<SQL >/tmp/c5_o4.out 2>&1; echo $? >/tmp/c5_o4.rc) &
+$BOUND
+$(as $OWNER)
+begin;
+select public.set_content_profile_status('$WS','$HUB','$ACME','archived');
+select pg_sleep(2);
+commit;
+SQL
+PO4=$!
+sleep 1
+START=$(date +%s%N)
+set +e
+q <<SQL >/tmp/c5_a4.out 2>&1
+$BOUND
+$(as $ADMIN)
+select public.assign_channel_brand('$WS','$HUB','$CH3','c5-acme');
+SQL
+RA4=$?
+set -e
+END=$(date +%s%N)
+wait $PO4 || true
+[[ "$(cat /tmp/c5_o4.rc)" == "0" ]] || fail "owner archive failed: $(cat /tmp/c5_o4.out)"
+(( (END - START) / 1000000 >= 300 )) || fail "assignment did not wait for the Owner's uncommitted archive"
+[[ "$RA4" != "0" ]] && grep -q "Invalid brand" /tmp/c5_a4.out || fail "assignment to a just-archived brand must be rejected: $(cat /tmp/c5_a4.out)"
+[[ "$(ASSIGNED "$CH3")" == "<none>" ]] || fail "rejected assignment left a row: $(ASSIGNED "$CH3")"
+echo "  ok - assignment waits for an uncommitted Owner archive of the target brand and re-validates it (no assignment created)"
