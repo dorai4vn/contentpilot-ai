@@ -6,7 +6,8 @@ import { notFound } from "next/navigation";
 import { getHubRole } from "@/lib/channels/queries";
 import { getHub } from "@/lib/hubs/queries";
 
-import { Badge, Breadcrumbs, Card, Notice, PageHeader } from "../../../_components/ui";
+import { ModuleHeader } from "../../../_components/module-header";
+import { Badge, Card, Notice } from "../../../_components/ui";
 import { loadWorkspace, routeId } from "../../../_lib/load";
 import { FOOTBALL_HUB_DESCRIPTION, FOOTBALL_HUB_TITLE } from "@/lib/hubs/display";
 
@@ -29,12 +30,10 @@ export default async function HubPage({ params }: PageProps<"/w/[workspaceId]/hu
   const description = hub.inert ? hub.description ?? "Mô tả chủ đề và định hướng nội dung của HUB." : FOOTBALL_HUB_DESCRIPTION;
 
   return (
-    <div className="space-y-6" data-testid="hub-page">
-      <div>
-        <Breadcrumbs items={[{ label: "Cài đặt", href: `/w/${workspace.id}/settings` }, { label: title }]} />
-        <PageHeader icon={Layers} title={title} titleTestId="hub-title" description={description}
-          badge={<Badge tone={archived ? "neutral" : "emerald"}>{archived ? "Đã lưu trữ" : "HUB đang hoạt động"}</Badge>} />
-      </div>
+    <div className="module-page" data-testid="hub-page">
+      <ModuleHeader icon={Layers} title={title} titleTestId="hub-title" description={description}
+        breadcrumbs={[{ label: "Social Automation", href: `/w/${workspace.id}` }, { label: title }]}
+        badge={<Badge tone={archived ? "neutral" : "emerald"}>{archived ? "Đã lưu trữ" : "HUB đang hoạt động"}</Badge>} />
       {archived ? <Notice tone="warning" testId="hub-archived">HUB đã lưu trữ: dữ liệu được giữ nguyên nhưng không nhận thao tác mới.</Notice> : null}
       {!hub.inert ? (
         <Card>

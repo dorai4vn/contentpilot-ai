@@ -98,3 +98,31 @@ Chụp Light/Dark × desktop/mobile cho từng màn hình; kiểm tương phản
 - **Phạm vi**: chỉ đổi màu (token, trạng thái, nút) — bố cục, dữ liệu, auth, agent không đổi. Logo đổi sang xanh dương `#3B82F6`; `icon.svg` và `favicon.ico` tạo lại bằng `node scripts/generate-brand-assets.mjs`.
 - **Ảnh** (1440×900, Light/Dark, Supabase cục bộ, workspace trống): `docs/product/ui-blue-screenshots/`.
 - **Kiểm thử**: `npm run check` đạt; E2E cục bộ `smoke`, `approval-ui`, `content`, `bulk-approval` đạt (assertion màu `--accent` Dark trong `bulk-approval.cjs` cập nhật từ `#2a1d15` sang `#172a4d`).
+
+## 10. ModuleHeader — quy ước header module (CP05 UX hotfix)
+Một component duy nhất `src/app/w/_components/module-header.tsx` cho mọi module của workspace; CSS `.module-*` trong `globals.css` chỉ dùng token ngữ nghĩa (Blue, Inter, Lucide), không palette/logo/dependency mới.
+- **Cấu trúc**: breadcrumb (`nav[aria-label="Đường dẫn"]`, mục cuối `aria-current="page"`) → hàng [ô icon 40px (36px mobile) + **một H1** 24px/650 (22px mobile) + badge | slot `actions`] → mô tả ngắn 14px → `help` (thẻ `<details>` thu gọn cho lưu ý khả năng/cảnh báo an toàn, vẫn nằm trong DOM). Tab/hành động nội dung đặt dưới header. Khoảng cách dọc 24px giữa các khối qua `.module-page` (rộng tối đa 1100px, cùng gutter của `.football-main`).
+- **Breadcrumb**: module thuộc HUB dùng `hubModuleCrumbs()` → `Social Automation › <HUB> › <Module>`, tên HUB qua `hubDisplayName` (Football HUB cho HUB gốc); không còn dòng "HUB: …" riêng. Module toàn cục dùng `globalModuleCrumbs()` → `<Workspace> › <Module>`, không giả HUB. Không còn eyebrow lặp.
+- **Tên module = nhãn sidebar**: Newsroom, Auto Post, Bài chờ duyệt, Quản lý kênh, Hồ sơ nội dung, Cài đặt.
+- **Mô tả ngắn**; ghi chú dài (khả năng gửi hiện tại chỉ Telegram, quy tắc phê duyệt, đổi tên workspace…) nằm trong `help` thu gọn — không bị xóa.
+
+### Kiểm kê header (module đang hoạt động)
+| Trang | Trước | Sau |
+|---|---|---|
+| Newsroom (`/news`, 2 tab) | `football-page-header`, h1 34px, không icon/breadcrumb | ModuleHeader, breadcrumb toàn cục |
+| Auto Post | eyebrow "Social Automation" + h1 34px | ModuleHeader (bỏ eyebrow); nhánh chưa cấu hình RSS cũng dùng header |
+| Bài chờ duyệt | `PageHeader` "Phê duyệt xuất bản" + breadcrumb "Bảng điều khiển" | ModuleHeader "Bài chờ duyệt" (khớp sidebar); quy tắc 7 ngày vào `help` |
+| Quản lý kênh | `PageHeader` "Kênh của HUB" + 2 dòng phụ | ModuleHeader "Quản lý kênh", breadcrumb HUB, ghi chú Telegram trong `help` |
+| Hồ sơ nội dung | "Content Profiles" + 2 dòng phụ + thẻ giải thích lớn | ModuleHeader "Hồ sơ nội dung"; panel thu gọn (xem dưới) |
+| Trang HUB | `PageHeader` | ModuleHeader (breadcrumb `Social Automation › HUB`) |
+| Cài đặt | `PageHeader` | ModuleHeader toàn cục |
+| Studio (đóng băng) | `PageHeader` + Breadcrumbs | ModuleHeader — **chỉ phần trình bày**; tiêu đề, testid, breadcrumb và logic giữ nguyên |
+| AI Agent (đóng băng) | `PageHeader` + Breadcrumbs | như Studio; tiêu đề "Trợ lý AI", mô tả/cảnh báo an toàn giữ nguyên |
+
+**Ngoại lệ có chủ đích**: (1) Overview giữ hero thương hiệu CP02.2 (h1 "Your content. Your control." + tiền tố sr-only, được test và e2e khóa) và nhánh rollback `CONTROL_CENTER_ENTRY=off` giữ nguyên; (2) Studio/Agent không đổi tên theo sidebar ("Nội dung"/"AI Agent") vì đóng băng; (3) trang chi tiết (`p/[projectId]`, `posts/[postId]`, `approvals/[requestId]`), Dashboard và Account dùng `PageHeader`/`Breadcrumbs` cũ, chưa thuộc phạm vi hotfix.
+
+### Hồ sơ nội dung — rút gọn
+Tab phạm vi + danh sách/quản lý hồ sơ là nội dung chính. Hai panel `<details>` thu gọn mặc định ở cuối trang: **Cài đặt nâng cao** (giải thích biên tập vs hệ thống + công tắc Owner với xác nhận tường minh; summary luôn hiển thị trạng thái hiện tại) và **Quy tắc hệ thống** (tóm tắt: số quy tắc khóa + số mục [U]; khi mở: nhóm Telegram/Discord/Facebook Page/Bảo vệ nội bộ, tóm tắt tiếng Việt, liên kết nguồn chính thức, huy hiệu [U] chỉ ở mục chưa xác minh). Nhãn tiếng Việt chỉ là lớp trình bày (`SYSTEM_RULE_VI`); danh mục quy tắc, phiên bản và hash chính sách không đổi.
+
+### Kiểm chứng
+Unit: `module-header.test.tsx`, `profiles/page.test.tsx`, `channels/page.test.tsx`. E2E `tests/e2e/content-profiles.cjs`: panel thu gọn/mở bằng bàn phím, công tắc Owner chỉ thao tác được khi mở, và đo (desktop 1280 / tablet 820 / mobile 390) cỡ chữ/độ đậm H1, ô icon, gutter, breadcrumb, không dòng HUB trùng, không tràn ngang trên Hồ sơ nội dung, Quản lý kênh, Cài đặt, Bài chờ duyệt, Trang HUB.

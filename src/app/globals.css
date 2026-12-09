@@ -493,3 +493,39 @@ html:not(.dark) .football-shell .active\:bg-indigo-800:active { background-color
 html:not(.dark) .football-monitor-running { color: var(--accent-fg); }
 html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]), select, textarea) { border-color: var(--control-border); }
 .football-nav-hint { opacity: 0.7; font-size: 0.75em; }
+
+/* ModuleHeader (CP05 UX hotfix): one header for every workspace module. Tokens only; same metrics on every page. */
+.module-page { max-width: 1100px; margin-inline: auto; display: grid; gap: 24px; }
+.module-header { display: grid; gap: 12px; }
+.module-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.module-breadcrumb li { display: flex; min-width: 0; align-items: center; gap: 4px; }
+.module-breadcrumb a { padding: 0 2px; border-radius: 4px; color: var(--muted); }
+.module-breadcrumb a:hover { color: var(--foreground); text-decoration: underline; }
+.module-breadcrumb [aria-current="page"] { padding: 0 2px; color: var(--foreground); font-weight: 600; }
+.module-header-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.module-header-main { display: flex; min-width: 0; align-items: flex-start; gap: 12px; }
+.module-icon { display: inline-flex; flex: none; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 10px; background: var(--accent); color: var(--primary); }
+.module-header-text { min-width: 0; }
+.module-title-line { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 10px; }
+.module-title { font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -.02em; color: var(--foreground); overflow-wrap: anywhere; }
+.module-description { margin-top: 4px; max-width: 72ch; font-size: 14px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.module-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
+.module-help { font-size: 13px; color: var(--muted); }
+.module-help summary { display: inline-flex; cursor: pointer; align-items: center; gap: 6px; color: var(--primary); font-weight: 600; }
+.module-help-body { margin-top: 8px; display: grid; gap: 6px; max-width: 80ch; line-height: 1.5; }
+@media (max-width: 640px) {
+  .module-header-row { flex-direction: column; }
+  .module-icon { width: 36px; height: 36px; }
+  .module-title { font-size: 22px; }
+}
+
+/* Collapsed advanced / technical panels (Content Profiles). */
+.module-disclosure { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.module-disclosure > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; font-size: 14px; font-weight: 600; }
+.module-disclosure > summary small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.module-disclosure-body { display: grid; gap: 12px; padding: 4px 16px 16px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.module-rule-groups { display: grid; gap: 12px; }
+.module-rule-groups h3 { margin-bottom: 4px; color: var(--foreground); font-size: 13px; font-weight: 650; }
+.module-rule-groups ul li { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0; font-size: 12px; }
+.module-rule-groups ul li svg { flex: none; margin-top: 3px; }
+.module-source { display: inline-flex; align-items: center; gap: 2px; color: var(--primary); text-decoration: underline; }

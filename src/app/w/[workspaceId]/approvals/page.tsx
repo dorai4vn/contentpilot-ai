@@ -32,20 +32,19 @@ import {
 } from "../../_components/publish-ui";
 import {
   Badge,
-  Breadcrumbs,
   Card,
   EmptyState,
   Notice,
-  PageHeader,
   buttonClass,
   segmentClass,
 } from "../../_components/ui";
+import { ModuleHeader, globalModuleCrumbs } from "../../_components/module-header";
 import { loadWorkspace } from "../../_lib/load";
 
 // Server Actions on this page run post-approval delivery dispatch in after(); keep it within a bounded function duration.
 export const maxDuration = 60;
 
-export const metadata: Metadata = { title: "Phê duyệt xuất bản" };
+export const metadata: Metadata = { title: "Bài chờ duyệt" };
 
 type Filter = PublishQueueFilter;
 // Top-level tabs: rejected + cancelled are combined under "Không duyệt" (declined);
@@ -157,25 +156,15 @@ export default async function ApprovalsPage({
   const tab = segmentClass;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <Breadcrumbs
-          items={[
-            { label: "Bảng điều khiển", href: "/dashboard" },
-            {
-              label: workspace.name,
-              href: contentPaths.workspace(workspace.id),
-            },
-            { label: "Phê duyệt xuất bản" },
-          ]}
-        />
-        <PageHeader
-          icon={ClipboardCheck}
-          title="Phê duyệt xuất bản"
-          titleTestId="approvals-title"
-          description="Mọi bài viết chỉ được xuất bản sau khi chủ sở hữu hoặc quản trị viên đọc và phê duyệt đúng phiên bản được gửi. Yêu cầu hết hạn sau 7 ngày."
-        />
-      </div>
+    <div className="module-page">
+      <ModuleHeader
+        icon={ClipboardCheck}
+        title="Bài chờ duyệt"
+        titleTestId="approvals-title"
+        breadcrumbs={globalModuleCrumbs(workspace, "Bài chờ duyệt")}
+        description="Duyệt đúng phiên bản bài viết trước khi xuất bản."
+        help={{ summary: "Quy tắc phê duyệt", children: <p>Mọi bài viết chỉ được xuất bản sau khi chủ sở hữu hoặc quản trị viên đọc và phê duyệt đúng phiên bản được gửi. Yêu cầu hết hạn sau 7 ngày.</p> }}
+      />
 
       {can.decidePublish ? null : (
         <Notice tone="info" testId="approvals-member-notice">

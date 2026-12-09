@@ -112,6 +112,13 @@ async function signUp(browser, label, options = {}) {
   return { context, page, email, id: sql(`select id from auth.users where email = ${q(email)}`) };
 }
 
+// Collapsed-by-default panels (CP05 UX hotfix): expand through the real <summary> (keyboard-reachable), idempotent.
+const openPanel = async (page, testId) => {
+  const panel = page.locator(tid(testId));
+  if (!(await panel.evaluate((el) => el.open))) await panel.locator("summary").click();
+  await page.waitForFunction((id) => document.querySelector(`[data-testid="${id}"]`)?.open === true, testId);
+};
+
 const revisions = (profileId) => Number(sql(`select count(*) from public.content_profile_revisions where profile_id = ${q(profileId)}`));
 
 (async () => {
@@ -139,7 +146,16 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
     await op.goto(url(hubA));
     check(await shown(op.locator(tid("profiles-title"))), "Owner: Content Profiles page renders");
     check((await op.locator(tid("profiles-hub-context")).textContent())?.includes("Football CP05"), "page names the current HUB");
-    check(await shown(op.locator(tid("system-rule-sensitive_topic_no_emoji"))), "system rules listed (locked, separate from editorial rules)");
+    check(!(await op.locator(tid("system-rules-panel")).evaluate((el) => el.open)) && !(await op.locator(tid("advanced-settings")).evaluate((el) => el.open)), "system rules + advanced settings are collapsed by default");
+    check(!(await op.locator(tid("system-rule-sensitive_topic_no_emoji")).isVisible()), "collapsed: system rule details are hidden");
+    check((await op.locator(tid("system-rules-summary")).textContent())?.includes("[U]"), "compact system-rules summary keeps the [U] unverified count");
+    await op.locator(tid("system-rules-summary")).focus();
+    await op.keyboard.press("Enter");
+    check(await shown(op.locator(tid("system-rule-sensitive_topic_no_emoji"))), "keyboard Enter expands system rules (locked, separate from editorial rules)");
+    check((await op.locator(`${tid("system-rule-facebook_permissions_unverified")} a[href^="https://developers.facebook.com"]`).count()) === 1 && (await op.locator(tid("system-rules")).textContent())?.includes("[U] Chưa xác minh"), "expanded: official source link and [U] retained");
+    check((await op.locator(tid("hub-editorial-switch")).isVisible()) === false, "Owner master switch is hidden while advanced settings are collapsed");
+    await openPanel(op, "advanced-settings");
+    check(await shown(op.locator(tid("hub-editorial-switch"))), "Owner master switch is available after expanding advanced settings");
 
     const create = async (scope, fill) => {
       await op.goto(url(hubA, `?scope=${scope}`));
@@ -236,6 +252,7 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
 
     // 7. Owner "disable all" + sensitive topic keeps the system no-emoji constraint ------------------------------------------
     await op.goto(url(hubA));
+    await openPanel(op, "advanced-settings");
     await op.check(tid("hub-editorial-confirm"));
     await op.click(tid("hub-editorial-submit"));
     await op.waitForFunction(() => document.querySelector('[data-testid="hub-editorial-state"]')?.textContent?.includes("TẮT"), null, { timeout: 15000 }).catch(() => {});
@@ -247,6 +264,7 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
     check((await op.locator(tid("preview-system-emoji")).count()) === 0, "non-sensitive: no system emoji constraint shown");
     // Restore ALL: previous per-rule state (mandatory tone) is back.
     await op.goto(url(hubA));
+    await openPanel(op, "advanced-settings");
     await op.click(tid("hub-editorial-submit"));
     await op.waitForFunction(() => !document.querySelector('[data-testid="hub-editorial-state"]')?.textContent?.includes("TẤT CẢ"), null, { timeout: 15000 }).catch(() => {});
     await op.goto(url(hubA, `?channel=${chan}`));
@@ -260,6 +278,39 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
     await op.locator(tid(`revision-${preRestore + 1}`)).waitFor({ timeout: 15000 }).catch(() => {});
     check(revisions(ids.platform) === preRestore + 1, "restore defaults appended a revision (history kept)");
     check(sql(`select coalesce(rules->'fields'->'tone'->>'mandatory','false') from public.content_profile_revisions where profile_id = ${q(ids.platform)} order by revision desc limit 1`) === "false", "restored revision has no mandatory flag");
+
+    // 8b. Unified ModuleHeader: same H1 size/weight, icon box, breadcrumb and left gutter on every module (desktop/tablet/mobile) -------
+    const measureHeader = (page) => page.evaluate(() => {
+      const h1s = document.querySelectorAll("h1");
+      const h1 = h1s[0];
+      const icon = document.querySelector('[data-testid="module-icon"]');
+      const header = document.querySelector('[data-testid="module-header"]');
+      const main = document.querySelector("#main-content");
+      const crumb = document.querySelector('[data-testid="module-breadcrumb"]');
+      if (!h1 || !icon || !header || !main) return null;
+      const cs = getComputedStyle(h1);
+      const ib = icon.getBoundingClientRect();
+      return { h1Count: h1s.length, fontSize: cs.fontSize, fontWeight: cs.fontWeight, iconW: Math.round(ib.width), iconH: Math.round(ib.height),
+        crumbLabel: crumb?.getAttribute("aria-label") ?? null, hubLines: document.querySelectorAll('[data-testid$="hub-context"]').length,
+        gutter: Math.round(header.getBoundingClientRect().left - main.getBoundingClientRect().left), overflow: document.documentElement.scrollWidth - window.innerWidth };
+    });
+    const modulePages = [["hồ sơ nội dung", url(hubA)], ["quản lý kênh", `${BASE_URL}/w/${ws}/hubs/${hubA}/channels`], ["cài đặt", `${BASE_URL}/w/${ws}/settings`], ["bài chờ duyệt", `${BASE_URL}/w/${ws}/approvals`], ["hub", `${BASE_URL}/w/${ws}/hubs/${hubA}`]];
+    for (const [label, size] of [["desktop", { width: 1280, height: 900 }], ["tablet", { width: 820, height: 1000 }], ["mobile", { width: 390, height: 844 }]]) {
+      await op.setViewportSize(size);
+      const measured = [];
+      for (const [name, target] of modulePages) {
+        await op.goto(target);
+        measured.push([name, await measureHeader(op)]);
+      }
+      check(measured.every(([, m]) => m !== null), `${label}: every module renders the shared ModuleHeader`);
+      const ok = measured.filter(([, m]) => m);
+      check(ok.every(([, m]) => m.h1Count === 1), `${label}: exactly one H1 per module`);
+      check(new Set(ok.map(([, m]) => `${m.fontSize}/${m.fontWeight}`)).size === 1, `${label}: identical H1 size/weight (${ok.map(([n, m]) => `${n}=${m.fontSize}/${m.fontWeight}`).join(", ")})`);
+      check(new Set(ok.map(([, m]) => `${m.iconW}x${m.iconH}`)).size === 1, `${label}: identical icon box (${ok.map(([, m]) => `${m.iconW}x${m.iconH}`)[0]})`);
+      check(new Set(ok.map(([, m]) => m.gutter)).size === 1, `${label}: identical header gutter (${ok.map(([, m]) => m.gutter)[0]}px)`);
+      check(ok.every(([, m]) => m.crumbLabel === "Đường dẫn" && m.hubLines === 0 && m.overflow <= 0), `${label}: accessible breadcrumb, no duplicate HUB line, no horizontal overflow`);
+    }
+    await op.setViewportSize({ width: 1280, height: 900 });
 
     // 9. Desktop/mobile x Light/Dark/System --------------------------------------------------------------------------------------
     const settings = `${BASE_URL}/w/${ws}/settings`;
