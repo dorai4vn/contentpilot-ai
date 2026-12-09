@@ -91,6 +91,11 @@ export type EffectiveProfile = {
   editorialDisabledAll: boolean;
   /** System constraints that apply to this context (always all of them for the platform; never data driven). */
   systemRuleIds: string[];
+  /**
+   * Effective SYSTEM constraints, independent of editorial field state (also present when the Owner disabled all editorial rules).
+   * `emoji: "none"` is set for sensitive topics; consumers MUST honour it even if the emoji field is `disabled_all`.
+   */
+  systemConstraints: { emoji: "none" | null };
   technical: { hardLimit: number; limitKind: "text" | "caption" | "unverified_adapter_cap"; metric: "utf16_code_units_adapter" };
   warnings: string[];
 };

@@ -90,6 +90,20 @@ describe("resolver: SYSTEM rules always win", () => {
     // also when the rule is disabled or unset: the system constraint still yields "none"
     expect(field([layer("hub", { emoji: e("contextual", { enabled: false }) })], "emoji", { ...ctx, sensitiveTopic: true }).value).toBe("none");
   });
+  it("sensitive topic + Owner 'disable all' switch: effective no-emoji system constraint is explicit and editorial rules stay disabled", () => {
+    const l = [layer("hub", { emoji: e("contextual", { mandatory: true }) }, { editorial_disabled: true }), layer("channel", { emoji: e("minimal") })];
+    const sensitive = resolveEffectiveProfile(l, { ...ctx, sensitiveTopic: true });
+    expect(sensitive.editorialDisabledAll).toBe(true);
+    expect(sensitive.systemConstraints).toEqual({ emoji: "none" });
+    expect(sensitive.fields.find((f) => f.field === "emoji")).toMatchObject({ status: "disabled_all", systemAdjustments: ["sensitive_topic_no_emoji"] });
+    expect(sensitive.fields.every((f) => f.status === "disabled_all" && f.value === undefined)).toBe(true);
+    expect(sensitive.systemRuleIds).toContain("sensitive_topic_no_emoji");
+    // non-sensitive: no system emoji constraint; switching ALL back on keeps the system constraint and restores editorial state
+    expect(resolveEffectiveProfile(l, ctx).systemConstraints).toEqual({ emoji: null });
+    const on = resolveEffectiveProfile([layer("hub", { emoji: e("contextual", { mandatory: true }) }, { editorial_disabled: false })], { ...ctx, sensitiveTopic: true });
+    expect(on.systemConstraints).toEqual({ emoji: "none" });
+    expect(on.fields.find((f) => f.field === "emoji")).toMatchObject({ status: "mandatory", value: "none" });
+  });
   it("disabling all editorial rules cannot remove system rules, and unknown policy is flagged, not certified", () => {
     const eff = resolveEffectiveProfile([layer("hub", {}, { editorial_disabled: true })], { ...ctx, platform: "facebook" });
     expect(eff.systemRuleIds).toEqual(systemRulesFor("facebook").map((r) => r.id).sort());
@@ -137,6 +151,7 @@ describe("resolver: properties (500 seeded random profiles)", () => {
       if (typeof len === "number") expect(len).toBeLessThanOrEqual(technicalLimit(c.platform, c.hasImage).hardLimit);
       const emoji = eff.fields.find((f) => f.field === "emoji")!;
       if (c.sensitiveTopic && !eff.editorialDisabledAll) expect(emoji.value).toBe("none");
+      expect(eff.systemConstraints.emoji).toBe(c.sensitiveTopic ? "none" : null);
       expect(eff.systemRuleIds).toEqual(systemRulesFor(c.platform).map((x) => x.id).sort());
     }
   });

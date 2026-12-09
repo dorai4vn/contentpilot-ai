@@ -65,10 +65,14 @@ export function resolveEffectiveProfile(layers: readonly Layer[], ctx: ResolveCo
     warnings.push("target_length_capped_by_system_limit");
   }
   const emoji = get("emoji");
-  if (ctx.sensitiveTopic && emoji.status !== "disabled_all") {
-    // System constraint: wins over any editorial state, including a mandatory one.
-    emoji.value = "none";
-    if (emoji.status === "disabled" || emoji.status === "unset") emoji.status = "value";
+  if (ctx.sensitiveTopic) {
+    // System constraint: wins over any editorial state, including a mandatory one and the Owner's "disable all" switch.
+    // Under disabled_all the editorial field stays disabled_all with no editorial value (rule states untouched); the effective
+    // constraint is exposed explicitly through `systemConstraints.emoji` and `systemAdjustments`.
+    if (emoji.status !== "disabled_all") {
+      emoji.value = "none";
+      if (emoji.status === "disabled" || emoji.status === "unset") emoji.status = "value";
+    }
     emoji.systemAdjustments.push("sensitive_topic_no_emoji");
   }
   const fmt = get("format");
@@ -82,6 +86,7 @@ export function resolveEffectiveProfile(layers: readonly Layer[], ctx: ResolveCo
     fields,
     editorialDisabledAll: disabledAll,
     systemRuleIds: [...ids].sort(),
+    systemConstraints: { emoji: ctx.sensitiveTopic ? "none" : null },
     technical: { hardLimit: limit.hardLimit, limitKind: limit.limitKind, metric: "utf16_code_units_adapter" },
     warnings: [...new Set(warnings)].sort(),
   };

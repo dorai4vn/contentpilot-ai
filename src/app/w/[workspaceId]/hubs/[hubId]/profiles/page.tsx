@@ -175,6 +175,7 @@ export default async function HubProfilesPage({ params, searchParams }: PageProp
                     <td className="text-xs text-slate-500">{f.from ? SCOPE_LABEL[f.from] : "—"}{f.blocked.length ? ` · bỏ qua ${f.blocked.map((b) => `${SCOPE_LABEL[b.scope]} (${b.reason === "mandatory_above" ? "bị rule bắt buộc chặn" : "bị rule tắt chặn"})`).join(", ")}` : ""}{f.systemAdjustments.length ? ` · hệ thống: ${f.systemAdjustments.join(", ")}` : ""}</td>
                   </tr>))}</tbody>
               </table></div>
+              {preview.effective.systemConstraints.emoji === "none" ? <p className="text-xs font-medium text-slate-700 dark:text-slate-200" data-testid="preview-system-emoji"><Lock size={12} className="mr-1 inline" aria-hidden />Ràng buộc hệ thống hiệu lực: không dùng emoji (chủ đề nhạy cảm) — áp dụng kể cả khi Owner tắt tất cả quy tắc biên tập.</p> : null}
               <p className="text-xs text-slate-600 dark:text-slate-300" data-testid="preview-technical"><Lock size={12} className="mr-1 inline" aria-hidden />Giới hạn kỹ thuật cứng: {preview.effective.technical.hardLimit} ({preview.effective.technical.limitKind}, đơn vị adapter UTF-16); độ dài mục tiêu chỉ là mục tiêu biên tập.</p>
               <ul className="text-xs text-amber-800 dark:text-amber-300" data-testid="preview-warnings">{preview.effective.warnings.map((w) => <li key={w}>Cảnh báo: {w}</li>)}</ul>
             </>
