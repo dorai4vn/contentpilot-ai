@@ -51,9 +51,16 @@ Use the same script for the **Mandarin AI** and **ContentPilot AI** cloud enviro
 environment menu -> the environment's settings -> Setup script). It is idempotent, needs no secrets and never
 fails the session; it does nothing until the repository's `main` contains `.claude/cloud/setup.sh`.
 
+The cloud caches the result of a setup script and reuses it while the script text is unchanged; a new pin in
+`.claude/settings.json` alone does not reach new sessions. The pin line in the script is there to change it: edit
+it whenever a pin changes, and the next session rebuilds the setup (verified: a session after a pin change but
+before this edit reported "Restored saved setup" and had no context-mode).
+
 ```bash
 #!/bin/bash
 # Claude Code plugins: Node router for context-mode + pinned project plugins (docs/CLAUDE_CLOUD_PLUGINS.md)
+# Plugin pins (keep in sync with .claude/settings.json; editing this line rebuilds the cached setup):
+# context-mode 593777a | ponytail ebd8654 | unslop 8091f22 | egm fc9f363
 for r in mandarin-ai contentpilot-ai; do
   if [ -f "$r/.claude/cloud/setup.sh" ]; then bash "$r/.claude/cloud/setup.sh" install; fi
 done
@@ -115,7 +122,8 @@ Then in Claude: `ctx_doctor` (D2 node and D5b double-fire must be PASS) and `/pl
 ## Updating a plugin
 
 No auto-update. Test the new commit in a session first, then change only its `ref` in `.claude/settings.json` in
-a PR (cloud and GitHub both follow it).
+a PR (GitHub follows it directly). After merge, update the pin line in both cloud environments' setup scripts
+so new cloud sessions rebuild their cached setup.
 
 ## Rollback
 
