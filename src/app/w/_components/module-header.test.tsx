@@ -29,7 +29,10 @@ describe("ModuleHeader", () => {
     const legacy = hubModuleCrumbs("w1", { id: "h1", name: "legacy", inert: false }, "Thiết lập nội dung", "ctx");
     expect(legacy.map((c) => c.label)).toEqual(["Football HUB", "Thiết lập nội dung"]);
     expect(legacy[0]).toMatchObject({ href: "/w/w1/hubs/h1", testId: "ctx" });
-    expect(hubModuleCrumbs("w1", { id: "h2", name: "Tennis", inert: true }, "Quản lý kênh")[1].label).toBe("Tennis");
+    const tennis = hubModuleCrumbs("w1", { id: "h2", name: "Tennis", inert: true }, "Quản lý kênh");
+    expect(tennis.map((c) => c.label)).toEqual(["Tennis", "Quản lý kênh"]);
+    expect(tennis[0]).toMatchObject({ href: "/w/w1/hubs/h2" });
+    expect(tennis[1].href).toBeUndefined(); // current page is not a link
     const global = globalModuleCrumbs({ id: "w1", name: "Workspace" }, "Newsroom");
     expect(global.map((c) => c.label)).toEqual(["Workspace", "Newsroom"]);
     expect(JSON.stringify(global)).not.toContain("HUB");

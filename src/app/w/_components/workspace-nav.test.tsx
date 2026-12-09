@@ -50,9 +50,11 @@ describe("WorkspaceNav", () => {
       ">Content Studio<", 'data-testid="nav-studio"', 'data-testid="nav-agent"', ">Control Center<", 'data-testid="nav-channels-h1"', 'data-testid="nav-profiles-h1"', 'data-testid="nav-settings"'];
     order.forEach((t, i) => { expect(at(t), t).toBeGreaterThan(-1); if (i) expect(at(t), t).toBeGreaterThan(at(order[i - 1])); });
     for (const label of ["Tổng quan", "Newsroom", "Auto Post", "Bài chờ duyệt", "Nội dung", "AI Agent", "Quản lý kênh", "Thiết lập nội dung"]) expect(html).toContain(`<span>${label}`);
-    const links = html.match(/<a [^>]*football-nav-link[^>]*>/g) ?? [];
-    expect(links.length).toBe(10);
-    expect(html.match(/<svg[^>]*width="18"/g)?.length).toBe(links.length); // one icon size for every row
+    const rows = html.match(/<a [^>]*football-nav-link[^>]*>.*?<\/a>/g) ?? [];
+    const ids = rows.map((r) => /data-testid="(nav-[^"]+)"/.exec(r)?.[1]);
+    // single authorized HUB: 8 modules + Settings footer
+    expect(ids).toEqual(["nav-overview", "nav-news", "nav-automation", "nav-approvals", "nav-studio", "nav-agent", "nav-channels-h1", "nav-profiles-h1", "nav-settings"]);
+    for (const r of rows) expect(r.match(/<svg[^>]*width="18"/g)).toHaveLength(1); // one 18px icon per row (mobile menu icon is outside the rows)
   });
 
   it("#107: hides inactive roadmap placeholders (Publishing Queue, Analytics) from the primary nav — no 'Sắp có', no fake links", () => {
