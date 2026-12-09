@@ -8,6 +8,8 @@
 # Rollback: bash .claude/cloud/setup.sh rollback
 REAL22=${CC_NODE22:-/opt/node22/bin/node.real}
 NODE24=${CC_NODE24:-/opt/node24/bin/node}
+# Never exec ourselves (would loop): fall back to the cloud image's original binary.
+[ "$REAL22" -ef "$0" ] && REAL22=/opt/node22/bin/node.real
 for a in "$@"; do
   case "$a" in
     */plugins/*/context-mode/*.mjs|*/context-mode/plugins/claude-code/*.mjs) [ -x "$NODE24" ] && exec "$NODE24" "$@" ;;

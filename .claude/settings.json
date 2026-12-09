@@ -1,6 +1,13 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "extraKnownMarketplaces": {
+    "context-mode": {
+      "source": {
+        "source": "github",
+        "repo": "mksglu/context-mode",
+        "ref": "593777aeab0e5330e4ca127a29ab5fb0fd3e5347"
+      }
+    },
     "ponytail": {
       "source": {
         "source": "github",
@@ -24,6 +31,7 @@
     }
   },
   "enabledPlugins": {
+    "context-mode@context-mode": true,
     "ponytail@ponytail": true,
     "unslop@heydamir": true,
     "egm@egm": true

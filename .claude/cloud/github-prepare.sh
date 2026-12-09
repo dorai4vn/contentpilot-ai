@@ -1,14 +1,12 @@
 #!/bin/bash
-# GitHub Actions (claude.yml) only: prepare commit-pinned plugin marketplaces for
+# GitHub Actions (claude.yml) only: prepare the commit-pinned plugin marketplaces declared in
+# .claude/settings.json for
 # anthropics/claude-code-action (plugin_marketplaces / plugins inputs) and, when the job's
 # default Node is older than 24.15, put the Node router first on PATH so context-mode runs on
 # Node 24 while the project keeps its own Node. Needs: CC_NODE24_PATH (setup-node 24 binary).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-# context-mode is not in .claude/settings.json (cloud sessions get it from the claude.ai account
-# sync); on GitHub it is installed from this pin only. Same version as the cloud sync (2.2.7).
-CONTEXT_MODE="mksglu/context-mode 593777aeab0e5330e4ca127a29ab5fb0fd3e5347 context-mode@context-mode"
 DEST="${RUNNER_TEMP:?}/cc-plugins"
 mkdir -p "$DEST"
 entries=$(node -e '
@@ -30,7 +28,7 @@ while read -r repo sha plugin; do
   [ "$(git -C "$dir" rev-parse HEAD)" = "$sha" ] || { echo "pin mismatch for $repo" >&2; exit 1; }
   echo "[cc-plugins] $plugin <- $repo@$sha"
   markets+="$dir"$'\n'; plugins+="$plugin"$'\n'
-done <<<"$CONTEXT_MODE"$'\n'"$entries"
+done <<<"$entries"
 { echo "marketplaces<<CC_EOF"; printf '%s' "$markets"; echo "CC_EOF"
   echo "plugins<<CC_EOF"; printf '%s' "$plugins"; echo "CC_EOF"; } >> "${GITHUB_OUTPUT:?}"
 

@@ -1,41 +1,59 @@
-# Claude Code cloud plugins
+# Claude Code plugins (cloud sessions + GitHub `@claude`)
 
-Four plugins, cloud only (nothing to install on a Mac):
+Four plugins, cloud only — nothing to install on a Mac. All are commit-pinned in `.claude/settings.json`, the
+single source for both cloud sessions and the GitHub workflow.
 
-| Plugin | Source | Pin | Where it is declared |
-|---|---|---|---|
-| context-mode | claude.ai account plugin sync (`context-mode` marketplace) | version synced by claude.ai (2.2.7 when integrated) | claude.ai account — not in this repo, so it is never installed twice |
-| ponytail | `DietrichGebert/ponytail` | commit `ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10` (v5.3.3) | `.claude/settings.json` |
-| unslop (UI skill) | `heydamir/unslop` — marketplace `heydamir` (not the Anthropic Directory writing guardrail of the same name) | commit `8091f22aaf303843caf45528541f746b4767e3de` | `.claude/settings.json` |
-| Elephant-Goldfish (`egm`) | `google/elephant-goldfish-model` | commit `fc9f3631c7708287358426948a11fe517d14e866` (v0.2.0) | `.claude/settings.json` |
+| Plugin | Marketplace (repo) | Pinned commit |
+| --- | --- | --- |
+| `context-mode@context-mode` | `mksglu/context-mode` (v2.2.7) | `593777aeab0e5330e4ca127a29ab5fb0fd3e5347` |
+| `ponytail@ponytail` | `DietrichGebert/ponytail` (v5.3.3) | `ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10` |
+| `unslop@heydamir` | `heydamir/unslop` (UI skill — not the Anthropic Directory writing guardrail of the same name) | `8091f22aaf303843caf45528541f746b4767e3de` |
+| `egm@egm` (Elephant-Goldfish) | `google/elephant-goldfish-model` (v0.2.0) | `fc9f3631c7708287358426948a11fe517d14e866` |
 
-`env.PONYTAIL_SUBAGENT_MATCHER = ^(?!egm)` keeps ponytail's rules out of EGM reviewer agents, so Goldfish reviews
+context-mode is also enabled on the claude.ai account. When the project-scope copy is installed, Claude Code
+loads only that copy (one `plugin:context-mode:context-mode` MCP server; `ctx_doctor` D5b double-fire PASS), so it
+is never loaded twice. The account copy can be turned off in claude.ai, but it does not need to be.
+
+`env.PONYTAIL_SUBAGENT_MATCHER = ^(?!egm)` keeps ponytail's rules out of EGM reviewer agents so Goldfish reviews
 stay independent.
 
-## Node runtime isolation
+## How to use them (details behind the CLAUDE.md rules)
 
-context-mode starts its MCP server and hooks with `node` from PATH and needs Node >= 24.15; the cloud image puts
-Node 22 first on PATH. `.claude/cloud/setup.sh` replaces `/opt/node22/bin/node` (inside the disposable cloud
-container only) with `.claude/cloud/node-router.sh`, which runs:
+- **context-mode**: `ctx_execute` / `ctx_batch` run code and return only what is printed; `ctx_search` finds
+  indexed output; `ctx_stats`, `ctx_doctor`. Its hooks also index large Bash/Read/MCP results automatically. In
+  GitHub runs only `ctx_search`, `ctx_stats` and `ctx_doctor` are allowed (see Security).
+- **ponytail**: SessionStart/UserPromptSubmit hooks set "ponytail mode" (`/ponytail lite|full|ultra|off`);
+  `/ponytail:ponytail-review`, `-audit`, `-debt` are on-demand. Its task ledger stays on the machine (no webhook).
+- **unslop**: skill `unslop:unslop` (audit -> passes over spacing, colour, icons, copy, type, layout, motion).
+  Choose one design skill per task: unslop for existing screens, `gemini-frontend-design` for new screens,
+  `frontend-design` only when neither fits.
+- **egm**: slash commands only (the Skill tool refuses them); reviewers are agents `egm:egm-*`. Artifacts go to
+  `docs/egm` (set in CLAUDE.md).
 
-1. context-mode plugin scripts (`*/.claude/plugins/*/context-mode/*.mjs`) on `/opt/node24/bin/node`;
-2. anything with `CC_NODE_MAJOR=22|24` on that version;
-3. everything else by the nearest `.nvmrc` from the working directory: `24` -> Node 24, otherwise the original
-   Node 22 (`/opt/node22/bin/node.real`).
+## Cloud sessions
 
-So Mandarin AI keeps Node 22 (engines, `.nvmrc`, `engine-strict`, CI untouched) and ContentPilot AI runs on the
-Node 24 its `.nvmrc`/engines ask for. GitHub Actions never runs this script.
+Cloud sessions do not install project plugins from `.claude/settings.json` by themselves, and context-mode needs
+Node >= 24.15 while the image puts Node 22 first on PATH. `.claude/cloud/setup.sh install` (run by the environment
+setup script before Claude starts, about 10 s) does both:
 
-## Cloud environment setup script
+1. **Node router**: hard-links the image's `/opt/node22/bin/node` to `node.real`, then atomically renames
+   `node-router.sh` over `node`. The router runs context-mode's own scripts (`*/plugins/*/context-mode/*.mjs`,
+   `*/context-mode/plugins/claude-code/*.mjs`) on `/opt/node24/bin/node`, honours `CC_NODE_MAJOR=22|24`, and
+   otherwise picks the nearest `.nvmrc` (`24` -> Node 24, else the original Node 22). Mandarin AI stays on 22,
+   ContentPilot AI runs 24; no engines, `.nvmrc`, `engine-strict` or CI change. A health check runs right after
+   the swap and rolls back automatically if the router fails.
+2. **Plugins**: `claude plugin marketplace add <repo>#<sha> --scope project` and `claude plugin install <plugin>
+   --scope project` for every plugin enabled in `.claude/settings.json` (pins read from that file).
 
-Paste into claude.ai -> Code -> environment settings (the "Mandarin AI" and "ContentPilot AI" environments) ->
-Setup script. It runs before Claude starts (about 10 s), is idempotent and never fails the session. Cloud sessions do
-not install project plugins from `.claude/settings.json` on their own, so the script also adds the pinned
-marketplaces and installs every plugin enabled there (`setup.sh plugins`), reading the pins from that file:
+### Environment setup script
+
+Use the same script for the **Mandarin AI** and **ContentPilot AI** cloud environments (claude.ai -> Code ->
+environment menu -> the environment's settings -> Setup script). It is idempotent, needs no secrets and never
+fails the session; it does nothing until the repository's `main` contains `.claude/cloud/setup.sh`.
 
 ```bash
 #!/bin/bash
-# Claude Code plugins: Node router for context-mode (see docs/CLAUDE_CLOUD_PLUGINS.md)
+# Claude Code plugins: Node router for context-mode + pinned project plugins (docs/CLAUDE_CLOUD_PLUGINS.md)
 for r in mandarin-ai contentpilot-ai; do
   if [ -f "$r/.claude/cloud/setup.sh" ]; then bash "$r/.claude/cloud/setup.sh" install; fi
 done
@@ -45,43 +63,65 @@ exit 0
 ## GitHub `@claude` workflow (`.github/workflows/claude.yml`)
 
 Runs on GitHub-hosted `ubuntu-latest` with `anthropics/claude-code-action` (pinned v1 SHA), from `main`, with the
-owner's subscription OAuth token — no extra billing. The action's `plugin_marketplaces` input only takes `*.git`
-URLs (no commit ref) or local paths, so the step **Prepare Claude plugins** runs `.claude/cloud/github-prepare.sh`:
+owner's subscription OAuth token — no extra billing. The action's `plugin_marketplaces` input accepts only `*.git`
+URLs without a commit ref, or local paths, so the step **Prepare Claude plugins** runs
+`.claude/cloud/github-prepare.sh`: it clones each marketplace from `.claude/settings.json` at its pinned commit
+into `$RUNNER_TEMP/cc-plugins/<repo>` (and checks `HEAD` equals the pin), passes the paths and plugin names to the
+action, and — only when the job's Node is older than 24.15 (Mandarin AI) — puts the router first on PATH with
+`CC_NODE22`/`CC_NODE24` pointing at the two `actions/setup-node` installs. CLAUDE.md and `.claude/settings.json`
+are read from the checked-out `main`.
 
-- clones each marketplace at its pinned commit into `$RUNNER_TEMP/cc-plugins/<repo>` (ponytail, unslop, egm pins
-  are read from `.claude/settings.json`; context-mode is pinned in the script to v2.2.7
-  `593777aeab0e5330e4ca127a29ab5fb0fd3e5347`, the version the cloud sync runs) and passes those paths and the plugin
-  names to the action, which runs `claude plugin marketplace add` / `claude plugin install`;
-- if the job's Node is older than 24.15 (Mandarin AI: `.nvmrc` 22), puts `node-router.sh` first on PATH with
-  `CC_NODE22`/`CC_NODE24` pointing at the two `actions/setup-node` installs, so only context-mode runs on Node 24.
-  ContentPilot AI already runs Node 24, so no router is installed there.
+### Smoke test after merge
 
-`--allowedTools` gains only `ctx_search`, `ctx_stats` and `ctx_doctor`. `ctx_execute` / `ctx_batch` are left out on
-purpose: they run arbitrary code and would bypass the Bash allowlist. `Skill` and `Agent` (unslop, egm) need no
-extra permission. CLAUDE.md and `.claude/settings.json` (including `PONYTAIL_SUBAGENT_MATCHER`) are read from the
-checked-out `main`, so all of this takes effect only after the PR is merged.
+On an issue opened by the owner, comment:
 
-Evidence in the job log: step "Prepare Claude plugins" prints each `plugin <- repo@sha` and the router line; the
-action prints `Successfully installed plugin: …` for each of the four.
+```text
+@claude Plugin smoke test — no code, file, branch or PR changes. 1) Call ctx_doctor and quote rows D2 and D6. 2) Call ctx_stats and quote one line. 3) Load skill unslop:unslop with the Skill tool and quote its first heading. 4) Use the Agent tool with subagent_type egm:egm-zoom-out on CLAUDE.md for one sentence. 5) State the ponytail level in your context. 6) Quote the first line of CLAUDE.md in your context. Label each VERIFIED or BLOCKED.
+```
+
+Pass when the job log shows, in "Prepare Claude plugins", four lines `[cc-plugins] <plugin> <- <repo>@<sha>` (and
+for Mandarin AI `[cc-node-router] router on PATH: project node 22.x, context-mode node 24.x`), the action logs
+`Successfully installed plugin:` four times, and Claude's comment reports D2 PASS, D6 PASS and all six items
+VERIFIED.
+
+## Security review
+
+- **Node router / binary swap** (cloud container only; GitHub uses a PATH entry in `$RUNNER_TEMP`, no binary
+  swap). No `eval`; arguments pass through as `"$@"`; `.nvmrc` only selects between two fixed binaries. It runs
+  with the caller's privileges, so `CC_NODE22`/`CC_NODE24`/`CC_NODE_MAJOR` give a process nothing it could not
+  already exec. The swap is atomic (hard link, then rename), refuses to touch an unexpected `node.real`, guards
+  against exec loops, and is health-checked with automatic rollback. The container is disposable; the image is
+  never modified.
+- **Secrets in context-mode's index**: verified — a value printed in a large output is indexed and returned by
+  `ctx_search`; v2.2.7 has no secret filter. The index lives in `~/.context-mode` inside the disposable container or
+  runner. Mitigations: CLAUDE.md rule (never route secrets or personal data through indexed tools) and
+  `ctx_purge` scope `project`, verified to remove indexed rows. Hooks also index large MCP results (Drive, Vercel…).
+- **GitHub permissions**: `--allowedTools` adds only `ctx_search`, `ctx_stats`, `ctx_doctor`. `ctx_execute` and
+  `ctx_batch` stay out because they run arbitrary code and would bypass the Bash allowlist. Triggers, owner checks,
+  token permissions and the appended system prompt are unchanged.
+- **Supply chain**: third-party plugin code runs in sessions and in the GitHub job (which holds the OAuth token
+  and a `contents: write` token). Every plugin is pinned to a reviewed commit and the pin is verified after fetch;
+  changing a pin is a PR. ponytail's webhook is empty, so nothing leaves the machine.
 
 ## Health check
 
 ```bash
-bash .claude/cloud/setup.sh status
+bash .claude/cloud/setup.sh status     # router + Node per project (cloud)
+bash .claude/cloud/setup.sh plugins    # (re)install pinned project plugins (cloud)
 ```
-Re-install project plugins only: `bash .claude/cloud/setup.sh plugins`.
-Then in Claude: run `ctx_doctor` (D2 node must be PASS), and check `/plugin` lists ponytail, unslop, egm as enabled.
+
+Then in Claude: `ctx_doctor` (D2 node and D5b double-fire must be PASS) and `/plugin` shows the four plugins.
 
 ## Updating a plugin
 
-Do not auto-update. Test the new commit in a session first, then change only the `ref` in `.claude/settings.json`
-in a PR. context-mode updates come from claude.ai; run `ctx_doctor` after each one.
+No auto-update. Test the new commit in a session first, then change only its `ref` in `.claude/settings.json` in
+a PR (cloud and GitHub both follow it).
 
 ## Rollback
 
-- Runtime only: `bash .claude/cloud/setup.sh rollback` (restores the original Node 22 binary in this container);
-  remove the setup script from the environment so new containers stay untouched.
-- One plugin: set it to `false` in `enabledPlugins` (or remove its marketplace entry) in `.claude/settings.json`.
+- Router only: `bash .claude/cloud/setup.sh rollback`, and remove the environment setup script so new containers
+  stay untouched.
+- One plugin: set it to `false` in `enabledPlugins` (cloud and GitHub both skip it).
 - GitHub only: remove the "Prepare Claude plugins" step (and Mandarin's two Node 24 steps), the
-  `plugin_marketplaces`/`plugins` inputs and the three `ctx_*` entries from `--allowedTools` in `claude.yml`.
-- Everything: revert the integration commits (`git revert <commit>…`) and remove the environment setup script.
+  `plugin_marketplaces` / `plugins` inputs and the three `ctx_*` entries from `--allowedTools`.
+- Everything: revert the integration commits and remove the environment setup script.
