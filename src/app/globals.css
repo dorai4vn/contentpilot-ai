@@ -490,11 +490,10 @@ html:not(.dark) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="
 .football-nav-hint { opacity: 0.7; font-size: 0.75em; }
 
 /* ModuleHeader (CP05 UX hotfix): one header for every workspace module. Tokens only; same metrics on every page. */
-.module-page { max-width: 1100px; margin-inline: auto; display: grid; gap: 24px; }
-/* Gutter 24px desktop / 16px mobile for pages that use ModuleHeader (max content width 1100px, centered). */
+.module-page { max-width: 1280px; width: 100%; margin-inline: auto; display: grid; gap: 24px; }
+/* Gutter 24px desktop / 16px mobile for pages that use ModuleHeader (one shared max content width 1280px on every module so the left edge is identical). */
 .football-main:has(.module-page) { padding-inline: 24px; }
 @media (max-width: 767px) { .football-main:has(.module-page) { padding-inline: 16px; } }
-.cp-overview.module-page { max-width: 1280px; }
 .module-header { display: grid; gap: 16px; }
 .module-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--muted); }
 .module-breadcrumb li { display: flex; min-width: 0; align-items: center; gap: 4px; }
