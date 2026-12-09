@@ -17,13 +17,13 @@ Nền tảng quản lý, biên tập và tự động hóa nội dung với AI, 
 | Content Studio | Quản lý dự án, bài viết, phiên bản và AI Agent thực hiện READ / CREATE / UPDATE trên dữ liệu thật. |
 | Control Center | Quản lý HUB, kết nối kênh và thiết lập Content Profiles theo phạm vi được cấp quyền. |
 
-Tên và nhóm điều hướng trên thể hiện định hướng UI đã duyệt tại [#107](https://github.com/dorai4vn/contentpilot-ai/issues/107). Bản hotfix chuẩn hóa sidebar và ModuleHeader đang được nghiệm thu riêng tại [PR #108](https://github.com/dorai4vn/contentpilot-ai/pull/108), chưa merge ở thời điểm cập nhật này.
+Tên và nhóm điều hướng trên thể hiện định hướng UI đã duyệt tại [#107](https://github.com/dorai4vn/contentpilot-ai/issues/107). Bản hotfix chuẩn hóa sidebar và ModuleHeader tại [PR #108](https://github.com/dorai4vn/contentpilot-ai/pull/108) đã merge và triển khai Production.
 
 Content Studio và AI Agent hiện giữ nguyên phạm vi nghiệp vụ. Hướng phát triển sau này là biên tập thủ công từng bài từ nguồn người dùng cung cấp, AI hỗ trợ viết lại và xuất bản có kiểm soát; chưa phải tính năng xuất bản đa kênh hoàn chỉnh.
 
 ## Tiến độ ContentPilot AI 2.0
 
-Snapshot repository ngày 10/12/2026, baseline main `61d72f0`.
+Snapshot repository ngày 10/12/2026, baseline main `3a6abb5`.
 
 | Milestone | Phạm vi | Trạng thái |
 | --- | --- | --- |
@@ -33,14 +33,14 @@ Snapshot repository ngày 10/12/2026, baseline main `61d72f0`.
 | CP03 | Settings & HUB Management | Đã triển khai trong main |
 | CP04 | Social Channels & Groups | Đã triển khai trong main |
 | CP04.1 | Dynamic Channel Integration & UX Refinement | Đã triển khai; chưa cutover kênh Telegram test |
-| CP05 | Platform Intelligence & Content Profiles | Đã triển khai trong main; UX hotfix #107 đang nghiệm thu |
+| CP05 | Platform Intelligence & Content Profiles | Đã triển khai trong main; UX hotfix #107 đã triển khai |
 | CP06 | Content Variant Engine & Shared Images | Roadmap |
 | CP07 | Publishing Queue & Delivery Workers | Roadmap |
 | CP08 | Multi-Channel Auto Post | Roadmap |
 | CP09 | Multi-Channel Analytics | Roadmap |
 | CP10 | Scale Testing & Production Hardening | Roadmap |
 
-Hotfix #107, commit `c84845d`: [CI PASS](https://github.com/dorai4vn/contentpilot-ai/actions/runs/48385626419), [HUB Management và Content Profiles E2E PASS trên Chromium, Firefox, WebKit](https://github.com/dorai4vn/contentpilot-ai/actions/runs/48388612263). Visual acceptance chưa hoàn tất; QC chuyên sâu Auto Post được hoãn đến đợt tổng thể. Không suy diễn trạng thái Production từ CI hoặc E2E.
+Hotfix #107, commit `c84845d`: [CI PASS](https://github.com/dorai4vn/contentpilot-ai/actions/runs/48385626419), [HUB Management và Content Profiles E2E PASS trên Chromium, Firefox, WebKit](https://github.com/dorai4vn/contentpilot-ai/actions/runs/48388612263). Owner đã nghiệm thu giao diện Preview (ngoại trừ QC chuyên sâu Auto Post được hoãn). Production commit `3a6abb5` được Vercel xác nhận READY; health endpoint xác nhận database connected. Chưa xác minh độc lập việc gửi ngoài thật hoặc trạng thái Auto Post hiện tại.
 
 ## Cách hệ thống hoạt động
 
