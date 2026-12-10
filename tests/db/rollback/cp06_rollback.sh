@@ -14,7 +14,7 @@ MIGRATIONS="$ROOT/supabase/migrations"
 ROLLBACK="$ROOT/supabase/rollback"
 TESTS="$ROOT/tests/db"
 FIRST_CP06="20261211090000"
-CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core)
+CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core 20261211100000_cp06_variant_selection)
 SCRATCH="cp06_rollback_scratch"
 
 SCRATCH_URL="$(printf '%s' "$TEST_DATABASE_URL" | sed -E "s#^(postgres(ql)?://[^/?]*/)[^?]*#\1$SCRATCH#")"
@@ -113,7 +113,7 @@ rollback_cp06
 apply_cp06
 fingerprint_schema >"$WORK/schema_applied2.txt"
 assert_same "$WORK/schema_applied1.txt" "$WORK/schema_applied2.txt" "catalog after apply/down/re-apply (re-applied = first applied)"
-out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/99h_cp06_variant_engine_core.sql" 2>&1)" || { echo "$out" >&2; echo "CP06 suite failed on the re-applied schema" >&2; exit 1; }
+out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/99h_cp06_variant_engine_core.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99i_cp06_variant_selection.sql" 2>&1)" || { echo "$out" >&2; echo "CP06 suite failed on the re-applied schema" >&2; exit 1; }
 printf '%s\n' "$out" | grep -q 'ok - ' || { echo "CP06 suite produced no assertions" >&2; exit 1; }
 echo "  CP06 suite passed on the re-applied schema"
 

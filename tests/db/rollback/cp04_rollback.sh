@@ -25,7 +25,7 @@ LAST_CP04="20261208100000"
 CP041_MIGRATIONS=(20261209090000_cp04_1_roles_and_delivery_route 20261209120000_cp04_1_worker_route_credential 20261209150000_cp04_1_dynamic_activation 20261209180000_cp04_1_member_identities 20261209210000_cp04_1_claim_route_serialization)
 # CP05 migrations are covered by their own rollback test (cp05_rollback.sh), which applies them on top of the full CP04.1 schema.
 CP05_MIGRATIONS=(20261210090000_cp05_content_profiles)
-CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core)
+CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core 20261211100000_cp06_variant_selection)
 CP04_MIGRATIONS=(20261207090000_hub_access_control 20261207100000_social_channels 20261208090000_channel_group_rename 20261208100000_channel_credential_envelope_health_version)
 SCRATCH="cp04_rollback_scratch"
 
