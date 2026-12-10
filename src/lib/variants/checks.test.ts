@@ -110,3 +110,37 @@ describe("regression: false-pass gaps (QC follow-up)", () => {
     expect(checkPost([seg("FC Alpha vượt qua Beta United 2-1.", ["result"])], ctx("result"))).toEqual([]);
   });
 });
+
+describe("regression: step 1 final tranche", () => {
+  it("C5: quote without its speaker named is not accepted; wrong speaker stays rejected", () => {
+    expect(codes(seg("“chúng tôi đã chơi rất tốt”.", ["quote"]))).toContain("quote_speaker_missing");
+    expect(codes(seg("Văn Huy: “chúng tôi đã chơi rất tốt”.", ["quote"]))).toContain("quote_speaker_mismatch");
+  });
+  it("genuine non-tag question presupposing a completed stage is rejected; a plain question is not", () => {
+    expect(codes(seg("Vì sao Nam Quang đã ký xong với Gamma City?", ["talks"], { intent: "question" }))).toContain("certainty_inflated");
+    expect(codes(seg("Khi nào Nam Quang ra mắt Gamma City?", ["talks"], { intent: "question" }))).toContain("presupposition_unsupported");
+    expect(codes(seg("Nam Quang sẽ chọn Gamma City chứ?", ["talks"], { intent: "question" }))).not.toContain("certainty_inflated");
+  });
+  it("mixed links cannot launder a predicate: the supporting claim must involve the named entity", () => {
+    expect(codes(seg("FC Alpha ký hợp đồng với Beta United.", ["result", "talks"]))).toContain("predicate_unsupported");
+    expect(codes(seg("Theo Báo Mẫu, Nam Quang đang đàm phán với Gamma City.", ["result", "talks"]))).not.toContain("predicate_unsupported");
+  });
+  it("source attribution stays with the claim that needs it (headline included)", () => {
+    expect(codes(seg("Nam Quang có thể sang Gamma City.", ["talks"]))).toContain("attribution_missing");
+    expect(codes(seg("Nam Quang có thể sang Gamma City.", ["talks"], { field: "headline" }))).toContain("attribution_missing");
+    const ok = [seg("Theo Báo Mẫu, Nam Quang đang đàm phán với Gamma City.", ["talks"]), seg("Hai bên có thể sớm đạt thỏa thuận.", ["talks"])];
+    expect(checkPost(ok, ctx()).map((v) => v.code)).not.toContain("attribution_missing");
+    const other = [seg("Theo Báo Mẫu, Nam Quang đang đàm phán với Gamma City.", ["talks"]), seg("Nam Quang có thể nhận mức phí 50 triệu euro.", ["fee"])];
+    expect(checkPost(other, ctx()).map((v) => v.code)).toContain("attribution_missing");
+  });
+  it("mention offsets stay aligned after number-word rewriting and quote removal", () => {
+    // 'năm mươi triệu euro' shrinks when rewritten; the owner named AFTER it must still be resolved correctly
+    expect(codes(seg("Theo Báo Mẫu, Nam Quang: năm mươi triệu euro, Văn Huy ở lại.", ["fee"]))).toContain("entity_unknown");
+    expect(codes(seg("Nam Quang nói “chào” rồi Theo Báo Mẫu, Nam Quang có mức phí 50 triệu euro.", ["fee"]))).not.toContain("value_subject_mismatch");
+  });
+  it("lead claim must be expressed, not merely linked on a factual segment about something else", () => {
+    const post = [seg("Văn Huy nghỉ 3 tuần vì chấn thương.", ["result", "injury"])];
+    expect(checkPost(post, ctx("result")).map((v) => v.code)).toContain("lead_claim_missing");
+    expect(checkPost([seg("FC Alpha vượt qua Beta United 2-1.", ["result"])], ctx("result"))).toEqual([]);
+  });
+});

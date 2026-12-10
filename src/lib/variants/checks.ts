@@ -63,14 +63,17 @@ const toNum = (raw: string) => Number(GROUPED.test(raw) ? raw.replace(/[.,]/g, "
 
 type Literal = { value: number; unit: string | null; index: number };
 /** Format normalization only (no conversion/rounding): "50 triệu euro" = "€50m" = "năm mươi triệu euro". */
-export function parseLiterals(folded: string): Literal[] {
-  // number words are rewritten only when followed by a unit/multiplier, so "hai bên" never becomes 2
+/** Number words are rewritten only when followed by a unit/multiplier, so "hai bên" never becomes 2. Idempotent; mentions and literals must be indexed on THIS text. */
+export function rewriteNumberWords(folded: string): string {
   const unitAlt = [...Object.keys(UNIT_MAP), ...Object.keys(MULT)].filter((k) => /^\w[\w ]*$/.test(k)).join("|");
   const words = Object.keys(WORDNUM).join("|");
-  const text = folded.replace(new RegExp(`\\b(${words})(?:\\s+muoi(?:\\s+(${words}))?)?(?=\\s+(?:${unitAlt})\\b)`, "g"), (m, a: string, b?: string) => {
+  return folded.replace(new RegExp(`\\b(${words})(?:\\s+muoi(?:\\s+(${words}))?)?(?=\\s+(?:${unitAlt})\\b)`, "g"), (m, a: string, b?: string) => {
     if (!/muoi/.test(m) || a === "muoi") return String(WORDNUM[a]);
     return String(WORDNUM[a] * 10 + (b ? WORDNUM[b] : 0));
   });
+}
+export function parseLiterals(folded: string): Literal[] {
+  const text = rewriteNumberWords(folded);
   const out: Literal[] = [];
   const re = new RegExp(`([€$£])?\\s*(\\d+(?:[.,]\\d+)*)\\s*(ty|bn|trieu|nghin|ngan|k|m)?(?![a-z])\\s*(euro|eur|usd|do la|gbp|bang|dong|vnd|thang|tuan|ngay|nam|phut|ban|[€$£])?`, "g");
   for (const m of text.matchAll(re)) {
@@ -109,7 +112,7 @@ export function isFactualBearing(raw: string, folded: string, ms: readonly Menti
 
 const UNKNOWN_NAME = /\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)+/gu;
 
-export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, paragraphHedged: boolean): Violation[] {
+export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, paragraphHedged: boolean, attributionCovered = false): Violation[] {
   const v: Violation[] = [];
   const add = (code: string, claimId?: string) => v.push({ seq, code, claimId });
   const raw = norm(seg.text);
@@ -132,9 +135,10 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
   const claimEnts = new Set(claims.flatMap(claimEntities));
 
   // C11b predicate must support the asserted event (a correct id is not a licence for another event)
-  const preds = new Set(claims.map((c) => c.predicate));
   const unqEarly = fold(raw.replace(/["“«„][^"”»“]*["”»]/gu, " "));
-  if ((TRANSFER_EVENT.test(unqEarly) && ![...preds].some((p) => TRANSFER_PRED.has(p))) || (MATCH_EVENT.test(unqEarly) && ![...preds].some((p) => MATCH_PRED.has(p)))) add("predicate_unsupported");
+  // the supporting claim must itself involve a named entity: another linked claim cannot lend its predicate (mixed-link laundering)
+  const supports = (set: Set<string>) => claims.some((c) => set.has(c.predicate) && (ms.length === 0 || ms.some((m) => claimEntities(c).includes(m.id))));
+  if ((TRANSFER_EVENT.test(unqEarly) && !supports(TRANSFER_PRED)) || (MATCH_EVENT.test(unqEarly) && !supports(MATCH_PRED))) add("predicate_unsupported");
 
   // C1 entity / alias
   for (const m of ms) if (!claimEnts.has(m.id)) { add("entity_unknown"); break; }
@@ -157,7 +161,8 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
     const hit = quoteClaims.find((c) => c.text && nq(c.text) === nq(q));
     if (!hit) { add("quote_mismatch"); continue; }
     // a claim entity named in the segment but the quote's speaker is not named ⇒ wrong speaker
-    if (ms.some((m) => claimEnts.has(m.id) && m.id !== hit.speaker) && ms.every((m) => m.id !== hit.speaker)) add("quote_speaker_mismatch");
+    // the quote's speaker must be named in this segment (a pronoun or a neighbouring segment is not enough); another entity named instead = wrong speaker
+    if (!hit.speaker || ms.every((m) => m.id !== hit.speaker)) add(ms.length ? "quote_speaker_mismatch" : "quote_speaker_missing");
   }
 
   // C6 attribution
@@ -171,7 +176,10 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
   if (ANON_CUE.test(unq) && claims.every((c) => c.modality === "stated")) add("attribution_fabricated");
 
   // C2 numbers/units + C3 attachment
-  const lits = parseLiterals(unq.replace(/\d+\s*[-–:]\s*\d+/g, " "));
+  // one coordinate system (quotes removed, number words rewritten) for mentions, literals and scores
+  const unqN = rewriteNumberWords(unq);
+  const msU = mentions(unqN, ctx.entities);
+  const lits = parseLiterals(unqN.replace(/\d+\s*[-–:]\s*\d+/g, (m) => " ".repeat(m.length)));
   const valued = claims.filter((c) => c.value !== undefined && c.predicate !== "match_result");
   for (const l of lits) {
     const same = valued.filter((c) => Number(c.value) === l.value);
@@ -181,7 +189,7 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
       add(same.length ? "unit_mismatch" : "value_not_in_claims"); // same number, other unit ⇒ unit_mismatch; no conversion ever
       continue;
     }
-    const before = ms.filter((m) => m.end <= l.index).at(-1) ?? ms.find((m) => m.start >= l.index);
+    const before = msU.filter((m) => m.end <= l.index).at(-1) ?? msU.find((m) => m.start >= l.index);
     const owners = new Set(exact.flatMap(claimEntities));
     if (!before) { if (exact.some((c) => claimEntities(c).length > 1) && new Set(exact.map((c) => c.subject)).size > 1) add("value_attachment_ambiguous"); continue; }
     if (!owners.has(before.id)) add("value_subject_mismatch");
@@ -190,17 +198,17 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
   // C4 score direction
   const scoreRe = /(\d+)\s*[-–:]\s*(\d+)/g;
   const mr = claims.filter((c) => c.predicate === "match_result");
-  for (const s of unq.matchAll(scoreRe)) {
+  for (const s of unqN.matchAll(scoreRe)) {
     const a = Number(s[1]), b = Number(s[2]), i = s.index!;
     if (!mr.length) { add("value_not_in_claims"); continue; }
     // "A x-y B" or "A … B x-y" (both teams before the score, in order); anything else is unverifiable
-    const prior = ms.filter((m) => m.end <= i && claimEnts.has(m.id));
+    const prior = msU.filter((m) => m.end <= i && claimEnts.has(m.id));
     const lastTwo = prior.length >= 2 && prior.at(-1)!.id !== prior.at(-2)!.id ? prior.slice(-2) : null;
-    const after = ms.find((m) => m.start >= i + s[0].length);
-    const left = after ? ms.filter((m) => m.end <= i).at(-1) : lastTwo?.[0];
+    const after = msU.find((m) => m.start >= i + s[0].length);
+    const left = after ? msU.filter((m) => m.end <= i).at(-1) : lastTwo?.[0];
     const right = after ?? lastTwo?.[1];
     if (!left || !right || left.id === right.id) {
-      if (ms.length >= 2) add("direction_unverifiable");
+      if (msU.length >= 2) add("direction_unverifiable");
       else {
         // no grounded direction: the pair must at least exist in a claim, and a directed claim with a lone/zero entity is ambiguous
         const known = mr.some((c) => { const [h, aw] = (c.value ?? "").split("-").map(Number); return (h === a && aw === b) || (h === b && aw === a); });
@@ -219,7 +227,7 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
     for (const c of mr) {
       if (c.directed === false && (WINNER.test(unq) || LOSER.test(unq))) { add("score_direction_mismatch"); break; }
       const [h, aw] = (c.value ?? "").split("-").map(Number);
-      const first = ms.find((m) => claimEnts.has(m.id));
+      const first = msU.find((m) => claimEnts.has(m.id));
       if (!first || !Number.isFinite(h)) continue;
       const firstGoals = first.id === c.subject ? h : aw, other = first.id === c.subject ? aw : h;
       if ((WINNER.test(unq) && !(firstGoals > other)) || (LOSER.test(unq) && !(firstGoals < other)) || (DRAW.test(unq) && h !== aw)) { add("score_direction_mismatch"); break; }
@@ -235,6 +243,8 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
   const isQ = hasQuestion(raw) && !TAG_Q.test(unq);
   const nonStated = claims.filter((c) => c.modality !== "stated");
   if (!isQ) {
+    // a claim the source attributes to a named party keeps that party: in this segment or an earlier one linked to the same claim
+    if (!attributionCovered && nonStated.some((c) => c.attributedTo) && !nonStated.filter((c) => c.attributedTo).some((c) => unq.includes(fold(c.attributedTo!)))) add("attribution_missing");
     const notYet = NOT_YET_OFFICIAL.test(unq);
     const definitive = DEFINITIVE.test(unq.replace(NOT_YET_OFFICIAL, " "));
     const hedged = HEDGE.test(unq) || notYet || paragraphHedged || /\bneu\b/.test(unq);
@@ -268,14 +278,23 @@ export function checkPost(segments: readonly Segment[], ctx: CheckContext): Viol
   const out: Violation[] = [];
   // paragraph hedge is scoped to the claims the hedging segment is linked to; questions never hedge anything
   let hedgedIds = new Set<string>();
+  let attributedIds = new Set<string>();
   segments.forEach((s, i) => {
     const folded = fold(norm(s.text));
     const head = s.field === "headline";
     const covered = s.claim_ids.length > 0 && s.claim_ids.every((c) => hedgedIds.has(c));
-    out.push(...checkSegment(s, i, ctx, head ? false : covered));
-    if (head) hedgedIds = new Set();
+    const attrCovered = s.claim_ids.length > 0 && s.claim_ids.every((c) => attributedIds.has(c));
+    out.push(...checkSegment(s, i, ctx, head ? false : covered, head ? false : attrCovered));
+    if (head) { hedgedIds = new Set(); attributedIds = new Set(); }
+    else if (s.intent !== "question" && !hasQuestion(s.text)) {
+      for (const c of s.claim_ids) {
+        const a = ctx.facts.get(c)?.claim.attributedTo;
+        if (a && folded.includes(fold(a))) attributedIds.add(c);
+      }
+    }
+    if (head) { /* reset above */ }
     else if ((HEDGE.test(folded) || NOT_YET_OFFICIAL.test(folded)) && !hasQuestion(s.text)) s.claim_ids.forEach((c) => hedgedIds.add(c));
-    if (s.break_after) hedgedIds = new Set();
+    if (s.break_after) { hedgedIds = new Set(); attributedIds = new Set(); }
   });
   if (ctx.leadFactId) {
     const firstBody = segments.find((s) => s.field === "body");
@@ -284,7 +303,13 @@ export function checkPost(segments: readonly Segment[], ctx: CheckContext): Viol
     const expressed = lead.some((s) => {
       if (!s.claim_ids.includes(ctx.leadFactId!)) return false;
       const raw = norm(s.text), f = fold(raw);
-      return s.intent !== "rhetoric" && isFactualBearing(raw, f, mentions(f, ctx.entities));
+      if (s.intent === "rhetoric" || !isFactualBearing(raw, f, mentions(f, ctx.entities))) return false;
+      // the lead claim must be expressed by what the segment says (its subject/object named, or its value present), not just carry the id
+      const c = ctx.facts.get(ctx.leadFactId!)?.claim;
+      if (!c) return false;
+      const named = mentions(f, ctx.entities).some((m) => m.id === c.subject || m.id === c.object);
+      const valued = c.value !== undefined && parseLiterals(f).some((l) => l.value === Number(c.value));
+      return named || valued;
     });
     if (!expressed) out.push({ seq: 0, code: "lead_claim_missing" });
   }

@@ -12,6 +12,7 @@ export const UNITS = ["goals", "eur", "usd", "gbp", "vnd", "days", "weeks", "mon
 export const STAGES = ["interest", "talks", "agreed", "medical", "completed", "denied"] as const;
 export const MODALITIES = ["stated", "reported", "rumour", "hedged"] as const;
 
+export type Unit = (typeof UNITS)[number];
 export type Predicate = (typeof PREDICATES)[number];
 export type Modality = (typeof MODALITIES)[number];
 export type Stage = (typeof STAGES)[number];
@@ -21,7 +22,7 @@ export type Claim = {
   predicate: Predicate;
   object?: string;
   value?: string;
-  unit?: (typeof UNITS)[number];
+  unit?: Unit;
   time?: string;
   stage?: Stage;
   polarity: "affirmed" | "negated";
