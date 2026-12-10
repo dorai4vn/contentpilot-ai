@@ -207,7 +207,7 @@ describe("humanizer guidance, budget, derivation, boundaries", () => {
     const dir = resolve(__dirname);
     const src = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).map((f) => readFileSync(join(dir, f), "utf8")).join("\n");
     const specs = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
-    const allowed = /^(node:crypto|zod|\.\/.+|@\/lib\/content-profiles\/(resolver|types|system-rules)|@\/lib\/sports-news\/caption-quality)$/;
+    const allowed = /^(node:crypto|zod|\.\/.+|@\/lib\/content-profiles\/(resolver|types|system-rules))$/;
     expect(specs.filter((s) => !allowed.test(s))).toEqual([]);
     expect(src).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|process\.env|service_role|createClient|openai/i);
     // and nothing outside variants imports variants (no worker/entrypoint wiring in CP06)

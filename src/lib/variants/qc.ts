@@ -1,9 +1,12 @@
 import { technicalLimit } from "@/lib/content-profiles/system-rules";
-import { FILLER, META } from "@/lib/sports-news/caption-quality";
 import type { Item } from "./batch";
 import { QC_CODE_VERSION, checkPost, fold, type CheckContext, type Violation } from "./checks";
 import type { Snapshot } from "./profile";
 import { isSupportedLanguage } from "./profile";
+
+// Isolated copies of the legacy FN12 phrase lists (caption-quality.ts stays untouched; sync manually if they change).
+const META = /(bài viết|bài báo|nội dung rss|tóm tắt|nguồn tin cho biết|theo nội dung|như đã đề cập|trong bài này|dưới đây là|sau đây là)/u;
+const FILLER = /(thật sự đáng chú ý|điều này cho thấy rằng|không thể phủ nhận|chắc chắn sẽ còn|hãy cùng chờ đợi|cuộc chơi còn dài|thời gian sẽ trả lời|sự kiện đáng chú ý)/u;
 
 /**
  * Unified QC (CP06 §2.6.4/§4.6): ONE pass over the FINAL rendered text. Blocking: facts (C1–C11), meta, platform/system/profile rules,
