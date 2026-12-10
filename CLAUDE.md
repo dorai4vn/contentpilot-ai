@@ -59,7 +59,7 @@ data (M3), and risky agent actions gated by human approval or restricted permiss
 
 ## Claude Code plugins
 
-context-mode, ponytail, unslop and egm are commit-pinned in `.claude/settings.json` and load in cloud sessions and
+context-mode, ponytail, unslop, egm and humanizer are commit-pinned in `.claude/settings.json` and load in cloud sessions and
 GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAUDE_CLOUD_PLUGINS.md`.
 
 - **context-mode** — send long logs, test/build output and large searches through it; print only the answer. It
@@ -71,5 +71,7 @@ GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAU
   screens; one design skill per task; keep branding, design system and business logic.
 - **egm** — `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-lite` for complex features,
   architecture, large refactors, PRDs and independent review; not for small changes.
+- **humanizer** — on demand, for prose only (never code or data); keep source facts and meaning; dev tool, not
+  app runtime.
 - EGM artifact directory: docs/egm
 - Never change this repo's Node version to make a plugin work. A plugin check passes only with real output.
