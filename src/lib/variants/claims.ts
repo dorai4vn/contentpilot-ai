@@ -107,6 +107,12 @@ export function boundSource(s: { title: string; summary: string }): { title: str
   return { title: clean(s.title, BOUNDS.title), summary: clean(s.summary, BOUNDS.summary) };
 }
 
+/**
+ * THE one canonicalization of a source revision's content: sha256(canonicalJson({summary, title})) over the BOUNDED fields (boundSource).
+ * `SourceRevision.contentSha256` must equal this; evidence is never trusted on a caller-supplied hash alone.
+ */
+export const sourceContentSha256 = (s: { title: string; summary: string }): string => sha256(canonicalJson(boundSource(s)));
+
 export type Evidence = { factId: string; sourceUrl: string; revision: number };
 export type PinnedFact = { factId: string; conflict: boolean };
 export type SelectionPin = { sources: SourceRevision[]; facts: PinnedFact[]; sourceSetHash: string; factSetHash: string };
