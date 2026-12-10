@@ -43,6 +43,7 @@ done
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "${base%%_*}" < "$FIRST_CP05" ]] && continue
+  [[ "$base" == *_cp06_* ]] && continue # CP06 has its own rollback test (cp06_rollback.sh)
   printf '%s\n' "${CP05_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is not covered by the CP05 rollback test" >&2; exit 1; }
 done
 
