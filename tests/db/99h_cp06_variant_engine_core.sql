@@ -73,11 +73,17 @@ select pg_temp.check_mode((select count(*) from contentpilot_private.cv_audit_lo
 set role contentpilot_cp06_engine;
 select public.create_canonical_story(:'ws', :'hub_a', 'key-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1',
   'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) as story \gset
-select pg_temp.check_mode(public.create_canonical_story(:'ws', :'hub_a', 'key-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1', 'x', pg_temp.sha('r1')) = :'story',
-  'same story key + same identity is idempotent (same id)');
+select pg_temp.check_mode(public.create_canonical_story(:'ws', :'hub_a', 'key-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1', 'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) = :'story',
+  'same story key + same identity + same source is an idempotent retry (same id)');
+select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''Alpha thang Beta 2-1'',''changed text'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r1')),
+  'CP602', 'same story key + same hash but different source text = conflict (not silently accepted)');
+select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r-new')),
+  'CP602', 'same story key with a changed source payload = conflict (append goes through append_source_revision)');
 select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v5'',true,null,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r1')),
   'CP602', 'same story key with a different identity = idempotency conflict, never an overwrite');
-select pg_temp.check_mode(public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'x', pg_temp.sha('r1')) = 1, 'append same (url, sha) returns existing revision 1');
+select pg_temp.check_mode(public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) = 1, 'append same (url, sha, text) returns existing revision 1');
+select pg_temp.denied(format('select public.append_source_revision(%L,%L,%L,''https://example.test/a'',''Alpha thang Beta 2-1'',''forged'',%L)', :'ws', :'hub_a', :'story', pg_temp.sha('r1')),
+  'CP602', 'append with an existing hash but different text = conflict');
 select pg_temp.check_mode(public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'y', pg_temp.sha('r2')) = 2, 'changed content appends immutable revision 2');
 select pg_temp.denied(format('select public.append_source_revision(%L,%L,%L,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_b', :'story', pg_temp.sha('r9')), 'CP601', 'cross-HUB append refused (HUB B Off)');
 reset role;
@@ -98,9 +104,19 @@ select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)'
 select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
   jsonb_set(:'good_facts'::jsonb, '{0,claim_sha256}', to_jsonb(pg_temp.sha('other')))::text), 'CP603', 'same fact_id with a different claim = fact_id_collision');
 select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
+  jsonb_set(:'good_facts'::jsonb, '{0,claim,value}', '"9-9"')::text), 'CP603', 'same fact_id + hash but different claim JSON = conflict, evidence not silently added');
+select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
   jsonb_set(jsonb_set(jsonb_set(:'good_facts'::jsonb, '{0,fact_id}', '"f_bbbbbbbbbbbbbbbb"'), '{0,claim_sha256}', to_jsonb(pg_temp.sha('claim-3'))),
     '{0,claim}', ((:'good_facts'::jsonb -> 0 -> 'claim') - 'attributedTo'))::text
   ), '23514', 'reported fact without attribution is not storable');
+reset role;
+-- astral (emoji) source text: UTF-16 vs code-point offsets differ, so evidence over such a field fails closed
+set role contentpilot_cp06_engine;
+select public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/emoji', E'Alpha \U0001F600 thang', 'x', pg_temp.sha('emoji')) as emoji_rev \gset
+select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
+  jsonb_set(jsonb_set(jsonb_set(:'good_facts'::jsonb, '{0,fact_id}', '"f_eeeeeeeeeeeeeeee"'), '{0,claim_sha256}', to_jsonb(pg_temp.sha('claim-e'))),
+    '{0,evidence,0}', jsonb_build_object('source_revision', :emoji_rev, 'field', 'title', 'start', 0, 'end', 5, 'span_sha256', pg_temp.sha('Alpha')))::text),
+  '22023', 'evidence over a source field with an astral character is refused (offset units differ)');
 reset role;
 
 -- C. RLS / immutability / no direct write ---------------------------------------------------------------------------------------
@@ -194,6 +210,22 @@ insert into public.cv_channel_outcomes (workspace_id, hub_id, selection_id, chan
 values (:'ws', :'hub_a', 'c0600000-0000-0000-0000-0000000000a1', :'tg_a1', :'story', 2, 'candidate', 'c0600000-0000-0000-0000-0000000000b1', 1);
 select pg_temp.denied(format('insert into public.cv_channel_outcomes (workspace_id, hub_id, selection_id, channel_id, story_id, seq, outcome, reason_code) values (%L,%L,%L,%L,%L,1,''skipped'',''no_image'')',
   :'ws', :'hub_a', 'c0600000-0000-0000-0000-0000000000a1', :'tg_a1', :'story'), '23505', 'outcome seq is unique per (selection, channel): concurrent writers cannot interleave');
+
+-- QC rows carry workspace/hub: they must match the revision's own scope
+select pg_temp.denied(format('insert into public.cv_variant_qc_results (workspace_id, hub_id, variant_id, revision, rule_id, result) values (%L,%L,%L,1,''C1'',''pass'')',
+  :'ws', :'hub_b', 'c0600000-0000-0000-0000-0000000000b1'), '23503', 'QC row cannot claim another HUB than its revision (RLS leak guard)');
+select pg_temp.denied(format('insert into public.cv_variant_qc_results (workspace_id, hub_id, variant_id, revision, rule_id, result) values (%L,%L,%L,1,''C1'',''pass'')',
+  'c0600000-0000-0000-0000-0000000000ff', :'hub_a', 'c0600000-0000-0000-0000-0000000000b1'), '23503', 'QC row cannot claim another workspace than its revision');
+insert into public.cv_variant_qc_results (workspace_id, hub_id, variant_id, revision, rule_id, result) values (:'ws', :'hub_a', 'c0600000-0000-0000-0000-0000000000b1', 1, 'C1', 'pass');
+select pg_temp.check_mode(true, 'correctly scoped QC row is accepted');
+
+-- engine role isolation
+select pg_temp.check_mode(
+  (select not rolcanlogin and not rolsuper and not rolcreaterole and not rolcreatedb and not rolinherit and not rolbypassrls and not rolreplication
+     from pg_roles where rolname = 'contentpilot_cp06_engine'), 'engine role is NOLOGIN, non-superuser, no-inherit, no bypassrls');
+select pg_temp.check_mode(not exists (select 1 from pg_auth_members m join pg_roles r on r.oid = m.roleid where r.rolname = 'contentpilot_cp06_engine')
+  and not exists (select 1 from pg_auth_members m join pg_roles r on r.oid = m.member where r.rolname = 'contentpilot_cp06_engine'),
+  'engine role has no membership relation with any role (API roles cannot inherit it)');
 
 -- E. active pointer CAS -----------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode(contentpilot_private.cv_set_active_revision('c0600000-0000-0000-0000-0000000000b1', 0, 1) = 1, 'pointer set to revision 1 (seq 0 -> 1)');

@@ -14,6 +14,15 @@ exception when others then
   if sqlstate <> expected then raise exception 'ASSERTION FAILED: % (got % %)', message, sqlstate, sqlerrm; end if;
   raise notice 'ok - %', message;
 end $$;
+-- like denied(), for statements refused earlier by an FK reference when a later migration (CP06) adds one: either code is a refusal.
+create function pg_temp.denied_either(stmt text, a text, b text, message text) returns void language plpgsql as $$
+begin
+  execute stmt;
+  raise exception 'ASSERTION FAILED: % (statement succeeded)', message;
+exception when others then
+  if sqlstate not in (a, b) then raise exception 'ASSERTION FAILED: % (got % %)', message, sqlstate, sqlerrm; end if;
+  raise notice 'ok - %', message;
+end $$;
 create function pg_temp.as_user(u text) returns void language sql as $$ select set_config('request.jwt.claim.sub', u, false) $$;
 
 \set ws 'c0500000-0000-0000-0000-000000000001'
@@ -97,7 +106,7 @@ reset role;
 select pg_temp.denied(format('update public.content_profile_revisions set rules = ''{}'' where profile_id = %L', :'p_tg'), '42501', 'even a superuser UPDATE is refused by trigger');
 select pg_temp.denied(format('delete from public.content_profile_revisions where profile_id = %L', :'p_tg'), '42501', 'even a superuser DELETE is refused by trigger');
 select pg_temp.denied('truncate public.content_profile_revisions', '0A000', 'TRUNCATE of revisions is refused (FK-referenced by snapshots; trigger as second line)');
-select pg_temp.denied('truncate public.content_profile_snapshots', '42501', 'TRUNCATE of snapshots is refused by trigger');
+select pg_temp.denied_either('truncate public.content_profile_snapshots', '42501', '0A000', 'TRUNCATE of snapshots is refused (trigger, or FK from CP06 selection channels when present)');
 select pg_temp.denied('update public.content_policy_versions set policy_hash = repeat(''b'',64)', '42501', 'policy registry rows are immutable');
 
 -- C. ordinary edits, bounds, concurrency ---------------------------------------------------------------------------------------

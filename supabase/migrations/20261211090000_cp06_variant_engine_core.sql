@@ -15,6 +15,8 @@ begin;
 do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'contentpilot_cp06_engine') then create role contentpilot_cp06_engine nologin; end if;
 end $$;
+-- Pin safe attributes even when the role pre-existed; it must never inherit from / be inherited by API roles (asserted in tests/db).
+alter role contentpilot_cp06_engine nologin nosuperuser nocreaterole nocreatedb noinherit noreplication nobypassrls;
 grant usage on schema public to contentpilot_cp06_engine;
 
 -- The only CP05 touch (design §3.1): lets a selection channel bind (snapshot, channel, platform) together.
@@ -122,13 +124,14 @@ create table public.cv_fact_evidence (
   constraint cv_fact_evidence_source_fkey foreign key (workspace_id, hub_id, story_id, source_revision) references public.cv_source_revisions (workspace_id, hub_id, story_id, revision) on delete restrict
 );
 -- The DB re-verifies that the span bytes hash to span_sha256 inside the PINNED immutable source text (defence in depth: sentence boundary,
--- negation/hedge and claim support are validated by TS validateEvidence, not provable in SQL). Offsets are code points (BMP == JS UTF-16).
+-- negation/hedge and claim support are validated by TS validateEvidence, not provable in SQL). TS offsets are UTF-16 code units, PG substr is
+-- code points: identical only for BMP text, so a source field containing an astral character (e.g. emoji) fails closed here (tracked gap).
 create function contentpilot_private.cv_check_evidence() returns trigger language plpgsql set search_path = '' as $$
 declare t text;
 begin
   select case new.field when 'title' then r.title else r.summary end into t from public.cv_source_revisions r
    where (r.workspace_id, r.hub_id, r.story_id, r.revision) = (new.workspace_id, new.hub_id, new.story_id, new.source_revision);
-  if t is null or new.span_end > char_length(t)
+  if t is null or t ~ E'[\\U00010000-\\U0010FFFF]' or new.span_end > char_length(t)
      or encode(sha256(convert_to(substr(t, new.span_start + 1, new.span_end - new.span_start), 'UTF8')), 'hex') <> new.span_sha256 then
     raise exception 'Invalid evidence span' using errcode = '22023';
   end if;
@@ -258,6 +261,7 @@ create table public.cv_variant_revisions (
   constraint cv_variant_revisions_fact_key unique (workspace_id, hub_id, variant_id, revision, selection_id, story_id),
   constraint cv_variant_revisions_outcome_key unique (variant_id, revision, selection_id, channel_id, story_id),
   constraint cv_variant_revisions_batch_key unique (batch_id, output_id),
+  constraint cv_variant_revisions_scope_key unique (workspace_id, hub_id, variant_id, revision),
   constraint cv_variant_revisions_variant_fkey foreign key (workspace_id, hub_id, variant_id, story_id, channel_id)
     references public.cv_variants (workspace_id, hub_id, id, story_id, channel_id) on delete restrict,
   constraint cv_variant_revisions_selection_fkey foreign key (workspace_id, hub_id, selection_id, channel_id, story_id, snapshot_id)
@@ -317,7 +321,8 @@ create table public.cv_variant_qc_results (
   reason_code  text check (char_length(reason_code) <= 60),
   segment_seq  integer check (segment_seq between 0 and 39),
   detail       text check (char_length(detail) <= 200),
-  constraint cv_variant_qc_results_revision_fkey foreign key (variant_id, revision) references public.cv_variant_revisions (variant_id, revision) on delete restrict
+  constraint cv_variant_qc_results_revision_fkey foreign key (workspace_id, hub_id, variant_id, revision)
+    references public.cv_variant_revisions (workspace_id, hub_id, variant_id, revision) on delete restrict
 );
 create index cv_variant_qc_results_revision_idx on public.cv_variant_qc_results (variant_id, revision);
 
@@ -421,8 +426,12 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('cv_story_key:' || p_hub_id || ':' || p_event_key, 0));
   select * into v_story from public.cv_stories s where (s.workspace_id, s.hub_id, s.event_key) = (p_workspace_id, p_hub_id, p_event_key);
   if found then
+    -- Retry = same identity AND the same first source (url, hash, title, summary). Anything else is a conflict: appending a changed source
+    -- is append_source_revision's job, and same hash with different text must never be accepted.
     if (v_story.identity_version, v_story.identity_resolved, v_story.follows_story_id)
-       is distinct from (p_identity_version, p_identity_resolved, p_follows_story_id) then
+       is distinct from (p_identity_version, p_identity_resolved, p_follows_story_id)
+       or not exists (select 1 from public.cv_source_revisions r where r.story_id = v_story.id and r.revision = 1
+                        and (r.source_url, r.content_sha256, r.title, r.summary) = (p_source_url, p_content_sha256, p_title, p_summary)) then
       raise exception 'idempotency_conflict' using errcode = 'CP602';
     end if;
     return v_story.id;
@@ -438,15 +447,19 @@ end $$;
 create function public.append_source_revision(p_workspace_id uuid, p_hub_id uuid, p_story_id uuid, p_source_url text, p_title text, p_summary text,
   p_content_sha256 text) returns integer
 language plpgsql security definer set search_path = '' as $$
-declare v_rev integer;
+declare v_rev integer; v_same boolean;
 begin
   perform contentpilot_private.cp06_assert_enabled(p_workspace_id, p_hub_id);
   perform pg_advisory_xact_lock(hashtextextended('cv_story:' || p_story_id, 0));
   if not exists (select 1 from public.cv_stories s where (s.workspace_id, s.hub_id, s.id) = (p_workspace_id, p_hub_id, p_story_id)) then
     raise exception 'Story not found' using errcode = 'CP404';
   end if;
-  select r.revision into v_rev from public.cv_source_revisions r where (r.story_id, r.source_url, r.content_sha256) = (p_story_id, p_source_url, p_content_sha256);
-  if found then return v_rev; end if;
+  select r.revision, (r.title, r.summary) = (p_title, p_summary) into v_rev, v_same from public.cv_source_revisions r
+   where (r.story_id, r.source_url, r.content_sha256) = (p_story_id, p_source_url, p_content_sha256);
+  if found then
+    if not v_same then raise exception 'idempotency_conflict' using errcode = 'CP602'; end if; -- same hash, different text
+    return v_rev;
+  end if;
   insert into public.cv_source_revisions (workspace_id, hub_id, story_id, revision, source_url, content_sha256, title, summary)
   select p_workspace_id, p_hub_id, p_story_id, coalesce(max(r.revision), 0) + 1, p_source_url, p_content_sha256, p_title, p_summary
     from public.cv_source_revisions r where r.story_id = p_story_id
@@ -458,6 +471,8 @@ end $$;
 -- Same claim_sha256 => extra evidence only; same fact_id with a different claim => fact_id_collision. The span hash is re-verified against the
 -- stored immutable source by trigger. TS validateEvidence MUST run before this call (integration acceptance, tracked): the DB cannot judge sentence
 -- boundaries, negation or support.
+-- TRUSTED INGESTION IS GATED: claim_sha256 / fact_id are NOT recomputed here (canonicalJson has no SQL twin yet; no TS/SQL parity fixtures),
+-- so the DB does not verify them. Only the engine role may call this and D-13 blocks activation until parity or a verified caller exists.
 create function public.add_story_facts(p_workspace_id uuid, p_hub_id uuid, p_story_id uuid, p_facts jsonb) returns integer
 language plpgsql security definer set search_path = '' as $$
 declare f jsonb; e jsonb; c jsonb; v_n integer := 0; v_existing public.cv_facts;
@@ -471,7 +486,9 @@ begin
   for f in select * from jsonb_array_elements(p_facts) loop
     c := f -> 'claim';
     select * into v_existing from public.cv_facts x where x.story_id = p_story_id and (x.fact_id = f ->> 'fact_id' or x.claim_sha256 = f ->> 'claim_sha256');
-    if found and (v_existing.fact_id, v_existing.claim_sha256) is distinct from (f ->> 'fact_id', f ->> 'claim_sha256') then
+    -- the full stored claim must equal the supplied one: a matching id/hash with different claim JSON is a conflict, never extra evidence
+    if found and ((v_existing.fact_id, v_existing.claim_sha256) is distinct from (f ->> 'fact_id', f ->> 'claim_sha256')
+                  or v_existing.claim is distinct from c) then
       raise exception 'fact_id_collision' using errcode = 'CP603';
     end if;
     if not found then
