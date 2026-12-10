@@ -20,8 +20,8 @@ export const MIN_SOURCE_CHARS = 30;
 
 const fold = (text: string) => text.normalize("NFC").toLowerCase();
 
-const META = /(bài viết|bài báo|nội dung rss|tóm tắt|nguồn tin cho biết|theo nội dung|như đã đề cập|trong bài này|dưới đây là|sau đây là)/u;
-const FILLER = /(thật sự đáng chú ý|điều này cho thấy rằng|không thể phủ nhận|chắc chắn sẽ còn|hãy cùng chờ đợi|cuộc chơi còn dài|thời gian sẽ trả lời|sự kiện đáng chú ý)/u;
+export const META = /(bài viết|bài báo|nội dung rss|tóm tắt|nguồn tin cho biết|theo nội dung|như đã đề cập|trong bài này|dưới đây là|sau đây là)/u;
+export const FILLER = /(thật sự đáng chú ý|điều này cho thấy rằng|không thể phủ nhận|chắc chắn sẽ còn|hãy cùng chờ đợi|cuộc chơi còn dài|thời gian sẽ trả lời|sự kiện đáng chú ý)/u;
 const QUOTE = /["“«„]([^"”»“]{4,})["”»]/gu;
 
 const GROUPED = /^\d{1,3}(?:[.,]\d{3})+$/;
