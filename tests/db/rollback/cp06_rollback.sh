@@ -3,7 +3,7 @@
 # except for recognising CP06 migrations. Own scratch database, never the main test database; refuses to run if the name collides.
 #   1. full schema up to and including CP05 (all migrations older than the first CP06 one, with the legacy before_* hooks) -> fingerprint F0
 #   2. apply CP06, run its down script -> fingerprint must equal F0 (schema, grants, policies, triggers, constraints, indexes, functions, types)
-#   3. re-apply CP06 and run the CP06 SQL suite (99h) on top (re-applicability)
+#   3. re-apply CP06 and run the CP06 SQL suite (99h, 99i, 99j) on top (re-applicability)
 #   4. roll back again WITH CP06 data present -> schema fingerprint must equal F0; pre-existing table data must be byte-identical
 # Catalog equality is checked in a scratch database only. Production rollback is app-only (CP06 is inert, default Off, no entrypoint).
 set -euo pipefail
@@ -14,7 +14,7 @@ MIGRATIONS="$ROOT/supabase/migrations"
 ROLLBACK="$ROOT/supabase/rollback"
 TESTS="$ROOT/tests/db"
 FIRST_CP06="20261211090000"
-CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core 20261211100000_cp06_variant_selection 20261211110000_cp06_generation_batches)
+CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core 20261211100000_cp06_variant_selection 20261211110000_cp06_generation_batches 20261211120000_cp06_budget_ledger)
 SCRATCH="cp06_rollback_scratch"
 
 SCRATCH_URL="$(printf '%s' "$TEST_DATABASE_URL" | sed -E "s#^(postgres(ql)?://[^/?]*/)[^?]*#\1$SCRATCH#")"
@@ -113,7 +113,7 @@ rollback_cp06
 apply_cp06
 fingerprint_schema >"$WORK/schema_applied2.txt"
 assert_same "$WORK/schema_applied1.txt" "$WORK/schema_applied2.txt" "catalog after apply/down/re-apply (re-applied = first applied)"
-out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/99h_cp06_variant_engine_core.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99i_cp06_variant_selection.sql" 2>&1)" || { echo "$out" >&2; echo "CP06 suite failed on the re-applied schema" >&2; exit 1; }
+out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/99h_cp06_variant_engine_core.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99i_cp06_variant_selection.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99j_cp06_budget_ledger.sql" 2>&1)" || { echo "$out" >&2; echo "CP06 suite failed on the re-applied schema" >&2; exit 1; }
 printf '%s\n' "$out" | grep -q 'ok - ' || { echo "CP06 suite produced no assertions" >&2; exit 1; }
 echo "  CP06 suite passed on the re-applied schema"
 
