@@ -28,13 +28,21 @@
         "repo": "google/elephant-goldfish-model",
         "ref": "fc9f3631c7708287358426948a11fe517d14e866"
       }
+    },
+    "humanizer": {
+      "source": {
+        "source": "github",
+        "repo": "blader/humanizer",
+        "ref": "a32f24407364c74c812b43c15926d638bee1e072"
+      }
     }
   },
   "enabledPlugins": {
     "context-mode@context-mode": true,
     "ponytail@ponytail": true,
     "unslop@heydamir": true,
-    "egm@egm": true
+    "egm@egm": true,
+    "humanizer@humanizer": true
   },
   "env": {
     "PONYTAIL_SUBAGENT_MATCHER": "^(?!egm)"
