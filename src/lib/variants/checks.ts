@@ -27,12 +27,17 @@ const norm = (s: string) => s.normalize("NFKC").replace(/[\u0000-\u001f\u007f​
 
 // ---- detector lists (folded, no diacritics) ----
 const EVENT_VERB = /\b(ghi ban|thang|thua|hoa|ky hop dong|ky|gia nhap|dam phan|thuong luong|roi|tro lai|chan thuong|treo gio|bo nhiem|sa thai|nhan the|danh bai|vuot qua|ha guc|ra mat|chia tay|dong y|hoan tat)\b/;
+/** Event verbs that need a predicate able to support them (link-laundering guard). Detector, not semantics. */
+const TRANSFER_EVENT = /\b(ky hop dong|gia nhap|dam phan|thuong luong|chia tay|hoan tat|dong y|ra mat|bo nhiem|sa thai)\b/;
+const MATCH_EVENT = /\b(ghi ban|danh bai|vuot qua|ha guc|thua|nhan the)\b/;
+const TRANSFER_PRED = new Set(["transfer_status", "transfer_fee", "contract_length", "appointment"]);
+const MATCH_PRED = new Set(["match_result", "availability"]);
 const REPORT_VERB = /\b(cho biet|xac nhan|tiet lo|thong bao|noi rang|tuyen bo|phat bieu|khang dinh)\b/;
-const ATTRIB_CUE = /(?<!tiep )\btheo\b|\b(nguon tin|tin don)\b|\b(cho biet|xac nhan|tiet lo|thong bao)\b/;
+const ATTRIB_CUE = /(?<!tiep )\btheo\b(?! doi)|\b(nguon tin|tin don)\b|\b(cho biet|xac nhan|tiet lo|thong bao)\b/;
 const ANON_CUE = /\b(nguon tin|tin don|nghe noi)\b/;
 const DEFINITIVE = /\b(chinh thuc|chac chan|da gia nhap|da ky|ky xong|hoan tat|khong con nghi ngo|da xong)\b/;
 const NOT_YET_OFFICIAL = /\bchua (co )?(thong bao |xac nhan |cong bo )?chinh thuc\b/;
-const HEDGE = /\b(tin don|nguon tin|nghe noi|co the|du kien|chua xac nhan|duoc cho la|dang dam phan|dang thuong luong|cho biet|tiet lo|noi rang)\b|(?<!tiep )\btheo\b|\bchua (co )?(thong bao|xac nhan|chinh thuc)/;
+const HEDGE = /\b(tin don|nguon tin|nghe noi|co the|du kien|chua xac nhan|duoc cho la|dang dam phan|dang thuong luong|cho biet|tiet lo|noi rang)\b|(?<!tiep )\btheo\b(?! doi)|\bchua (co )?(thong bao|xac nhan|chinh thuc)/;
 const HEDGE_ON_STATED = /\b(tin don|nghe noi|chua xac nhan|duoc cho la|co the la)\b/;
 const NEGATION = /\b(khong|chua|phu nhan|bac bo)\s+(co\s+)?((\w+\s+){0,1}(ghi ban|thang|thua|ky|gia nhap|dam phan|roi|chan thuong|bi treo gio|tro lai))\b|\b(phu nhan|bac bo)\b/;
 const CAUSAL = /\b(vi the|vi vay|boi vi|keo theo|dan den|nguyen nhan|nho do|sau khi)\b/;
@@ -96,6 +101,8 @@ const TAG_Q = /\b(dung khong|phai khong|co phai khong|nhi)\s*\?\s*$/;
 export function isFactualBearing(raw: string, folded: string, ms: readonly Mention[]): boolean {
   if (/\d/.test(folded) || parseLiterals(folded).length) return true;
   if (ms.length >= 2 || (ms.length >= 1 && EVENT_VERB.test(folded))) return true;
+  // unknown/lower-case subject + event assertion without known mentions is not rhetoric
+  if (TRANSFER_EVENT.test(folded) || MATCH_EVENT.test(folded)) return true;
   if (/["“«„]/.test(raw) || REPORT_VERB.test(folded) || ATTRIB_CUE.test(folded) || DEFINITIVE.test(folded) || CAUSAL.test(folded) || SUPERLATIVE.test(folded) || PERSONA.test(folded)) return true;
   return false;
 }
@@ -123,6 +130,11 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
   if (linked.length === 0) return v;
   const claims = linked.map((f) => f.claim);
   const claimEnts = new Set(claims.flatMap(claimEntities));
+
+  // C11b predicate must support the asserted event (a correct id is not a licence for another event)
+  const preds = new Set(claims.map((c) => c.predicate));
+  const unqEarly = fold(raw.replace(/["“«„][^"”»“]*["”»]/gu, " "));
+  if ((TRANSFER_EVENT.test(unqEarly) && ![...preds].some((p) => TRANSFER_PRED.has(p))) || (MATCH_EVENT.test(unqEarly) && ![...preds].some((p) => MATCH_PRED.has(p)))) add("predicate_unsupported");
 
   // C1 entity / alias
   for (const m of ms) if (!claimEnts.has(m.id)) { add("entity_unknown"); break; }
@@ -163,7 +175,8 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
   const valued = claims.filter((c) => c.value !== undefined && c.predicate !== "match_result");
   for (const l of lits) {
     const same = valued.filter((c) => Number(c.value) === l.value);
-    const exact = same.filter((c) => l.unit === null || c.unit === l.unit);
+    const exact = same.filter((c) => c.unit === l.unit || (l.unit === null && (c.unit === undefined || c.unit === "goals")));
+    if (exact.length === 0 && same.length && l.unit === null) { add("unit_missing"); continue; }
     if (exact.length === 0) {
       add(same.length ? "unit_mismatch" : "value_not_in_claims"); // same number, other unit ⇒ unit_mismatch; no conversion ever
       continue;
@@ -186,7 +199,16 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
     const after = ms.find((m) => m.start >= i + s[0].length);
     const left = after ? ms.filter((m) => m.end <= i).at(-1) : lastTwo?.[0];
     const right = after ?? lastTwo?.[1];
-    if (!left || !right || left.id === right.id) { if (ms.length >= 2) add("direction_unverifiable"); continue; }
+    if (!left || !right || left.id === right.id) {
+      if (ms.length >= 2) add("direction_unverifiable");
+      else {
+        // no grounded direction: the pair must at least exist in a claim, and a directed claim with a lone/zero entity is ambiguous
+        const known = mr.some((c) => { const [h, aw] = (c.value ?? "").split("-").map(Number); return (h === a && aw === b) || (h === b && aw === a); });
+        if (!known) add("value_not_in_claims");
+        else if (a !== b) add("direction_unverifiable");
+      }
+      continue;
+    }
     const ok = mr.some((c) => {
       const [h, aw] = (c.value ?? "").split("-").map(Number);
       return c.directed !== false && ((c.subject === left.id && c.object === right.id && h === a && aw === b) || (c.object === left.id && c.subject === right.id && aw === a && h === b));
@@ -224,6 +246,11 @@ export function checkSegment(seg: Segment, seq: number, ctx: CheckContext, parag
     const textStage = Math.max(-1, ...STAGE_CUES.filter(([, re]) => re.test(unq.replace(NOT_YET_OFFICIAL, " "))).map(([s]) => stageRank(s)));
     if (claimStage >= 0 && textStage > claimStage && !v.some((x) => x.code.endsWith("certainty_inflated"))) add(head ? "headline_certainty_inflated" : "certainty_inflated");
   } else {
+    // a question carrying a definitive completed-stage assertion is still an assertion
+    const ds = DEFINITIVE.test(unq.replace(NOT_YET_OFFICIAL, " "));
+    const qs = Math.max(-1, ...STAGE_CUES.filter(([, re]) => re.test(unq)).map(([st]) => stageRank(st)));
+    const cs = Math.max(...claims.map((c) => stageRank(c.stage)));
+    if ((ds && nonStated.length) || (cs >= 0 && qs > cs)) add("certainty_inflated");
     // C9 questions: entities/values already checked above; presupposition beyond the claim
     if (/\bkhi nao\b.*\b(ra mat|gia nhap|ky|chinh thuc)\b/.test(unq) && claims.every((c) => stageRank(c.stage) < stageRank("completed") && c.stage !== undefined)) add("presupposition_unsupported");
     if (/\bvi sao\b.*\b(phan boi|gian doi|lua doi|tham o|bo roi)\b/.test(unq)) add("unsupported_relation");
@@ -239,19 +266,27 @@ export type PostSegment = Segment;
 /** Runs C1–C11 per segment (headline judged in its own scope) plus the post-level lead-claim rule. */
 export function checkPost(segments: readonly Segment[], ctx: CheckContext): Violation[] {
   const out: Violation[] = [];
-  let hedged = false; // paragraph state: reset after each break_after; the headline never inherits body hedging
+  // paragraph hedge is scoped to the claims the hedging segment is linked to; questions never hedge anything
+  let hedgedIds = new Set<string>();
   segments.forEach((s, i) => {
     const folded = fold(norm(s.text));
     const head = s.field === "headline";
-    out.push(...checkSegment(s, i, ctx, head ? false : hedged));
-    if (head) hedged = false;
-    else if (HEDGE.test(folded) || NOT_YET_OFFICIAL.test(folded) || hasQuestion(s.text)) hedged = true;
-    if (s.break_after) hedged = false;
+    const covered = s.claim_ids.length > 0 && s.claim_ids.every((c) => hedgedIds.has(c));
+    out.push(...checkSegment(s, i, ctx, head ? false : covered));
+    if (head) hedgedIds = new Set();
+    else if ((HEDGE.test(folded) || NOT_YET_OFFICIAL.test(folded)) && !hasQuestion(s.text)) s.claim_ids.forEach((c) => hedgedIds.add(c));
+    if (s.break_after) hedgedIds = new Set();
   });
   if (ctx.leadFactId) {
     const firstBody = segments.find((s) => s.field === "body");
     const lead = [...segments.filter((s) => s.field === "headline"), ...(firstBody ? [firstBody] : [])];
-    if (!lead.some((s) => s.claim_ids.includes(ctx.leadFactId!))) out.push({ seq: 0, code: "lead_claim_missing" });
+    // the lead claim must be carried by a segment that is actually factual (not an id parked on rhetoric)
+    const expressed = lead.some((s) => {
+      if (!s.claim_ids.includes(ctx.leadFactId!)) return false;
+      const raw = norm(s.text), f = fold(raw);
+      return s.intent !== "rhetoric" && isFactualBearing(raw, f, mentions(f, ctx.entities));
+    });
+    if (!expressed) out.push({ seq: 0, code: "lead_claim_missing" });
   }
   return out;
 }

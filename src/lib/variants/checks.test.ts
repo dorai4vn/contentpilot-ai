@@ -75,3 +75,38 @@ describe("parsing", () => {
     expect(parseLiterals(fold("hai tuan"))[0]).toMatchObject({ value: 2, unit: "weeks" });
   });
 });
+
+describe("regression: false-pass gaps (QC follow-up)", () => {
+  it("1: arbitrary score without entities is rejected; a known score without direction is ambiguous", () => {
+    expect(codes(seg("Tỉ số 99-98 sau 90 phút.", ["result"]))).toContain("value_not_in_claims");
+    expect(codes(seg("Tỉ số 2-1 sau 90 phút.", ["result"]))).toContain("direction_unverifiable");
+  });
+  it("2: link laundering — wrong predicate, unknown subject, no known mention", () => {
+    expect(codes(seg("FC Alpha ký hợp đồng với Beta United.", ["result"]))).toContain("predicate_unsupported");
+    expect(codes(seg("đội nhà ký hợp đồng với tiền đạo mới.", ["result"]))).toContain("predicate_unsupported");
+    expect(codes(seg("tiền đạo lạ ký hợp đồng.", []))).toContain("claim_link_missing");
+  });
+  it("2: creative question/CTA is still free", () => {
+    expect(codes(seg("Bạn thấy đội nào đáng xem nhất tối nay?", [], { intent: "question" }))).toEqual([]);
+    expect(codes(seg("Theo dõi kênh để không bỏ lỡ nhé!", [], { intent: "cta" }))).toEqual([]);
+  });
+  it("3: a hedge on one claim does not leak to another; a question hedges nothing", () => {
+    const leak = [seg("Theo Báo Mẫu, Nam Quang đang đàm phán với Gamma City.", ["talks"]), seg("Nam Quang đàm phán với Gamma City.", ["fee"])];
+    expect(checkPost(leak, ctx()).map((v) => v.code)).toContain("uncertainty_lost");
+    const q = [seg("Nam Quang có sang Gamma City không?", ["talks"], { intent: "question" }), seg("Nam Quang đàm phán với Gamma City.", ["talks"])];
+    expect(checkPost(q, ctx()).map((v) => v.code)).toContain("uncertainty_lost");
+    const ok = [seg("Theo Báo Mẫu, Nam Quang đang đàm phán với Gamma City.", ["talks"]), seg("Hai bên đang đàm phán.", ["talks"])];
+    expect(checkPost(ok, ctx()).map((v) => v.code)).not.toContain("uncertainty_lost");
+  });
+  it("3: question asserting a completed stage", () => {
+    expect(codes(seg("Nam Quang đã ký xong với Gamma City, đúng không?", ["talks"], { intent: "question" }))).toContain("certainty_inflated");
+  });
+  it("2: missing unit on duration is not silently accepted", () => {
+    expect(codes(seg("Văn Huy nghỉ 3 vì chấn thương.", ["injury"]))).toContain("unit_missing");
+  });
+  it("4: lead claim id parked on rhetoric does not satisfy the lead", () => {
+    const post = [seg("Trận này đáng xem lại cả đêm!", ["result"], { intent: "rhetoric" })];
+    expect(checkPost(post, ctx("result")).map((v) => v.code)).toContain("lead_claim_missing");
+    expect(checkPost([seg("FC Alpha vượt qua Beta United 2-1.", ["result"])], ctx("result"))).toEqual([]);
+  });
+});

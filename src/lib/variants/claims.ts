@@ -136,8 +136,18 @@ export function pinSelection(revisions: readonly SourceRevision[], facts: readon
   };
 }
 
-export type SnapshotInput = { storyId: string; requestKey: string; policyVersion: string; policyHash: string; qcCodeVersion: string; pin: SelectionPin; channels: { channelId: string; platform: string; snapshotId: string }[] };
+export type SnapshotInput = {
+  storyId: string; requestKey: string; policyVersion: string; policyHash: string; qcCodeVersion: string;
+  /** Eligibility rules and credential versions are inputs: a change in either is a different selection. */
+  eligibilityVersion: string; credentialVersion: string; identityVersion: string;
+  pin: SelectionPin; channels: { channelId: string; platform: string; snapshotId: string }[];
+};
+export class DuplicateChannelError extends Error {
+  constructor() { super("duplicate_channel_id"); }
+}
 
 /** Deterministic: channel order never matters. A later source/fact never alters an existing selection's hash. */
-export const snapshotHash = (i: SnapshotInput): string =>
-  sha256(canonicalJson({ ...i, pin: { s: i.pin.sourceSetHash, f: i.pin.factSetHash }, channels: [...i.channels].sort((a, b) => a.channelId.localeCompare(b.channelId)) }));
+export const snapshotHash = (i: SnapshotInput): string => {
+  if (new Set(i.channels.map((x) => x.channelId)).size !== i.channels.length) throw new DuplicateChannelError();
+  return sha256(canonicalJson({ ...i, pin: { s: i.pin.sourceSetHash, f: i.pin.factSetHash }, channels: [...i.channels].sort((a, b) => a.channelId.localeCompare(b.channelId)) }));
+};

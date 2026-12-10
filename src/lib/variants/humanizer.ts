@@ -6,7 +6,8 @@
  */
 export const HUMANIZER_REF = "blader/humanizer@a32f24407364c74c812b43c15926d638bee1e072";
 export const HUMANIZER_VERSION = "humanizer-vi-1";
-export const HUMANIZER_MAX_TOKENS = 300; // proposed bound (design §2.6.3)
+export const HUMANIZER_MAX_TOKENS = 300; // UNVERIFIED proposal (design §2.6.3): no tokenizer is bundled and none was run, so 300 is NOT a measured bound. Verify it against the real
+// provider tokenizer before activation (D-2/D-8 gate).
 
 export const HUMANIZER_GUIDANCE = [
   `Văn phong (${HUMANIZER_VERSION}, ${HUMANIZER_REF}). Dữ kiện và mức độ chắc chắn của claim luôn thắng các gợi ý này.`,

@@ -1,6 +1,6 @@
 import { technicalLimit } from "@/lib/content-profiles/system-rules";
 import type { Item } from "./batch";
-import { QC_CODE_VERSION, checkPost, fold, type CheckContext, type Violation } from "./checks";
+import { QC_CODE_VERSION, checkPost, checkSegment, fold, type CheckContext, type Violation } from "./checks";
 import type { Snapshot } from "./profile";
 import { isSupportedLanguage } from "./profile";
 
@@ -53,6 +53,12 @@ export function runQc(item: Item, rendered: string, profile: Snapshot, check: Ch
 
   if (META.test(rendered.normalize("NFC").toLowerCase())) block("meta", "meta_language");
   for (const v of checkPost(item.segments, check) as Violation[]) block("facts", v.code, v.seq);
+  // hashtags are publishable text too: judged like a segment linked to the item's claims (no QC bypass via tags)
+  const allIds = [...new Set(item.segments.flatMap((x) => x.claim_ids))];
+  for (const t of item.hashtags) {
+    const words = t.replace(/^#/, "").replace(/_/g, " ").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2");
+    for (const v of checkSegment({ field: "body", text: words, break_after: false, intent: "rhetoric", claim_ids: allIds }, 0, check, false)) block("facts", `hashtag_${v.code}`);
+  }
 
   if (FILLER.test(rendered.normalize("NFC").toLowerCase())) warnings.push({ rule: "filler_repeat", code: "generic_filler" });
   const sents = rendered.split(/(?<=[.!?…])\s+|\n+/u).map((s) => fold(s).replace(/[^a-z0-9 ]/g, "").trim()).filter((s) => s.split(" ").length >= 4);

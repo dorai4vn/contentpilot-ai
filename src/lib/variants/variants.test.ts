@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { resolveEffectiveProfile } from "@/lib/content-profiles/resolver";
 import type { Layer, ProfileRules } from "@/lib/content-profiles/types";
 import { buildOutputMap, mapBatchOutput, mayRegenerate, maxOutputTokens, renderText, selectionCallCap } from "./batch";
-import { FactIdCollisionError, buildFacts, claimSha256, decideIngest, factId, followUpEventKey, pinSelection, snapshotHash, type SourceRevision } from "./claims";
+import { DuplicateChannelError, FactIdCollisionError, buildFacts, claimSha256, decideIngest, factId, followUpEventKey, pinSelection, snapshotHash, type SourceRevision } from "./claims";
 import { checkBudgetConfigured, reservationBound } from "./budget";
 import { SPECS, derivationKey, originalAcceptable, specKeyFor } from "./derive";
 import { evaluateRound, frameHash, inputSetHash, jaccard, meaningfullyDifferent, roundReady, type Candidate } from "./differentiation";
@@ -57,9 +57,12 @@ describe("claims, identity, pinning", () => {
   });
   it("snapshot hash is order independent and changes with the pinned set", () => {
     const pin = pinSelection([rev("u", 1)], facts, facts.map((f) => ({ factId: f.factId, sourceUrl: "u", revision: 1 })));
-    const base = { storyId: STORY, requestKey: "r", policyVersion: "p", policyHash: "h", qcCodeVersion: "q", pin, channels: [{ channelId: "b", platform: "telegram", snapshotId: "s2" }, { channelId: "a", platform: "discord", snapshotId: "s1" }] };
+    const base = { storyId: STORY, requestKey: "r", policyVersion: "p", policyHash: "h", qcCodeVersion: "q", eligibilityVersion: "e1", credentialVersion: "c1", identityVersion: "event-v4", pin, channels: [{ channelId: "b", platform: "telegram", snapshotId: "s2" }, { channelId: "a", platform: "discord", snapshotId: "s1" }] };
     expect(snapshotHash(base)).toBe(snapshotHash({ ...base, channels: [...base.channels].reverse() }));
     expect(snapshotHash({ ...base, pin: { ...pin, factSetHash: "x" } })).not.toBe(snapshotHash(base));
+    expect(snapshotHash({ ...base, eligibilityVersion: "e2" })).not.toBe(snapshotHash(base));
+    expect(snapshotHash({ ...base, credentialVersion: "c2" })).not.toBe(snapshotHash(base));
+    expect(() => snapshotHash({ ...base, channels: [base.channels[0], base.channels[0]] })).toThrow(DuplicateChannelError);
   });
 });
 
