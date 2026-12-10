@@ -74,7 +74,7 @@ SQL
 rsv() { echo "set role contentpilot_cp06_engine; $BOUND select public.reserve_generation_budget('$WS','$HUB','$1','$(sha "req$1")',1000,100,1000) ->> 'result';"; }
 
 echo "-- 1. three reservations race for a ledger that fits two"
-for i in 0 1 2; do (q <<<"$(rsv "${B[$i]}")" >/tmp/c63_r$i.out 2>&1; echo $? >/tmp/c63_r$i.rc) & done
+for i in 0 1 2; do (set +e; q <<<"$(rsv "${B[$i]}")" >/tmp/c63_r$i.out 2>&1; echo $? >/tmp/c63_r$i.rc) & done
 wait
 RES=$(cat /tmp/c63_r0.out /tmp/c63_r1.out /tmp/c63_r2.out | sort | uniq -c | tr -s ' ' | tr '\n' ';')
 for i in 0 1 2; do [ "$(cat /tmp/c63_r$i.rc)" = 0 ] || fail "reserve session $i failed: $(cat /tmp/c63_r$i.out)"; done
@@ -84,12 +84,12 @@ echo "ok - atomic reservation: 2 reserved, 1 budget_exhausted, ledger 4200 <= li
 
 echo "-- 2. two claimers, one reserved batch"
 RB=$(q <<SQL | tail -1
-select batch_id from public.cv_batch_state where status='reserved' order by batch_id limit 1;
+select batch_id from public.cv_batch_state where workspace_id='$WS' and hub_id='$HUB' and status='reserved' order by batch_id limit 1;
 SQL
 )
 clm() { echo "set role contentpilot_cp06_engine; $BOUND select public.claim_batch_for_send('$WS','$HUB','$RB','$1'::uuid);"; }
-(q <<<"$(clm c0000000-0000-0000-0000-00000000000a)" >/tmp/c63_c0.out 2>&1; echo $? >/tmp/c63_c0.rc) &
-(q <<<"$(clm c0000000-0000-0000-0000-00000000000b)" >/tmp/c63_c1.out 2>&1; echo $? >/tmp/c63_c1.rc) &
+(set +e; q <<<"$(clm c0000000-0000-0000-0000-00000000000a)" >/tmp/c63_c0.out 2>&1; echo $? >/tmp/c63_c0.rc) &
+(set +e; q <<<"$(clm c0000000-0000-0000-0000-00000000000b)" >/tmp/c63_c1.out 2>&1; echo $? >/tmp/c63_c1.rc) &
 wait
 [ "$(cat /tmp/c63_c0.rc)$(cat /tmp/c63_c1.rc)" = "00" ] || fail "claim sessions failed: $(cat /tmp/c63_c0.out /tmp/c63_c1.out)"
 [ "$(cat /tmp/c63_c0.out /tmp/c63_c1.out | grep -c '^t$')" = 1 ] && [ "$(cat /tmp/c63_c0.out /tmp/c63_c1.out | grep -c '^f$')" = 1 ] || fail "exactly one CAS winner expected"
@@ -97,11 +97,11 @@ echo "ok - exactly one claim winner"
 
 echo "-- 3. reserve vs lowering the limit"
 PB=$(q <<SQL | tail -1
-select batch_id from public.cv_batch_state where status='planned' order by batch_id limit 1;
+select batch_id from public.cv_batch_state where workspace_id='$WS' and hub_id='$HUB' and status='planned' order by batch_id limit 1;
 SQL
 )
-(q <<<"$(rsv "$PB")" >/tmp/c63_x.out 2>&1; echo $? >/tmp/c63_x.rc) &
-(q <<SQL >/tmp/c63_y.out 2>&1; echo $? >/tmp/c63_y.rc) &
+(set +e; q <<<"$(rsv "$PB")" >/tmp/c63_x.out 2>&1; echo $? >/tmp/c63_x.rc) &
+(set +e; q <<SQL >/tmp/c63_y.out 2>&1; echo $? >/tmp/c63_y.rc) &
 $(as $OWNER)
 $BOUND
 select public.set_generation_budget('$WS','$HUB',4300,90);
