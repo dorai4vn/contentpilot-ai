@@ -14,7 +14,7 @@ MIGRATIONS="$ROOT/supabase/migrations"
 ROLLBACK="$ROOT/supabase/rollback"
 TESTS="$ROOT/tests/db"
 FIRST_CP06="20261211090000"
-CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core 20261211100000_cp06_variant_selection)
+CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core 20261211100000_cp06_variant_selection 20261211110000_cp06_generation_batches)
 SCRATCH="cp06_rollback_scratch"
 
 SCRATCH_URL="$(printf '%s' "$TEST_DATABASE_URL" | sed -E "s#^(postgres(ql)?://[^/?]*/)[^?]*#\1$SCRATCH#")"

@@ -96,28 +96,40 @@ reset role;
 
 -- C. selection: derived pins, eligibility, retry vs conflict ---------------------------------------------------------------------
 set role authenticated; select pg_temp.as_user(:'mgr');
-select public.create_variant_selection(:'ws', :'hub_a', :'story', array[:'ch2', :'ch1', :'ch3', :'ch4', :'ch1']::uuid[], :'pv', :'ph', 'qc-1', 'req-key-0001') as sel \gset
+select public.create_variant_selection(:'ws', :'hub_a', :'story', array[:'ch2', :'ch1', :'ch3', :'ch4']::uuid[], :'pv', :'ph', 'qc-1', 'req-key-0001') as sel \gset
 select pg_temp.check_mode(public.create_variant_selection(:'ws', :'hub_a', :'story', array[:'ch1', :'ch4', :'ch3', :'ch2']::uuid[], :'pv', :'ph', 'qc-1', 'req-key-0001') = :'sel',
-  'same key + same derived set (any input order, duplicates ignored) = same selection (idempotent retry)');
+  'same key + same derived set (any input order) = same selection (idempotent retry)');
 select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,array[%L]::uuid[],%L,%L,''qc-1'',''req-key-0001'')', :'ws', :'hub_a', :'story', :'ch1', :'pv', :'ph'),
   'CP602', 'same key + different channel set = request_key_conflict');
 select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,array[%L,%L,%L,%L]::uuid[],%L,%L,''qc-2'',''req-key-0001'')', :'ws', :'hub_a', :'story', :'ch1', :'ch2', :'ch3', :'ch4', :'pv', :'ph'),
   'CP602', 'same key + different qc_code_version = request_key_conflict');
 select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,array[%L]::uuid[],%L,%L,''qc-1'',''req-key-0002'')', :'ws', :'hub_a', :'story', :'chb', :'pv', :'ph'),
   'CP404', 'channel of another HUB = not found (composite scope)');
+select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,array[%L,%L]::uuid[],%L,%L,''qc-1'',''req-key-0002'')', :'ws', :'hub_a', :'story', :'ch1', :'ch1', :'pv', :'ph'),
+  '22023', 'duplicate channel ids are REJECTED (no silent dedup), consistent with the TS DuplicateChannelError');
 select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,array[%L]::uuid[],%L,''%s'',''qc-1'',''req-key-0002'')', :'ws', :'hub_a', :'story', :'ch1', :'pv', repeat('0', 64)),
   '22023', 'unregistered policy pair refused');
 reset role;
+-- no downgrade of the mandatory policy: once a newer pair is registered, the older registered pair is refused (rolled back afterwards)
+begin;
+insert into public.content_policy_versions (policy_version, policy_hash, registered_at) values ('cp05-2099-01-01', repeat('a', 64), now() + interval '1 day');
+set role authenticated; select pg_temp.as_user(:'mgr');
+select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,array[%L]::uuid[],%L,%L,''qc-1'',''req-key-0099'')', :'ws', :'hub_a', :'story', :'ch1', :'pv', :'ph'),
+  '22023', 'a caller cannot select an older registered policy version than the newest (no downgrade)');
+reset role;
+rollback;
 select pg_temp.check_mode((select count(*) = 1 from public.cv_selection_sources where selection_id = :'sel'), 'latest revision of the story URL pinned (1 source)');
 select pg_temp.check_mode((select count(*) = 2 and bool_and(conflict) from public.cv_selection_facts where selection_id = :'sel'),
   'both evidence-backed facts pinned and flagged conflict (same predicate+subject, different value)');
-select pg_temp.check_mode((select count(*) = 3 from public.cv_selection_channels where selection_id = :'sel'),
-  'ch1/ch2/ch3 have a snapshot row; ch4 (discord, no profile) has none (profile_unresolvable is only in the hash)');
+select pg_temp.check_mode((select count(*) = 4 from public.cv_selection_channels where selection_id = :'sel'), 'every requested distinct channel has a durable row');
+select pg_temp.check_mode((select snapshot_id is null and eligibility -> 'codes' ? 'profile_unresolvable' from public.cv_selection_channels where selection_id = :'sel' and channel_id = :'ch4'),
+  'ch4 (discord, no profile): row without snapshot, code profile_unresolvable (never generated)');
 select pg_temp.check_mode((select eligibility -> 'codes' = '[]'::jsonb from public.cv_selection_channels where selection_id = :'sel' and channel_id = :'ch1'), 'ch1 eligible');
 select pg_temp.check_mode((select eligibility -> 'codes' = '["credential_inactive"]'::jsonb from public.cv_selection_channels where selection_id = :'sel' and channel_id = :'ch2'), 'ch2 without credential: credential_inactive');
 select pg_temp.check_mode((select eligibility -> 'codes' = '["channel_disabled"]'::jsonb from public.cv_selection_channels where selection_id = :'sel' and channel_id = :'ch3'), 'ch3 disabled: channel_disabled');
-select pg_temp.check_mode((select count(*) = 2 and bool_and(reason_code = 'channel_ineligible') from public.cv_channel_outcomes where selection_id = :'sel' and outcome = 'skipped'),
-  'ineligible channels get a skipped outcome; the eligible one has none and no variant is fabricated');
+select pg_temp.check_mode((select count(*) = 3 and count(*) filter (where reason_code = 'channel_ineligible') = 2 and count(*) filter (where reason_code = 'profile_unresolvable') = 1
+    from public.cv_channel_outcomes where selection_id = :'sel' and outcome = 'skipped'),
+  'ineligible channels get skipped/channel_ineligible, unresolved profile gets skipped/profile_unresolvable; the eligible one has none and no variant is fabricated');
 select pg_temp.check_mode((select count(*) = 0 from public.cv_variants where story_id = :'story'), 'selection creates no variant/revision (no fabricated candidate)');
 select pg_temp.check_mode((select count(*) = 1 from contentpilot_private.cv_audit_log where action = 'create_variant_selection'), 'selection audited');
 select snapshot_hash as hash1 from public.cv_selections where id = :'sel' \gset
@@ -148,5 +160,83 @@ select pg_temp.as_user(:'viewer');
 select pg_temp.check_mode((select count(*) = 2 from public.cv_selections), 'HUB viewer can read selections');
 select pg_temp.as_user(:'outsider');
 select pg_temp.check_mode((select count(*) = 0 from public.cv_selections), 'workspace member without HUB grant reads nothing');
+reset role;
+-- D. generation batch planning (create_generation_batches): contract, caps, language, facts, attempts, scope -------------------------------------
+reset role;
+set role authenticated; select pg_temp.as_user(:'owner');
+select public.create_channel(:'ws', :'hub_a', 'telegram', 'TG5', '-1006100000006') as ch5 \gset
+select public.store_channel_credential(:'ws', :'hub_a', :'ch5', 1, 'k1abcd', pg_temp.env('k1abcd', repeat('D', 40)));
+reset role;
+update public.social_channels set enabled = true where id = :'ch5';
+set role contentpilot_cp06_engine;
+select public.create_canonical_story(:'ws', :'hub_a', 'key-c06s-story-2', 'event-v4', true, null, 'https://example.test/g', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('g1')) as story2 \gset
+select public.add_story_facts(:'ws', :'hub_a', :'story2', jsonb_build_array(
+  jsonb_build_object('fact_id', 'f_1111111111111111', 'claim_sha256', pg_temp.sha('c3'),
+    'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', '1-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),
+    'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 21, 'span_sha256', pg_temp.sha('Gamma thang Delta 1-0'))))));
+reset role; set role authenticated; select pg_temp.as_user(:'mgr');
+select public.create_variant_selection(:'ws', :'hub_a', :'story2', array[:'ch1', :'ch4', :'ch5']::uuid[], :'pv', :'ph', 'qc-1', 'req-key-0010') as sel3 \gset
+select public.create_variant_selection(:'ws', :'hub_a', :'story2', array[:'ch1', :'ch5']::uuid[], :'pv', :'ph', 'qc-1', 'req-key-0011') as sel4 \gset
+reset role;
+select pg_temp.check_mode((select count(*) = 3 and count(*) filter (where snapshot_id is null) = 1 from public.cv_selection_channels where selection_id = :'sel3'), 'sel3: all 3 channels durable, one unresolved');
+select pg_temp.check_mode((select count(*) = 1 and not bool_or(conflict) from public.cv_selection_facts where selection_id = :'sel3'), 'story2 has one conflict-free assertable fact');
+select format('%L', jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'compat_key', pg_temp.sha('ck-a'), 'language', 'vi'),
+  jsonb_build_object('channel_id', :'ch5', 'compat_key', pg_temp.sha('ck-a'), 'language', 'vi'), jsonb_build_object('channel_id', :'ch4', 'compat_key', pg_temp.sha('ck-a'), 'language', 'vi'))) as chans \gset
+select format('%L', jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'compat_key', pg_temp.sha('ck-a'), 'language', 'en'),
+  jsonb_build_object('channel_id', :'ch5', 'compat_key', pg_temp.sha('ck-a'), 'language', 'vi'))) as chans_en \gset
+select format('%L', jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'compat_key', pg_temp.sha('ck-a'), 'language', 'vi'))) as chan1 \gset
+select format('%L', jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'compat_key', 'bad', 'language', 'vi'))) as chan_bad \gset
+select format('%L', jsonb_build_array(jsonb_build_object('channel_id', :'chb', 'compat_key', pg_temp.sha('ck-a'), 'language', 'vi'))) as chan_b \gset
+select format('%L', jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'compat_key', pg_temp.sha('ck-a'), 'language', 'vi'),
+  jsonb_build_object('channel_id', :'ch1', 'compat_key', pg_temp.sha('ck-a'), 'language', 'vi'))) as chan_dup \gset
+
+-- authority: nobody but the engine role can plan batches
+set role authenticated; select pg_temp.as_user(:'mgr');
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''initial'',1)', :'ws', :'hub_a', :'sel3', :'chan1'), '42501', 'a HUB manager cannot plan batches (engine only)');
+select pg_temp.denied('insert into public.cv_generation_batches (workspace_id, hub_id, selection_id, story_id, platform, compat_key, attempt, chunk, reason, output_map) select workspace_id, hub_id, id, story_id, ''telegram'', repeat(''a'', 64), 1, 0, ''initial'', ''{}'' from public.cv_selections limit 1',
+  '42501', 'no direct insert into batches for API roles');
+reset role; set role contentpilot_cp06_engine;
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''initial'',1)', :'ws', :'hub_a', :'sel3', :'chan1'), 'CP608', 'no D-8 selection_cap configured => generation refused');
+reset role;
+insert into contentpilot_private.cp06_generation_config values (:'ws', :'hub_a', 2);
+set role contentpilot_cp06_engine;
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''initial'',1)', :'ws', :'hub_a', :'sel3', :'chan1'), 'CP609', 'selection larger than selection_cap refused (not truncated)');
+reset role;
+update contentpilot_private.cp06_generation_config set selection_cap = 90 where hub_id = :'hub_a';
+set role contentpilot_cp06_engine;
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''initial'',1)', :'ws', :'hub_a', :'sel3', :'chan_bad'), '22023', 'malformed compat_key refused');
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''initial'',1)', :'ws', :'hub_a', :'sel3', :'chan_dup'), '22023', 'duplicate channel ids refused');
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''initial'',1)', :'ws', :'hub_a', :'sel3', :'chan_b'), 'CP404', 'channel outside the selection = not found');
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,gen_random_uuid(),%s::jsonb,''initial'',1)', :'ws', :'hub_a', :'chan1'), 'CP404', 'unknown selection = not found');
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''initial'',2)', :'ws', :'hub_a', :'sel3', :'chan1'), '22023', 'initial must be attempt 1');
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''retry'',2)', :'ws', :'hub_a', :'sel3', :'chan1'), 'CP610', 'attempt 2 without a prior attempt / retryable outcome refused');
+select pg_temp.denied(format('select public.create_generation_batches(%L,%L,%L,%s::jsonb,''initial'',1)', :'ws', :'hub_b', :'sel3', :'chan1'), 'CP601', 'other HUB (still Off) cannot plan: Off is per HUB');
+select pg_temp.check_mode(public.create_generation_batches(:'ws', :'hub_a', :'sel3', :chans::jsonb, 'initial', 1) = 1, 'sel3: one batch planned (unresolved ch4 is excluded, never generated)');
+select pg_temp.check_mode(public.create_generation_batches(:'ws', :'hub_a', :'sel3', :chans::jsonb, 'initial', 1) = 0, 'replay plans nothing (idempotent)');
+reset role;
+select pg_temp.check_mode((select count(*) = 1 and bool_and(status = 'planned') from public.cv_generation_batches where selection_id = :'sel3'), 'exactly one planned batch');
+select pg_temp.check_mode((select count(*) = 2 and not bool_or(channel_id = :'ch4') from public.cv_batch_channels where selection_id = :'sel3'), 'batch holds ch1+ch5 only');
+select pg_temp.check_mode((select output_map = jsonb_build_object('o1', least(:'ch1'::uuid, :'ch5'::uuid)::text, 'o2', greatest(:'ch1'::uuid, :'ch5'::uuid)::text) from public.cv_generation_batches where selection_id = :'sel3'),
+  'opaque output ids follow SORTED channel ids, never request/model order');
+select pg_temp.denied('update public.cv_generation_batches set status = ''sent''', '42501', 'batches are append-only (no status change before claim exists)');
+select pg_temp.denied(format('insert into public.cv_batch_channels (workspace_id, hub_id, batch_id, selection_id, story_id, channel_id, attempt, output_id) select %L, %L, id, selection_id, story_id, %L, 1, ''o9'' from public.cv_generation_batches where selection_id = %L', :'ws', :'hub_b', :'ch4', :'sel3'),
+  '23503', 'composite scope: a batch channel row with a foreign HUB id is rejected');
+-- language: non-vi => explicit skipped/language_unsupported; the vi sibling is still batched
+set role contentpilot_cp06_engine;
+select pg_temp.check_mode(public.create_generation_batches(:'ws', :'hub_a', :'sel4', :chans_en::jsonb, 'initial', 1) = 1, 'sel4: en channel skipped, vi channel batched');
+reset role;
+select pg_temp.check_mode((select outcome = 'skipped' and reason_code = 'language_unsupported' from public.cv_channel_outcomes where selection_id = :'sel4' and channel_id = :'ch1'), 'ch1 en => skipped/language_unsupported');
+select pg_temp.check_mode((select count(*) = 1 from public.cv_batch_channels where selection_id = :'sel4' and channel_id = :'ch5'), 'ch5 batched');
+-- all-conflict selection (story 1): never a generation batch, explicit skipped/facts_unresolved
+set role contentpilot_cp06_engine;
+select pg_temp.check_mode(public.create_generation_batches(:'ws', :'hub_a', :'sel', :chan1::jsonb, 'initial', 1) = 0, 'all-conflict selection plans no batch');
+reset role;
+select pg_temp.check_mode((select outcome = 'skipped' and reason_code = 'facts_unresolved' from public.cv_channel_outcomes where selection_id = :'sel' and channel_id = :'ch1' order by seq desc limit 1), 'ch1 => skipped/facts_unresolved');
+select pg_temp.check_mode((select count(*) = 0 from public.cv_batch_channels where selection_id = :'sel'), 'no batch rows for the all-conflict selection');
+-- RLS reads
+set role authenticated; select pg_temp.as_user(:'viewer');
+select pg_temp.check_mode((select count(*) = 2 from public.cv_generation_batches), 'HUB viewer reads batches');
+select pg_temp.as_user(:'outsider');
+select pg_temp.check_mode((select count(*) = 0 from public.cv_generation_batches) and (select count(*) = 0 from public.cv_batch_channels), 'outsider reads no batches');
 reset role;
 alter table public.social_channels enable trigger social_channels_enabled_guard;
