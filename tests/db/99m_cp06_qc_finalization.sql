@@ -85,6 +85,18 @@ select output_id as o1 from public.cv_batch_channels where batch_id = :'b_a0' or
 select output_id as o2 from public.cv_batch_channels where batch_id = :'b_a0' order by output_id offset 1 limit 1 \gset
 select channel_id as ch1 from public.cv_batch_channels where batch_id = :'b_a0' and output_id = :'o1' \gset
 select channel_id as ch2 from public.cv_batch_channels where batch_id = :'b_a0' and output_id = :'o2' \gset
+-- A0. get_generation_inputs: scoped, claim-gated engine read (pinned map + facts + profile layers); no read of foreign/unclaimed/other-claim work
+set role contentpilot_cp06_engine;
+select pg_temp.check_mode((public.get_generation_inputs(:'ws', :'hub_a', :'b_a0', :'tok_a') -> 'outputs') @> jsonb_build_array(jsonb_build_object('output_id', :'o1', 'channel_id', :'ch1')), 'inputs carry the pinned output map');
+select pg_temp.check_mode(jsonb_array_length(public.get_generation_inputs(:'ws', :'hub_a', :'b_a0', :'tok_a') -> 'facts') = 1 and (public.get_generation_inputs(:'ws', :'hub_a', :'b_a0', :'tok_a') -> 'facts' -> 0 ->> 'fact_id') = :'fact', 'inputs carry the selection-pinned facts only');
+select pg_temp.check_mode(jsonb_array_length(public.get_generation_inputs(:'ws', :'hub_a', :'b_a0', :'tok_a') -> 'profiles' -> 0 -> 'layers') >= 1, 'inputs carry the pinned CP05 snapshot layers');
+select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_a0', :'tok_b'), 'CP616', 'wrong claim token cannot read inputs');
+select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_a1', :'tok_a'), 'CP616', 'unclaimed batch cannot be read');
+select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', gen_random_uuid(), :'tok_a'), 'CP404', 'unknown batch');
+reset role;
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_a0', :'tok_a'), '42501', 'authenticated cannot call the engine read');
+reset role;
 select jsonb_build_object('kind', 'mapped', 'items', jsonb_build_array(pg_temp.item(:'o1', :'fact', 'Gamma thắng Delta 1-0 trong trận đấu tối qua.'), pg_temp.item(:'o2', :'fact', 'Tối qua Gamma đã hạ Delta với tỷ số 1-0.')))::text as res_a \gset
 select jsonb_build_object('kind', 'mapped', 'items', jsonb_build_array(pg_temp.item(:'o1', :'fact', 'Một nội dung khác hẳn.'), pg_temp.item(:'o2', :'fact', 'Tối qua Gamma đã hạ Delta với tỷ số 1-0.')))::text as res_a2 \gset
 set role contentpilot_cp06_engine;

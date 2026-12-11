@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { runGenerationResult } from "./result-runner";
+import { claims, facts, id } from "./fixtures";
+
+const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const [WS, HUB, BATCH, TOK, SEL, STORY_ID, C1, C2, S1, S2, PROF] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(U);
+const layer = { scope: "hub", profile_id: PROF, revision: 1, rules_hash: "h", rules: { schema: 1, fields: { language: { value: "vi", mandatory: false, enabled: true } } } };
+const inputs = (over: Record<string, unknown> = {}) => ({
+  batch_id: BATCH, selection_id: SEL, story_id: STORY_ID, platform: "telegram", qc_code_version: "cp06-qc-1",
+  outputs: [{ output_id: "o1", channel_id: C1, snapshot_id: S1 }, { output_id: "o2", channel_id: C2, snapshot_id: S2 }],
+  facts: facts.map((f) => ({ fact_id: f.factId, claim_sha256: f.claimSha256, conflict: f.claim === claims.denied, claim: f.claim })),
+  profiles: [{ snapshot_id: S1, platform: "telegram", layers: [layer] }, { snapshot_id: S2, platform: "telegram", layers: [layer] }],
+  ...over,
+});
+const out = (output_id: string, text: string, claim_ids: string[]) => ({ output_id, segments: [{ field: "body", text, break_after: false, intent: "assert", claim_ids }], hashtags: [], emoji_used: false });
+const env = (...o: unknown[]) => ({ text: JSON.stringify({ outputs: o }) });
+const GOOD = "FC Alpha thắng Beta United 2-1 trong trận đấu tối qua.";
+
+function run(response: { text: string | null; refusal?: boolean }, inp: unknown = inputs(), usage: number | null = 1234) {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const rpc = async (name: string, args: Record<string, unknown>) => { calls.push({ name, args }); return name === "get_generation_inputs" ? inp : { result: "settled" }; };
+  return { calls, done: runGenerationResult({ rpc, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage, response }) };
+}
+const result = (calls: { name: string; args: Record<string, unknown> }[]) => calls.find((c) => c.name === "record_generation_result")!.args;
+type Item = { output_id: string; kind?: string; qc?: { outcome: string; results: { rule_id: string; result: string }[] } };
+
+describe("runGenerationResult", () => {
+  it("valid output: real parser + QC pass, settles with the claim token and usage; reads only via the scoped RPC", async () => {
+    const { calls, done } = run(env(out("o1", GOOD, [id("result")])));
+    await done;
+    expect(calls.map((c) => c.name)).toEqual(["get_generation_inputs", "record_generation_result"]);
+    expect(calls[0].args).toEqual({ p_workspace_id: WS, p_hub_id: HUB, p_batch_id: BATCH, p_claim_token: TOK });
+    const a = result(calls);
+    expect([a.p_claim_token, a.p_usage, a.p_batch_id]).toEqual([TOK, 1234, BATCH]);
+    expect(a.p_response_hash).toMatch(/^[0-9a-f]{64}$/);
+    const items = (a.p_result as { items: Item[] }).items;
+    expect(items).toHaveLength(1); // o2 missing: no row, the DB records `incomplete`
+    expect(items[0].qc?.outcome).toBe("qc_text_pass");
+    expect(items[0].qc?.results.map((r) => r.rule_id).sort()).toEqual(["facts", "emoji", "language", "length_hard", "meta", "profile_conformance"].sort());
+  });
+
+  it("actual QC failure (wrong score) is still settled, as qc_fail with a facts fail row", async () => {
+    const { calls, done } = run(env(out("o1", "FC Alpha thắng Beta United 5-0 trong trận đấu tối qua.", [id("result")])), inputs(), null);
+    await done;
+    const a = result(calls);
+    expect(a.p_usage).toBeNull(); // unknown usage is passed as unknown, never 0
+    const it = (a.p_result as { items: Item[] }).items[0];
+    expect(it.qc?.outcome).toBe("qc_fail");
+    expect(it.qc?.results.some((r) => r.rule_id === "facts" && r.result === "fail")).toBe(true);
+  });
+
+  it("model-forged claim id (not pinned) and a pinned CONFLICTING fact are QC failures, never passes", async () => {
+    const { calls, done } = run(env(out("o1", GOOD, ["f_0000000000000000"]), out("o2", "Văn Huy không chuyển sang Gamma City.", [id("denied")])));
+    await done;
+    const items = (result(calls).p_result as { items: Item[] }).items;
+    expect(items.every((i) => i.qc?.outcome === "qc_fail")).toBe(true);
+  });
+
+  it("invalid item -> item_invalid row; unknown output id -> whole batch rejected (no items); refusal/not JSON -> batch_rejected", async () => {
+    let r = run(env(out("o1", GOOD, [id("result")]), { output_id: "o2", segments: [] }));
+    await r.done;
+    expect(result(r.calls).p_result).toEqual({ kind: "mapped", items: [expect.objectContaining({ output_id: "o1" }), { output_id: "o2", kind: "item_invalid" }] });
+    for (const resp of [env(out("o9", GOOD, [id("result")])), { text: null, refusal: true }, { text: "not json" }]) {
+      r = run(resp);
+      await r.done;
+      expect(result(r.calls).p_result).toEqual({ kind: "batch_rejected" });
+      expect(result(r.calls).p_usage).toBe(1234); // usage incurred is always settled
+    }
+  });
+
+  it("pinned scope rejection: wrong batch, malformed/duplicate map, wrong QC version, DB refusal => nothing is settled", async () => {
+    const bad = [inputs({ batch_id: U(99) }), inputs({ outputs: [{ output_id: "o1", channel_id: C1, snapshot_id: S1 }, { output_id: "o2", channel_id: C1, snapshot_id: S1 }] }),
+      inputs({ qc_code_version: "other" }), { nope: true }];
+    for (const inp of bad) {
+      const r = run(env(out("o1", GOOD, [id("result")])), inp);
+      await expect(r.done).rejects.toThrow();
+      expect(r.calls.map((c) => c.name)).toEqual(["get_generation_inputs"]);
+    }
+    const calls: string[] = [];
+    const rpc = async (name: string) => { calls.push(name); throw new Error("claim_mismatch"); };
+    await expect(runGenerationResult({ rpc, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage: 1, response: env() })).rejects.toThrow("claim_mismatch");
+    expect(calls).toEqual(["get_generation_inputs"]);
+  });
+
+  it("a channel whose snapshot is not in the pinned profiles fails closed (item_invalid, no QC verdict invented)", async () => {
+    const { calls, done } = run(env(out("o1", GOOD, [id("result")])), inputs({ profiles: [] }));
+    await done;
+    expect((result(calls).p_result as { items: Item[] }).items).toEqual([{ output_id: "o1", kind: "item_invalid" }]);
+  });
+});

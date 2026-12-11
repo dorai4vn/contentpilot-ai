@@ -1,0 +1,91 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+
+import { resolveEffectiveProfile } from "@/lib/content-profiles/resolver";
+import { FIELD_KEYS, type Layer, type Platform, type ProfileRules } from "@/lib/content-profiles/types";
+import { mapBatchOutput } from "./batch";
+import { QC_CODE_VERSION, type CheckContext, type Entity } from "./checks";
+import { canonicalJson, type Claim, type Fact } from "./claims";
+import { engineItem, type Rpc } from "./engine-rpc";
+import { snapshotProfile } from "./profile";
+import { runQc } from "./qc";
+
+/**
+ * CP06 step 2G: isolated generation-result runner. Reads the claimed batch's pinned scope (output map, selection-pinned facts, CP05 snapshot layers)
+ * ONLY through the engine RPC get_generation_inputs, parses the injected (offline) model response with the real batch parser, runs the real unified QC,
+ * and settles through record_generation_result with the caller's claim token and usage. No model/network call, no caller-supplied profile/facts, no
+ * manufactured QC verdict. QC is lexical/structural, not semantic truth (D-13); the DB re-validates shape, pinned links and rule coverage.
+ * Known gaps (tracked): no trusted entity/outlet registry (entities = names found in pinned claims), no sensitive-topic classifier (false), lead claim not
+ * stored (null), TS<->SQL canonical claim hash parity not enforced here, image binding/qc_pass gating is the DB's, retries/differentiation are other steps.
+ */
+const uuid = z.string().uuid();
+const inputsSchema = z.object({
+  batch_id: uuid, selection_id: uuid, story_id: uuid, platform: z.enum(["telegram", "discord", "facebook"]), qc_code_version: z.string(),
+  outputs: z.array(z.object({ output_id: z.string().regex(/^o[0-9]{1,2}$/), channel_id: uuid, snapshot_id: uuid })).min(1),
+  facts: z.array(z.object({ fact_id: z.string().regex(/^f_[0-9a-f]{16}$/), claim_sha256: z.string(), conflict: z.boolean(), claim: z.record(z.string(), z.unknown()) })),
+  profiles: z.array(z.object({
+    snapshot_id: uuid, platform: z.enum(["telegram", "discord", "facebook"]),
+    layers: z.array(z.object({ scope: z.enum(["hub", "platform", "brand", "channel"]), profile_id: uuid, revision: z.number().int(), rules_hash: z.string(), rules: z.unknown() })),
+  })),
+});
+export type GenerationInputs = z.infer<typeof inputsSchema>;
+export type ModelResponse = { text: string | null; refusal?: boolean; finishReason?: string };
+
+function rulesOf(json: unknown): ProfileRules {
+  const raw = (json && typeof json === "object" && !Array.isArray(json) ? json : {}) as { editorial_disabled?: unknown; fields?: Record<string, { value?: unknown; mandatory?: unknown; enabled?: unknown }> };
+  const fields: Record<string, unknown> = {};
+  for (const key of FIELD_KEYS) {
+    const f = raw.fields?.[key];
+    if (f && typeof f === "object" && "value" in f) fields[key] = { value: f.value, mandatory: f.mandatory === true, enabled: f.enabled !== false };
+  }
+  return { schema: 1, fields: fields as ProfileRules["fields"], ...(typeof raw.editorial_disabled === "boolean" ? { editorial_disabled: raw.editorial_disabled } : {}) };
+}
+
+/** Entities/outlets only from what the pinned claims themselves name (no registry yet). */
+function contextOf(inputs: GenerationInputs): CheckContext {
+  const names = new Set<string>(), outlets = new Set<string>();
+  const facts = new Map<string, Fact>(), conflicts = new Set<string>();
+  for (const f of inputs.facts) {
+    const c = f.claim as unknown as Claim;
+    facts.set(f.fact_id, { factId: f.fact_id, claimSha256: f.claim_sha256, claim: c });
+    if (f.conflict) conflicts.add(f.fact_id);
+    for (const n of [c.subject, c.object, c.speaker]) if (typeof n === "string" && n) names.add(n);
+    if (typeof c.attributedTo === "string" && c.attributedTo) outlets.add(c.attributedTo);
+  }
+  const entities: Entity[] = [...names].sort().map((n) => ({ id: n, kind: "team", aliases: [n] }));
+  return { entities, facts, conflicts, outlets: [...outlets].sort(), leadFactId: null };
+}
+
+export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hubId: string; batchId: string; claimToken: string; usage: number | null; response: ModelResponse; meta?: { modelId?: string; promptHash?: string } }) {
+  const parsed = inputsSchema.safeParse(await a.rpc("get_generation_inputs", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken }));
+  if (!parsed.success) throw new Error("inputs_malformed");
+  const inputs = parsed.data;
+  if (inputs.batch_id !== a.batchId) throw new Error("inputs_wrong_batch");
+  if (inputs.qc_code_version !== QC_CODE_VERSION) throw new Error("qc_version_mismatch"); // this build cannot produce the pinned rule set: do not fabricate one
+  const outputMap = Object.fromEntries(inputs.outputs.map((o) => [o.output_id, o.channel_id]));
+  if (Object.keys(outputMap).length !== inputs.outputs.length || new Set(Object.values(outputMap)).size !== inputs.outputs.length) throw new Error("inputs_duplicate_output");
+  const outputOf = new Map(inputs.outputs.map((o) => [o.channel_id, o]));
+
+  const mapped = mapBatchOutput(a.response, outputMap);
+  const items: unknown[] = [];
+  if (mapped.kind === "mapped") {
+    const check = contextOf(inputs);
+    for (const r of mapped.items) {
+      if (r.kind === "missing_output") continue; // no row: the DB records `incomplete`
+      const out = outputOf.get(r.channelId)!;
+      if (r.kind === "item_invalid") { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }
+      const snap = inputs.profiles.find((p) => p.snapshot_id === out.snapshot_id && p.platform === inputs.platform);
+      if (!snap) { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; } // unpinned profile: fail closed
+      const layers: Layer[] = snap.layers.map((l) => ({ scope: l.scope, profileId: l.profile_id, revision: l.revision, rulesHash: l.rules_hash, rules: rulesOf(l.rules) }));
+      let profile;
+      try { profile = snapshotProfile(resolveEffectiveProfile(layers, { platform: inputs.platform as Platform, hasImage: true, sensitiveTopic: false })); } // hasImage=true: stricter caption limit; qc_pass needs an image anyway
+      catch { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }
+      const qc = runQc(r.item, r.rendered, profile, check, { hasImage: true, sensitive: false });
+      if (qc.outcome === "skipped") { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }
+      items.push(engineItem(out.output_id, r.item, qc, a.meta));
+    }
+  }
+  const result = mapped.kind === "mapped" ? { kind: "mapped", items } : { kind: "batch_rejected" };
+  const responseHash = createHash("sha256").update(canonicalJson({ text: a.response.text, refusal: a.response.refusal ?? false, finishReason: a.response.finishReason ?? null })).digest("hex");
+  return a.rpc("record_generation_result", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken, p_usage: a.usage, p_response_hash: responseHash, p_result: result });
+}
