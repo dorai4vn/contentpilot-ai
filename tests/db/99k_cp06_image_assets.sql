@@ -58,6 +58,11 @@ values (:'ws', :'hub_a', 'c0700000-0000-0000-0000-0000000000b1', 1, :'st1', :'tg
 set role contentpilot_cp06_engine;
 select j->>'sha256' as a_sha, (j->>'bytes')::int as a_len from (select public.store_image_blob(:'ws', :'hub_a', 'original', pg_temp.png(800, 600, 'img-a')) j) x \gset
 select pg_temp.check_mode((select public.store_image_blob(:'ws', :'hub_a', 'original', pg_temp.png(800, 600, 'img-a'))->>'sha256') = :'a_sha', 'storing identical bytes twice is idempotent');
+select pg_temp.denied(format('select public.store_image_blob(%L, %L, ''original'', pg_temp.png(6000, 4500, ''mp''))', :'ws', :'hub_a'),
+  '23514', 'original > 25 MP refused by the DB (design bound)');
+select pg_temp.denied(format('select public.store_image_blob(%L, %L, ''original'', pg_temp.png(3000, 800, ''asp''))', :'ws', :'hub_a'),
+  '23514', 'original with aspect ratio > 3:1 refused by the DB');
+select pg_temp.check_mode((select public.store_image_blob(:'ws', :'hub_a', 'original', pg_temp.png(2400, 800, 'asp-ok'))->>'width') = '2400', 'original at exactly 3:1 is accepted');
 select public.record_story_image(:'ws', :'hub_a', :'st1', 'rss', 'https://img.example.test/a.png', now(), '{}', '{}', :'a_sha', 'image/png', 800, 600, :'a_len', 'pg:' || :'a_sha', 'ipl-1.0') as asset1 \gset
 select pg_temp.check_mode(public.record_story_image(:'ws', :'hub_a', :'st1', 'rss', 'https://img.example.test/a.png', now(), '{}', '{}', :'a_sha', 'image/png', 800, 600, :'a_len', 'pg:' || :'a_sha', 'ipl-1.0') = :'asset1'::uuid,
   'same story + same bytes = idempotent (same id)');

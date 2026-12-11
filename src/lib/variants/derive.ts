@@ -5,7 +5,7 @@ import { sha256, canonicalJson } from "./claims";
  * (original hash, spec). Dimensions are conservative internal caps, NOT verified platform limits [U].
  */
 export const DERIVATION_VERSION = "derive-1";
-export const MAX_ORIGINAL_BYTES = 2 * 1024 * 1024; // D-7
+export const MAX_ORIGINAL_BYTES = 2_000_000; // D-7 (equals the DB cap in store_image_blob)
 export const SPECS = {
   telegram_photo: { platform: "telegram", maxWidth: 1280, maxHeight: 1280, format: "jpeg", quality: 82, maxBytes: 5 * 1024 * 1024 },
   discord_image: { platform: "discord", maxWidth: 1280, maxHeight: 1280, format: "jpeg", quality: 82, maxBytes: 8 * 1024 * 1024 },
