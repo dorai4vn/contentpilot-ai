@@ -101,6 +101,7 @@ reset role;
 set role contentpilot_cp06_engine;
 select pg_temp.check_mode((public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') ->> 'story_id') is not null and jsonb_array_length(public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') -> 'channels') >= 1
   and public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') -> 'asset' = 'null'::jsonb and (public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') -> 'source' ->> 'source_url') like 'http%', 'image completion inputs: pinned source, no asset yet, per-channel latest outcome');
+select pg_temp.check_mode((select count(*) = 12 and bool_and(c ->> 'outcome' = 'candidate') from jsonb_array_elements(public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') -> 'channels') c), 'planned channels with no outcome yet are listed as candidate (never omitted)');
 select pg_temp.check_mode(jsonb_array_length(public.get_selection_profiles(:'ws', :'hub_a', :'sel')) >= 1, 'selection profiles: pinned CP05 layers');
 select pg_temp.denied(format('select public.get_image_completion_inputs(%L,%L,%L)', :'ws', gen_random_uuid(), :'sel'), 'CP404', 'inputs: foreign HUB cannot read the selection');
 select pg_temp.denied(format('select public.get_selection_profiles(%L,%L,%L)', :'ws', gen_random_uuid(), :'sel'), 'CP404', 'profiles: foreign HUB cannot read the selection');

@@ -21,11 +21,11 @@ begin
                 'derivatives', coalesce((select jsonb_agg(jsonb_build_object('spec_key', d.spec_key, 'derivation_key', d.derivation_key, 'sha256', d.sha256) order by d.spec_key)
                                            from public.cv_image_derivatives d where d.asset_id = a.id), '[]'::jsonb))
                 from public.cv_image_assets a where (a.workspace_id, a.hub_id, a.story_id) = (s.workspace_id, s.hub_id, s.story_id)),
-    'channels', coalesce((select jsonb_agg(jsonb_build_object('channel_id', sc.channel_id, 'platform', sc.platform, 'outcome', o.outcome, 'reason_code', o.reason_code,
+    'channels', coalesce((select jsonb_agg(jsonb_build_object('channel_id', sc.channel_id, 'platform', sc.platform, 'outcome', coalesce(o.outcome, 'candidate'), 'reason_code', o.reason_code,
                 'variant_id', o.variant_id, 'revision', o.revision,
                 'bound', o.variant_id is not null and exists (select 1 from public.cv_variant_asset_bindings b where (b.variant_id, b.revision) = (o.variant_id, o.revision))) order by sc.platform, sc.channel_id)
               from public.cv_selection_channels sc
-              cross join lateral (select x.* from public.cv_channel_outcomes x where (x.selection_id, x.channel_id) = (sc.selection_id, sc.channel_id) order by x.seq desc limit 1) o
+              left join lateral (select x.* from public.cv_channel_outcomes x where (x.selection_id, x.channel_id) = (sc.selection_id, sc.channel_id) order by x.seq desc limit 1) o on true -- planned channels with no outcome yet are 'candidate' (generation outstanding), never omitted
              where sc.selection_id = s.id), '[]'::jsonb));
 end $$;
 
