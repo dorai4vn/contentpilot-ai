@@ -1,6 +1,6 @@
 import { effectiveHash, lengthBucket, type Snapshot } from "./profile";
 import { fold } from "./checks";
-import { sha256, canonicalJson } from "./claims";
+import { sha256 } from "./claims";
 
 /** CP06 §4.4: set-based, order-independent differentiation. Pure function of a SET of candidates; arrival order never matters. */
 export const FLOORS = { jaccard: 0.95 } as const;
@@ -30,15 +30,19 @@ export function profileDistance(a: Snapshot, b: Snapshot): number {
 }
 export const meaningfullyDifferent = (a: Snapshot, b: Snapshot): boolean => profileDistance(a, b) >= 1 && effectiveHash(a) !== effectiveHash(b);
 
-export type Candidate = { channelId: string; platform: string; contentSha256: string; text: string; headline?: string; profile: Snapshot };
+export type Candidate = { channelId: string; platform: string; variantId: string; revision: number; contentSha256: string; text: string; headline?: string; profile: Snapshot };
 export type Verdict = { channelId: string; reference?: string; result: "pass" | "fail" | "warn"; code?: "insufficient_differentiation" | "differentiation_band" };
 
-/** Hash of the CURRENT candidate set (content hashes + channel ids), recomputed by the DB at record time. */
-export const inputSetHash = (cs: readonly Pick<Candidate, "channelId" | "contentSha256">[]): string =>
-  sha256(canonicalJson([...cs].sort((a, b) => a.channelId.localeCompare(b.channelId)).map((c) => [c.channelId, c.contentSha256])));
+/**
+ * Hash of the CURRENT candidate set: EXACT parity with SQL contentpilot_private.cv_diff_set_hash (sha256 hex of
+ * `channel:variant:revision:content_sha256` joined by `|`, ordered by platform then channel id; plain code-unit order, ASCII ids).
+ */
+const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+export const inputSetHash = (cs: readonly Pick<Candidate, "channelId" | "platform" | "variantId" | "revision" | "contentSha256">[]): string =>
+  sha256([...cs].sort((a, b) => cmp(a.platform, b.platform) || cmp(a.channelId, b.channelId)).map((c) => `${c.channelId}:${c.variantId}:${c.revision}:${c.contentSha256}`).join("|"));
 
 export function evaluateRound(candidates: readonly Candidate[], aliases: readonly string[] = []): { inputSetHash: string; verdicts: Verdict[] } {
-  const cs = [...candidates].sort((a, b) => a.platform.localeCompare(b.platform) || a.channelId.localeCompare(b.channelId));
+  const cs = [...candidates].sort((a, b) => cmp(a.platform, b.platform) || cmp(a.channelId, b.channelId));
   const verdicts = new Map<string, Verdict>(cs.map((c) => [c.channelId, { channelId: c.channelId, result: "pass" }]));
   for (let j = 1; j < cs.length; j++) for (let i = 0; i < j; i++) {
     const ref = cs[i], cur = cs[j];

@@ -122,7 +122,7 @@ describe("profile snapshot, precedence, differentiation", () => {
     expect(effectiveHash(a)).toBe(effectiveHash(a2)); expect(meaningfullyDifferent(a, a2)).toBe(false); expect(meaningfullyDifferent(a, b)).toBe(true);
   });
   const P1 = snap({ tone: e("direct" as const) }), P2 = snap({ tone: e("energetic" as const) });
-  const cand = (channelId: string, text: string, p: Snapshot, platform = "telegram"): Candidate => ({ channelId, platform, contentSha256: `sha:${text}`, text, profile: p });
+  const cand = (channelId: string, text: string, p: Snapshot, platform = "telegram"): Candidate => ({ channelId, platform, variantId: `v-${channelId}`, revision: 1, contentSha256: `sha:${text}`, text, profile: p });
   const A = "FC Alpha thắng Beta United 2-1 sau trận đấu căng thẳng cuối tuần.";
   it("F-H10/F-D01 template swap between meaningfully different profiles fails the LATER variant", () => {
     const v = evaluateRound([cand("c2", A, P2), cand("c1", A.replace("căng thẳng", "kịch tính"), P1)]);

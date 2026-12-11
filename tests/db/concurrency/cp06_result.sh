@@ -18,6 +18,7 @@ sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 BOUND="set lock_timeout='20s'; set statement_timeout='30s';"
 ENV="v1.k1abcd.$(printf 'S%.0s' $(seq 22)).$(printf 'I%.0s' $(seq 16)).$(printf 'T%.0s' $(seq 22)).$(printf 'A%.0s' $(seq 40))"
 q -o /dev/null <<SQL
+insert into contentpilot_private.cv_qc_rules (qc_code_version, rule_id, mandatory) values ('qc-1','facts',true) on conflict do nothing;
 insert into auth.users (id,email) values ('$OWNER','c69-1@example.test'),('$MGR','c69-2@example.test');
 insert into public.workspaces (id,name,created_by) values ('$WS','CP06 result concurrency WS','$OWNER');
 insert into public.workspace_members (workspace_id,user_id,role) values ('$WS','$MGR','admin');
@@ -31,7 +32,7 @@ q -o /dev/null <<SQL
 $(as $OWNER)
 select public.grant_hub_member('$WS','$HUB','$MGR','manager');
 select public.create_content_profile('$WS','$HUB','platform','telegram',null,null,'C69 TG',true);
-select public.create_channel('$WS','$HUB','telegram','C69 TG'||n,'-100690000000'||n) from generate_series(1,3) n;
+select public.create_channel('$WS','$HUB','telegram','C69 TG'||n,'-100690000000'||n) from generate_series(1,4) n;
 select public.store_channel_credential('$WS','$HUB',id,1,'k1abcd','$ENV') from public.social_channels where hub_id='$HUB';
 select public.set_cp06_hub_enabled('$WS','$HUB',true);
 select public.set_generation_budget('$WS','$HUB',20000,90);
@@ -66,13 +67,13 @@ set role contentpilot_cp06_engine;
 select public.create_generation_batches('$WS','$HUB','$SEL','$PLAN'::jsonb,'initial',1);
 SQL
 )
-[ "$N" = "3" ] || fail "expected 3 batches, got $N"
+[ "$N" = "4" ] || fail "expected 4 batches, got $N"
 mapfile -t B < <(q <<SQL
 select id from public.cv_generation_batches where selection_id='$SEL' order by id;
 SQL
 )
-TOK=(c0000000-0000-0000-0000-0000000000e0 c0000000-0000-0000-0000-0000000000e1 c0000000-0000-0000-0000-0000000000e2)
-for i in 0 1 2; do
+TOK=(c0000000-0000-0000-0000-0000000000e0 c0000000-0000-0000-0000-0000000000e1 c0000000-0000-0000-0000-0000000000e2 c0000000-0000-0000-0000-0000000000e3)
+for i in 0 1 2 3; do
   R=$(q <<SQL | tail -1
 set role contentpilot_cp06_engine;
 select public.reserve_generation_budget('$WS','$HUB','${B[$i]}','$(sha "req$i")',1000,100,1000) ->> 'result';
@@ -108,6 +109,21 @@ grep -q "CP614\|response_conflict" /tmp/c69_b0.out /tmp/c69_b1.out || fail "the 
 [ "$(revs 1)" = 1 ] || fail "exactly one revision expected"
 echo "ok - one winner, loser conflicted, one revision"
 
+H0=$(q <<<"select contentpilot_private.cv_diff_set_hash('$SEL')")
+echo "-- 2b. result racing a differentiation round of the same selection (shared selection lock, no deadlock, no abort of the settlement)"
+(set +e; q <<<"$(rec 3 racer)" >/tmp/c69_d0.out 2>&1; echo $? >/tmp/c69_d0.rc) &
+(set +e; q <<SQL >/tmp/c69_d1.out 2>&1; echo $? >/tmp/c69_d1.rc) &
+set role contentpilot_cp06_engine;
+$BOUND
+select public.record_differentiation_round('$WS','$HUB','$SEL',1,'$H0','[]'::jsonb);
+SQL
+wait
+[ "$(cat /tmp/c69_d0.rc)" = 0 ] || fail "the settlement must never be aborted by a racing round: $(cat /tmp/c69_d0.out)"
+if [ "$(cat /tmp/c69_d1.rc)" != 0 ]; then grep -q "CP620\|selection_not_ready\|CP617\|Verdicts do not match" /tmp/c69_d1.out || fail "round may only refuse cleanly, got: $(cat /tmp/c69_d1.out)"; fi
+grep -q "deadlock\|lock timeout" /tmp/c69_d0.out /tmp/c69_d1.out && fail "no deadlock/lock timeout expected"
+[ "$(revs 3)" = 1 ] || fail "the racing settlement must still persist its revision"
+echo "ok - result vs round: no deadlock, settlement intact"
+
 echo "-- 3. result racing the HUB switch Off"
 (set +e; q <<<"$(rec 2 off)" >/tmp/c69_c0.out 2>&1; echo $? >/tmp/c69_c0.rc) &
 (set +e; q <<SQL >/tmp/c69_c1.out 2>&1; echo $? >/tmp/c69_c1.rc) &
@@ -123,5 +139,5 @@ case "$KIND" in
   discarded_hub_off) [ "$(revs 2)" = 0 ] || fail "late Off must admit no revision";;
   *) fail "unexpected result kind '$KIND'";;
 esac
-[ "$(q <<<"select reserved_tokens||':'||in_flight||':'||consumed_tokens from contentpilot_private.cv_budget_ledgers where hub_id='$HUB'")" = "0:0:4500" ] || fail "all three results must be settled once (consumed 3 x 1500)"
+[ "$(q <<<"select reserved_tokens||':'||in_flight||':'||consumed_tokens from contentpilot_private.cv_budget_ledgers where hub_id='$HUB'")" = "0:0:6000" ] || fail "all four results must be settled once (consumed 4 x 1500)"
 echo "ok - Off race ($KIND): settled, no stuck reservation"

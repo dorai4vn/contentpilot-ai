@@ -34,6 +34,7 @@ $$;
 \set tok_c 'c0000000-0000-0000-0000-0000000d00c1'
 \set fact 'f_2222222222222222'
 reset role;
+insert into contentpilot_private.cv_qc_rules (qc_code_version, rule_id, mandatory) values ('qc-1', 'facts', true) on conflict do nothing; -- fixture rule set for the synthetic qc-1 version
 insert into auth.users (id, email) select u::uuid, 'c06d-' || n || '@example.test' from (values (:'owner', 1), (:'mgr', 2), (:'viewer', 3)) v(u, n);
 insert into public.workspaces (id, name, created_by) values (:'ws', 'CP06 result WS', :'owner');
 insert into public.workspace_members (workspace_id, user_id, role) values (:'ws', :'mgr', 'admin'), (:'ws', :'viewer', 'member');

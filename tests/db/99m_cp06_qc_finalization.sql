@@ -38,6 +38,7 @@ create function pg_temp.jpg(w integer, h integer, seed text) returns bytea langu
 \set tok_c 'c0000000-0000-0000-0000-0000000d00c1'
 \set fact 'f_2222222222222222'
 reset role;
+insert into contentpilot_private.cv_qc_rules (qc_code_version, rule_id, mandatory) values ('qc-1', 'facts', true), ('qc-1', 'meta', false) on conflict do nothing; -- fixture rule set for the synthetic qc-1 version
 insert into auth.users (id, email) select u::uuid, 'c06e-' || n || '@example.test' from (values (:'owner', 1), (:'mgr', 2), (:'viewer', 3)) v(u, n);
 insert into public.workspaces (id, name, created_by) values (:'ws', 'CP06 result WS', :'owner');
 insert into public.workspace_members (workspace_id, user_id, role) values (:'ws', :'mgr', 'admin'), (:'ws', :'viewer', 'member');
@@ -111,8 +112,15 @@ select pg_temp.check_mode((select count(*) = 1 from public.cv_channel_outcomes o
 update public.cv_selection_facts set conflict = false where selection_id = :'sel';
 alter table public.cv_selection_facts enable trigger cv_selection_facts_immutable;
 
--- C. differentiation round: stale hash, coverage, image gate, nothing written on refusal -----------------------------------------------
+-- C0. readiness: a round is refused while a batch is outstanding / channels are non-terminal; then b_a1 settles with a missing output (incomplete, terminal)
 select contentpilot_private.cv_diff_set_hash(:'sel') as h1 \gset
+set role contentpilot_cp06_engine;
+select pg_temp.denied(format('select public.record_differentiation_round(%L,%L,%L,1,%L,''[]''::jsonb)', :'ws', :'hub_a', :'sel', :'h1'), 'CP620', 'round refused while batches are outstanding / channels non-terminal');
+select pg_temp.check_mode((public.reserve_generation_budget(:'ws', :'hub_a', :'b_a1', pg_temp.sha('r1'), 1000, 100, 1000) ->> 'result') = 'reserved', 'b_a1 reserved');
+select pg_temp.check_mode(public.claim_batch_for_send(:'ws', :'hub_a', :'b_a1', :'tok_b'), 'b_a1 claimed');
+select pg_temp.check_mode((public.record_generation_result(:'ws', :'hub_a', :'b_a1', :'tok_b', 800, pg_temp.sha('resp-e1'), '{"kind":"mapped","items":[]}'::jsonb) ->> 'revisions') = '0', 'b_a1 settled: missing output, no revision');
+reset role;
+-- C. differentiation round: stale hash, coverage, image gate, nothing written on refusal -----------------------------------------------
 select jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'result', 'pass'), jsonb_build_object('channel_id', :'ch2', 'result', 'fail'))::text as v_ok \gset
 select jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'result', 'pass'))::text as v_missing \gset
 select jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'result', 'pass'), jsonb_build_object('channel_id', :'ch2', 'result', 'pass'))::text as v_allpass \gset
@@ -161,18 +169,46 @@ select pg_temp.denied(format('select public.activate_variant_revision(%L,%L,%L,1
 select pg_temp.as_user(:'owner'); select public.set_cp06_hub_enabled(:'ws', :'hub_a', true);
 reset role;
 
--- E. a changed set makes the earlier pass stale: a new revision elsewhere changes the hash ----------------------------------------------
-set role contentpilot_cp06_engine;
-select pg_temp.check_mode((public.reserve_generation_budget(:'ws', :'hub_a', :'b_a1', pg_temp.sha('r1'), 1000, 100, 1000) ->> 'result') = 'reserved', 'b_a1 reserved');
-select pg_temp.check_mode(public.claim_batch_for_send(:'ws', :'hub_a', :'b_a1', :'tok_b'), 'b_a1 claimed');
+-- E. a changed set makes the earlier pass stale: ch2 (qc_fail, no image) drops out of the set via record_no_image => the hash changes ------------------
+set role authenticated; select pg_temp.as_user(:'mgr');
+select pg_temp.denied(format('select public.record_no_image(%L,%L,%L,%L)', :'ws', :'hub_a', :'sel', :'ch1'), '42501', 'record_no_image is engine-only (a HUB manager is refused)');
 reset role;
-select output_id as o_n from public.cv_batch_channels where batch_id = :'b_a1' limit 1 \gset
-select jsonb_build_object('kind', 'mapped', 'items', jsonb_build_array(pg_temp.item(:'o_n', :'fact', 'Một biến thể mới cho kênh khác.')))::text as res_n \gset
 set role contentpilot_cp06_engine;
-select pg_temp.check_mode((public.record_generation_result(:'ws', :'hub_a', :'b_a1', :'tok_b', 800, pg_temp.sha('resp-e1'), :'res_n'::jsonb) ->> 'revisions') = '1', 'a new candidate joins the set');
+select pg_temp.denied(format('select public.record_no_image(%L,%L,%L,%L)', :'ws', :'hub_a', :'sel', :'ch1'), 'CP619', 'a channel with qc_pass + image binding is not a no-image channel');
+select pg_temp.denied(format('select public.record_no_image(%L,%L,%L,%L)', :'ws', :'hub_a', :'sel', gen_random_uuid()), 'CP404', 'channel not in the selection');
+select pg_temp.denied(format('select public.record_no_image(%L,%L,%L,%L)', :'ws', :'hub_a', :'sel', :'ch2'), 'CP619', 'a revision that already has its image binding is not a no-image channel');
 reset role;
+select channel_id as chx from public.cv_batch_channels where batch_id = :'b_a0' and output_id not in (:'o1', :'o2') order by output_id limit 1 \gset
+set role contentpilot_cp06_engine;
+select pg_temp.check_mode((public.record_no_image(:'ws', :'hub_a', :'sel', :'chx') ->> 'replayed') = 'false', 'chx (no valid RSS/article image): durable skipped:no_image');
+select pg_temp.check_mode((public.record_no_image(:'ws', :'hub_a', :'sel', :'chx') ->> 'replayed') = 'true', 'exact retry replays');
+reset role;
+select pg_temp.check_mode((select outcome = 'skipped' and reason_code = 'no_image' from public.cv_channel_outcomes where selection_id = :'sel' and channel_id = :'chx' order by seq desc limit 1), 'latest outcome skipped:no_image (nothing handed off)');
+select pg_temp.check_mode(contentpilot_private.cv_diff_set_hash(:'sel') = :'h1', 'a no-image channel outside the set does not change the set hash');
+-- fixture: ch2 leaves the set (superuser-side outcome, simulates a later skip) => the DB set hash changes
+select contentpilot_private.cv_add_outcome(:'ws', :'hub_a', :'sel', :'ch2', :'story', 'skipped', 'budget_exhausted', null, null);
 select pg_temp.check_mode(contentpilot_private.cv_diff_set_hash(:'sel') <> :'h1', 'set hash changed');
 set role authenticated; select pg_temp.as_user(:'mgr');
 select pg_temp.denied(format('select public.activate_variant_revision(%L,%L,%L,1,%L)', :'ws', :'hub_a', :'var1', :seq1 + 2), 'CP619', 'earlier pass is NOT reused against a changed set');
+select pg_temp.as_user(:'owner'); select public.set_cp06_hub_enabled(:'ws', :'hub_a', false); reset role;
+set role contentpilot_cp06_engine;
+select pg_temp.denied(format('select public.record_no_image(%L,%L,%L,%L)', :'ws', :'hub_a', :'sel', :'ch1'), 'CP601', 'HUB Off blocks record_no_image');
 reset role;
-select 'CP06 step 2E QC finalization tests passed' as done;
+set role authenticated; select pg_temp.as_user(:'owner'); select public.set_cp06_hub_enabled(:'ws', :'hub_a', true); reset role;
+
+-- F. QC evidence completeness (cv_item_problem): never raises, never trusts an empty/partial/malformed result list ------------------------------
+create temp table qctx as select :'fact'::text as fact, :'ws'::uuid as ws, :'hub_a'::uuid as hub, :'sel'::uuid as sel, :'story'::uuid as story;
+create function pg_temp.q(results jsonb, ver text default 'qc-1') returns text language sql as $$
+  select contentpilot_private.cv_item_problem(jsonb_build_object('model_id', 'm', 'qc_code_version', ver,
+    'segments', jsonb_build_array(jsonb_build_object('field', 'body', 'text', 'Gamma thắng Delta 1-0.', 'break_after', false, 'intent', 'assert', 'claim_ids', jsonb_build_array(c.fact))),
+    'qc', jsonb_build_object('outcome', 'qc_text_pass', 'results', results)), c.ws, c.hub, c.sel, c.story) from qctx c $$;
+select pg_temp.check_mode(pg_temp.q('[{"rule_id":"facts","result":"pass"}]') is null, 'complete mandatory coverage is accepted');
+select pg_temp.check_mode(pg_temp.q('[]') = 'qc_incomplete', 'EMPTY QC results with qc_text_pass is refused');
+select pg_temp.check_mode(pg_temp.q('[{"rule_id":"meta","result":"pass"}]') = 'qc_incomplete', 'mandatory rule missing (only an optional rule present) is refused');
+select pg_temp.check_mode(pg_temp.q('[{"rule_id":"facts","result":"pass","segment_seq":1}]') = 'qc_segment', 'segment_seq beyond the actual segments is refused');
+select pg_temp.check_mode(pg_temp.q('[{"rule_id":"facts","result":"pass"},{"rule_id":"facts","result":"pass"}]') = 'qc_duplicate', 'duplicate row is refused');
+select pg_temp.check_mode(pg_temp.q('[{"rule_id":"facts","result":"pass"},{"rule_id":"nope","result":"pass"}]') = 'qc_rule', 'unregistered rule is refused');
+select pg_temp.check_mode(pg_temp.q('[{"rule_id":"facts","result":"pass","segment_seq":"x"}]') = 'qc_row', 'malformed segment_seq is refused without raising');
+select pg_temp.check_mode(pg_temp.q('[{"rule_id":"facts","result":"pass"}]', 'qc-other') = 'qc_version', 'item QC version must equal the selection''s pinned version');
+select pg_temp.check_mode(pg_temp.q('[{"rule_id":"facts","result":"fail","reason_code":"c"},{"rule_id":"facts","result":"pass"}]') = 'qc_inconsistent', 'qc_text_pass with a failing row is refused');
+select 'CP06 step 2E/2F QC finalization + integration tests passed' as done;
