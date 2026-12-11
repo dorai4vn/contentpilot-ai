@@ -68,18 +68,31 @@ describe("runGenerationResult", () => {
     }
   });
 
-  it("pinned scope rejection: wrong batch, malformed/duplicate map, wrong QC version, DB refusal => nothing is settled", async () => {
+  it("unusable pinned read AFTER a successful engine read: usage is settled as batch_rejected (never stranded in sent), then it throws", async () => {
     const bad = [inputs({ batch_id: U(99) }), inputs({ outputs: [{ output_id: "o1", channel_id: C1, snapshot_id: S1 }, { output_id: "o2", channel_id: C1, snapshot_id: S1 }] }),
       inputs({ qc_code_version: "other" }), { nope: true }];
     for (const inp of bad) {
       const r = run(env(out("o1", GOOD, [id("result")])), inp);
-      await expect(r.done).rejects.toThrow();
-      expect(r.calls.map((c) => c.name)).toEqual(["get_generation_inputs"]);
+      await expect(r.done).rejects.toThrow(/_settled$/);
+      expect(r.calls.map((c) => c.name)).toEqual(["get_generation_inputs", "record_generation_result"]);
+      expect(result(r.calls).p_result).toEqual({ kind: "batch_rejected" });
+      expect(result(r.calls).p_usage).toBe(1234);
     }
+  });
+
+  it("a failed engine read (claim mismatch / DB refusal) settles nothing", async () => {
     const calls: string[] = [];
     const rpc = async (name: string) => { calls.push(name); throw new Error("claim_mismatch"); };
     await expect(runGenerationResult({ rpc, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage: 1, response: env() })).rejects.toThrow("claim_mismatch");
     expect(calls).toEqual(["get_generation_inputs"]);
+  });
+
+  it("exact retry is deterministic: same response + usage give the identical settle payload and response hash (DB replays; no model call here)", async () => {
+    const r1 = run(env(out("o1", GOOD, [id("result")]))); await r1.done;
+    const r2 = run(env(out("o1", GOOD, [id("result")]))); await r2.done;
+    expect(result(r2.calls)).toEqual(result(r1.calls));
+    const r3 = run(env(out("o1", GOOD + " ", [id("result")]))); await r3.done;
+    expect(result(r3.calls).p_response_hash).not.toBe(result(r1.calls).p_response_hash); // changed response => different identity => DB CP614
   });
 
   it("a channel whose snapshot is not in the pinned profiles fails closed (item_invalid, no QC verdict invented)", async () => {

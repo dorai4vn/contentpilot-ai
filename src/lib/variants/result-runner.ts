@@ -62,14 +62,26 @@ export function profileFromLayers(layers: { scope: Layer["scope"]; profile_id: s
   return snapshotProfile(resolveEffectiveProfile(ls, { platform, hasImage: true, sensitiveTopic: false }));
 }
 
+/**
+ * Usage is already incurred once the response exists, so an unusable pinned read must not strand the batch in `sent`: validation failures AFTER a successful
+ * engine read settle the usage as `batch_rejected` (no revision, no QC row) and then throw `<code>_settled`. A failed read itself (claim mismatch, unknown
+ * batch, DB refusal) throws untouched: nothing is settled without the DB's claim fence. An exact retry (same token/response/usage) replays idempotently
+ * (get_generation_inputs serves the settled batch; record_generation_result compares the DB-computed payload+usage identity) and never calls the model.
+ */
 export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hubId: string; batchId: string; claimToken: string; usage: number | null; response: ModelResponse; meta?: { modelId?: string; promptHash?: string } }) {
-  const parsed = inputsSchema.safeParse(await a.rpc("get_generation_inputs", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken }));
-  if (!parsed.success) throw new Error("inputs_malformed");
+  const raw = await a.rpc("get_generation_inputs", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken });
+  const responseHash = createHash("sha256").update(canonicalJson({ text: a.response.text, refusal: a.response.refusal ?? false, finishReason: a.response.finishReason ?? null })).digest("hex");
+  const settle = (result: unknown) => a.rpc("record_generation_result", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken, p_usage: a.usage, p_response_hash: responseHash, p_result: result });
+  const parsed = inputsSchema.safeParse(raw);
+  const bad = !parsed.success ? "inputs_malformed" : parsed.data.batch_id !== a.batchId ? "inputs_wrong_batch"
+    : parsed.data.qc_code_version !== QC_CODE_VERSION ? "qc_version_mismatch" // this build cannot produce the pinned rule set: do not fabricate one
+    : new Set(parsed.data.outputs.map((o) => o.output_id)).size !== parsed.data.outputs.length || new Set(parsed.data.outputs.map((o) => o.channel_id)).size !== parsed.data.outputs.length ? "inputs_duplicate_output" : null;
+  if (bad || !parsed.success) {
+    await settle({ kind: "batch_rejected" });
+    throw new Error(`${bad}_settled`);
+  }
   const inputs = parsed.data;
-  if (inputs.batch_id !== a.batchId) throw new Error("inputs_wrong_batch");
-  if (inputs.qc_code_version !== QC_CODE_VERSION) throw new Error("qc_version_mismatch"); // this build cannot produce the pinned rule set: do not fabricate one
   const outputMap = Object.fromEntries(inputs.outputs.map((o) => [o.output_id, o.channel_id]));
-  if (Object.keys(outputMap).length !== inputs.outputs.length || new Set(Object.values(outputMap)).size !== inputs.outputs.length) throw new Error("inputs_duplicate_output");
   const outputOf = new Map(inputs.outputs.map((o) => [o.channel_id, o]));
 
   const mapped = mapBatchOutput(a.response, outputMap);
@@ -91,6 +103,5 @@ export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hu
     }
   }
   const result = mapped.kind === "mapped" ? { kind: "mapped", items } : { kind: "batch_rejected" };
-  const responseHash = createHash("sha256").update(canonicalJson({ text: a.response.text, refusal: a.response.refusal ?? false, finishReason: a.response.finishReason ?? null })).digest("hex");
-  return a.rpc("record_generation_result", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken, p_usage: a.usage, p_response_hash: responseHash, p_result: result });
+  return settle(result);
 }

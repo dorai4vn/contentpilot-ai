@@ -119,6 +119,8 @@ select pg_temp.check_mode((public.record_generation_result(:'ws', :'hub_a', :'b_
 select pg_temp.denied(format('select public.record_generation_result(%L,%L,%L,%L,1500,%L,%L::jsonb)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('resp-e0'), :'res_a2'), 'CP614', 'SAME caller hash but a different payload CONFLICTS (identity is computed in the DB)');
 select pg_temp.denied(format('select public.record_generation_result(%L,%L,%L,%L,1501,%L,%L::jsonb)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('resp-e0'), :'res_a'), 'CP614', 'same hash + payload but different usage CONFLICTS');
 select pg_temp.denied(format('select public.record_generation_result(%L,%L,%L,%L,NULL,%L,%L::jsonb)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('resp-e0'), :'res_a'), 'CP614', 'unknown usage vs actual usage is a different identity');
+select pg_temp.check_mode((public.get_generation_inputs(:'ws', :'hub_a', :'b_a0', :'tok_a') ->> 'batch_id') = :'b_a0', 'SETTLED batch stays readable under its own claim token (exact replay needs no new model call)');
+select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_a0', :'tok_b'), 'CP616', 'settled batch is not readable with another claim token');
 reset role;
 select pg_temp.check_mode((select count(*) = 1 and bool_and(payload_sha256 ~ '^[0-9a-f]{64}$') from public.cv_batch_results where batch_id = :'b_a0'), 'payload digest stored');
 
