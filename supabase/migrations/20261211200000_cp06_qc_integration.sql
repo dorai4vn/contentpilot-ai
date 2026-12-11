@@ -222,7 +222,7 @@ begin
   if v_cur is distinct from p_input_set_hash then raise exception 'stale_round' using errcode = 'CP617'; end if;
   -- not ready while a batch of this selection is outstanding or a channel is still non-terminal (ambiguous batches are excluded, not waited for)
   if exists (select 1 from public.cv_batch_channels bc join public.cv_batch_state st on st.batch_id = bc.batch_id
-              where bc.selection_id = p_selection_id and st.status in ('planned', 'claimed', 'sent'))
+              where bc.selection_id = p_selection_id and st.status in ('planned', 'reserved', 'sent'))
      or exists (select 1 from public.cv_selection_channels sc
                  left join lateral (select x.* from public.cv_channel_outcomes x where (x.selection_id, x.channel_id) = (sc.selection_id, sc.channel_id) order by x.seq desc limit 1) o on true
                  left join public.cv_variant_revisions rv on (rv.variant_id, rv.revision) = (o.variant_id, o.revision)

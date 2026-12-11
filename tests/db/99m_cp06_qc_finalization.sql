@@ -117,6 +117,7 @@ select contentpilot_private.cv_diff_set_hash(:'sel') as h1 \gset
 set role contentpilot_cp06_engine;
 select pg_temp.denied(format('select public.record_differentiation_round(%L,%L,%L,1,%L,''[]''::jsonb)', :'ws', :'hub_a', :'sel', :'h1'), 'CP620', 'round refused while batches are outstanding / channels non-terminal');
 select pg_temp.check_mode((public.reserve_generation_budget(:'ws', :'hub_a', :'b_a1', pg_temp.sha('r1'), 1000, 100, 1000) ->> 'result') = 'reserved', 'b_a1 reserved');
+select pg_temp.denied(format('select public.record_differentiation_round(%L,%L,%L,1,%L,''[]''::jsonb)', :'ws', :'hub_a', :'sel', :'h1'), 'CP620', 'round refused while a batch is reserved but not yet sent (cv_batch_state status reserved)');
 select pg_temp.check_mode(public.claim_batch_for_send(:'ws', :'hub_a', :'b_a1', :'tok_b'), 'b_a1 claimed');
 select pg_temp.check_mode((public.record_generation_result(:'ws', :'hub_a', :'b_a1', :'tok_b', 800, pg_temp.sha('resp-e1'), '{"kind":"mapped","items":[]}'::jsonb) ->> 'revisions') = '0', 'b_a1 settled: missing output, no revision');
 reset role;
