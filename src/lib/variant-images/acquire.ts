@@ -17,17 +17,18 @@ export type AcquireDeps = {
   maxFetches?: number; now?: () => number; policyVersion?: string;
 };
 export type AcquiredOriginal = { stage: "rss" | "article"; data: Uint8Array; facts: ImageFacts; prov: Provenance };
-export type AcquireResult = ({ ok: true } & AcquiredOriginal) | { ok: false; reason: "no_valid_image" };
+export type AcquireResult = ({ ok: true } & AcquiredOriginal) | { ok: false; reason: "no_valid_image" | "transient_error" };
 const MAX_HOPS = 3, MAX_ARTICLE_CANDIDATES = 4;
 
 export async function acquireStoryOriginal(i: StoryImageInput, deps: AcquireDeps): Promise<AcquireResult> {
   const now = deps.now ?? Date.now, policyVersion = deps.policyVersion ?? "ipl-1.0";
   let budget = deps.maxFetches ?? 8;
+  let transient = false; // a network error / 5xx / 408 / 429 / exhausted budget happened: "no image" is then NOT confirmed (must not become a durable skip)
   /** One bounded GET with host-policy-checked manual redirects; never throws. */
   const get = async (url: string, allow: readonly string[], kind: "image" | "html"): Promise<Uint8Array | null> => {
     let cur = url;
     for (let hop = 0; hop <= MAX_HOPS; hop++) {
-      if (budget-- <= 0) return null;
+      if (budget-- <= 0) { transient = true; return null; }
       let u: URL;
       try { u = new URL(cur); } catch { return null; }
       if (u.protocol !== "https:" || u.username || u.password || !inAllowlist(u.hostname.toLowerCase(), allow)) return null;
@@ -35,9 +36,10 @@ export async function acquireStoryOriginal(i: StoryImageInput, deps: AcquireDeps
         const res = await deps.fetch(u.href, { method: "GET", redirect: "manual", headers: { accept: kind === "image" ? "image/jpeg,image/png,image/webp" : "text/html" } });
         if (res.status >= 300 && res.status < 400) { const loc = res.headers.get("location"); if (!loc) return null; cur = new URL(loc, u).href; continue; }
         const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+        if (res.status >= 500 || res.status === 408 || res.status === 429) transient = true;
         if (!res.ok || !(kind === "image" ? ct.startsWith("image/") : ct.startsWith("text/html"))) return null;
         return new Uint8Array(await res.arrayBuffer());
-      } catch { return null; }
+      } catch { transient = true; return null; }
     }
     return null;
   };
@@ -64,5 +66,5 @@ export async function acquireStoryOriginal(i: StoryImageInput, deps: AcquireDeps
       if (r) return done("article", c.url, r, { basis: "publisher_feed", articleUrl: i.item.url, method: c.method }, { basis: "original_article", articleUrl: i.item.url });
     }
   }
-  return { ok: false, reason: "no_valid_image" };
+  return { ok: false, reason: transient ? "transient_error" : "no_valid_image" };
 }

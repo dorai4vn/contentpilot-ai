@@ -97,6 +97,19 @@ reset role;
 set role authenticated; select pg_temp.as_user(:'owner');
 select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_a0', :'tok_a'), '42501', 'authenticated cannot call the engine read');
 reset role;
+-- A0b. image-completion engine reads (3H): scoped to the selection's own workspace/HUB; engine only; no bytes before an original exists
+set role contentpilot_cp06_engine;
+select pg_temp.check_mode((public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') ->> 'story_id') is not null and jsonb_array_length(public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') -> 'channels') >= 1
+  and public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') -> 'asset' = 'null'::jsonb and (public.get_image_completion_inputs(:'ws', :'hub_a', :'sel') -> 'source' ->> 'source_url') like 'http%', 'image completion inputs: pinned source, no asset yet, per-channel latest outcome');
+select pg_temp.check_mode(jsonb_array_length(public.get_selection_profiles(:'ws', :'hub_a', :'sel')) >= 1, 'selection profiles: pinned CP05 layers');
+select pg_temp.denied(format('select public.get_image_completion_inputs(%L,%L,%L)', :'ws', gen_random_uuid(), :'sel'), 'CP404', 'inputs: foreign HUB cannot read the selection');
+select pg_temp.denied(format('select public.get_selection_profiles(%L,%L,%L)', :'ws', gen_random_uuid(), :'sel'), 'CP404', 'profiles: foreign HUB cannot read the selection');
+select pg_temp.denied(format('select public.get_story_original_blob(%L,%L,gen_random_uuid())', :'ws', :'hub_a'), 'CP404', 'no original => no bytes');
+reset role;
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.get_image_completion_inputs(%L,%L,%L)', :'ws', :'hub_a', :'sel'), '42501', 'authenticated cannot call the engine image reads');
+select pg_temp.denied(format('select public.get_story_original_blob(%L,%L,gen_random_uuid())', :'ws', :'hub_a'), '42501', 'authenticated cannot read original bytes');
+reset role;
 select jsonb_build_object('kind', 'mapped', 'items', jsonb_build_array(pg_temp.item(:'o1', :'fact', 'Gamma thắng Delta 1-0 trong trận đấu tối qua.'), pg_temp.item(:'o2', :'fact', 'Tối qua Gamma đã hạ Delta với tỷ số 1-0.')))::text as res_a \gset
 select jsonb_build_object('kind', 'mapped', 'items', jsonb_build_array(pg_temp.item(:'o1', :'fact', 'Một nội dung khác hẳn.'), pg_temp.item(:'o2', :'fact', 'Tối qua Gamma đã hạ Delta với tỷ số 1-0.')))::text as res_a2 \gset
 set role contentpilot_cp06_engine;

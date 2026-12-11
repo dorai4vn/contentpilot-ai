@@ -56,6 +56,12 @@ function contextOf(inputs: GenerationInputs): CheckContext {
   return { entities, facts, conflicts, outlets: [...outlets].sort(), leadFactId: null };
 }
 
+/** Pinned CP05 layers -> frozen profile snapshot. hasImage=true: stricter caption limit; qc_pass needs an image anyway. Throws when the layers do not resolve. */
+export function profileFromLayers(layers: { scope: Layer["scope"]; profile_id: string; revision: number; rules_hash: string; rules: unknown }[], platform: Platform) {
+  const ls: Layer[] = layers.map((l) => ({ scope: l.scope, profileId: l.profile_id, revision: l.revision, rulesHash: l.rules_hash, rules: rulesOf(l.rules) }));
+  return snapshotProfile(resolveEffectiveProfile(ls, { platform, hasImage: true, sensitiveTopic: false }));
+}
+
 export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hubId: string; batchId: string; claimToken: string; usage: number | null; response: ModelResponse; meta?: { modelId?: string; promptHash?: string } }) {
   const parsed = inputsSchema.safeParse(await a.rpc("get_generation_inputs", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken }));
   if (!parsed.success) throw new Error("inputs_malformed");
@@ -76,9 +82,8 @@ export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hu
       if (r.kind === "item_invalid") { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }
       const snap = inputs.profiles.find((p) => p.snapshot_id === out.snapshot_id && p.platform === inputs.platform);
       if (!snap) { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; } // unpinned profile: fail closed
-      const layers: Layer[] = snap.layers.map((l) => ({ scope: l.scope, profileId: l.profile_id, revision: l.revision, rulesHash: l.rules_hash, rules: rulesOf(l.rules) }));
       let profile;
-      try { profile = snapshotProfile(resolveEffectiveProfile(layers, { platform: inputs.platform as Platform, hasImage: true, sensitiveTopic: false })); } // hasImage=true: stricter caption limit; qc_pass needs an image anyway
+      try { profile = profileFromLayers(snap.layers, inputs.platform as Platform); }
       catch { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }
       const qc = runQc(r.item, r.rendered, profile, check, { hasImage: true, sensitive: false });
       if (qc.outcome === "skipped") { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }

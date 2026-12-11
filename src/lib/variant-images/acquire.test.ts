@@ -52,10 +52,19 @@ describe("acquireStoryOriginal", () => {
     expect(r.ok).toBe(false); expect(n2.seen.every((u) => u.startsWith("https://news.example"))).toBe(true);
   });
   it("neither RSS nor article valid -> no_valid_image; only configured hosts were requested, nothing else (no search)", async () => {
-    const n = net({ "https://news.example/a1": { type: "text/html", body: "<html></html>" } });
+    const n = net({ "https://cdn.example/rss.png": { status: 404, type: "text/html", body: "gone" }, "https://news.example/a1": { type: "text/html", body: "<html></html>" } });
     const r = await acquireStoryOriginal(story, base(n.fetchImpl));
     expect(r).toEqual({ ok: false, reason: "no_valid_image" });
     expect(n.seen.every((u) => u.startsWith("https://news.example") || u.startsWith("https://cdn.example"))).toBe(true);
+  });
+  it("network error / 5xx / 429 is transient (NOT a confirmed no image); 404 and invalid bytes are definitive", async () => {
+    const html0 = { type: "text/html", body: "<html></html>" };
+    for (const rss of [undefined, { status: 503 }, { status: 429 }]) { // undefined => fetch throws
+      const n = net({ ...(rss ? { "https://cdn.example/rss.png": { ...rss, type: "text/plain" } } : {}), "https://news.example/a1": html0 });
+      expect(await acquireStoryOriginal(story, base(n.fetchImpl))).toEqual({ ok: false, reason: "transient_error" });
+    }
+    const n = net({ "https://cdn.example/rss.png": { body: "not an image" }, "https://news.example/a1": html0 });
+    expect(await acquireStoryOriginal(story, base(n.fetchImpl))).toEqual({ ok: false, reason: "no_valid_image" });
   });
   it("shares one candidate budget across stages", async () => {
     const n = net({}); await acquireStoryOriginal(story, base(n.fetchImpl, { maxFetches: 1 }));
