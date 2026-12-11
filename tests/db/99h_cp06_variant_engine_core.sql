@@ -110,19 +110,26 @@ select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)'
     '{0,claim}', ((:'good_facts'::jsonb -> 0 -> 'claim') - 'attributedTo'))::text
   ), '23514', 'reported fact without attribution is not storable');
 reset role;
--- astral (emoji) source text: UTF-16 vs code-point offsets differ, so evidence over such a field fails closed
+-- astral (emoji) source text: DB evidence offsets are Unicode CODE POINTS (TS converts from UTF-16 at the trusted ingestion boundary)
 set role contentpilot_cp06_engine;
 select public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/emoji', E'Alpha \U0001F600 thang', 'x', pg_temp.sha('emoji')) as emoji_rev \gset
+select public.add_story_facts(:'ws', :'hub_a', :'story',
+  jsonb_set(:'good_facts'::jsonb, '{0,evidence}', jsonb_build_array(
+    jsonb_build_object('source_revision', :emoji_rev, 'field', 'title', 'start', 0, 'end', 5, 'span_sha256', pg_temp.sha('Alpha')),
+    jsonb_build_object('source_revision', :emoji_rev, 'field', 'title', 'start', 8, 'end', 13, 'span_sha256', pg_temp.sha('thang'))))::jsonb);
+reset role;
+select pg_temp.check_mode((select count(*) from public.cv_fact_evidence where story_id = :'story'::uuid and source_revision = :emoji_rev) = 2, 'evidence after an astral character is stored by code point (no wholesale rejection)');
+set role contentpilot_cp06_engine;
 select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
-  jsonb_set(jsonb_set(jsonb_set(:'good_facts'::jsonb, '{0,fact_id}', '"f_eeeeeeeeeeeeeeee"'), '{0,claim_sha256}', to_jsonb(pg_temp.sha('claim-e'))),
-    '{0,evidence,0}', jsonb_build_object('source_revision', :emoji_rev, 'field', 'title', 'start', 0, 'end', 5, 'span_sha256', pg_temp.sha('Alpha')))::text),
-  '22023', 'evidence over a source field with an astral character is refused (offset units differ)');
+  jsonb_set(:'good_facts'::jsonb, '{0,evidence}', jsonb_build_array(
+    jsonb_build_object('source_revision', :emoji_rev, 'field', 'title', 'start', 9, 'end', 14, 'span_sha256', pg_temp.sha('thang'))))::text),
+  '22023', 'UTF-16 style offsets past the code-point length are refused');
 reset role;
 
 -- C. RLS / immutability / no direct write ---------------------------------------------------------------------------------------
 set role authenticated;
 select pg_temp.as_user(:'view_a');
-select pg_temp.check_mode((select count(*) from public.cv_stories) = 1 and (select count(*) from public.cv_facts) = 1 and (select count(*) from public.cv_fact_evidence) = 1,
+select pg_temp.check_mode((select count(*) from public.cv_stories) = 1 and (select count(*) from public.cv_facts) = 1 and (select count(*) from public.cv_fact_evidence) = 3, -- 1 ingested + 2 code-point spans over the astral revision
   'HUB viewer reads stories, facts and evidence');
 select pg_temp.denied(format('insert into public.cv_stories (workspace_id, hub_id, event_key, identity_version, identity_resolved) values (%L,%L,''k-direct-1'',''event-v4'',true)', :'ws', :'hub_a'),
   '42501', 'no direct INSERT for authenticated (even a HUB viewer)');
