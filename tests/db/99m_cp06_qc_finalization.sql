@@ -111,7 +111,7 @@ set role authenticated; select pg_temp.as_user(:'owner');
 select pg_temp.denied(format('select public.get_image_completion_inputs(%L,%L,%L)', :'ws', :'hub_a', :'sel'), '42501', 'authenticated cannot call the engine image reads');
 select pg_temp.denied(format('select public.get_story_original_blob(%L,%L,gen_random_uuid())', :'ws', :'hub_a'), '42501', 'authenticated cannot read original bytes');
 reset role;
-select jsonb_build_object('kind', 'mapped', 'items', jsonb_build_array(pg_temp.item(:'o1', :'fact', 'Gamma thắng Delta 1-0 trong trận đấu tối qua.'), pg_temp.item(:'o2', :'fact', 'Tối qua Gamma đã hạ Delta với tỷ số 1-0.')))::text as res_a \gset
+select jsonb_build_object('kind', 'mapped', 'items', jsonb_build_array(pg_temp.item(:'o1', :'fact', 'Gamma thắng Delta 1-0 trong trận đấu tối qua.') || jsonb_build_object('hashtags', jsonb_build_array('#BóngĐá', '#Gamma')), pg_temp.item(:'o2', :'fact', 'Tối qua Gamma đã hạ Delta với tỷ số 1-0.')))::text as res_a \gset
 select jsonb_build_object('kind', 'mapped', 'items', jsonb_build_array(pg_temp.item(:'o1', :'fact', 'Một nội dung khác hẳn.'), pg_temp.item(:'o2', :'fact', 'Tối qua Gamma đã hạ Delta với tỷ số 1-0.')))::text as res_a2 \gset
 set role contentpilot_cp06_engine;
 select pg_temp.check_mode((public.record_generation_result(:'ws', :'hub_a', :'b_a0', :'tok_a', 1500, pg_temp.sha('resp-e0'), :'res_a'::jsonb) ->> 'revisions') = '2', 'two revisions persisted');
@@ -123,6 +123,20 @@ select pg_temp.check_mode((public.get_generation_inputs(:'ws', :'hub_a', :'b_a0'
 select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_a0', :'tok_b'), 'CP616', 'settled batch is not readable with another claim token');
 reset role;
 select pg_temp.check_mode((select count(*) = 1 and bool_and(payload_sha256 ~ '^[0-9a-f]{64}$') from public.cv_batch_results where batch_id = :'b_a0'), 'payload digest stored');
+
+-- A1. QC-approved hashtags are part of the immutable publishable text (rendered_text + SHA-256 once), kept structured, never dropped
+select pg_temp.check_mode((select r.hashtags = '["#BóngĐá", "#Gamma"]'::jsonb and r.rendered_text = 'Gamma thắng Delta 1-0 trong trận đấu tối qua.' || E'\n' || '#BóngĐá #Gamma'
+    and r.content_sha256 = encode(sha256(convert_to(r.rendered_text, 'UTF8')), 'hex') from public.cv_variant_revisions r where r.batch_id = :'b_a0' and r.output_id = :'o1'), 'hashtags rendered once on the last line; sha covers the final text');
+select pg_temp.check_mode((select r.hashtags = '[]'::jsonb and r.rendered_text !~ '#' from public.cv_variant_revisions r where r.batch_id = :'b_a0' and r.output_id = :'o2'), 'no tags => text unchanged, empty structured tags');
+select pg_temp.check_mode(contentpilot_private.cv_item_problem(pg_temp.item(:'o1', :'fact') || jsonb_build_object('hashtags', jsonb_build_array('#ok')), :'ws', :'hub_a', :'sel', :'story') is distinct from 'hashtag', 'valid tag is not a hashtag problem');
+select pg_temp.check_mode(contentpilot_private.cv_item_problem(pg_temp.item(:'o1', :'fact') || jsonb_build_object('hashtags', jsonb_build_array('no hash')), :'ws', :'hub_a', :'sel', :'story') = 'hashtag', 'malformed tag refused');
+select pg_temp.check_mode(contentpilot_private.cv_item_problem(pg_temp.item(:'o1', :'fact') || jsonb_build_object('hashtags', jsonb_build_array('#a b')), :'ws', :'hub_a', :'sel', :'story') = 'hashtag', 'whitespace in tag refused');
+select pg_temp.check_mode(contentpilot_private.cv_item_problem(pg_temp.item(:'o1', :'fact') || jsonb_build_object('hashtags', jsonb_build_array(E'#a​b')), :'ws', :'hub_a', :'sel', :'story') = 'hashtag', 'invisible separator in tag refused');
+select pg_temp.check_mode(contentpilot_private.cv_item_problem(pg_temp.item(:'o1', :'fact') || jsonb_build_object('hashtags', jsonb_build_array('#Đội', '#đội')), :'ws', :'hub_a', :'sel', :'story') = 'hashtag_duplicate', 'case-insensitive Vietnamese duplicate refused');
+select pg_temp.check_mode(contentpilot_private.cv_item_problem(pg_temp.item(:'o1', :'fact') || jsonb_build_object('hashtags', '"#a"'::jsonb), :'ws', :'hub_a', :'sel', :'story') = 'hashtags', 'non-array tags refused');
+select pg_temp.check_mode(contentpilot_private.cv_item_problem(pg_temp.item(:'o1', :'fact') || jsonb_build_object('hashtags', (select jsonb_agg('#t' || g) from generate_series(1, 31) g)), :'ws', :'hub_a', :'sel', :'story') = 'hashtags', '31 tags refused');
+select pg_temp.denied($q$insert into public.cv_variant_revisions (workspace_id, hub_id, variant_id, revision, story_id, channel_id, selection_id, snapshot_id, rendered_text, hashtags, segments, content_sha256, qc_code_version)
+  select workspace_id, hub_id, variant_id, 99, story_id, channel_id, selection_id, snapshot_id, 'x', '["#t"]', segments, encode(sha256('x'::bytea), 'hex'), qc_code_version from public.cv_variant_revisions limit 1$q$, '23514', 'tags must be the exact text tail (CHECK)');
 
 -- B. a pinned fact flagged conflicting is not assertable ---------------------------------------------------------------------------
 alter table public.cv_selection_facts disable trigger cv_selection_facts_immutable; -- test-only: simulate a conflict-flagged pin

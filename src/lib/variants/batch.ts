@@ -9,13 +9,17 @@ export const MAX_RENDERED_CHARS = 4000;
 const FIELDS = ["headline", "body", "cta"] as const;
 const INTENTS = ["assert", "attribute", "question", "rhetoric", "cta"] as const;
 
+/** Hashtag contract (SQL parity: cv_item_problem in 20261211240000): '#' + 1..59 chars, none of '#', whitespace or invisible separators. */
+export const HASHTAG_RE = /^#[^#\s\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f-\u2064\u3000\ufeff]{1,59}$/u;
+export const normTag = (t: string): string => t.normalize("NFC").toLowerCase();
+
 export const segmentSchema = z.strictObject({
   field: z.enum(FIELDS), text: z.string().min(1).max(MAX_SEGMENT_CHARS), break_after: z.boolean(),
   intent: z.enum(INTENTS), claim_ids: z.array(z.string().regex(/^f_[0-9a-f]{16}$/)).max(MAX_SEGMENTS),
 });
 export const itemSchema = z.strictObject({
   output_id: z.string().min(1).max(8), segments: z.array(segmentSchema).min(1).max(MAX_SEGMENTS),
-  hashtags: z.array(z.string().max(60)).max(30), emoji_used: z.boolean(),
+  hashtags: z.array(z.string().regex(HASHTAG_RE)).max(30).refine((t) => new Set(t.map(normTag)).size === t.length), emoji_used: z.boolean(),
 });
 export type Segment = z.infer<typeof segmentSchema>;
 export type Item = z.infer<typeof itemSchema>;
@@ -23,6 +27,11 @@ export type Item = z.infer<typeof itemSchema>;
 /** The engine, not the model, joins segments: newline where break_after, else a space. */
 export function renderText(segments: readonly Segment[]): string {
   return segments.reduce((acc, s, i) => acc + s.text + (i === segments.length - 1 ? "" : s.break_after ? "\n" : " "), "");
+}
+
+/** Final publishable text: segments, then the hashtags exactly once on their own last line (SQL cv_render_final). Length/QC/hash all see this text. */
+export function renderPublishable(item: Pick<Item, "segments" | "hashtags">): string {
+  return renderText(item.segments) + (item.hashtags.length ? "\n" + item.hashtags.join(" ") : "");
 }
 
 export const maxOutputTokens = (channels: number): number => Math.min(6000, 500 * channels + 200);
@@ -64,7 +73,7 @@ export function mapBatchOutput(raw: { text: string | null; refusal?: boolean; fi
     const channelId = outputMap[ids[i]];
     const p = itemSchema.safeParse(o);
     if (!p.success) return { kind: "item_invalid", channelId, reason: "malformed_item" };
-    const rendered = renderText(p.data.segments);
+    const rendered = renderPublishable(p.data);
     if (rendered.length > MAX_RENDERED_CHARS || p.data.segments.filter((s) => s.field === "headline").length > 1) return { kind: "item_invalid", channelId, reason: "malformed_item" };
     return { kind: "ok", channelId, item: p.data, rendered };
   });

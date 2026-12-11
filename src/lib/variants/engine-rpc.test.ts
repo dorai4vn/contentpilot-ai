@@ -20,10 +20,10 @@ describe("engine-rpc", () => {
     expect(q.results.some((r) => r.rule_id === "facts" && r.result === "pass")).toBe(false);
   });
   it("a skipped QC is not an item", () => { expect(() => qcPayload({ ...ok, outcome: "skipped" }, 1)).toThrow(); });
-  it("engineItem strips hashtags/extra keys and carries the QC version", () => {
+  it("engineItem carries QC-approved hashtags (never dropped) and the QC version", () => {
     const it = engineItem("o1", { output_id: "o1", segments: [{ field: "body", text: "t", break_after: false, intent: "assert", claim_ids: [] }], hashtags: ["#a"], emoji_used: false }, ok);
     expect(it.qc_code_version).toBe("cp06-qc-1");
-    expect(JSON.stringify(it)).not.toContain("hashtags");
+    expect(it.hashtags).toEqual(["#a"]);
   });
   // SQL parity: tests/db/99m asserts the SAME vector against contentpilot_private.cv_diff_set_hash's formula.
   it("set hash parity vector with SQL format (channel:variant:revision:sha, platform then channel)", () => {

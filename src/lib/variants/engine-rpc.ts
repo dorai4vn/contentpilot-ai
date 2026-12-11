@@ -32,6 +32,7 @@ export function engineItem(outputId: string, item: Item, qc: QcResult, meta: { m
   return {
     output_id: outputId, model_id: meta.modelId, prompt_hash: meta.promptHash, qc_code_version: qc.qcCodeVersion || QC_CODE_VERSION,
     segments: item.segments.map((s) => ({ field: s.field, text: s.text, break_after: s.break_after, intent: s.intent, claim_ids: s.claim_ids })),
+    hashtags: item.hashtags, // QC-approved tags: the DB renders them once into rendered_text/content_sha256; never dropped
     qc: qcPayload(qc, item.segments.length),
   };
 }
