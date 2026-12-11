@@ -76,8 +76,8 @@ select pg_temp.denied(format('select public.create_variant_selection(%L,%L,gen_r
 
 -- B. story + facts through the engine only -------------------------------------------------------------------------------------
 reset role; set role contentpilot_cp06_engine;
-select public.create_canonical_story(:'ws', :'hub_a', 'key-c06s-unresolved', 'event-v4', false, null, 'https://example.test/u', 'Unresolved', 'Unresolved story', pg_temp.sha('u')) as story_u \gset
-select public.create_canonical_story(:'ws', :'hub_a', 'key-c06s-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1',
+select cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-c06s-unresolved', 'event-v4', false, null, 'https://example.test/u', 'Unresolved', 'Unresolved story', pg_temp.sha('u')) as story_u \gset
+select cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-c06s-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1',
   'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) as story \gset
 reset role; set role authenticated; select pg_temp.as_user(:'mgr');
 select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,array[%L]::uuid[],%L,%L,''qc-1'',''req-key-0001'')', :'ws', :'hub_a', :'story_u', :'ch1', :'pv', :'ph'),
@@ -85,7 +85,7 @@ select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,ar
 select pg_temp.denied(format('select public.create_variant_selection(%L,%L,%L,array[%L]::uuid[],%L,%L,''qc-1'',''req-key-0001'')', :'ws', :'hub_a', :'story', :'ch1', :'pv', :'ph'),
   'CP606', 'story without evidence-backed facts refused (facts_unresolved)');
 reset role; set role contentpilot_cp06_engine;
-select public.add_story_facts(:'ws', :'hub_a', :'story', jsonb_build_array(
+select cp06_test.add_story_facts(:'ws', :'hub_a', :'story', jsonb_build_array(
   jsonb_build_object('fact_id', 'f_0123456789abcdef', 'claim_sha256', pg_temp.sha('c1'),
     'claim', jsonb_build_object('subject', 'Alpha', 'predicate', 'match_result', 'object', 'Beta', 'value', '2-1', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),
     'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 20, 'span_sha256', pg_temp.sha('Alpha thang Beta 2-1')))),
@@ -147,7 +147,7 @@ select pg_temp.check_mode((select count(distinct snapshot_id) = 3 from public.cv
 
 -- T-PIN: later source revisions / facts do not change a pinned selection
 set role contentpilot_cp06_engine;
-select public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'Cap nhat moi.', pg_temp.sha('r2'));
+select cp06_test.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'Cap nhat moi.', pg_temp.sha('r2'));
 reset role;
 select pg_temp.check_mode((select snapshot_hash = :'hash1' and (select count(*) = 1 and min(source_revision) = 1 from public.cv_selection_sources where selection_id = :'sel')
                              from public.cv_selections where id = :'sel'), 'T-PIN: a later revision leaves the existing selection (sources, hash) unchanged');
@@ -169,8 +169,8 @@ select public.store_channel_credential(:'ws', :'hub_a', :'ch5', 1, 'k1abcd', pg_
 reset role;
 update public.social_channels set enabled = true where id = :'ch5';
 set role contentpilot_cp06_engine;
-select public.create_canonical_story(:'ws', :'hub_a', 'key-c06s-story-2', 'event-v4', true, null, 'https://example.test/g', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('g1')) as story2 \gset
-select public.add_story_facts(:'ws', :'hub_a', :'story2', jsonb_build_array(
+select cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-c06s-story-2', 'event-v4', true, null, 'https://example.test/g', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('g1')) as story2 \gset
+select cp06_test.add_story_facts(:'ws', :'hub_a', :'story2', jsonb_build_array(
   jsonb_build_object('fact_id', 'f_1111111111111111', 'claim_sha256', pg_temp.sha('c3'),
     'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', '1-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),
     'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 21, 'span_sha256', pg_temp.sha('Gamma thang Delta 1-0'))))));

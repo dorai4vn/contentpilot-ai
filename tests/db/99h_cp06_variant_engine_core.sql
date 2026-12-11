@@ -52,75 +52,75 @@ select public.create_content_profile_snapshot(:'ws', :'hub_b', :'tg_b', :'pv', :
 
 -- A. default Off, Owner-only switch, engine-only RPCs ---------------------------------------------------------------------------
 reset role; set role contentpilot_cp06_engine;
-select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''Alpha thang Beta 2-1'',''Alpha thang Beta 2-1 hom nay.'',%L)',
+select pg_temp.denied(format('select cp06_test.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''Alpha thang Beta 2-1'',''Alpha thang Beta 2-1 hom nay.'',%L)',
   :'ws', :'hub_a', 'key-story-1', pg_temp.sha('x')), 'CP601', 'default Off: no row = Off, new work refused (feature_disabled)');
 reset role; set role authenticated;
 select pg_temp.as_user(:'mgr_a');
 select pg_temp.denied(format('select public.set_cp06_hub_enabled(%L,%L,true)', :'ws', :'hub_a'), '42501', 'HUB manager (Admin) cannot flip the switch (Owner only)');
-select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('x')),
+select pg_temp.denied(format('select cp06_test.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('x')),
   '42501', 'authenticated manager cannot call an engine-only RPC (no EXECUTE)');
-select pg_temp.denied(format('select public.add_story_facts(%L,%L,gen_random_uuid(),''[]'')', :'ws', :'hub_a'), '42501', 'authenticated manager cannot call add_story_facts');
+select pg_temp.denied(format('select cp06_test.add_story_facts(%L,%L,gen_random_uuid(),''[]'')', :'ws', :'hub_a'), '42501', 'authenticated manager cannot call add_story_facts');
 select pg_temp.as_user(:'owner');
 select public.set_cp06_hub_enabled(:'ws', :'hub_a', true);
 select pg_temp.denied('select count(*) from contentpilot_private.cp06_hub_settings', '42501', 'API roles cannot read the private switch table');
 reset role; set role contentpilot_cp06_engine;
-select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/b'',''t'',''s'',%L)', :'ws', :'hub_b', 'key-story-b', pg_temp.sha('x')),
+select pg_temp.denied(format('select cp06_test.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/b'',''t'',''s'',%L)', :'ws', :'hub_b', 'key-story-b', pg_temp.sha('x')),
   'CP601', 'HUB A enabled does not enable HUB B');
 reset role;
 select pg_temp.check_mode((select count(*) from contentpilot_private.cv_audit_log where action = 'set_cp06_hub_enabled') = 1, 'switch change is audited');
 
 -- B. story / source / facts / evidence ------------------------------------------------------------------------------------------
 set role contentpilot_cp06_engine;
-select public.create_canonical_story(:'ws', :'hub_a', 'key-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1',
+select cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1',
   'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) as story \gset
-select pg_temp.check_mode(public.create_canonical_story(:'ws', :'hub_a', 'key-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1', 'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) = :'story',
+select pg_temp.check_mode(cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-story-1', 'event-v4', true, null, 'https://example.test/a', 'Alpha thang Beta 2-1', 'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) = :'story',
   'same story key + same identity + same source is an idempotent retry (same id)');
-select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''Alpha thang Beta 2-1'',''changed text'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r1')),
+select pg_temp.denied(format('select cp06_test.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''Alpha thang Beta 2-1'',''changed text'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r1')),
   'CP602', 'same story key + same hash but different source text = conflict (not silently accepted)');
-select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r-new')),
+select pg_temp.denied(format('select cp06_test.create_canonical_story(%L,%L,%L,''event-v4'',true,null,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r-new')),
   'CP602', 'same story key with a changed source payload = conflict (append goes through append_source_revision)');
-select pg_temp.denied(format('select public.create_canonical_story(%L,%L,%L,''event-v5'',true,null,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r1')),
+select pg_temp.denied(format('select cp06_test.create_canonical_story(%L,%L,%L,''event-v5'',true,null,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', 'key-story-1', pg_temp.sha('r1')),
   'CP602', 'same story key with a different identity = idempotency conflict, never an overwrite');
-select pg_temp.check_mode(public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) = 1, 'append same (url, sha, text) returns existing revision 1');
-select pg_temp.denied(format('select public.append_source_revision(%L,%L,%L,''https://example.test/a'',''Alpha thang Beta 2-1'',''forged'',%L)', :'ws', :'hub_a', :'story', pg_temp.sha('r1')),
+select pg_temp.check_mode(cp06_test.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'Theo bao X, Alpha thang Beta 2-1 hom nay.', pg_temp.sha('r1')) = 1, 'append same (url, sha, text) returns existing revision 1');
+select pg_temp.denied(format('select cp06_test.append_source_revision(%L,%L,%L,''https://example.test/a'',''Alpha thang Beta 2-1'',''forged'',%L)', :'ws', :'hub_a', :'story', pg_temp.sha('r1')),
   'CP602', 'append with an existing hash but different text = conflict');
-select pg_temp.check_mode(public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'y', pg_temp.sha('r2')) = 2, 'changed content appends immutable revision 2');
-select pg_temp.denied(format('select public.append_source_revision(%L,%L,%L,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_b', :'story', pg_temp.sha('r9')), 'CP601', 'cross-HUB append refused (HUB B Off)');
+select pg_temp.check_mode(cp06_test.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/a', 'Alpha thang Beta 2-1', 'y', pg_temp.sha('r2')) = 2, 'changed content appends immutable revision 2');
+select pg_temp.denied(format('select cp06_test.append_source_revision(%L,%L,%L,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_b', :'story', pg_temp.sha('r9')), 'CP601', 'cross-HUB append refused (HUB B Off)');
 reset role;
 -- the story belongs to HUB A: with HUB B enabled the cross-HUB append is still a not-found (composite ownership)
 select set_config('request.jwt.claim.sub', :'owner', false);
 set role authenticated; select public.set_cp06_hub_enabled(:'ws', :'hub_b', true); reset role; set role contentpilot_cp06_engine;
-select pg_temp.denied(format('select public.append_source_revision(%L,%L,%L,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_b', :'story', pg_temp.sha('r9')), 'CP404', 'story of HUB A cannot be extended through HUB B');
+select pg_temp.denied(format('select cp06_test.append_source_revision(%L,%L,%L,''https://example.test/a'',''t'',''s'',%L)', :'ws', :'hub_b', :'story', pg_temp.sha('r9')), 'CP404', 'story of HUB A cannot be extended through HUB B');
 
 select jsonb_build_array(jsonb_build_object(
   'fact_id', 'f_0123456789abcdef', 'claim_sha256', pg_temp.sha('claim-1'),
   'claim', jsonb_build_object('subject', 'Alpha', 'predicate', 'match_result', 'object', 'Beta', 'value', '2-1', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'reported', 'attributedTo', 'bao X'),
   'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 20, 'span_sha256', pg_temp.sha(substr('Alpha thang Beta 2-1', 1, 20)))))) as good_facts \gset
-select pg_temp.check_mode(public.add_story_facts(:'ws', :'hub_a', :'story', :'good_facts'::jsonb) = 1, 'fact + evidence stored (span hash verified in the DB)');
-select pg_temp.check_mode(public.add_story_facts(:'ws', :'hub_a', :'story', :'good_facts'::jsonb) = 0, 'same claim again stores nothing new (idempotent, evidence deduplicated)');
+select pg_temp.check_mode(cp06_test.add_story_facts(:'ws', :'hub_a', :'story', :'good_facts'::jsonb) = 1, 'fact + evidence stored (span hash verified in the DB)');
+select pg_temp.check_mode(cp06_test.add_story_facts(:'ws', :'hub_a', :'story', :'good_facts'::jsonb) = 0, 'same claim again stores nothing new (idempotent, evidence deduplicated)');
 select jsonb_set(:'good_facts'::jsonb, '{0,evidence,0,span_sha256}', to_jsonb(pg_temp.sha('forged'))) as forged \gset
-select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
+select pg_temp.denied(format('select cp06_test.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
   jsonb_set(jsonb_set(:'forged'::jsonb, '{0,fact_id}', '"f_aaaaaaaaaaaaaaaa"'), '{0,claim_sha256}', to_jsonb(pg_temp.sha('claim-2')))::text), '22023', 'forged span hash is rejected by the DB');
-select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
+select pg_temp.denied(format('select cp06_test.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
   jsonb_set(:'good_facts'::jsonb, '{0,claim_sha256}', to_jsonb(pg_temp.sha('other')))::text), 'CP603', 'same fact_id with a different claim = fact_id_collision');
-select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
+select pg_temp.denied(format('select cp06_test.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
   jsonb_set(:'good_facts'::jsonb, '{0,claim,value}', '"9-9"')::text), 'CP603', 'same fact_id + hash but different claim JSON = conflict, evidence not silently added');
-select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
+select pg_temp.denied(format('select cp06_test.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
   jsonb_set(jsonb_set(jsonb_set(:'good_facts'::jsonb, '{0,fact_id}', '"f_bbbbbbbbbbbbbbbb"'), '{0,claim_sha256}', to_jsonb(pg_temp.sha('claim-3'))),
     '{0,claim}', ((:'good_facts'::jsonb -> 0 -> 'claim') - 'attributedTo'))::text
   ), '23514', 'reported fact without attribution is not storable');
 reset role;
 -- astral (emoji) source text: DB evidence offsets are Unicode CODE POINTS (TS converts from UTF-16 at the trusted ingestion boundary)
 set role contentpilot_cp06_engine;
-select public.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/emoji', E'Alpha \U0001F600 thang', 'x', pg_temp.sha('emoji')) as emoji_rev \gset
-select public.add_story_facts(:'ws', :'hub_a', :'story',
+select cp06_test.append_source_revision(:'ws', :'hub_a', :'story', 'https://example.test/emoji', E'Alpha \U0001F600 thang', 'x', pg_temp.sha('emoji')) as emoji_rev \gset
+select cp06_test.add_story_facts(:'ws', :'hub_a', :'story',
   jsonb_set(:'good_facts'::jsonb, '{0,evidence}', jsonb_build_array(
     jsonb_build_object('source_revision', :emoji_rev, 'field', 'title', 'start', 0, 'end', 5, 'span_sha256', pg_temp.sha('Alpha')),
     jsonb_build_object('source_revision', :emoji_rev, 'field', 'title', 'start', 8, 'end', 13, 'span_sha256', pg_temp.sha('thang'))))::jsonb);
 reset role;
 select pg_temp.check_mode((select count(*) from public.cv_fact_evidence where story_id = :'story'::uuid and source_revision = :emoji_rev) = 2, 'evidence after an astral character is stored by code point (no wholesale rejection)');
 set role contentpilot_cp06_engine;
-select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
+select pg_temp.denied(format('select cp06_test.add_story_facts(%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', :'story',
   jsonb_set(:'good_facts'::jsonb, '{0,evidence}', jsonb_build_array(
     jsonb_build_object('source_revision', :emoji_rev, 'field', 'title', 'start', 9, 'end', 14, 'span_sha256', pg_temp.sha('thang'))))::text),
   '22023', 'UTF-16 style offsets past the code-point length are refused');
@@ -148,7 +148,7 @@ select pg_temp.denied('select count(*) from public.cv_stories', '42501', 'anon h
 select pg_temp.denied(format('select public.set_cp06_hub_enabled(%L,%L,true)', :'ws', :'hub_a'), '42501', 'anon cannot execute the switch RPC');
 reset role; set role service_role;
 select pg_temp.denied('select count(*) from public.cv_stories', '42501', 'service_role has no table access (no RLS bypass path)');
-select pg_temp.denied(format('select public.create_canonical_story(%L,%L,''key-sr'',''event-v4'',true,null,''https://example.test/z'',''t'',''s'',%L)', :'ws', :'hub_a', pg_temp.sha('z')),
+select pg_temp.denied(format('select cp06_test.create_canonical_story(%L,%L,''key-sr'',''event-v4'',true,null,''https://example.test/z'',''t'',''s'',%L)', :'ws', :'hub_a', pg_temp.sha('z')),
   '42501', 'service_role cannot execute engine RPCs');
 reset role;
 select pg_temp.denied('update public.cv_source_revisions set title = ''tampered''', '42501', 'source revisions are immutable (even for the owner role)');
@@ -248,7 +248,7 @@ select pg_temp.denied('delete from public.cv_variants', '42501', 'variants canno
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_cp06_hub_enabled(:'ws', :'hub_a', false);
 reset role; set role contentpilot_cp06_engine;
-select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,''[]'')', :'ws', :'hub_a', :'story'), 'CP601', 'Off again: class N refused');
+select pg_temp.denied(format('select cp06_test.add_story_facts(%L,%L,%L,''[]'')', :'ws', :'hub_a', :'story'), 'CP601', 'Off again: class N refused');
 reset role; set role authenticated; select pg_temp.as_user(:'mgr_a');
 select pg_temp.check_mode(public.deactivate_variant_revision(:'ws', :'hub_a', 'c0600000-0000-0000-0000-0000000000b1', 2) = 3, 'class X deactivate works while Off (CAS seq 2 -> 3)');
 select pg_temp.denied(format('select public.deactivate_variant_revision(%L,%L,%L,2)', :'ws', :'hub_a', 'c0600000-0000-0000-0000-0000000000b1'), 'CP604', 'deactivate with a stale seq refused');

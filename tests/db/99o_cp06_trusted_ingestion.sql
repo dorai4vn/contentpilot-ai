@@ -101,3 +101,40 @@ reset role;
 set role anon;
 select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,null,pg_temp.facts(%L,%L))', :'ws', :'hub_a', 'ingest-key-5', 'https://news.example.test/5', :'title', 's', '2-1', :'title'), '42501', 'anon cannot call the engine-only RPC');
 reset role;
+
+-- ===== ingestion gate (migration 20261211270000): bypass closed, replay identity, closed claim shape, finalization =====
+-- direct bypass: the engine role cannot call the four legacy writers any more (only ingest_story_source writes source data)
+set role contentpilot_cp06_engine;
+select pg_temp.denied(format('select public.create_canonical_story(%L,%L,''k-bypass'',''event-v4'',true,null,''https://x.example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', pg_temp.sha('x')), '42501', 'engine cannot call create_canonical_story directly');
+select pg_temp.denied(format('select public.append_source_revision(%L,%L,%L,''https://x.example.test/a'',''t'',''s'',%L)', :'ws', :'hub_a', :'st', pg_temp.sha('x')), '42501', 'engine cannot call append_source_revision directly');
+select pg_temp.denied(format('select public.add_story_facts(%L,%L,%L,''[]'')', :'ws', :'hub_a', :'st'), '42501', 'engine cannot call add_story_facts directly');
+select pg_temp.denied(format('select public.pin_source_rss_image(%L,%L,%L,1,null)', :'ws', :'hub_a', :'st'), '42501', 'engine cannot call pin_source_rss_image directly');
+
+-- changed facts/evidence on the SAME finalized revision (same source text + same RSS pin) = conflict, never extra facts
+select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,%L,pg_temp.facts(%L,%L))', :'ws', :'hub_a', 'ingest-key-1', 'https://news.example.test/1', :'title', 's', 'https://cdn.example.test/a.jpg', '9-9', :'title'),
+  'CP602', 'same revision, different fact set: conflict (a finalized revision cannot gain facts)');
+select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,%L,%L::jsonb)', :'ws', :'hub_a', 'ingest-key-1', 'https://news.example.test/1', :'title', 's', 'https://cdn.example.test/a.jpg', '[]'),
+  'CP602', 'same revision, facts removed: conflict');
+
+-- closed claim shape per predicate: nothing persists
+select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,null,%L::jsonb)', :'ws', :'hub_a', 'ingest-key-6', 'https://news.example.test/6', :'title', 's',
+  jsonb_build_array(jsonb_build_object('claim', '{}'::jsonb, 'evidence', pg_temp.facts('2-1', :'title') -> 0 -> 'evidence'))::text), '22023', 'empty claim {} rejected');
+select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,null,%L::jsonb)', :'ws', :'hub_a', 'ingest-key-6', 'https://news.example.test/6', :'title', 's',
+  replace(pg_temp.facts('2-1', :'title')::text, '"value": "2-1"', '"value": "two"')), '22023', 'match_result with a non-score value rejected');
+select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,null,%L::jsonb)', :'ws', :'hub_a', 'ingest-key-6', 'https://news.example.test/6', :'title', 's',
+  replace(pg_temp.facts('2-1', :'title')::text, '"stated"', '"certain"')), '22023', 'unknown modality rejected');
+select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,null,%L::jsonb)', :'ws', :'hub_a', 'ingest-key-6', 'https://news.example.test/6', :'title', 's',
+  replace(pg_temp.facts('2-1', :'title')::text, '"predicate": "match_result"', '"predicate": "quote"')), '22023', 'quote without speaker/text rejected');
+select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,null,pg_temp.facts(%L,%L))', :'ws', :'hub_a', 'ingest-key-6', 'http://news.example.test/6', :'title', 's', '2-1', :'title'),
+  '22023', 'non-https source URL rejected before any write');
+select pg_temp.denied(format('select pg_temp.ing(%L,%L,null,%L,%L,%L,%L,%L,pg_temp.facts(%L,%L))', :'ws', :'hub_a', 'ingest-key-6', 'https://news.example.test/6', :'title', 's', 'http://cdn.example.test/a.jpg', '2-1', :'title'),
+  '22023', 'non-https RSS URL rejected before any write');
+reset role;
+select pg_temp.check_mode((select count(*) from public.cv_stories where event_key = 'ingest-key-6') = 0, 'rejected claims/URLs leave nothing behind');
+
+-- finalization: ingested revisions are finalized; a revision created outside ingest_story_source is refused by selection (CP607), even if it has facts
+select pg_temp.check_mode((select count(*) from public.cv_ingestions where story_id = :'st'::uuid) = 2, 'both ingested revisions are finalized (immutable rows)');
+select pg_temp.denied(format('update public.cv_ingestions set payload_sha256 = %L where story_id = %L', pg_temp.sha('z'), :'st'), '42501', 'finalization rows are immutable');
+select public.create_canonical_story(:'ws', :'hub_a', 'ingest-legacy-1', 'event-v4', true, null, 'https://legacy.example.test/1', 't', 's', pg_temp.sha('legacy')) as legacy_story \gset
+select pg_temp.denied(format('insert into public.cv_selections (workspace_id, hub_id, story_id, request_key, snapshot_hash, requested_by, policy_version, policy_hash, qc_code_version) values (%L,%L,%L,%L,%L,%L,%L,%L,%L)',
+  :'ws', :'hub_a', :'legacy_story', 'req-legacy-0001', pg_temp.sha('h'), :'owner', 'pv', pg_temp.sha('p'), 'qc'), 'CP607', 'selection refuses a story whose revision is not finalized');

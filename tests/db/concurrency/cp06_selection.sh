@@ -43,12 +43,12 @@ STORY=$(q <<SQL | tail -1
 $(as $OWNER)
 select public.set_cp06_hub_enabled('$WS','$HUB',true);
 reset role; set role contentpilot_cp06_engine;
-select public.create_canonical_story('$WS','$HUB','key-c62-story-1','event-v4',true,null,'https://example.test/a','Alpha thang Beta 2-1','Theo bao X, Alpha thang Beta 2-1 hom nay.','$(sha r1)');
+select cp06_test.create_canonical_story('$WS','$HUB','key-c62-story-1','event-v4',true,null,'https://example.test/a','Alpha thang Beta 2-1','Theo bao X, Alpha thang Beta 2-1 hom nay.','$(sha r1)');
 SQL
 )
 q -o /dev/null <<SQL
 set role contentpilot_cp06_engine;
-select public.add_story_facts('$WS','$HUB','$STORY', jsonb_build_array(jsonb_build_object('fact_id','f_0123456789abcdef','claim_sha256','$(sha c1)',
+select cp06_test.add_story_facts('$WS','$HUB','$STORY', jsonb_build_array(jsonb_build_object('fact_id','f_0123456789abcdef','claim_sha256','$(sha c1)',
   'claim', jsonb_build_object('subject','Alpha','predicate','match_result','object','Beta','value','2-1','unit','goals','polarity','affirmed','modality','stated'),
   'evidence', jsonb_build_array(jsonb_build_object('source_revision',1,'field','title','start',0,'end',20,'span_sha256','$SPAN')))));
 SQL

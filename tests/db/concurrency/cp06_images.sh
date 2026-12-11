@@ -24,12 +24,12 @@ S1=$(q <<SQL | tail -1
 set role authenticated; select set_config('request.jwt.claim.sub','$OWNER',false);
 select public.set_cp06_hub_enabled('$WS','$HUB',true);
 reset role; set role contentpilot_cp06_engine;
-select public.create_canonical_story('$WS','$HUB','key-c66-story-1','event-v4',true,null,'https://example.test/1','t','s','$(sha r1)');
+select cp06_test.create_canonical_story('$WS','$HUB','key-c66-story-1','event-v4',true,null,'https://example.test/1','t','s','$(sha r1)');
 SQL
 )
 S2=$(q <<SQL | tail -1
 set role contentpilot_cp06_engine;
-select public.create_canonical_story('$WS','$HUB','key-c66-story-2','event-v4',true,null,'https://example.test/2','t','s','$(sha r2)');
+select cp06_test.create_canonical_story('$WS','$HUB','key-c66-story-2','event-v4',true,null,'https://example.test/2','t','s','$(sha r2)');
 SQL
 )
 # real bytes: PNG header (800x600) + a unique seed; the DB derives sha256/MIME/size itself, so we ask it for them in the same transaction
@@ -68,7 +68,7 @@ echo "  ok - derivative built once and shared"
 echo "-- 3. same bytes for two stories (S2, S3): exactly one wins"
 S3=$(q <<SQL | tail -1
 set role contentpilot_cp06_engine;
-select public.create_canonical_story('$WS','$HUB','key-c66-story-3','event-v4',true,null,'https://example.test/3','t','s','$(sha r3)');
+select cp06_test.create_canonical_story('$WS','$HUB','key-c66-story-3','event-v4',true,null,'https://example.test/3','t','s','$(sha r3)');
 SQL
 )
 H2=img-shared

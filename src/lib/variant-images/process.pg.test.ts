@@ -34,8 +34,8 @@ select public.create_content_profile('${WS}', :'hub', 'platform', 'telegram', nu
 select public.create_content_profile_snapshot('${WS}', :'hub', :'tg', '${pv}', '${ph}') as snap \\gset
 select public.set_cp06_hub_enabled('${WS}', :'hub', true);
 reset role; set role contentpilot_cp06_engine;
-select public.create_canonical_story('${WS}', :'hub', 'adapter-1', 'event-v4', true, null, 'https://example.test/1', 'Alpha beat Beta', 's', '${sha256Hex(Buffer.from("a1"))}') as s1 \\gset
-select public.create_canonical_story('${WS}', :'hub', 'adapter-2', 'event-v4', true, null, 'https://example.test/2', 'Gamma beat Delta', 's', '${sha256Hex(Buffer.from("a2"))}') as s2 \\gset
+select cp06_test.create_canonical_story('${WS}', :'hub', 'adapter-1', 'event-v4', true, null, 'https://example.test/1', 'Alpha beat Beta', 's', '${sha256Hex(Buffer.from("a1"))}') as s1 \\gset
+select cp06_test.create_canonical_story('${WS}', :'hub', 'adapter-2', 'event-v4', true, null, 'https://example.test/2', 'Gamma beat Delta', 's', '${sha256Hex(Buffer.from("a2"))}') as s2 \\gset
 reset role;
 insert into public.cv_selections (id, workspace_id, hub_id, story_id, request_key, snapshot_hash, policy_version, policy_hash, qc_code_version)
 values ('c0d10000-0000-0000-0000-0000000000a1','${WS}', :'hub', :'s1', 'rk-adapter', '${sha256Hex(Buffer.from("sel"))}', '${pv}', '${ph}', 'qc-1');

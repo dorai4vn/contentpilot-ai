@@ -58,8 +58,8 @@ select jsonb_agg(jsonb_build_object('channel_id', id, 'compat_key', pg_temp.sha(
   from public.social_channels where hub_id = :'hub_a' \gset
 set role authenticated; select pg_temp.as_user(:'owner'); select public.set_cp06_hub_enabled(:'ws', :'hub_a', true); reset role;
 set role contentpilot_cp06_engine;
-select public.create_canonical_story(:'ws', :'hub_a', 'key-c06e-story-1', 'event-v4', true, null, 'https://example.test/d', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('d1')) as story \gset
-select public.add_story_facts(:'ws', :'hub_a', :'story', jsonb_build_array(
+select cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-c06e-story-1', 'event-v4', true, null, 'https://example.test/d', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('d1')) as story \gset
+select cp06_test.add_story_facts(:'ws', :'hub_a', :'story', jsonb_build_array(
   jsonb_build_object('fact_id', :'fact', 'claim_sha256', pg_temp.sha('cd'),
     'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', '1-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),
     'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 21, 'span_sha256', pg_temp.sha('Gamma thang Delta 1-0'))))));

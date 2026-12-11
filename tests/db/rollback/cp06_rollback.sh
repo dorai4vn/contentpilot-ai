@@ -14,7 +14,7 @@ MIGRATIONS="$ROOT/supabase/migrations"
 ROLLBACK="$ROOT/supabase/rollback"
 TESTS="$ROOT/tests/db"
 FIRST_CP06="20261211090000"
-CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core 20261211100000_cp06_variant_selection 20261211110000_cp06_generation_batches 20261211120000_cp06_budget_ledger 20261211130000_cp06_image_assets 20261211140000_cp06_image_blobs 20261211150000_cp06_image_limits 20261211160000_cp06_image_store_record 20261211170000_cp06_generation_result 20261211180000_cp06_image_no_search 20261211190000_cp06_qc_finalization 20261211200000_cp06_qc_integration 20261211210000_cp06_generation_inputs 20261211220000_cp06_image_completion_reads 20261211230000_cp06_generation_inputs_replay 20261211240000_cp06_variant_hashtags 20261211250000_cp06_source_rss_image 20261211260000_cp06_trusted_ingestion)
+CP06_MIGRATIONS=(20261211090000_cp06_variant_engine_core 20261211100000_cp06_variant_selection 20261211110000_cp06_generation_batches 20261211120000_cp06_budget_ledger 20261211130000_cp06_image_assets 20261211140000_cp06_image_blobs 20261211150000_cp06_image_limits 20261211160000_cp06_image_store_record 20261211170000_cp06_generation_result 20261211180000_cp06_image_no_search 20261211190000_cp06_qc_finalization 20261211200000_cp06_qc_integration 20261211210000_cp06_generation_inputs 20261211220000_cp06_image_completion_reads 20261211230000_cp06_generation_inputs_replay 20261211240000_cp06_variant_hashtags 20261211250000_cp06_source_rss_image 20261211260000_cp06_trusted_ingestion 20261211270000_cp06_ingestion_gate)
 SCRATCH="cp06_rollback_scratch"
 
 SCRATCH_URL="$(printf '%s' "$TEST_DATABASE_URL" | sed -E "s#^(postgres(ql)?://[^/?]*/)[^?]*#\1$SCRATCH#")"
@@ -113,7 +113,7 @@ rollback_cp06
 apply_cp06
 fingerprint_schema >"$WORK/schema_applied2.txt"
 assert_same "$WORK/schema_applied1.txt" "$WORK/schema_applied2.txt" "catalog after apply/down/re-apply (re-applied = first applied)"
-out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/99h_cp06_variant_engine_core.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99i_cp06_variant_selection.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99j_cp06_budget_ledger.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99k_cp06_image_assets.sql" 2>&1)" || { echo "$out" >&2; echo "CP06 suite failed on the re-applied schema" >&2; exit 1; }
+out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/99h0_cp06_legacy_fixture_wrappers.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99h_cp06_variant_engine_core.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99i_cp06_variant_selection.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99j_cp06_budget_ledger.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99k_cp06_image_assets.sql" 2>&1)" || { echo "$out" >&2; echo "CP06 suite failed on the re-applied schema" >&2; exit 1; }
 grep -q 'ok - ' <<<"$out" || { # here-string: a pipe + grep -q + pipefail raced SIGPIPE once the suite output grew
    echo "CP06 suite produced no assertions" >&2; exit 1; }
 echo "  CP06 suite passed on the re-applied schema"

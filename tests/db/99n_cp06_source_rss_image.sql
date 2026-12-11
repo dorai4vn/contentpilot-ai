@@ -37,8 +37,8 @@ select public.create_content_profile(:'ws', :'hub_a', 'platform', 'telegram', nu
 select public.create_content_profile_snapshot(:'ws', :'hub_a', :'tg', :'pv', :'ph') as snap \gset
 select public.set_cp06_hub_enabled(:'ws', :'hub_a', true);
 reset role; set role contentpilot_cp06_engine;
-select public.create_canonical_story(:'ws', :'hub_a', 'rss-story-1', 'event-v4', true, null, 'https://news.example.test/1', 'Alpha thang Beta', 's', pg_temp.sha('r1')) as st1 \gset
-select public.append_source_revision(:'ws', :'hub_a', :'st1', 'https://news.example.test/1', 'Alpha thang Beta (sua)', 's2', pg_temp.sha('r2')) as rev2 \gset
+select cp06_test.create_canonical_story(:'ws', :'hub_a', 'rss-story-1', 'event-v4', true, null, 'https://news.example.test/1', 'Alpha thang Beta', 's', pg_temp.sha('r1')) as st1 \gset
+select cp06_test.append_source_revision(:'ws', :'hub_a', :'st1', 'https://news.example.test/1', 'Alpha thang Beta (sua)', 's2', pg_temp.sha('r2')) as rev2 \gset
 reset role;
 insert into public.cv_selections (id, workspace_id, hub_id, story_id, request_key, snapshot_hash, policy_version, policy_hash, qc_code_version)
 values ('c0800000-0000-0000-0000-0000000000a1', :'ws', :'hub_a', :'st1', 'request-key-1', pg_temp.sha('sel'), :'pv', :'ph', 'qc-1');
@@ -50,16 +50,16 @@ values (:'ws', :'hub_a', 'c0800000-0000-0000-0000-0000000000a1', :'st1', 1);
 set role contentpilot_cp06_engine;
 select pg_temp.check_mode((public.get_source_rss_image(:'ws', :'hub_a', 'c0800000-0000-0000-0000-0000000000a1')) = jsonb_build_object('revision', 1, 'pinned', false, 'rss_image_url', null),
   'before any pin: pinned=false, no URL (article only)');
-select public.pin_source_rss_image(:'ws', :'hub_a', :'st1', 1, 'https://cdn.example.test/rss1.png');
-select public.pin_source_rss_image(:'ws', :'hub_a', :'st1', 1, 'https://cdn.example.test/rss1.png');
+select cp06_test.pin_source_rss_image(:'ws', :'hub_a', :'st1', 1, 'https://cdn.example.test/rss1.png');
+select cp06_test.pin_source_rss_image(:'ws', :'hub_a', :'st1', 1, 'https://cdn.example.test/rss1.png');
 select pg_temp.check_mode((public.get_source_rss_image(:'ws', :'hub_a', 'c0800000-0000-0000-0000-0000000000a1'))->>'rss_image_url' = 'https://cdn.example.test/rss1.png', 'pinned URL is returned; same-value retry is idempotent');
-select pg_temp.denied(format('select public.pin_source_rss_image(%L,%L,%L,1,%L)', :'ws', :'hub_a', :'st1', 'https://cdn.example.test/other.png'), 'CP602', 'changed URL for a pinned revision = conflict');
-select pg_temp.denied(format('select public.pin_source_rss_image(%L,%L,%L,1,null)', :'ws', :'hub_a', :'st1'), 'CP602', 'URL -> NULL for a pinned revision = conflict');
-select public.pin_source_rss_image(:'ws', :'hub_a', :'st1', 2, 'https://cdn.example.test/rss2.png'); -- a newer revision pins its own URL
+select pg_temp.denied(format('select cp06_test.pin_source_rss_image(%L,%L,%L,1,%L)', :'ws', :'hub_a', :'st1', 'https://cdn.example.test/other.png'), 'CP602', 'changed URL for a pinned revision = conflict');
+select pg_temp.denied(format('select cp06_test.pin_source_rss_image(%L,%L,%L,1,null)', :'ws', :'hub_a', :'st1'), 'CP602', 'URL -> NULL for a pinned revision = conflict');
+select cp06_test.pin_source_rss_image(:'ws', :'hub_a', :'st1', 2, 'https://cdn.example.test/rss2.png'); -- a newer revision pins its own URL
 select pg_temp.check_mode((public.get_source_rss_image(:'ws', :'hub_a', 'c0800000-0000-0000-0000-0000000000a1'))->>'rss_image_url' = 'https://cdn.example.test/rss1.png',
   'the selection keeps its PINNED revision (1); a later revision URL does not leak into it');
-select pg_temp.denied(format('select public.pin_source_rss_image(%L,%L,%L,9,%L)', :'ws', :'hub_a', :'st1', 'https://cdn.example.test/x.png'), 'CP404', 'unknown revision refused');
-select pg_temp.denied(format('select public.pin_source_rss_image(%L,%L,%L,1,%L)', :'ws', :'hub_b', :'st1', 'https://cdn.example.test/x.png'), 'CP601', 'another HUB (Off) cannot pin; never a write');
+select pg_temp.denied(format('select cp06_test.pin_source_rss_image(%L,%L,%L,9,%L)', :'ws', :'hub_a', :'st1', 'https://cdn.example.test/x.png'), 'CP404', 'unknown revision refused');
+select pg_temp.denied(format('select cp06_test.pin_source_rss_image(%L,%L,%L,1,%L)', :'ws', :'hub_b', :'st1', 'https://cdn.example.test/x.png'), 'CP601', 'another HUB (Off) cannot pin; never a write');
 select pg_temp.denied(format('select public.get_source_rss_image(%L,%L,%L)', :'ws', :'hub_b', 'c0800000-0000-0000-0000-0000000000a1'), 'CP404', 'cross-HUB selection read refused');
 reset role;
 select pg_temp.denied(format('insert into public.cv_source_images (workspace_id, hub_id, story_id, revision, rss_image_url) values (%L,%L,%L,1,%L)', :'ws', :'hub_a', :'st1', 'http://cdn.example.test/p.png'), '23514', 'http:// URL refused by CHECK');
@@ -70,7 +70,7 @@ select pg_temp.denied(format('insert into public.cv_source_images (workspace_id,
 
 -- API roles: no engine RPC, no direct write; viewers read, outsiders do not
 set role authenticated; select pg_temp.as_user(:'owner');
-select pg_temp.denied(format('select public.pin_source_rss_image(%L,%L,%L,2,%L)', :'ws', :'hub_a', :'st1', 'https://cdn.example.test/x.png'), '42501', 'authenticated owner cannot call pin_source_rss_image');
+select pg_temp.denied(format('select cp06_test.pin_source_rss_image(%L,%L,%L,2,%L)', :'ws', :'hub_a', :'st1', 'https://cdn.example.test/x.png'), '42501', 'authenticated owner cannot call pin_source_rss_image');
 select pg_temp.denied(format('select public.get_source_rss_image(%L,%L,%L)', :'ws', :'hub_a', 'c0800000-0000-0000-0000-0000000000a1'), '42501', 'authenticated cannot call get_source_rss_image');
 select pg_temp.denied(format('insert into public.cv_source_images (workspace_id, hub_id, story_id, revision) values (%L,%L,%L,2)', :'ws', :'hub_a', :'st1'), '42501', 'no direct insert for authenticated');
 select pg_temp.as_user(:'viewer');
@@ -85,6 +85,6 @@ reset role;
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_cp06_hub_enabled(:'ws', :'hub_a', false);
 reset role; set role contentpilot_cp06_engine;
-select pg_temp.denied(format('select public.pin_source_rss_image(%L,%L,%L,2,null)', :'ws', :'hub_a', :'st1'), 'CP601', 'HUB Off blocks a new pin');
+select pg_temp.denied(format('select cp06_test.pin_source_rss_image(%L,%L,%L,2,null)', :'ws', :'hub_a', :'st1'), 'CP601', 'HUB Off blocks a new pin');
 select pg_temp.check_mode((public.get_source_rss_image(:'ws', :'hub_a', 'c0800000-0000-0000-0000-0000000000a1'))->>'revision' = '1', 'HUB Off still allows the read');
 reset role;
