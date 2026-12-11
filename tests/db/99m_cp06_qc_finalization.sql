@@ -162,6 +162,9 @@ select pg_temp.check_mode((public.reserve_generation_budget(:'ws', :'hub_a', :'b
 select pg_temp.denied(format('select public.record_differentiation_round(%L,%L,%L,1,%L,''[]''::jsonb)', :'ws', :'hub_a', :'sel', :'h1'), 'CP620', 'round refused while a batch is reserved but not yet sent (cv_batch_state status reserved)');
 select pg_temp.check_mode(public.claim_batch_for_send(:'ws', :'hub_a', :'b_a1', :'tok_b'), 'b_a1 claimed');
 select pg_temp.check_mode((public.record_generation_result(:'ws', :'hub_a', :'b_a1', :'tok_b', 800, pg_temp.sha('resp-e1'), '{"kind":"mapped","items":[]}'::jsonb) ->> 'revisions') = '0', 'b_a1 settled: missing output, no revision');
+-- retry-eligible item_invalid/incomplete channels are NOT terminal any more (99p): the engine explicitly stops retrying here, which terminalises them
+select pg_temp.denied(format('select public.record_differentiation_round(%L,%L,%L,1,%L,''[]''::jsonb)', :'ws', :'hub_a', :'sel', :'h1'), 'CP620', 'item_invalid/incomplete with retry headroom block the round (no premature differentiation)');
+select pg_temp.check_mode(public.finalize_exhausted_channels(:'ws', :'hub_a', :'sel', true) >= 1, 'engine abandons the retry: retryable item_invalid/incomplete become skipped/budget_exhausted');
 reset role;
 -- C. differentiation round: stale hash, coverage, image gate, nothing written on refusal -----------------------------------------------
 select jsonb_build_array(jsonb_build_object('channel_id', :'ch1', 'result', 'pass'), jsonb_build_object('channel_id', :'ch2', 'result', 'fail'))::text as v_ok \gset
