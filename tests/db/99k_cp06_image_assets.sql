@@ -159,3 +159,37 @@ select pg_temp.denied(format('select public.get_image_blob(%L,%L,%L)', :'ws', :'
 select pg_temp.check_mode((select count(*) from public.cv_image_assets) = 0 and (select count(*) from public.cv_variant_asset_bindings) = 0, 'outsider sees nothing (RLS)');
 reset role;
 select pg_temp.check_mode(not has_table_privilege('anon', 'public.cv_image_assets', 'select') and not has_table_privilege('service_role', 'public.cv_image_derivatives', 'select'), 'anon/service_role have no table privileges');
+-- E. atomic store + record (step 3d): bytes and row commit together; a predictable conflict leaves NO orphan blob -------------------
+select count(*) as blobs0 from public.cv_image_blobs \gset
+set role contentpilot_cp06_engine;
+select public.create_canonical_story(:'ws', :'hub_a', 'img-story-3', 'event-v4', true, null, 'https://example.test/3', 'Eps thang Zeta', 's', pg_temp.sha('s3')) as st3 \gset
+select (j->>'asset_id') as asset3, j->>'sha256' as e_sha from (select public.store_and_record_story_image(:'ws', :'hub_a', :'st3', 'rss', 'https://img.example.test/e.png', now(), '{"basis":"publisher_feed"}', '{}', pg_temp.png(800, 600, 'img-e'), 'ipl-1.0') j) x \gset
+select pg_temp.check_mode(public.store_and_record_story_image(:'ws', :'hub_a', :'st3', 'rss', 'https://img.example.test/e.png', now(), '{}', '{}', pg_temp.png(800, 600, 'img-e'), 'ipl-1.0')->>'asset_id' = :'asset3', 'atomic original: replay = same asset id');
+select pg_temp.denied(format('select public.store_and_record_story_image(%L,%L,%L,''rss'',''https://img.example.test/f.png'',now(),''{}'',''{}'',pg_temp.png(800,600,''img-f''),''ipl-1.0'')', :'ws', :'hub_a', :'st3'),
+  'CP602', 'atomic original: a second, different original for the story = conflict');
+select pg_temp.denied(format('select public.store_and_record_story_image(%L,%L,%L,''rss'',''https://img.example.test/e.png'',now(),''{}'',''{}'',pg_temp.png(800,600,''img-e''),''ipl-1.0'')', :'ws', :'hub_a', :'st2'),
+  'CP602', 'atomic original: same bytes for another story = cross-story reuse refused');
+select pg_temp.denied(format('select public.store_and_record_story_image(%L,%L,%L,''rss'',''https://img.example.test/g.png'',now(),''{}'',''{}'',pg_temp.png(800,600,''img-g''),''ipl-1.0'')', :'ws', :'hub_a', gen_random_uuid()),
+  'CP404', 'atomic original: unknown story');
+select pg_temp.denied(format('select public.store_and_record_story_image(%L,%L,%L,''search'',''https://img.example.test/h.png'',now(),''{}'',''{}'',pg_temp.png(800,600,''img-h''),''ipl-1.0'')', :'ws', :'hub_a', :'st1'),
+  'CP602', 'atomic original: story with an original already refuses another source kind/bytes');
+select (j->>'sha256') as ed_sha, j->>'derivative_id' as der3 from (select public.store_and_record_image_derivative(:'ws', :'hub_a', :'st3', :'asset3', 'telegram_photo', pg_temp.sha('dk-e'), pg_temp.jpg(800, 600, 'd-e')) j) x \gset
+select pg_temp.check_mode(public.store_and_record_image_derivative(:'ws', :'hub_a', :'st3', :'asset3', 'telegram_photo', pg_temp.sha('dk-e'), pg_temp.jpg(800, 600, 'd-e'))->>'derivative_id' = :'der3', 'atomic derivative: replay = same derivative id (shared)');
+select pg_temp.denied(format('select public.store_and_record_image_derivative(%L,%L,%L,%L,''telegram_photo'',%L,pg_temp.jpg(800,600,''d-other''))', :'ws', :'hub_a', :'st3', :'asset3', pg_temp.sha('dk-e')),
+  'CP602', 'atomic derivative: same (asset, spec) with different bytes = conflict');
+select pg_temp.denied(format('select public.store_and_record_image_derivative(%L,%L,%L,%L,''telegram_photo'',%L,pg_temp.jpg(800,600,''d-x''))', :'ws', :'hub_a', :'st2', :'asset3', pg_temp.sha('dk-x')),
+  'CP404', 'atomic derivative: asset of another story is not found in this story scope');
+select pg_temp.denied(format('select public.store_and_record_image_derivative(%L,%L,%L,%L,''facebook_post'',%L,pg_temp.png(800,600,''e''))', :'ws', :'hub_a', :'st3', :'asset3', pg_temp.sha('dk-e2')),
+  '23514', 'atomic derivative: a non-JPEG derivative is refused');
+select pg_temp.denied(format('select public.store_and_record_image_derivative(%L,%L,%L,%L,''facebook_post'',%L,pg_temp.png(800,600,''img-e''))', :'ws', :'hub_a', :'st3', :'asset3', pg_temp.sha('dk-e3')),
+  'CP602', 'atomic derivative: bytes identical to the original are refused (blob kind conflict)');
+select pg_temp.denied(format('select public.store_and_record_story_image(%L,%L,%L,''rss'',''https://img.example.test/e.png'',now(),''{}'',''{}'',pg_temp.png(800,600,''img-e''),''ipl-1.0'')', :'ws', :'hub_b', :'st3'),
+  'CP601', 'atomic original: HUB Off / wrong HUB refused');
+reset role;
+select pg_temp.check_mode((select count(*) from public.cv_image_blobs) = :'blobs0'::int + 2, 'only the two successful atomic calls created blobs (original + derivative); every refused call left no orphan blob');
+set role authenticated;
+select pg_temp.denied(format('select public.store_and_record_story_image(%L,%L,%L,''rss'',''https://img.example.test/e.png'',now(),''{}'',''{}'',pg_temp.png(800,600,''img-e''),''ipl-1.0'')', :'ws', :'hub_a', :'st3'), '42501', 'API roles cannot call the atomic original RPC');
+select pg_temp.denied(format('select public.store_and_record_image_derivative(%L,%L,%L,%L,''telegram_photo'',%L,pg_temp.jpg(800,600,''d-e''))', :'ws', :'hub_a', :'st3', :'asset3', pg_temp.sha('dk-e')), '42501', 'API roles cannot call the atomic derivative RPC');
+reset role;
+select pg_temp.check_mode(not has_function_privilege('service_role', 'public.store_and_record_story_image(uuid,uuid,uuid,text,text,timestamptz,jsonb,jsonb,bytea,text)', 'execute')
+  and not has_function_privilege('anon', 'public.store_and_record_image_derivative(uuid,uuid,uuid,uuid,text,text,bytea)', 'execute'), 'service_role/anon cannot execute the atomic RPCs');

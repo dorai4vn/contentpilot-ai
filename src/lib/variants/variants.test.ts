@@ -215,8 +215,8 @@ describe("humanizer guidance, budget, derivation, boundaries", () => {
     expect(src).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|process\.env|service_role|createClient|openai/i);
     // and nothing outside variants imports variants (no worker/entrypoint wiring in CP06)
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? (x.name === "variants" ? [] : walk(join(d, x.name))) : x.name.match(/\.tsx?$/) ? [join(d, x.name)] : []));
-    // the only allowed importer is the isolated image processor (variant-images/process.ts: reads the pure derive spec; no entrypoint)
-    const users = walk(resolve(dir, "../..")).filter((f) => !/variant-images[\\/]process(\.test)?\.ts$/.test(f)).filter((f) => /from\s+"(@\/lib\/variants|(\.\.\/)+variants)/.test(readFileSync(f, "utf8")));
+    // the only allowed importer is the isolated image processor (variant-images/process.ts + acquire.ts: pure specs / helpers, no entrypoint)
+    const users = walk(resolve(dir, "../..")).filter((f) => !/variant-images[\\/](process|acquire)(\.test)?\.ts$/.test(f)).filter((f) => /from\s+"(@\/lib\/variants|(\.\.\/)+variants)/.test(readFileSync(f, "utf8")));
     expect(users).toEqual([]);
     expect(existsSync(resolve(dir, "../../app/api/variants"))).toBe(false);
   });

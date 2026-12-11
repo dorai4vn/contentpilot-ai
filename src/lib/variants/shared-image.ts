@@ -62,7 +62,7 @@ export function candidateRelevant(c: SearchCandidate, i: Pick<StoryImageInput, "
   return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= MAX_DAYS * 86_400_000;
 }
 
-const inAllowlist = (host: string, allow: readonly string[]) => allow.some((a) => a && (host === a || host.endsWith(`.${a}`)));
+export const inAllowlist = (host: string, allow: readonly string[]) => allow.some((a) => a && (host === a || host.endsWith(`.${a}`)));
 
 export type SharedImageDeps = {
   acquire: Acquire; acquisition?: AcquisitionOptions; search?: SearchProvider;

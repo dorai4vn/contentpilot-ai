@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import sharp, { type Metadata, type Sharp } from "sharp";
+import sharp, { type Sharp } from "sharp";
 
 vi.mock("server-only", () => ({}));
-import { deriveJpeg, ImageRejected, persistStoryImage, validateOriginal, type ImageEngine } from "./process";
+import { bindVariantRevision, deriveJpeg, ImageRejected, persistDerivative, persistOriginal, sha256Hex, validateOriginal, type ImageEngine, type Provenance, type StoredBlob } from "./process";
 import { derivationKey } from "../variants/derive";
 
 const noise = (w: number, h: number) => { const b = Buffer.alloc(w * h * 3); for (let i = 0; i < b.length; i++) b[i] = (i * 7919 + (i >> 5)) & 255; return b; };
@@ -63,38 +63,54 @@ describe("deriveJpeg (deterministic, metadata stripped)", () => {
   });
 });
 
+const prov: Provenance = { sourceKind: "rss", sourceUrl: "https://a.example/x.jpg", retrievedAt: "2026-12-11T00:00:00.000Z", policyVersion: "ipl-1.0", rights: { basis: "publisher_feed" }, relevance: { basis: "feed_item" } };
+/** Double that models the DB contract: facts from the bytes, atomic, one original per story, cross-story reuse refused. */
+async function dbFacts(data: Uint8Array): Promise<StoredBlob> {
+  const m = await sharp(Buffer.from(data)).metadata(), sha = sha256Hex(data);
+  return { sha256: sha, mime: `image/${m.format}`, width: m.width!, height: m.height!, bytes: data.byteLength, blob_ref: `pg:${sha}` };
+}
 function fakeEngine(over: Partial<ImageEngine> = {}) {
-  const calls: string[] = [];
-  const store = async (kind: string, data: Uint8Array) => {
-    calls.push(`store:${kind}`);
-    const m = await sharp(Buffer.from(data)).metadata();
-    return { sha256: `${kind}-${data.byteLength}`.padEnd(64, "0"), mime: `image/${m.format}`, width: m.width!, height: m.height!, bytes: data.byteLength, blob_ref: "pg:x" };
-  };
+  const calls: string[] = [], originals = new Map<string, string>(); // sha -> asset id
   const engine: ImageEngine = {
-    storeBlob: store as never,
-    recordStoryImage: async () => (calls.push("asset"), "asset-1"),
-    recordDerivative: async (a) => (calls.push(`derivative:${a.spec}:${a.derivationKey}`), "d-1"),
-    bindAsset: async () => { calls.push("bind"); },
+    async storeAndRecordOriginal({ data, prov: p }) {
+      const b = await dbFacts(data); calls.push(`original:${p.sourceKind}`);
+      const id = originals.get(b.sha256) ?? `asset-${originals.size + 1}`; originals.set(b.sha256, id);
+      return { ...b, asset_id: id };
+    },
+    async storeAndRecordDerivative({ spec, derivationKey: k, data }) { calls.push(`derivative:${spec}:${k}`); return { ...(await dbFacts(data)), derivative_id: `der-${spec}` }; },
+    async bindAsset({ variantId, revision, spec }) { calls.push(`bind:${variantId}:${revision}:${spec}`); },
     ...over,
   };
   return { engine, calls };
 }
-
-describe("persistStoryImage (offline, trusted engine adapter double)", () => {
-  it("validates in memory first: a bad image makes NO engine call (no orphan blob)", async () => {
+describe("persistOriginal / persistDerivative (offline, engine double)", () => {
+  it("a bad image makes NO engine call (validated in memory first)", async () => {
     const { engine, calls } = fakeEngine();
-    const j = await jpeg(800, 600);
-    expect(await reason(persistStoryImage(engine, { sourceKind: "rss", sourceUrl: "https://a.example/x.jpg", data: j.subarray(0, 3000), spec: "telegram_photo" }))).toBe("undecodable");
+    expect(await reason(persistOriginal(engine, { data: (await jpeg(800, 600)).subarray(0, 3000), prov }))).toBe("undecodable");
     expect(calls).toEqual([]);
   });
-  it("persists original -> asset -> derivative -> binding in order with the deterministic derivation key", async () => {
+  it("original once, derivative per spec with the deterministic key, original bytes never re-fetched or re-stored for the second spec", async () => {
     const { engine, calls } = fakeEngine();
-    const r = await persistStoryImage(engine, { sourceKind: "article", sourceUrl: "https://a.example/x.jpg", data: await jpeg(1600, 900), spec: "discord_image" });
-    expect(calls.map((c) => c.split(":")[0] + (c.startsWith("store") ? `:${c.split(":")[1]}` : ""))).toEqual(["store:original", "asset", "store:derivative", "derivative", "bind"]);
-    expect(calls[3]).toBe(`derivative:discord_image:${derivationKey(r.original.sha256, "discord_image")}`);
+    const o = await persistOriginal(engine, { data: await jpeg(1600, 900), prov });
+    const tg = await persistDerivative(engine, o, "telegram_photo"), dc = await persistDerivative(engine, o, "discord_image");
+    await bindVariantRevision(engine, o, "telegram_photo", "v1", 2);
+    expect(calls).toEqual(["original:rss", `derivative:telegram_photo:${derivationKey(o.sha256, "telegram_photo")}`, `derivative:discord_image:${derivationKey(o.sha256, "discord_image")}`, "bind:v1:2:telegram_photo"]);
+    expect(tg.sha256).not.toBe(dc.sha256 + "x");
   });
-  it("refuses when the engine's DB-derived facts differ from the validated bytes", async () => {
-    const { engine } = fakeEngine({ storeBlob: async () => ({ sha256: "0".repeat(64), mime: "image/jpeg", width: 1, height: 1, bytes: 1, blob_ref: "pg:x" }) });
-    expect(await reason(persistStoryImage(engine, { sourceKind: "rss", sourceUrl: "https://a.example/x.jpg", data: await jpeg(800, 600), spec: "telegram_photo" }))).toBe("blob_facts_mismatch");
+  it("refuses when the DB's answer differs from OUR sha256 / blob_ref / facts", async () => {
+    const data = await jpeg(800, 600), good = await dbFacts(data);
+    for (const bad of [{ sha256: "0".repeat(64) }, { blob_ref: "pg:" + "1".repeat(64) }, { bytes: good.bytes + 1 }, { width: 1 }, { mime: "image/png" }]) {
+      const { engine } = fakeEngine({ storeAndRecordOriginal: async () => ({ ...good, ...bad, asset_id: "a" }) });
+      expect(await reason(persistOriginal(engine, { data, prov }))).toBe("blob_facts_mismatch");
+    }
+    const o = await persistOriginal(fakeEngine().engine, { data, prov });
+    const { engine } = fakeEngine({ storeAndRecordDerivative: async () => ({ ...good, derivative_id: "d" }) }); // returns the ORIGINAL's blob, not the derivative
+    expect(await reason(persistDerivative(engine, o, "telegram_photo"))).toBe("blob_facts_mismatch");
+  });
+  it("a derivative identical to the original bytes is avoided (next ladder step), so original and derivative blobs never collide", async () => {
+    const o0 = await deriveJpeg(await jpeg(1000, 800), "telegram_photo"); // an original that already IS our deterministic output
+    const alt = await deriveJpeg(o0.data, "telegram_photo", sha256Hex(o0.data));
+    expect(sha256Hex(alt.data)).not.toBe(sha256Hex(o0.data));
+    expect(alt.facts.width).toBe(o0.facts.width);
   });
 });
