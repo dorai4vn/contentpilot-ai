@@ -507,7 +507,7 @@ select pg_temp.assert(
   = array['add_sports_rss_source', 'approve_publish_request', 'archive_content_post', 'archive_hub', 'assign_channel_brand', 'attest_sports_image', 'begin_sports_scan', 'cancel_publish_request',
           'change_group_members', 'claim_social_deliveries', 'claim_sports_auto_publish', 'claim_sports_news_review_notices', 'create_channel', 'create_channel_group', 'create_content_profile',
           'create_content_profile_snapshot', 'create_hub', 'create_variant_selection', 'deactivate_variant_revision', 'finish_social_delivery', 'finish_sports_auto_publish', 'finish_sports_news_review_notice',
-          'finish_sports_scan', 'get_budget_status', 'get_channel_profile_ancestors', 'get_publish_request_image_gates', 'get_sports_auto_publish_window', 'get_sports_automation_mode',
+          'finish_sports_scan', 'get_budget_status', 'get_channel_profile_ancestors', 'get_image_blob', 'get_publish_request_image_gates', 'get_sports_auto_publish_window', 'get_sports_automation_mode',
           'get_sports_automation_monitor', 'get_sports_delivery_route', 'get_sports_publication_analytics', 'grant_hub_member', 'has_hub_access', 'has_workspace_role', 'hub_access_role', 'is_workspace_member',
           'list_sports_automation_events', 'list_sports_rss_sources', 'list_workspace_member_identities', 'next_credential_version', 'purge_sports_automation_history', 'read_channel_credential_ciphertext',
           'read_route_channel_credential', 'read_sports_auto_publish_control', 'reconcile_generation_reservation', 'record_channel_health', 'record_sports_image_skip', 'record_sports_news',
