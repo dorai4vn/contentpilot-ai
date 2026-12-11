@@ -504,7 +504,7 @@ select pg_temp.assert(
      from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.prosecdef
       and has_function_privilege('authenticated', p.oid, 'EXECUTE'))
-  = array['add_sports_rss_source', 'approve_publish_request', 'archive_content_post', 'archive_hub', 'assign_channel_brand', 'attest_sports_image', 'begin_sports_scan', 'cancel_publish_request',
+  = array['activate_variant_revision', 'add_sports_rss_source', 'approve_publish_request', 'archive_content_post', 'archive_hub', 'assign_channel_brand', 'attest_sports_image', 'begin_sports_scan', 'cancel_publish_request',
           'change_group_members', 'claim_social_deliveries', 'claim_sports_auto_publish', 'claim_sports_news_review_notices', 'create_channel', 'create_channel_group', 'create_content_profile',
           'create_content_profile_snapshot', 'create_hub', 'create_variant_selection', 'deactivate_variant_revision', 'finish_social_delivery', 'finish_sports_auto_publish', 'finish_sports_news_review_notice',
           'finish_sports_scan', 'get_budget_status', 'get_channel_profile_ancestors', 'get_image_blob', 'get_publish_request_image_gates', 'get_sports_auto_publish_window', 'get_sports_automation_mode',
