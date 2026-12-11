@@ -25,7 +25,7 @@ export async function acquireStoryOriginal(i: StoryImageInput, deps: AcquireDeps
   let budget = deps.maxFetches ?? 8;
   let transient = false; // a network error / 5xx / 408 / 429 / exhausted budget happened: "no image" is then NOT confirmed (must not become a durable skip)
   /** One bounded GET with host-policy-checked manual redirects; never throws. */
-  const get = async (url: string, allow: readonly string[], kind: "image" | "html"): Promise<Uint8Array | null> => {
+  const get = async (url: string, allow: readonly string[], kind: "image" | "html"): Promise<{ data: Uint8Array; url: string } | null> => {
     let cur = url;
     for (let hop = 0; hop <= MAX_HOPS; hop++) {
       if (budget-- <= 0) { transient = true; return null; }
@@ -38,15 +38,15 @@ export async function acquireStoryOriginal(i: StoryImageInput, deps: AcquireDeps
         const ct = (res.headers.get("content-type") ?? "").toLowerCase();
         if (res.status >= 500 || res.status === 408 || res.status === 429) transient = true;
         if (!res.ok || !(kind === "image" ? ct.startsWith("image/") : ct.startsWith("text/html"))) return null;
-        return new Uint8Array(await res.arrayBuffer());
+        return { data: new Uint8Array(await res.arrayBuffer()), url: u.href }; // url = FINAL (post-redirect) address, already host-policy checked
       } catch { transient = true; return null; }
     }
     return null;
   };
   const tryImage = async (url: string, allow: readonly string[]) => {
-    const data = await get(url, allow, "image");
-    if (!data) return null;
-    try { return { data, facts: await validateOriginal(data) }; } catch { return null; } // corrupt / truncated / oversize / bomb: next candidate
+    const got = await get(url, allow, "image");
+    if (!got) return null;
+    try { return { data: got.data, url: got.url, facts: await validateOriginal(got.data) }; } catch { return null; } // corrupt / truncated / oversize / bomb: next candidate
   };
   const done = (stage: AcquiredOriginal["stage"], url: string, r: { data: Uint8Array; facts: ImageFacts }, rights: Record<string, unknown>, relevance: Record<string, unknown>): AcquireResult =>
     ({ ok: true, stage, data: r.data, facts: r.facts, prov: { sourceKind: stage, sourceUrl: url, retrievedAt: new Date(now()).toISOString(), policyVersion, rights, relevance } });
@@ -55,15 +55,15 @@ export async function acquireStoryOriginal(i: StoryImageInput, deps: AcquireDeps
   // 1. RSS image
   if (i.item.imageUrl) {
     const r = await tryImage(i.item.imageUrl, allow);
-    if (r) return done("rss", i.item.imageUrl, r, { basis: "publisher_feed", itemUrl: i.item.url }, { basis: "feed_item", itemUrl: i.item.url });
+    if (r) return done("rss", r.url, r, { basis: "publisher_feed", itemUrl: i.item.url }, { basis: "feed_item", itemUrl: i.item.url });
   }
   // 2. original article image (also when the item had no RSS image)
   const html = await get(i.item.url, allow, "html");
   if (html) {
-    const found = discoverCandidates(new TextDecoder().decode(html), new URL(i.item.url)).slice(0, MAX_ARTICLE_CANDIDATES);
+    const found = discoverCandidates(new TextDecoder().decode(html.data), new URL(html.url)).slice(0, MAX_ARTICLE_CANDIDATES);
     for (const c of found) {
       const r = await tryImage(c.url, allow);
-      if (r) return done("article", c.url, r, { basis: "publisher_feed", articleUrl: i.item.url, method: c.method }, { basis: "original_article", articleUrl: i.item.url });
+      if (r) return done("article", r.url, r, { basis: "publisher_feed", articleUrl: i.item.url, method: c.method }, { basis: "original_article", articleUrl: i.item.url });
     }
   }
   return { ok: false, reason: transient ? "transient_error" : "no_valid_image" };

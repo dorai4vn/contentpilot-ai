@@ -61,3 +61,7 @@ export async function runDifferentiationRound(a: { rpc: Rpc; workspaceId: string
 /** No valid RSS/article image: durable skipped:no_image (engine RPC). No publish handoff exists on this path. */
 export const recordNoImage = (rpc: Rpc, workspaceId: string, hubId: string, selectionId: string, channelId: string) =>
   rpc("record_no_image", { p_workspace_id: workspaceId, p_hub_id: hubId, p_selection_id: selectionId, p_channel_id: channelId });
+
+/** Write-once pin of the feed item's RSS image URL (or null = no image) to an immutable source revision; a different value later is a CP602 conflict. */
+export const pinSourceRssImage = (rpc: Rpc, workspaceId: string, hubId: string, storyId: string, revision: number, rssImageUrl: string | null) =>
+  rpc("pin_source_rss_image", { p_workspace_id: workspaceId, p_hub_id: hubId, p_story_id: storyId, p_revision: revision, p_rss_image_url: rssImageUrl });

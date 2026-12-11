@@ -18,8 +18,8 @@ import { bindVariantRevision, createRpcImageEngine, persistDerivative, persistOr
  *    `transient_error` => NOTHING is written and the run reports `transient` (retry later), never a durable skip. A channel that already has an exact-revision
  *    binding is never skipped (the DB refuses too).
  *  - A differentiation round runs only when no channel still waits for generation, over the DB-pinned set with DB-pinned profiles (never a caller profile).
- * Known gap (tracked): the RSS image URL is not stored on cv_source_revisions, so `rssImageUrl` is supplied by the trusted caller from the feed item (it is
- * still host-policy checked and fully decoded by acquireStoryOriginal); without it only the original article is searched for an image.
+ * The RSS image URL is read from the DB (get_source_rss_image: write-once pin on the selection's latest source revision, set by pin_source_rss_image at
+ * ingestion); there is no caller-supplied URL. It is still host-policy checked and fully decoded by acquireStoryOriginal. Not pinned / NULL => article only.
  */
 const uuid = z.string().uuid();
 const inputsSchema = z.object({
@@ -31,6 +31,7 @@ const inputsSchema = z.object({
     variant_id: uuid.nullable(), revision: z.number().int().nullable(), bound: z.boolean(),
   })),
 });
+const rssPinSchema = z.object({ revision: z.number().int().nullable(), pinned: z.boolean(), rss_image_url: z.string().nullable() });
 const profilesSchema = z.array(z.object({
   snapshot_id: uuid, platform: z.enum(["telegram", "discord", "facebook"]),
   layers: z.array(z.object({ scope: z.enum(["hub", "platform", "brand", "channel"]), profile_id: uuid, revision: z.number().int(), rules_hash: z.string(), rules: z.unknown() })),
@@ -43,7 +44,7 @@ export type CompletionResult =
 
 export async function runImageCompletion(a: {
   rpc: Rpc; workspaceId: string; hubId: string; selectionId: string; round: number;
-  acquire: (i: StoryImageInput) => Promise<AcquireResult>; rssImageUrl?: string;
+  acquire: (i: StoryImageInput) => Promise<AcquireResult>;
 }): Promise<CompletionResult> {
   const { rpc, workspaceId: ws, hubId: hub, selectionId: sel } = a;
   const parsed = inputsSchema.safeParse(await rpc("get_image_completion_inputs", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
@@ -62,7 +63,10 @@ export async function runImageCompletion(a: {
     let original: PersistedOriginal | null = null;
     let assetId = inp.asset?.asset_id ?? null, originalSha = inp.asset?.sha256 ?? null;
     if (!assetId) {
-      const r = await a.acquire({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(a.rssImageUrl ? { imageUrl: a.rssImageUrl } : {}) } });
+      const pin = rssPinSchema.parse(await rpc("get_source_rss_image", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
+      if (pin.revision !== inp.source.revision) throw new Error("rss_pin_wrong_revision"); // both reads must describe the same pinned source revision
+      const rssImageUrl = pin.rss_image_url;
+      const r = await a.acquire({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } });
       fetched = true;
       if (!r.ok && r.reason === "transient_error") return { status: "transient", reason: "acquisition_transient" };
       if (r.ok) { original = await persistOriginal(engine, { data: r.data, prov: r.prov }); assetId = original.assetId; originalSha = original.sha256; }

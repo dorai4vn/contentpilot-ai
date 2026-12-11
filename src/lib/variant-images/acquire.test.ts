@@ -51,6 +51,13 @@ describe("acquireStoryOriginal", () => {
     const n2 = net({}); const r = await acquireStoryOriginal({ ...story, item: { ...item, imageUrl: "http://cdn.example/a.png" } }, base(n2.fetchImpl));
     expect(r.ok).toBe(false); expect(n2.seen.every((u) => u.startsWith("https://news.example"))).toBe(true);
   });
+  it("provenance records the FINAL post-redirect URL; relative article candidates resolve against the final article URL", async () => {
+    const n = net({ "https://cdn.example/rss.png": { status: 301, location: "/final.png" }, "https://cdn.example/final.png": { body: await png() } });
+    expect(await acquireStoryOriginal(story, base(n.fetchImpl))).toMatchObject({ ok: true, prov: { sourceKind: "rss", sourceUrl: "https://cdn.example/final.png" } });
+    const n2 = net({ "https://cdn.example/rss.png": { status: 404 }, "https://news.example/a1": { status: 302, location: "https://news.example/2026/final-article" },
+      "https://news.example/2026/final-article": { type: "text/html", body: html("img/og.png") }, "https://news.example/2026/img/og.png": { body: await png() } });
+    expect(await acquireStoryOriginal(story, base(n2.fetchImpl))).toMatchObject({ ok: true, stage: "article", prov: { sourceUrl: "https://news.example/2026/img/og.png", relevance: { articleUrl: "https://news.example/a1" } } });
+  });
   it("neither RSS nor article valid -> no_valid_image; only configured hosts were requested, nothing else (no search)", async () => {
     const n = net({ "https://cdn.example/rss.png": { status: 404, type: "text/html", body: "gone" }, "https://news.example/a1": { type: "text/html", body: "<html></html>" } });
     const r = await acquireStoryOriginal(story, base(n.fetchImpl));

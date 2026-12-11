@@ -15,7 +15,7 @@ type Ch = { channel_id: string; platform: string; outcome: string; reason_code: 
 const ch = (o: Partial<Ch> & { channel_id: string; platform: string }): Ch => ({ outcome: "qc_text_pass", reason_code: null, variant_id: o.channel_id === C1 ? V1 : V2, revision: 1, bound: false, ...o });
 const TEXT: Record<string, string> = { [C1]: "FC Alpha thắng Beta United 2-1 tối qua.", [C2]: "Alpha giành chiến thắng sát nút trước Beta United." };
 
-type State = { asset: { asset_id: string; sha256: string; derivatives: { spec_key: string; derivation_key: string; sha256: string }[] } | null; channels: Ch[]; blob?: Buffer; sourceUrl?: string };
+type State = { asset: { asset_id: string; sha256: string; derivatives: { spec_key: string; derivation_key: string; sha256: string }[] } | null; channels: Ch[]; blob?: Buffer; sourceUrl?: string; rss?: string | null; rssRevision?: number };
 function world(st: State) {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const rpc = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
@@ -26,6 +26,7 @@ function world(st: State) {
     };
     switch (name) {
       case "get_image_completion_inputs": return { selection_id: SEL, story_id: STORY, source: { revision: 1, source_url: st.sourceUrl ?? "https://news.example/a1", title: "Alpha thắng Beta" }, asset: st.asset, channels: st.channels };
+      case "get_source_rss_image": return { revision: st.rssRevision ?? 1, pinned: st.rss !== undefined, rss_image_url: st.rss ?? null };
       case "store_and_record_story_image": { const r = await store({ asset_id: ASSET }); st.asset = { asset_id: ASSET, sha256: r.sha256, derivatives: [] }; st.blob = Buffer.from(String(args.p_data).slice(2), "hex"); return r; }
       case "store_and_record_image_derivative": return store({ derivative_id: U(99) });
       case "bind_variant_asset": { const c = st.channels.find((x) => x.variant_id === args.p_variant_id)!; c.bound = true; return null; }
@@ -45,7 +46,7 @@ function world(st: State) {
 }
 const acquireOk = async (): Promise<AcquireResult> => ({ ok: true, stage: "rss", data: await img(), facts: { mime: "image/png", width: 900, height: 700, bytes: 1 }, prov: { sourceKind: "rss", sourceUrl: "https://cdn.example/a.png", retrievedAt: new Date(0).toISOString(), policyVersion: "ipl-1.0", rights: { basis: "publisher_feed" }, relevance: { basis: "feed_item" } } });
 const two = () => [ch({ channel_id: C1, platform: "telegram" }), ch({ channel_id: C2, platform: "facebook" })];
-const base = (w: ReturnType<typeof world>, acquire: () => Promise<AcquireResult>) => ({ rpc: w.rpc, workspaceId: WS, hubId: HUB, selectionId: SEL, round: 1, acquire });
+const base = (w: ReturnType<typeof world>, acquire: (i: { item: { imageUrl?: string } }) => Promise<AcquireResult>) => ({ rpc: w.rpc, workspaceId: WS, hubId: HUB, selectionId: SEL, round: 1, acquire });
 
 describe("runImageCompletion", () => {
   it("no asset: one acquisition, one original, one derivative per platform spec, exact-revision bindings, then the pinned differentiation round", async () => {
@@ -90,7 +91,7 @@ describe("runImageCompletion", () => {
     const w = world({ asset: null, channels: two() });
     const r = await runImageCompletion(base(w, async () => ({ ok: false, reason: "transient_error" })));
     expect(r).toEqual({ status: "transient", reason: "acquisition_transient" });
-    expect(w.names()).toEqual(["get_image_completion_inputs"]);
+    expect(w.names()).toEqual(["get_image_completion_inputs", "get_source_rss_image"]); // reads only
   });
   it("an outstanding generation (candidate outcome) defers everything; already-bound channels are never skipped", async () => {
     const w = world({ asset: null, channels: [ch({ channel_id: C1, platform: "telegram" }), ch({ channel_id: C2, platform: "facebook", outcome: "candidate", variant_id: null, revision: null })] });
@@ -106,6 +107,22 @@ describe("runImageCompletion", () => {
     const rpc = async (n: string, a: Record<string, unknown>) => (n === "get_selection_profiles" ? [] : w.rpc(n, a));
     await expect(runImageCompletion({ ...base(w, acquireOk), rpc })).rejects.toThrow("profile_not_pinned");
     await expect(runImageCompletion({ ...base(w, acquireOk), rpc: async () => ({ junk: true }) })).rejects.toThrow("inputs_malformed");
+  });
+  it("RSS URL comes only from the DB pin of the selection's source revision (no caller URL); unpinned/NULL => article only; wrong revision refused", async () => {
+    const seen: (string | undefined)[] = [];
+    const spy = async (i: { item: { imageUrl?: string } }) => { seen.push(i.item.imageUrl); return acquireOk(); };
+    await runImageCompletion(base(world({ asset: null, channels: two(), rss: "https://cdn.example/pinned.png" }), spy));
+    await runImageCompletion(base(world({ asset: null, channels: two(), rss: null }), spy));
+    await runImageCompletion(base(world({ asset: null, channels: two() }), spy)); // never pinned
+    expect(seen).toEqual(["https://cdn.example/pinned.png", undefined, undefined]);
+    const w = world({ asset: null, channels: two(), rss: "https://cdn.example/pinned.png", rssRevision: 2 });
+    await expect(runImageCompletion(base(w, acquireOk))).rejects.toThrow("rss_pin_wrong_revision");
+    expect(w.names()).not.toContain("store_and_record_story_image");
+  });
+  it("RSS pin is not read when an original already exists (cache reuse, no acquisition)", async () => {
+    const w = world({ asset: { asset_id: ASSET, sha256: sha256Hex(await img()), derivatives: [] }, channels: two(), blob: await img(), rss: "https://cdn.example/pinned.png" });
+    await runImageCompletion(base(w, acquireOk));
+    expect(w.names()).not.toContain("get_source_rss_image");
   });
   it("evaluateRound parity sanity: the fake set hash is the real TS hash", () => {
     expect(typeof evaluateRound([]).inputSetHash).toBe("string");
