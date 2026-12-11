@@ -62,6 +62,13 @@ begin
   return coalesce((
     select jsonb_agg(jsonb_build_object(
       'channel_id', sc.channel_id, 'snapshot_id', sc.snapshot_id, 'platform', sc.platform,
+      -- pinned CP05 layers of the frozen snapshot: the planner derives language from these, never from the caller
+      'layers', (select coalesce(jsonb_agg(jsonb_build_object('scope', l.scope, 'profile_id', l.pid, 'revision', l.rev, 'rules_hash', r.rules_hash, 'rules', r.rules) order by l.ord), '[]'::jsonb)
+                   from public.content_profile_snapshots ps
+                   cross join lateral (values (1, 'hub', ps.hub_profile_id, ps.hub_revision), (2, 'platform', ps.platform_profile_id, ps.platform_revision),
+                                              (3, 'brand', ps.brand_profile_id, ps.brand_revision), (4, 'channel', ps.channel_profile_id, ps.channel_revision)) l(ord, scope, pid, rev)
+                   join public.content_profile_revisions r on (r.workspace_id, r.hub_id, r.profile_id, r.revision) = (ps.workspace_id, ps.hub_id, l.pid, l.rev)
+                  where ps.id = sc.snapshot_id and l.pid is not null),
       'compat_key', (select b.compat_key from public.cv_batch_channels bc join public.cv_generation_batches b on b.id = bc.batch_id where (bc.selection_id, bc.channel_id, bc.attempt) = (sc.selection_id, sc.channel_id, 1)),
       'attempt', (select max(bc.attempt) from public.cv_batch_channels bc where (bc.selection_id, bc.channel_id) = (sc.selection_id, sc.channel_id)) + 1,
       'reason', case o.outcome when 'qc_fail' then 'regenerate' else 'retry' end,
