@@ -1,26 +1,24 @@
 import "server-only";
 import { discoverCandidates } from "../sports-news/image-acquisition";
-import { buildFallbackQuery, candidateRelevant, inAllowlist, type RightsVerifier, type SearchProvider, type StoryImageInput } from "../variants/shared-image";
+import { inAllowlist, type StoryImageInput } from "../variants/shared-image";
 import { validateOriginal, type ImageFacts, type Provenance } from "./process";
 
 /**
  * CP06 isolated acquisition of the ORIGINAL bytes (no live entrypoint; FN12 `acquireSourceImage` is NOT used because it returns re-processed bytes,
- * which must never be labelled "original"). Order: RSS image -> original article image -> (only if both yield nothing) provider-neutral search.
- *  - every candidate is fully decoded (validateOriginal) BEFORE success, so corrupt/oversize/blocked RSS falls through to the article, then to search;
+ * which must never be labelled "original"). Order: RSS image -> original article image. No search fallback (owner decision 2026-12-11); neither valid => no_valid_image.
+ *  - every candidate is fully decoded (validateOriginal) BEFORE success, so corrupt/oversize/blocked RSS falls through to the article;
  *  - `fetch` is ONE createPinnedFetch instance per acquisition (shared 90 s deadline, connect-time public-IP pinning, no redirects followed there);
  *    redirects are followed here by hand (<= 3 hops) and EVERY hop must stay inside the pre-approved host policy;
  *  - one shared candidate budget (`maxFetches`) covers page + image requests of all stages;
- *  - hosts come only from configuration (`allowedHosts`, `searchAllowedHosts`), never from candidates. Empty list = nothing is fetched (fail-closed).
- * Search stays DISABLED unless a provider, an allow-list and an independent page-level rights verifier are all injected (D-2 pending; no real adapter).
+ *  - hosts come only from configuration (`allowedHosts`), never from candidates. Empty list = nothing is fetched (fail-closed).
  */
 export type AcquireDeps = {
   fetch: typeof fetch; allowedHosts: readonly string[];
-  search?: SearchProvider; searchAllowedHosts?: readonly string[]; verifyRights?: RightsVerifier;
   maxFetches?: number; now?: () => number; policyVersion?: string;
 };
-export type AcquiredOriginal = { stage: "rss" | "article" | "search"; data: Uint8Array; facts: ImageFacts; prov: Provenance };
-export type AcquireResult = ({ ok: true } & AcquiredOriginal) | { ok: false; reason: "no_valid_image"; searched: boolean; query?: string };
-const MAX_HOPS = 3, MAX_ARTICLE_CANDIDATES = 4, MAX_SEARCH_CANDIDATES = 5;
+export type AcquiredOriginal = { stage: "rss" | "article"; data: Uint8Array; facts: ImageFacts; prov: Provenance };
+export type AcquireResult = ({ ok: true } & AcquiredOriginal) | { ok: false; reason: "no_valid_image" };
+const MAX_HOPS = 3, MAX_ARTICLE_CANDIDATES = 4;
 
 export async function acquireStoryOriginal(i: StoryImageInput, deps: AcquireDeps): Promise<AcquireResult> {
   const now = deps.now ?? Date.now, policyVersion = deps.policyVersion ?? "ipl-1.0";
@@ -66,23 +64,5 @@ export async function acquireStoryOriginal(i: StoryImageInput, deps: AcquireDeps
       if (r) return done("article", c.url, r, { basis: "publisher_feed", articleUrl: i.item.url, method: c.method }, { basis: "original_article", articleUrl: i.item.url });
     }
   }
-  // 3. search fallback: only now, and only when fully configured
-  const query = buildFallbackQuery(i), sAllow = deps.searchAllowedHosts ?? [];
-  if (!deps.search || sAllow.length === 0 || !deps.verifyRights) return { ok: false, reason: "no_valid_image", searched: false, query };
-  const cands = await deps.search.search(query, MAX_SEARCH_CANDIDATES).catch(() => []);
-  for (const c of cands.slice(0, MAX_SEARCH_CANDIDATES)) {
-    if (budget <= 0) break;
-    if (!candidateRelevant(c, i)) continue;
-    const rights = await deps.verifyRights(c).catch(() => null); // independent page-level evidence, never the provider's claim
-    if (!rights) continue;
-    let urls: string[] = [];
-    if (c.imageUrl) urls = [new URL(c.imageUrl, c.pageUrl).href];
-    else { const page = await get(c.pageUrl, sAllow, "html"); if (page) urls = discoverCandidates(new TextDecoder().decode(page), new URL(c.pageUrl)).slice(0, 2).map((x) => x.url); }
-    for (const url of urls) {
-      const r = await tryImage(url, sAllow);
-      if (r) return done("search", url, r, { basis: "verified_page", licence: rights.licence, pageUrl: rights.pageUrl, pageVerified: true },
-        { basis: "keyword_date_match", query, candidatePage: c.pageUrl, candidateTitle: c.title, publishedDate: c.publishedDate ?? null, eventDate: i.eventDate });
-    }
-  }
-  return { ok: false, reason: "no_valid_image", searched: true, query };
+  return { ok: false, reason: "no_valid_image" };
 }

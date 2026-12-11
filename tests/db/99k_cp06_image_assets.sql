@@ -73,7 +73,7 @@ select pg_temp.denied(format('select public.record_story_image(%L,%L,%L,''articl
   'CP602', 'same bytes already bound to another story = cross-story reuse refused');
 select j->>'sha256' as s_sha, (j->>'bytes')::int as s_len from (select public.store_image_blob(:'ws', :'hub_a', 'original', pg_temp.png(800, 600, 'img-s')) j) x \gset
 select pg_temp.denied(format('select public.record_story_image(%L,%L,%L,''search'',''https://img.example.test/s.png'',now(),''{}'',''{}'',%L,''image/png'',800,600,%s,%L,''ipl-1.0'')', :'ws', :'hub_a', :'st2', :'s_sha', :'s_len', 'pg:' || :'s_sha'),
-  '23514', 'search original without verified rights + relevance evidence is refused (fail-closed)');
+  '23514', 'search source kind is refused (owner decision 2026-12-11: no search fallback)');
 select pg_temp.denied(format('select public.record_story_image(%L,%L,%L,''rss'',''http://img.example.test/s.png'',now(),''{}'',''{}'',%L,''image/png'',800,600,%s,%L,''ipl-1.0'')', :'ws', :'hub_a', :'st2', :'s_sha', :'s_len', 'pg:' || :'s_sha'),
   '23514', 'non-HTTPS source URL is refused');
 select pg_temp.denied(format('select public.store_image_blob(%L,%L,''original'',pg_temp.png(800,600,''big'') || decode(repeat(''00'', 2000001), ''hex''))', :'ws', :'hub_a'),
@@ -95,9 +95,11 @@ select pg_temp.denied(format('select public.store_image_blob(%L,%L,''original'',
 select pg_temp.denied(format('select public.store_image_blob(%L,%L,''original'',pg_temp.png(800,600,''img-t''))', :'ws', :'hub_b'),
   'CP601', 'wrong HUB for the workspace data is refused before touching data');
 select j->>'sha256' as s2_sha, (j->>'bytes')::int as s2_len from (select public.store_image_blob(:'ws', :'hub_a', 'original', pg_temp.png(900, 700, 'img-s2')) j) x \gset
-select public.record_story_image(:'ws', :'hub_a', :'st2', 'search', 'https://club.example.test/p', now(), '{"licence":"CC-BY-4.0","pageVerified":true}', '{"entities":["Gamma","Delta"],"dateDelta":0}',
+select pg_temp.denied(format('select public.record_story_image(%L,%L,%L,''search'',''https://club.example.test/p'',now(),''{"licence":"CC-BY-4.0","pageVerified":true}'',''{"entities":["Gamma","Delta"],"dateDelta":0}'',%L,''image/png'',900,700,%s,%L,''ipl-1.0'')', :'ws', :'hub_a', :'st2', :'s2_sha', :'s2_len', 'pg:' || :'s2_sha'),
+  '23514', 'search original is refused even with verified-rights-shaped evidence');
+select public.record_story_image(:'ws', :'hub_a', :'st2', 'rss', 'https://img.example.test/s2.png', now(), '{"basis":"publisher_feed"}', '{"basis":"feed_item"}',
   :'s2_sha', 'image/png', 900, 700, :'s2_len', 'pg:' || :'s2_sha', 'ipl-1.0') as asset2 \gset
-select pg_temp.check_mode(true, 'search original with verified rights + relevance evidence is stored');
+select pg_temp.check_mode(true, 'rss original (publisher feed) is stored');
 
 -- B. derivatives ----------------------------------------------------------------------------------------------------------------
 select j->>'sha256' as d1_sha, (j->>'bytes')::int as d1_len from (select public.store_image_blob(:'ws', :'hub_a', 'derivative', pg_temp.jpg(800, 600, 'd-tg')) j) x \gset

@@ -2,11 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 vi.mock("server-only", () => ({}));
 import { acquireStoryOriginal, type AcquireDeps } from "./acquire";
-import type { SearchCandidate } from "../variants/shared-image";
 
 const png = (w = 800, h = 600, c = "#336699") => sharp({ create: { width: w, height: h, channels: 3, background: c } }).png().toBuffer();
 const item = { source: "s", url: "https://news.example/a1", title: "Alpha FC beat Beta United", summary: "Alpha FC beat Beta United 2-1 on Saturday", publishedAt: 0, imageUrl: "https://cdn.example/rss.png" };
-const story = { storyId: "s1", item, entities: ["Alpha FC", "Beta United"], eventDate: "2026-12-10" };
+const story = { storyId: "s1", item };
 type Route = { status?: number; type?: string; body?: Uint8Array | string; location?: string };
 function net(routes: Record<string, Route>) {
   const seen: string[] = [];
@@ -21,14 +20,13 @@ const base = (fetchImpl: typeof fetch, over: Partial<AcquireDeps> = {}): Acquire
 const html = (img: string) => `<html><head><meta property="og:image" content="${img}"></head><body></body></html>`;
 
 describe("acquireStoryOriginal", () => {
-  it("valid RSS image wins: actual original bytes, provenance, NO article fetch and NO search", async () => {
+  it("valid RSS image wins: actual original bytes, provenance, NO article fetch (no search exists)", async () => {
     const bytes = await png(); const n = net({ "https://cdn.example/rss.png": { body: bytes } });
-    const search = vi.fn(async () => []);
-    const r = await acquireStoryOriginal(story, base(n.fetchImpl, { search: { search }, searchAllowedHosts: ["x.example"], verifyRights: async () => ({ licence: "l", pageUrl: "https://x.example" }) }));
+    const r = await acquireStoryOriginal(story, base(n.fetchImpl));
     expect(r.ok && r.stage).toBe("rss");
     expect(r.ok && Buffer.from(r.data).equals(bytes)).toBe(true); // original bytes, not re-processed
     expect(r.ok && r.prov).toMatchObject({ sourceKind: "rss", sourceUrl: "https://cdn.example/rss.png", rights: { basis: "publisher_feed" } });
-    expect(n.seen).toEqual(["https://cdn.example/rss.png"]); expect(search).not.toHaveBeenCalled();
+    expect(n.seen).toEqual(["https://cdn.example/rss.png"]);
   });
   it("corrupt / truncated / tiny RSS image falls to the article image (not terminal)", async () => {
     const good = await png(900, 700, "#aa0000"), bad = (await png()).subarray(0, 60);
@@ -53,20 +51,11 @@ describe("acquireStoryOriginal", () => {
     const n2 = net({}); const r = await acquireStoryOriginal({ ...story, item: { ...item, imageUrl: "http://cdn.example/a.png" } }, base(n2.fetchImpl));
     expect(r.ok).toBe(false); expect(n2.seen.every((u) => u.startsWith("https://news.example"))).toBe(true);
   });
-  it("search is disabled by default and when anything is missing; enabled only after RSS+article fail, with independent rights + relevance + configured hosts", async () => {
-    const cand: SearchCandidate = { pageUrl: "https://club.example/p", imageUrl: "https://club.example/i.png", title: "Alpha FC v Beta United report", publishedDate: "2026-12-10" };
-    const n = net({ "https://club.example/i.png": { body: await png(1000, 700, "#00aa00") } });
-    const search = vi.fn(async () => [cand, { ...cand, title: "Gamma v Delta", imageUrl: "https://club.example/other.png" }]);
-    const off = await acquireStoryOriginal(story, base(n.fetchImpl, { search: { search } }));
-    expect(off).toMatchObject({ ok: false, searched: false }); expect(search).not.toHaveBeenCalled();
-    const noRights = await acquireStoryOriginal(story, base(n.fetchImpl, { search: { search }, searchAllowedHosts: ["club.example"], verifyRights: async () => null }));
-    expect(noRights).toMatchObject({ ok: false, searched: true });
-    const on = await acquireStoryOriginal(story, base(n.fetchImpl, { search: { search }, searchAllowedHosts: ["club.example"], verifyRights: async () => ({ licence: "CC-BY-4.0", pageUrl: cand.pageUrl }) }));
-    expect(on.ok && on.stage).toBe("search");
-    expect(on.ok && on.prov).toMatchObject({ rights: { licence: "CC-BY-4.0", pageVerified: true }, relevance: { basis: "keyword_date_match", eventDate: "2026-12-10" } });
-    expect(search).toHaveBeenLastCalledWith(expect.stringContaining("2026-12-10"), 5);
-    const wrongHost = await acquireStoryOriginal(story, base(n.fetchImpl, { search: { search }, searchAllowedHosts: ["other.example"], verifyRights: async () => ({ licence: "x", pageUrl: "https://x" }) }));
-    expect(wrongHost.ok).toBe(false);
+  it("neither RSS nor article valid -> no_valid_image; only configured hosts were requested, nothing else (no search)", async () => {
+    const n = net({ "https://news.example/a1": { type: "text/html", body: "<html></html>" } });
+    const r = await acquireStoryOriginal(story, base(n.fetchImpl));
+    expect(r).toEqual({ ok: false, reason: "no_valid_image" });
+    expect(n.seen.every((u) => u.startsWith("https://news.example") || u.startsWith("https://cdn.example"))).toBe(true);
   });
   it("shares one candidate budget across stages", async () => {
     const n = net({}); await acquireStoryOriginal(story, base(n.fetchImpl, { maxFetches: 1 }));

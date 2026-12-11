@@ -55,7 +55,7 @@ select :'hub' || ',' || :'s1' || ',' || :'s2';`).split("\n").pop()!.split(",");
       "https://cdn.example/rss.jpg": ["image/jpeg", good.subarray(0, 4000) as unknown as BodyInit], "https://news.example/a": ["text/html", `<meta property="og:image" content="https://cdn.example/og.jpg">`],
       "https://cdn.example/og.jpg": ["image/jpeg", good as unknown as BodyInit] };
       return new Response(r[u][1], { headers: { "content-type": r[u][0] } }); }) as unknown as typeof fetch;
-    const acq = await acquireStoryOriginal({ storyId: s1, item: { source: "s", url: "https://news.example/a", title: "Alpha beat Beta", summary: "", publishedAt: 0, imageUrl: "https://cdn.example/rss.jpg" }, entities: ["Alpha", "Beta"], eventDate: "2026-12-10" },
+    const acq = await acquireStoryOriginal({ storyId: s1, item: { source: "s", url: "https://news.example/a", title: "Alpha beat Beta", summary: "", publishedAt: 0, imageUrl: "https://cdn.example/rss.jpg" } },
       { fetch: fetchImpl, allowedHosts: ["cdn.example", "news.example"] });
     expect(acq.ok && acq.stage).toBe("article");
     if (!acq.ok) throw new Error("no image");

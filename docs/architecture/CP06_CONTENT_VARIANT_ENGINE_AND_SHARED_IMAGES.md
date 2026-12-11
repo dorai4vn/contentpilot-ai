@@ -5,6 +5,17 @@ Status: **design gate. This document is the only change. No runtime, SQL migrati
 
 Evidence tags: **[V]** verified in source/migration/test at the baseline commit (path/symbol/line given) · **[A]** proposal in this design (nothing tagged [A] exists in `main`) · **[U]** unresolved / not verified. No production access, no model call, no image/search call, no live RSS scan, no social send and no credential were used to write this document.
 
+
+> ## Amendment A1 — Owner scope decision 2026-12-11: Internet Search Fallback REMOVED from CP06 (supersedes the earlier "simplified search" approval)
+>
+> Original text below is kept for traceability; where it conflicts with this box, **this box wins**. Decision recorded in PR #117 (owner comment 2026-12-11) — an owner-approved scope change, not a silent rewrite.
+>
+> * Image chain is **RSS image → original article image → `no_valid_image`**. No search of any kind (no Google/Vertex/Brave/Serper/Openverse/Wikimedia, no AI image, no extra model call, no search cost).
+> * `no_valid_image` is a durable skipped outcome under the existing QC semantics: the story/variants are not `qc_pass`, there is **no publish handoff**.
+> * Superseded: §6.1 step 3, **§6.2 (search adapter, CR13)**, the `search` rows of the §6.3/§10 acceptance tables (`search_*` skip codes, N12, N13), **D-2** and implementation "Step 3E". D-2 and Step 3E are **no longer blockers**; there is nothing to verify before a "real search adapter" because none will exist.
+> * Unchanged and still mandatory: publisher RSS/article reuse-rights policy, one connect-time-guarded fetcher (SSRF/redirect/byte/pixel/deadline), full-decode validation, atomic durable storage, deterministic derivatives and shared cache, exact-revision binding.
+> * Implementation: `SearchProvider`, query builder, relevance and rights-verifier code and tests deleted; `source_kind` is `rss | article` only in TS and, via migration `20261211180000_cp06_image_no_search.sql` (additive CHECK `cv_image_assets_no_search`; down script provided), in the DB. Acceptance tests: `shared-image.test.ts` (no request outside configured hosts when both stages fail; static check that no search symbol exists), `acquire.test.ts`, `99k_cp06_image_assets.sql` (`search` kind refused 23514).
+
 ---
 
 ## 0. Scope, exclusions, method
@@ -450,7 +461,7 @@ Natural keys make writes retry-safe. Generation path: **plan batches → reserve
 ### 6.1 Order and gate
 `rss_media` (valid ⇒ **stop**) → `og_image`/`lead_image` of the original article (valid ⇒ **stop**) → **Internet search only if both produced no accepted image** (missing *or* rejected). The search provider is not constructed/invoked when an earlier step accepted (test: 0 calls on the double). `source_kind ∈ {rss, article, search}` stored (CR11/12/14). Search providers are tried in a fixed configured order (`commons`, then `openverse`) **only while the shared candidate/time budget remains**. No AI image, no AI image analysis, no paid image service.
 
-### 6.2 CR13: a real, implementable, disabled-by-default search adapter in CP06
+### 6.2 ~~CR13: search adapter~~ — SUPERSEDED by Amendment A1 (removed from CP06; text kept for traceability)
 CR13 requires an actual search step, so CP06's final deliverable includes real adapters, not only fakes. Fakes are test doubles in addition, never the shipped implementation.
 
 **Provider interface (concrete) [A]:**
@@ -650,7 +661,7 @@ CP07: no duplicate claim by 2 workers, lease expiry → `outcome_unknown`, DLQ, 
 | ID | Decision | Gates | Recommended default |
 |---|---|---|---|
 | D-13 | How the engine runs as `contentpilot_cp06_engine` without service-role | any activation | decide before activation; implementation proceeds with tests |
-| D-2 | Real image-search provider + run the §6.2 verification task | §9 step 3 real adapter and any search activation | verify Commons first, Openverse second; none active until terms recorded |
+| D-2 | ~~Real image-search provider~~ (REMOVED by Amendment A1; no longer a gate)  — was: real image-search provider + run the §6.2 verification task | §9 step 3 real adapter and any search activation | verify Commons first, Openverse second; none active until terms recorded |
 | D-8 | Token limit per HUB/month (Dubai) and `selection_cap` | any generation | Owner sets; unset = refuse |
 
 **Recommended defaults (adopted at GO unless the Owner overrides):** D-3 licence set CC0 + CC-BY + PDM only · D-4 differentiation targets 0.34/0.80 as warn band, floors blocking · D-5 no mirroring to `sports_image_evidence` · D-6 `health_status` informational · D-7 pg bytea, 2 MB originals · D-9 K = 10 · D-10 Vietnamese only · D-11 reject cross-story image reuse · D-15 no purge RPC until measured need · D-16 fact-detector lists seeded small and tuned on Owner-approved real rejections · Humanizer Path 1 (Claude Code skill/plugin) only as a separately authorized config-only task; Path 2 rule selection reviewed in the implementation PR (no Owner calibration decision; D-17 removed) · human-rubric reviewers named by the Owner at evaluation time, no quality claim until evaluated · **no second LLM / judge model / paid service in CP06** (separate approval of cost and calls if ever wanted).

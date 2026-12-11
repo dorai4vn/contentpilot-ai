@@ -54,8 +54,8 @@ export async function deriveJpeg(original: Uint8Array, spec: SpecKey, avoidSha25
  */
 export type StoredBlob = { sha256: string; mime: string; width: number; height: number; bytes: number; blob_ref: string };
 export type Provenance = {
-  sourceKind: "rss" | "article" | "search"; sourceUrl: string; retrievedAt: string /* ISO */; policyVersion: string;
-  /** What was actually checked (never the provider's self-claim); required non-empty by the DB for stage "search". */
+  sourceKind: "rss" | "article"; sourceUrl: string; retrievedAt: string /* ISO */; policyVersion: string;
+  /** What was actually checked (never the provider's self-claim);. */
   rights: Record<string, unknown>; relevance: Record<string, unknown>;
 };
 export type ImageEngine = {
