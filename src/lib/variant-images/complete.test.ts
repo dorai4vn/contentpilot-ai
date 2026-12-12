@@ -6,6 +6,9 @@ import { sha256Hex } from "./process";
 import { evaluateRound, inputSetHash, type Candidate } from "../variants/differentiation";
 import { profileFromLayers } from "../variants/result-runner";
 import type { AcquireResult } from "./acquire";
+// acquireStoryOriginal is mocked ONLY to script outcomes; it is still called by the real completion code with the DB-pinned hosts (see the allowedHosts assertion).
+const acq = vi.hoisted(() => ({ fn: undefined as unknown as (i: never, p: { allowedHosts: readonly string[] }) => Promise<unknown> }));
+vi.mock("./acquire", () => ({ acquireStoryOriginal: (i: never, d: { allowedHosts: readonly string[] }) => acq.fn(i, { allowedHosts: d.allowedHosts }) }));
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [WS, HUB, SEL, STORY, C1, C2, V1, V2, S1, S2, PROF, ASSET] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(U);
@@ -51,7 +54,7 @@ function world(st: State) {
 }
 const acquireOk = async (): Promise<AcquireResult> => ({ ok: true, stage: "rss", data: await img(), facts: { mime: "image/png", width: 900, height: 700, bytes: 1 }, prov: { sourceKind: "rss", sourceUrl: "https://cdn.example/a.png", retrievedAt: new Date(0).toISOString(), policyVersion: "ipl-1.0", rights: { basis: "publisher_feed" }, relevance: { basis: "feed_item" } } });
 const two = () => [ch({ channel_id: C1, platform: "telegram" }), ch({ channel_id: C2, platform: "facebook" })];
-const base = (w: ReturnType<typeof world>, acquire: (i: { item: { imageUrl?: string } }, p: { allowedHosts: readonly string[] }) => Promise<AcquireResult>) => ({ rpc: w.rpc, workspaceId: WS, hubId: HUB, selectionId: SEL, round: 1, acquire });
+const base = (w: ReturnType<typeof world>, acquire: (i: { item: { imageUrl?: string } }, p: { allowedHosts: readonly string[] }) => Promise<AcquireResult>) => ({ rpc: w.rpc, workspaceId: WS, hubId: HUB, selectionId: SEL, round: 1, fetch: (() => { throw new Error("no network in unit tests"); }) as unknown as typeof fetch, ...(acq.fn = acquire as typeof acq.fn, {}) });
 
 describe("runImageCompletion readiness guard (real completion code)", () => {
   const retryRow = (lay: unknown[]) => ({ channel_id: C1, snapshot_id: S1, platform: "telegram", compat_key: "k", attempt: 2, reason: "retry", layers: lay, outcome: "qc_fail", reason_code: null, failures: [] });

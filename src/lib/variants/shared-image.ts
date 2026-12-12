@@ -18,7 +18,7 @@ export type SharedImageResult =
   | { ok: true; stage: ImageStage; image: AcquiredImage }
   | { ok: false; reason: "no_valid_image" };
 
-export const inAllowlist = (host: string, allow: readonly string[]) => allow.some((a) => a && (host === a || host.endsWith(`.${a}`)));
+export const inAllowlist = (host: string, allow: readonly string[]) => allow.some((a) => a && host === a.toLowerCase());
 
 export type SharedImageDeps = { acquire: Acquire; acquisition?: AcquisitionOptions };
 

@@ -45,6 +45,12 @@ describe("acquireStoryOriginal", () => {
     const r2 = await acquireStoryOriginal(story, base(n.fetchImpl));
     expect(r2.ok).toBe(false); expect(n.seen).not.toContain("https://evil.example/x.png");
   });
+  it("host policy is EXACT: a subdomain of an allowed host is not implicitly authorized (never fetched), matching the SQL guard", async () => {
+    const n = net({ "https://img.cdn.example/rss.png": { body: await png() } });
+    const r = await acquireStoryOriginal({ storyId: "s1", item: { ...item, imageUrl: "https://img.cdn.example/rss.png" } }, base(n.fetchImpl));
+    expect(r.ok).toBe(false);
+    expect(n.seen).toEqual(["https://news.example/a1"]); // the lookalike image host was never requested; only the allowed article page was (unreachable here)
+  });
   it("follows an in-policy redirect and refuses http:// and credentials", async () => {
     const n = net({ "https://cdn.example/rss.png": { status: 301, location: "/final.png" }, "https://cdn.example/final.png": { body: await png() } });
     expect((await acquireStoryOriginal(story, base(n.fetchImpl))).ok).toBe(true);

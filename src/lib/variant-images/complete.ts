@@ -6,8 +6,8 @@ import { derivationKey, specKeyFor, type SpecKey } from "../variants/derive";
 import { recordNoImage, runDifferentiationRound, type Rpc } from "../variants/engine-rpc";
 import { profileFromLayers } from "../variants/result-runner";
 import { planRetries } from "../variants/retry-planner";
-import { inAllowlist, type StoryImageInput } from "../variants/shared-image";
-import type { AcquireResult } from "./acquire";
+import { inAllowlist } from "../variants/shared-image";
+import { acquireStoryOriginal } from "./acquire";
 import { bindVariantRevision, createRpcImageEngine, persistDerivative, persistOriginal, sha256Hex, validateOriginal, type PersistedOriginal } from "./process";
 
 /**
@@ -56,8 +56,9 @@ export type CompletionResult =
 
 export async function runImageCompletion(a: {
   rpc: Rpc; workspaceId: string; hubId: string; selectionId: string; round: number;
-  /** `allowedHosts` come from the DB-pinned rights policy, never from the caller. */
-  acquire: (i: StoryImageInput, policy: { allowedHosts: readonly string[] }) => Promise<AcquireResult>;
+  /** Transport only (production: createPinnedFetch; tests: offline fixtures). Acquisition itself is always the server-only acquireStoryOriginal and its
+   *  `allowedHosts` come from the DB-pinned rights policy: there is no caller-supplied acquire callback and no caller-supplied host list. */
+  fetch: typeof fetch;
 }): Promise<CompletionResult> {
   const { rpc, workspaceId: ws, hubId: hub, selectionId: sel } = a;
   // Readiness guard (the real rule, not a test helper): planRetries plans/dedups retries from DB state and refuses to finalise while a call is outstanding.
@@ -104,10 +105,10 @@ export async function runImageCompletion(a: {
       const pin = rssPinSchema.parse(await rpc("get_source_rss_image", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
       if (pin.revision !== inp.source.revision) throw new Error("rss_pin_wrong_revision"); // both reads must describe the same pinned source revision
       const rssImageUrl = pin.rss_image_url;
-      const r = await a.acquire({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } }, { allowedHosts });
+      const r = await acquireStoryOriginal({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } }, { fetch: a.fetch, allowedHosts });
       fetched = true;
       if (!r.ok && r.reason === "transient_error") return { status: "transient", reason: "acquisition_transient" };
-      // The acquire callback is caller supplied: never trust it to honour the policy. The FINAL (post-redirect) URL must be https inside the DB-pinned hosts.
+      // Defence in depth (acquireStoryOriginal already enforces this per hop): the FINAL (post-redirect) URL must be https inside the DB-pinned hosts.
       if (r.ok && !hostAuthorized(r.prov.sourceUrl, allowedHosts)) return { status: "blocked", reason: "acquired_host_not_authorized" }; // nothing persisted
       if (r.ok) { original = await persistOriginal(engine, { data: r.data, prov: r.prov }); assetId = original.assetId; originalSha = original.sha256; }
       else noImage = true;

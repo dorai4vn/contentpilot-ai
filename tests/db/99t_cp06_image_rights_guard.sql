@@ -59,8 +59,9 @@ reset role;
 select pg_temp.check_mode((select count(*) from public.cv_image_assets where story_id in (:'s_none', :'s_deny', :'s_host')) = 0, 'refused persistence leaves no asset row');
 select pg_temp.check_mode((select count(*) from public.cv_image_blobs b where b.workspace_id = :'ws'::uuid) = 0, 'refused persistence leaves no orphan blob (atomic store+record rolled back)');
 set role contentpilot_cp06_engine;
-select pg_temp.img(:'ws', :'hub', :'s_host', 'https://cdn.allowed.example.test/ok.png', 'ok1') as asset_host \gset
-select pg_temp.check_mode(pg_temp.img(:'ws', :'hub', :'s_host', 'https://cdn.allowed.example.test/ok.png', 'ok1') = :'asset_host', 'authorized host (subdomain of a pinned host): persisted, exact replay idempotent');
+select pg_temp.denied(format('select pg_temp.img(%L,%L,%L,%L,%L)', :'ws', :'hub', :'s_host', 'https://cdn.allowed.example.test/ok.png', 'ok0'), 'CP621', 'subdomain of a pinned host is NOT implicitly authorized (exact host match only)');
+select pg_temp.img(:'ws', :'hub', :'s_host', 'https://allowed.example.test/ok.png', 'ok1') as asset_host \gset
+select pg_temp.check_mode(pg_temp.img(:'ws', :'hub', :'s_host', 'https://allowed.example.test/ok.png', 'ok1') = :'asset_host', 'authorized exact host: persisted, exact replay idempotent');
 -- B. changed policy / cached asset ---------------------------------------------------------------------------------------------------
 select pg_temp.img(:'ws', :'hub', :'s_chg', 'https://allowed.example.test/chg.png', 'chg1') as asset_chg \gset
 reset role;
@@ -113,3 +114,41 @@ select pg_temp.check_mode(not has_function_privilege('anon', 'public.get_image_r
   and not has_function_privilege('service_role', 'public.get_image_rights_status(uuid,uuid,uuid)', 'execute') and has_function_privilege('contentpilot_cp06_engine', 'public.get_image_rights_status(uuid,uuid,uuid)', 'execute'), 'get_image_rights_status is engine-only');
 select pg_temp.check_mode(not has_function_privilege('contentpilot_cp06_engine', 'contentpilot_private.cp06_image_rights_reason(uuid,uuid,uuid,integer,text)', 'execute')
   and not has_function_privilege('authenticated', 'contentpilot_private.cp06_assert_image_rights(uuid,uuid,uuid,integer,text)', 'execute'), 'the private helpers are not callable by the engine/API roles');
+-- E. final gates: record_differentiation_round / activate_variant_revision re-verify the exact-revision binding against the pinned policy -------------------
+-- Fixture (superuser): a binding that bind_variant_asset itself would now refuse (selection a2 is pinned to the denying revision) = policy drift after binding.
+reset role;
+insert into public.cv_variant_asset_bindings (workspace_id, hub_id, variant_id, revision, selection_id, story_id, asset_id, spec_key)
+values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000b1', 3, 'c0f00000-0000-0000-0000-0000000000a2', :'s_chg', :'asset_chg', 'telegram_photo');
+select contentpilot_private.cv_add_outcome(:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2', :'tg', :'s_chg', 'qc_text_pass', null, 'c0f00000-0000-0000-0000-0000000000b1', 3);
+select contentpilot_private.cv_diff_set_hash('c0f00000-0000-0000-0000-0000000000a2') as h2 \gset
+set role contentpilot_cp06_engine;
+select pg_temp.denied(format('select public.record_differentiation_round(%L,%L,%L,1,%L,%L::jsonb)', :'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2', :'h2', format('[{"channel_id":"%s","result":"pass"}]', :'tg')),
+  'CP621', 'a pass verdict over an image binding outside the pinned policy is refused (direct round RPC)');
+reset role;
+select pg_temp.check_mode((select count(*) from public.cv_differentiation_rounds where selection_id = 'c0f00000-0000-0000-0000-0000000000a2') = 0, 'refused round wrote nothing');
+set role contentpilot_cp06_engine;
+select public.record_differentiation_round(:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2', 1, :'h2', format('[{"channel_id":"%s","result":"fail"}]', :'tg')::jsonb) as r_fail \gset
+select pg_temp.check_mode((:'r_fail'::jsonb ->> 'failed') = '1', 'a fail verdict is still recordable (rights only gate passes)');
+-- activation: fabricate the state a pass would have produced (superuser), then the manager RPC must still refuse and leave the pointer alone
+reset role;
+select contentpilot_private.cv_add_outcome(:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2', :'tg', :'s_chg', 'qc_pass', null, 'c0f00000-0000-0000-0000-0000000000b1', 3);
+insert into public.cv_differentiation_rounds (workspace_id, hub_id, selection_id, round, input_set_hash, verdicts_sha256) values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2', 2, :'h2', pg_temp.sha('fab'));
+insert into public.cv_differentiation_verdicts (workspace_id, hub_id, selection_id, round, channel_id, story_id, variant_id, revision, result)
+values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2', 2, :'tg', :'s_chg', 'c0f00000-0000-0000-0000-0000000000b1', 3, 'pass');
+select pointer_seq as seq_b1, coalesce(active_revision, 0) as act_b1 from public.cv_variants where id = 'c0f00000-0000-0000-0000-0000000000b1' \gset
+set role authenticated;
+select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.activate_variant_revision(%L,%L,%L,3,%L)', :'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000b1', :'seq_b1'), 'CP621', 'activation refused when the bound image is outside the pinned policy (direct manager RPC)');
+reset role;
+select pg_temp.check_mode((select (pointer_seq, coalesce(active_revision, 0)) = (:'seq_b1'::bigint, :'act_b1'::integer) from public.cv_variants where id = 'c0f00000-0000-0000-0000-0000000000b1'), 'refused activation left the active pointer untouched');
+select pg_temp.check_mode(not has_function_privilege('authenticated', 'contentpilot_private.cp06_assert_binding_rights(uuid,uuid,uuid,integer)', 'execute')
+  and not has_function_privilege('contentpilot_cp06_engine', 'contentpilot_private.cp06_assert_binding_rights(uuid,uuid,uuid,integer)', 'execute'), 'binding-rights helper is private');
+-- activation under an authorizing binding still works (revision 1 of selection a1, pinned to the authorizing revision)
+select contentpilot_private.cv_add_outcome(:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a1', :'tg', :'s_chg', 'qc_pass', null, 'c0f00000-0000-0000-0000-0000000000b1', 1);
+select contentpilot_private.cv_diff_set_hash('c0f00000-0000-0000-0000-0000000000a1') as h1 \gset
+insert into public.cv_differentiation_rounds (workspace_id, hub_id, selection_id, round, input_set_hash, verdicts_sha256) values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a1', 1, :'h1', pg_temp.sha('fab1'));
+insert into public.cv_differentiation_verdicts (workspace_id, hub_id, selection_id, round, channel_id, story_id, variant_id, revision, result)
+values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a1', 1, :'tg', :'s_chg', 'c0f00000-0000-0000-0000-0000000000b1', 1, 'pass');
+set role authenticated;
+select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(public.activate_variant_revision(:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000b1', 1, :'seq_b1') = :'seq_b1'::bigint + 1, 'activation with an authorized exact-revision binding still moves the pointer (CAS)');

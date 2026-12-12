@@ -97,7 +97,7 @@ select pg_temp.denied(format('select public.store_image_blob(%L,%L,''original'',
 select pg_temp.denied(format('select public.store_image_blob(%L,%L,''original'',pg_temp.png(800,600,''img-t''))', :'ws', :'hub_b'),
   'CP601', 'wrong HUB for the workspace data is refused before touching data');
 select j->>'sha256' as s2_sha, (j->>'bytes')::int as s2_len from (select public.store_image_blob(:'ws', :'hub_a', 'original', pg_temp.png(900, 700, 'img-s2')) j) x \gset
-select pg_temp.denied(format('select public.record_story_image(%L,%L,%L,''search'',''https://club.example.test/p'',now(),''{"licence":"CC-BY-4.0","pageVerified":true}'',''{"entities":["Gamma","Delta"],"dateDelta":0}'',%L,''image/png'',900,700,%s,%L,''ipl-1.0'')', :'ws', :'hub_a', :'st2', :'s2_sha', :'s2_len', 'pg:' || :'s2_sha'),
+select pg_temp.denied(format('select public.record_story_image(%L,%L,%L,''search'',''https://img.example.test/p'',now(),''{"licence":"CC-BY-4.0","pageVerified":true}'',''{"entities":["Gamma","Delta"],"dateDelta":0}'',%L,''image/png'',900,700,%s,%L,''ipl-1.0'')', :'ws', :'hub_a', :'st2', :'s2_sha', :'s2_len', 'pg:' || :'s2_sha'),
   '23514', 'search original is refused even with verified-rights-shaped evidence');
 select public.record_story_image(:'ws', :'hub_a', :'st2', 'rss', 'https://img.example.test/s2.png', now(), '{"basis":"publisher_feed"}', '{"basis":"feed_item"}',
   :'s2_sha', 'image/png', 900, 700, :'s2_len', 'pg:' || :'s2_sha', 'ipl-1.0') as asset2 \gset

@@ -8,7 +8,6 @@ import { ingestSource } from "./ingest";
 import { runGenerationResult } from "./result-runner";
 import { planRetries } from "./retry-planner";
 import { QC_CODE_VERSION } from "./checks";
-import { acquireStoryOriginal } from "../variant-images/acquire";
 import { runImageCompletion } from "../variant-images/complete";
 /**
  * CP06 TS <-> real engine RPCs on a DISPOSABLE Postgres (psql transport, no service-role): ingestSource -> create_variant_selection -> create_generation_batches
@@ -169,7 +168,7 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
       return { seen, fetchImpl };
     };
     const complete = (selectionId: string, n: ReturnType<typeof net>) => runImageCompletion({ rpc, workspaceId: WS, hubId: hub, selectionId, round: 1,
-      acquire: (i, policy) => acquireStoryOriginal(i, { fetch: n.fetchImpl, allowedHosts: policy.allowedHosts }) });
+      fetch: n.fetchImpl });
     const bindings = (st: string) => psql(`select count(*) from public.cv_variant_asset_bindings b join public.cv_variant_revisions r using (variant_id, revision) where r.story_id='${st}'`);
     const assets = (st: string) => psql(`select count(*) from public.cv_image_assets where story_id='${st}'`);
 

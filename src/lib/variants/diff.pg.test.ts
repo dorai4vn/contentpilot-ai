@@ -6,7 +6,6 @@ import { entities } from "./fixtures";
 import { ingestSource } from "./ingest";
 import { runGenerationResult } from "./result-runner";
 import { QC_CODE_VERSION } from "./checks";
-import { acquireStoryOriginal } from "../variant-images/acquire";
 import { runImageCompletion } from "../variant-images/complete";
 import { URL_, psql, rpc, sha } from "../pg-test/harness";
 /**
@@ -95,7 +94,7 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     const complete = async (selectionId: string, round: number, routes: Record<string, Uint8Array>) => {
       const seen: string[] = [];
       const fetchImpl = (async (u: string) => { seen.push(u); const b = routes[u]; return b ? new Response(b as BodyInit, { status: 200, headers: { "content-type": "image/png" } }) : new Response("", { status: 404 }); }) as unknown as typeof fetch;
-      const r = await runImageCompletion({ rpc, workspaceId: WS, hubId: hub, selectionId, round, acquire: (i, policy) => acquireStoryOriginal(i, { fetch: fetchImpl, allowedHosts: policy.allowedHosts }) });
+      const r = await runImageCompletion({ rpc, workspaceId: WS, hubId: hub, selectionId, round, fetch: fetchImpl });
       return { r, seen };
     };
     const latest = (st: string, ch: string) => psql(`select outcome || ',' || coalesce(reason_code,'') from public.cv_channel_outcomes where channel_id='${ch}' and story_id='${st}' order by seq desc limit 1`);
