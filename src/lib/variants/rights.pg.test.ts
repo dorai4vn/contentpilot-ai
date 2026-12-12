@@ -78,7 +78,8 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
       return { r: await runImageCompletion({ rpc, workspaceId: WS, hubId: hub, selectionId, round: 1, fetch: fetchImpl }), seen };
     };
     const img = async (c: string) => { const b = await png(c); return () => new Response(b as BodyInit, { status: 200, headers: { "content-type": "image/png" } }); };
-    const latest = (st: string) => psql(`select outcome || ',' || coalesce(reason_code,'') from public.cv_channel_outcomes where channel_id='${ch}' and story_id='${st}' order by seq desc limit 1`);
+    // seq is per (selection, channel): always scope by selection_id, never by story alone
+    const latest = (sel: string) => psql(`select outcome || ',' || coalesce(reason_code,'') from public.cv_channel_outcomes where channel_id='${ch}' and selection_id='${sel}' order by seq desc limit 1`);
     const assets = (st: string) => psql(`select count(*) from public.cv_image_assets where story_id='${st}'`);
     const binds = (st: string) => psql(`select count(*) from public.cv_variant_asset_bindings where story_id='${st}'`);
 
@@ -87,7 +88,7 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     const d = await run(D.selectionId, { "https://cdn.example/d.png": await img("#112233") });
     expect(d.seen).toEqual([]);
     expect(d.r).toMatchObject({ status: "done", bound: 0, skippedNoImage: 1, fetched: false });
-    expect(latest(D.ing.storyId)).toBe("skipped,no_image");
+    expect(latest(D.selectionId)).toBe("skipped,no_image");
     expect([assets(D.ing.storyId), binds(D.ing.storyId)]).toEqual(["0", "0"]);
 
     // (2) missing policy: blocked before any fetch, nothing written, outcome still text-pass (fixable by pinning a policy)
@@ -95,7 +96,7 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     const m = await run(M.selectionId, { "https://cdn.example/m.png": await img("#223344") });
     expect(m.seen).toEqual([]);
     expect(m.r).toEqual({ status: "blocked", reason: "rights_policy_missing" });
-    expect(latest(M.ing.storyId)).toBe("qc_text_pass,");
+    expect(latest(M.selectionId)).toBe("qc_text_pass,");
     expect([assets(M.ing.storyId), binds(M.ing.storyId)]).toEqual(["0", "0"]);
 
     // (3) RSS redirects to a non-authorized host: the redirect target is NEVER requested, article has no image => confirmed no_image, nothing persisted
@@ -104,7 +105,7 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     expect(rd.seen).not.toContain("https://evil.example/x.png");
     expect(rd.seen.every((u) => new URL(u).hostname.endsWith("example.test") || u.startsWith("https://cdn.example/"))).toBe(true);
     expect(rd.r).toMatchObject({ status: "done", bound: 0, skippedNoImage: 1 });
-    expect(latest(R.ing.storyId)).toBe("skipped,no_image");
+    expect(latest(R.selectionId)).toBe("skipped,no_image");
     expect([assets(R.ing.storyId), binds(R.ing.storyId)]).toEqual(["0", "0"]);
 
     // (4) cached original, then a NEWER source revision pinned to a policy that does not cover the cached asset's host: no reuse, no new binding, no fetch
@@ -118,7 +119,8 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     const a2 = await run(A2.selectionId, {});
     expect(a2.seen).toEqual([]);
     expect(a2.r).toMatchObject({ status: "done", bound: 0, fetched: false });
-    expect(latest(A.ing.storyId)).toBe("skipped,no_image");
+    expect(latest(A2.selectionId)).toBe("skipped,no_image");
+    expect(latest(A.selectionId)).toBe("qc_pass,"); // old selection's QC pass untouched
     expect(binds(A.ing.storyId)).toBe(bound1); // the old exact-revision binding is untouched, the new revision gets none
   }, 120_000);
 });
