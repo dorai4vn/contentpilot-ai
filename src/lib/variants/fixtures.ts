@@ -26,3 +26,7 @@ export const ctx = (lead: keyof typeof claims | null = null): CheckContext => ({
 });
 export const seg = (text: string, ids: (keyof typeof claims)[] = [], o: Partial<Segment> = {}): Segment =>
   ({ field: "body", text, break_after: false, intent: "assert", claim_ids: ids.map(id), ...o });
+
+/** Trusted-registry row as get_entity_registry / get_generation_inputs return it (test double of the DB side only). */
+export const REGISTRY_ID = "00000000-0000-4000-8000-0000000000aa";
+export const registryRow = { id: REGISTRY_ID, version: "t1", registry_sha256: "a".repeat(64), entities, outlets: ["Báo Mẫu"] };

@@ -509,7 +509,7 @@ select pg_temp.assert(
           'create_content_profile_snapshot', 'create_hub', 'create_variant_selection', 'deactivate_variant_revision', 'finish_social_delivery', 'finish_sports_auto_publish', 'finish_sports_news_review_notice',
           'finish_sports_scan', 'get_budget_status', 'get_channel_profile_ancestors', 'get_image_blob', 'get_publish_request_image_gates', 'get_sports_auto_publish_window', 'get_sports_automation_mode',
           'get_sports_automation_monitor', 'get_sports_delivery_route', 'get_sports_publication_analytics', 'grant_hub_member', 'has_hub_access', 'has_workspace_role', 'hub_access_role', 'is_workspace_member',
-          'list_sports_automation_events', 'list_sports_rss_sources', 'list_workspace_member_identities', 'next_credential_version', 'purge_sports_automation_history', 'read_channel_credential_ciphertext',
+          'list_sports_automation_events', 'list_sports_rss_sources', 'list_workspace_member_identities', 'next_credential_version', 'publish_entity_registry', 'purge_sports_automation_history', 'read_channel_credential_ciphertext',
           'read_route_channel_credential', 'read_sports_auto_publish_control', 'reconcile_generation_reservation', 'record_channel_health', 'record_sports_image_skip', 'record_sports_news',
           'record_sports_news_assessment', 'record_sports_news_event_assessment', 'record_sports_news_event_duplicate', 'record_sports_run_event', 'record_sports_run_feed', 'reject_publish_request',
           'request_post_publish', 'restore_content_post', 'restore_content_profile_defaults', 'revalidate_route_send', 'revoke_channel_credential', 'revoke_hub_member', 'save_content_profile_revision',

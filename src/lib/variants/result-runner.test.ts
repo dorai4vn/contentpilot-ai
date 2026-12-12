@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runGenerationResult } from "./result-runner";
-import { claims, facts, id } from "./fixtures";
+import { claims, facts, id, registryRow } from "./fixtures";
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [WS, HUB, BATCH, TOK, SEL, STORY_ID, C1, C2, S1, S2, PROF] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(U);
@@ -8,6 +8,7 @@ const layer = { scope: "hub", profile_id: PROF, revision: 1, rules_hash: "h", ru
 const inputs = (over: Record<string, unknown> = {}) => ({
   batch_id: BATCH, selection_id: SEL, story_id: STORY_ID, platform: "telegram", qc_code_version: "cp06-qc-1",
   outputs: [{ output_id: "o1", channel_id: C1, snapshot_id: S1 }, { output_id: "o2", channel_id: C2, snapshot_id: S2 }],
+  registries: [registryRow],
   facts: facts.map((f) => ({ fact_id: f.factId, claim_sha256: f.claimSha256, conflict: f.claim === claims.denied, claim: f.claim })),
   profiles: [{ snapshot_id: S1, platform: "telegram", layers: [layer] }, { snapshot_id: S2, platform: "telegram", layers: [layer] }],
   ...over,
@@ -110,5 +111,22 @@ describe("runGenerationResult", () => {
     expect(calls).toEqual(["get_settled_result"]);
     const conflict = async () => { throw Object.assign(new Error("response_conflict"), { code: "CP614" }); };
     await expect(runGenerationResult({ rpc: conflict, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage: 2, response: env() })).rejects.toThrow("response_conflict");
+  });
+
+  it("D-13: no / ambiguous / malformed pinned registry settles batch_rejected (usage still settled, no QC, no names invented from claims)", async () => {
+    for (const registries of [[], [registryRow, { ...registryRow, id: U(99) }], [{ ...registryRow, entities: [] }]]) {
+      const { calls, done } = run(env(out("o1", GOOD, [id("result")])), inputs({ registries }));
+      await expect(done).rejects.toThrow("registry_unresolved_settled");
+      expect(result(calls).p_result).toEqual({ kind: "batch_rejected" });
+      expect(result(calls).p_usage).toBe(1234);
+    }
+  });
+
+  it("D-13: entities come from the registry, not from claims: an alias absent from the registry is not a known entity", async () => {
+    const reg = { ...registryRow, entities: registryRow.entities.filter((e) => e.id !== "beta") };
+    const { calls, done } = run(env(out("o1", GOOD, [id("result")])), inputs({ registries: [reg] }));
+    await done;
+    const item = (result(calls).p_result as { items: Item[] }).items[0];
+    expect(item.qc?.outcome).not.toBe("qc_text_pass"); // "Beta United" is unregistered => cannot be bound/verified
   });
 });

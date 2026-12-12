@@ -42,7 +42,7 @@ const output = (output_id: string, soft: string[], ids: string[]) => ({
 describe.skipIf(!URL_)("CP06 multi-channel same-selection differentiation (real PG)", () => {
   it("shared original/derivative, two exact bindings, near-duplicate round fail -> regenerate -> round 2 re-evaluates the passing sibling", async () => {
     const env = (c: string) => "v1.k1abcd." + "S".repeat(22) + "." + "I".repeat(16) + "." + "T".repeat(22) + "." + c.repeat(40);
-    const [hub, c1, c2] = psql(`
+    const [hub, c1, c2, reg] = psql(`
 insert into auth.users (id,email) values ('${OWNER}','${NS}-o@example.test'),('${MGR}','${NS}-m@example.test');
 insert into public.workspaces (id,name,created_by) values ('${WS}','CP06 diff WS','${OWNER}');
 insert into public.workspace_members (workspace_id,user_id,role) values ('${WS}','${MGR}','admin');
@@ -63,14 +63,15 @@ update public.social_channels set enabled = true where id in (:'c1', :'c2');
 insert into contentpilot_private.cp06_generation_config values ('${WS}', :'hub', 90);
 set role authenticated; select set_config('request.jwt.claim.sub','${OWNER}',false);
 select public.set_cp06_hub_enabled('${WS}', :'hub', true);
+select public.publish_entity_registry('${WS}', :'hub', 'pg-${NS}', '${JSON.stringify(entities).replace(/'/g, "''")}'::jsonb, '["Báo Mẫu"]'::jsonb) as reg \\gset
 select public.set_generation_budget('${WS}', :'hub', 500000, 90);
 reset role;
-select :'hub' || ',' || :'c1' || ',' || :'c2';`).split("\n").pop()!.split(",");
+select :'hub' || ',' || :'c1' || ',' || :'c2' || ',' || :'reg';`).split("\n").pop()!.split(",");
     const chans = [c1, c2].sort(); // deterministic differentiation order: (platform, channel_id)
 
     async function prepare(key: string, rssImageUrl: string) {
       const ing = await ingestSource({ rpc, workspaceId: WS, hubId: hub, storyId: null, eventKey: key, identityVersion: "event-v4", identityResolved: true,
-        sourceUrl: `https://example.test/${key}`, title: "FC Alpha thắng Beta United 2-1.", summary: "", rssImageUrl, entities });
+        sourceUrl: `https://example.test/${key}`, title: "FC Alpha thắng Beta United 2-1.", summary: "", rssImageUrl, registryId: reg });
       const sel = psql(`set role authenticated; select set_config('request.jwt.claim.sub','${MGR}',false);
 select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array['${c1}','${c2}']::uuid[], '${PV}', '${PH}', '${QC_CODE_VERSION}', 'req-${key}');`).split("\n").pop()!.replace(/^"|"$/g, "");
       const selectionId = /^[0-9a-f-]{36}$/.test(sel) ? sel : (JSON.parse(sel).selection_id ?? JSON.parse(sel).id);

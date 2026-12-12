@@ -22,7 +22,7 @@ create function pg_temp.facts(score text, field_text text, field text default 't
     'evidence', jsonb_build_array(jsonb_build_object('field', field, 'start', 0, 'end', coalesce(bad_end, char_length(field_text)), 'span_sha256', pg_temp.sha(field_text)))))
 $$;
 create function pg_temp.ing(ws text, hub text, story text, ekey text, url text, title text, summary text, rss text, facts jsonb) returns jsonb language sql as $$
-  select public.ingest_story_source(ws::uuid, hub::uuid, story::uuid, ekey, 'event-v4', true, null, url, title, summary, rss, facts)
+  select public.ingest_story_source(ws::uuid, hub::uuid, story::uuid, ekey, 'event-v4', true, null, url, title, summary, rss, facts, current_setting('c09.reg')::uuid)
 $$;
 
 \set ws 'c0900000-0000-0000-0000-000000000001'
@@ -38,6 +38,8 @@ select pg_temp.as_user(:'owner');
 select public.create_hub(:'ws', 'C09 Hub A', 'c09-hub-a') as hub_a \gset
 select public.create_hub(:'ws', 'C09 Hub B', 'c09-hub-b') as hub_b \gset
 select public.set_cp06_hub_enabled(:'ws', :'hub_a', true);
+select public.publish_entity_registry(:'ws', :'hub_a', 'c09-reg', '[{"id":"t_a","kind":"team","aliases":["Alpha"]},{"id":"t_b","kind":"team","aliases":["Beta"]}]'::jsonb, '[]'::jsonb) as reg \gset
+select set_config('c09.reg', :'reg', false);
 
 -- SQL twins of the TS canonical hashes (same fixtures as src/lib/variants/ingest.test.ts)
 reset role;

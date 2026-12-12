@@ -4,10 +4,11 @@ import { z } from "zod";
 import { resolveEffectiveProfile } from "@/lib/content-profiles/resolver";
 import { FIELD_KEYS, type Layer, type Platform, type ProfileRules } from "@/lib/content-profiles/types";
 import { mapBatchOutput } from "./batch";
-import { QC_CODE_VERSION, type CheckContext, type Entity } from "./checks";
+import { QC_CODE_VERSION, type CheckContext } from "./checks";
 import { canonicalJson, type Claim, type Fact } from "./claims";
 import { engineItem, type Rpc } from "./engine-rpc";
 import { snapshotProfile } from "./profile";
+import { pickRegistry, RegistryError, type Registry } from "./registry";
 import { runQc } from "./qc";
 
 /**
@@ -15,13 +16,14 @@ import { runQc } from "./qc";
  * ONLY through the engine RPC get_generation_inputs, parses the injected (offline) model response with the real batch parser, runs the real unified QC,
  * and settles through record_generation_result with the caller's claim token and usage. No model/network call, no caller-supplied profile/facts, no
  * manufactured QC verdict. QC is lexical/structural, not semantic truth (D-13); the DB re-validates shape, pinned links and rule coverage.
- * Known gaps (tracked): no trusted entity/outlet registry (entities = names found in pinned claims), no sensitive-topic classifier (false), lead claim not
+ * Entities/outlets come from the pinned trusted registry (unresolved/ambiguous => batch_rejected, usage still settled). Known gaps (tracked): no sensitive-topic classifier (false), lead claim not
  * stored (null), TS<->SQL canonical claim hash parity not enforced here, image binding/qc_pass gating is the DB's, retries/differentiation are other steps.
  */
 const uuid = z.string().uuid();
 const inputsSchema = z.object({
   batch_id: uuid, selection_id: uuid, story_id: uuid, platform: z.enum(["telegram", "discord", "facebook"]), qc_code_version: z.string(),
   outputs: z.array(z.object({ output_id: z.string().regex(/^o[0-9]{1,2}$/), channel_id: uuid, snapshot_id: uuid })).min(1),
+  registries: z.array(z.unknown()),
   facts: z.array(z.object({ fact_id: z.string().regex(/^f_[0-9a-f]{16}$/), claim_sha256: z.string(), conflict: z.boolean(), claim: z.record(z.string(), z.unknown()) })),
   profiles: z.array(z.object({
     snapshot_id: uuid, platform: z.enum(["telegram", "discord", "facebook"]),
@@ -41,19 +43,14 @@ function rulesOf(json: unknown): ProfileRules {
   return { schema: 1, fields: fields as ProfileRules["fields"], ...(typeof raw.editorial_disabled === "boolean" ? { editorial_disabled: raw.editorial_disabled } : {}) };
 }
 
-/** Entities/outlets only from what the pinned claims themselves name (no registry yet). */
-function contextOf(inputs: GenerationInputs): CheckContext {
-  const names = new Set<string>(), outlets = new Set<string>();
+/** Entities/outlets come ONLY from the trusted registry pinned to the selection's source revisions (D-13); claims never contribute names. */
+function contextOf(inputs: GenerationInputs, registry: Registry): CheckContext {
   const facts = new Map<string, Fact>(), conflicts = new Set<string>();
   for (const f of inputs.facts) {
-    const c = f.claim as unknown as Claim;
-    facts.set(f.fact_id, { factId: f.fact_id, claimSha256: f.claim_sha256, claim: c });
+    facts.set(f.fact_id, { factId: f.fact_id, claimSha256: f.claim_sha256, claim: f.claim as unknown as Claim });
     if (f.conflict) conflicts.add(f.fact_id);
-    for (const n of [c.subject, c.object, c.speaker]) if (typeof n === "string" && n) names.add(n);
-    if (typeof c.attributedTo === "string" && c.attributedTo) outlets.add(c.attributedTo);
   }
-  const entities: Entity[] = [...names].sort().map((n) => ({ id: n, kind: "team", aliases: [n] }));
-  return { entities, facts, conflicts, outlets: [...outlets].sort(), leadFactId: null };
+  return { entities: registry.entities, facts, conflicts, outlets: registry.outlets, leadFactId: null };
 }
 
 /** Pinned CP05 layers -> frozen profile snapshot. hasImage=true: stricter caption limit; qc_pass needs an image anyway. Throws when the layers do not resolve. */
@@ -80,9 +77,11 @@ export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hu
   const bad = !parsed.success ? "inputs_malformed" : parsed.data.batch_id !== a.batchId ? "inputs_wrong_batch"
     : parsed.data.qc_code_version !== QC_CODE_VERSION ? "qc_version_mismatch" // this build cannot produce the pinned rule set: do not fabricate one
     : new Set(parsed.data.outputs.map((o) => o.output_id)).size !== parsed.data.outputs.length || new Set(parsed.data.outputs.map((o) => o.channel_id)).size !== parsed.data.outputs.length ? "inputs_duplicate_output" : null;
-  if (bad || !parsed.success) {
+  let registry: Registry | null = null;
+  if (!bad && parsed.success) { try { registry = pickRegistry(parsed.data.registries); } catch (e) { if (!(e instanceof RegistryError)) throw e; } }
+  if (bad || !parsed.success || !registry) {
     await settle({ kind: "batch_rejected" });
-    throw new Error(`${bad}_settled`);
+    throw new Error(`${bad ?? "registry_unresolved"}_settled`);
   }
   const inputs = parsed.data;
   const outputMap = Object.fromEntries(inputs.outputs.map((o) => [o.output_id, o.channel_id]));
@@ -91,7 +90,7 @@ export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hu
   const mapped = mapBatchOutput(a.response, outputMap);
   const items: unknown[] = [];
   if (mapped.kind === "mapped") {
-    const check = contextOf(inputs);
+    const check = contextOf(inputs, registry);
     for (const r of mapped.items) {
       if (r.kind === "missing_output") continue; // no row: the DB records `incomplete`
       const out = outputOf.get(r.channelId)!;

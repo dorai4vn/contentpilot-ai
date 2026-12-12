@@ -53,7 +53,7 @@ const out = (output_id: string, score: string, claim_ids: string[]) => ({
 describe.skipIf(!URL_)("CP06 ingestSource -> selection -> batch -> claim -> runGenerationResult (real PG)", () => {
   it("valid output settles as qc_text_pass revision; wrong score settles as qc_fail; exact replay is idempotent", async () => {
     const env = (n: number, body: string) => "v1." + "k1abcd" + "." + "S".repeat(22) + "." + "I".repeat(16) + "." + "T".repeat(22) + "." + body + String(n).slice(0, 0);
-    const [hub, ch] = psql(`
+    const [hub, ch, reg] = psql(`
 insert into auth.users (id,email) values ('${OWNER}','${NS}-o@example.test'),('${MGR}','${NS}-m@example.test');
 insert into public.workspaces (id,name,created_by) values ('${WS}','CP06 e2e WS','${OWNER}');
 insert into public.workspace_members (workspace_id,user_id,role) values ('${WS}','${MGR}','admin');
@@ -69,13 +69,14 @@ update public.social_channels set enabled = true where id = :'ch';
 insert into contentpilot_private.cp06_generation_config values ('${WS}', :'hub', 90);
 set role authenticated; select set_config('request.jwt.claim.sub','${OWNER}',false);
 select public.set_cp06_hub_enabled('${WS}', :'hub', true);
+select public.publish_entity_registry('${WS}', :'hub', 'pg-${NS}', ${lit(entities)}, '["Báo Mẫu"]'::jsonb) as reg \\gset
 select public.set_generation_budget('${WS}', :'hub', 50000, 90);
 reset role;
-select :'hub' || ',' || :'ch';`).split("\n").pop()!.split(",");
+select :'hub' || ',' || :'ch' || ',' || :'reg';`).split("\n").pop()!.split(",");
 
     async function prepare(key: string, title: string, rssImageUrl: string | null = null, reqKey = `req-${key}`, n = 1) {
       const ing = await ingestSource({ rpc, workspaceId: WS, hubId: hub, storyId: null, eventKey: key, identityVersion: "event-v4", identityResolved: true,
-        sourceUrl: `https://example.test/${key}`, title, summary: "", rssImageUrl, entities });
+        sourceUrl: `https://example.test/${key}`, title, summary: "", rssImageUrl, registryId: reg });
       expect(ing.factIds).toHaveLength(1);
       const sel = psql(`set role authenticated; select set_config('request.jwt.claim.sub','${MGR}',false);
 select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array['${ch}']::uuid[], '${PV}', '${PH}', '${QC_CODE_VERSION}', '${reqKey}');`).split("\n").pop()!.replace(/^"|"$/g, "");
