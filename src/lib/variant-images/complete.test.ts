@@ -15,7 +15,7 @@ type Ch = { channel_id: string; platform: string; outcome: string; reason_code: 
 const ch = (o: Partial<Ch> & { channel_id: string; platform: string }): Ch => ({ outcome: "qc_text_pass", reason_code: null, variant_id: o.channel_id === C1 ? V1 : V2, revision: 1, bound: false, ...o });
 const TEXT: Record<string, string> = { [C1]: "FC Alpha thắng Beta United 2-1 tối qua.", [C2]: "Alpha giành chiến thắng sát nút trước Beta United." };
 
-type State = { retry?: unknown[]; finalizeError?: unknown; asset: { asset_id: string; sha256: string; derivatives: { spec_key: string; derivation_key: string; sha256: string }[] } | null; channels: Ch[]; blob?: Buffer; sourceUrl?: string; rss?: string | null; rssRevision?: number };
+type State = { rights?: unknown; retry?: unknown[]; finalizeError?: unknown; asset: { asset_id: string; sha256: string; derivatives: { spec_key: string; derivation_key: string; sha256: string }[] } | null; channels: Ch[]; blob?: Buffer; sourceUrl?: string; rss?: string | null; rssRevision?: number };
 function world(st: State) {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const rpc = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
@@ -29,6 +29,7 @@ function world(st: State) {
       case "finalize_exhausted_channels": if (st.finalizeError) throw st.finalizeError; return 0;
       case "create_generation_batches": return 1;
       case "get_image_completion_inputs": return { selection_id: SEL, story_id: STORY, source: { revision: 1, source_url: st.sourceUrl ?? "https://news.example/a1", title: "Alpha thắng Beta" }, asset: st.asset, channels: st.channels };
+      case "get_source_rights": return st.rights ?? { revision: 1, pinned: true, policy_id: U(50), version: "p1", reuse_authorized: true, allowed_hosts: ["news.example", "cdn.example"] };
       case "get_source_rss_image": return { revision: st.rssRevision ?? 1, pinned: st.rss !== undefined, rss_image_url: st.rss ?? null };
       case "store_and_record_story_image": { const r = await store({ asset_id: ASSET }); st.asset = { asset_id: ASSET, sha256: r.sha256, derivatives: [] }; st.blob = Buffer.from(String(args.p_data).slice(2), "hex"); return r; }
       case "store_and_record_image_derivative": return store({ derivative_id: U(99) });
@@ -49,7 +50,7 @@ function world(st: State) {
 }
 const acquireOk = async (): Promise<AcquireResult> => ({ ok: true, stage: "rss", data: await img(), facts: { mime: "image/png", width: 900, height: 700, bytes: 1 }, prov: { sourceKind: "rss", sourceUrl: "https://cdn.example/a.png", retrievedAt: new Date(0).toISOString(), policyVersion: "ipl-1.0", rights: { basis: "publisher_feed" }, relevance: { basis: "feed_item" } } });
 const two = () => [ch({ channel_id: C1, platform: "telegram" }), ch({ channel_id: C2, platform: "facebook" })];
-const base = (w: ReturnType<typeof world>, acquire: (i: { item: { imageUrl?: string } }) => Promise<AcquireResult>) => ({ rpc: w.rpc, workspaceId: WS, hubId: HUB, selectionId: SEL, round: 1, acquire });
+const base = (w: ReturnType<typeof world>, acquire: (i: { item: { imageUrl?: string } }, p: { allowedHosts: readonly string[] }) => Promise<AcquireResult>) => ({ rpc: w.rpc, workspaceId: WS, hubId: HUB, selectionId: SEL, round: 1, acquire });
 
 describe("runImageCompletion readiness guard (real completion code)", () => {
   const retryRow = (lay: unknown[]) => ({ channel_id: C1, snapshot_id: S1, platform: "telegram", compat_key: "k", attempt: 2, reason: "retry", layers: lay, outcome: "qc_fail", reason_code: null, failures: [] });
@@ -118,7 +119,7 @@ describe("runImageCompletion", () => {
     const w = world({ asset: null, channels: two() });
     const r = await runImageCompletion(base(w, async () => ({ ok: false, reason: "transient_error" })));
     expect(r).toEqual({ status: "transient", reason: "acquisition_transient" });
-    expect(w.names()).toEqual(["get_image_completion_inputs", "get_source_rss_image"]); // reads only
+    expect(w.names()).toEqual(["get_image_completion_inputs", "get_source_rights", "get_source_rss_image"]); // reads only
   });
   it("an outstanding generation (candidate outcome) defers everything; already-bound channels are never skipped", async () => {
     const w = world({ asset: null, channels: [ch({ channel_id: C1, platform: "telegram" }), ch({ channel_id: C2, platform: "facebook", outcome: "candidate", variant_id: null, revision: null })] });
@@ -154,5 +155,41 @@ describe("runImageCompletion", () => {
   });
   it("evaluateRound parity sanity: the fake set hash is the real TS hash", () => {
     expect(typeof evaluateRound([]).inputSetHash).toBe("string");
+  });
+});
+
+describe("source rights gate (policy pinned in the DB, never caller hosts)", () => {
+  const writes = (w: ReturnType<typeof world>) => w.calls.filter((c) => /^(store_|bind_|record_no_image|get_story_original_blob)/.test(c.name)).map((c) => c.name);
+  it("acquisition receives the DB-pinned allowed hosts", async () => {
+    const w = world({ asset: null, channels: two() }); const acquire = vi.fn(acquireOk);
+    await runImageCompletion(base(w, acquire));
+    expect((acquire.mock.calls as unknown as [unknown, unknown][])[0][1]).toEqual({ allowedHosts: ["news.example", "cdn.example"] });
+  });
+  it("no pinned policy => blocked rights_policy_missing, no fetch, nothing persisted/bound/skipped, no round", async () => {
+    const w = world({ asset: null, channels: two(), rights: { revision: 1, pinned: false } }); const acquire = vi.fn(acquireOk);
+    expect(await runImageCompletion(base(w, acquire))).toEqual({ status: "blocked", reason: "rights_policy_missing" });
+    expect(acquire).not.toHaveBeenCalled(); expect(writes(w)).toEqual([]);
+    expect(w.calls.some((c) => c.name === "get_selection_profiles" || c.name === "record_differentiation_round")).toBe(false);
+  });
+  it("policy of another source revision / malformed pinned policy is refused", async () => {
+    const acquire = vi.fn(acquireOk);
+    await expect(runImageCompletion(base(world({ asset: null, channels: two(), rights: { revision: 2, pinned: true, reuse_authorized: true, allowed_hosts: ["a.example"] } }), acquire))).rejects.toThrow("rights_pin_wrong_revision");
+    await expect(runImageCompletion(base(world({ asset: null, channels: two(), rights: { revision: 1, pinned: true, reuse_authorized: true, allowed_hosts: [""] } }), acquire))).rejects.toThrow();
+    expect(acquire).not.toHaveBeenCalled();
+  });
+  it("pinned policy without a complete body (authorization/hosts absent) fails closed", async () => {
+    const w = world({ asset: null, channels: two(), rights: { revision: 1, pinned: true } }); const acquire = vi.fn(acquireOk);
+    expect(await runImageCompletion(base(w, acquire))).toEqual({ status: "blocked", reason: "rights_policy_missing" });
+    expect(acquire).not.toHaveBeenCalled(); expect(writes(w)).toEqual([]);
+  });
+  it("reuse_authorized=false => durable no_image for the unbound channels, no fetch, and an already CACHED original is not bound", async () => {
+    const cached = { asset_id: ASSET, sha256: "a".repeat(64), derivatives: [] };
+    for (const asset of [null, cached]) {
+      const w = world({ asset, channels: two(), rights: { revision: 1, pinned: true, policy_id: U(51), version: "deny", reuse_authorized: false, allowed_hosts: ["news.example"] } }); const acquire = vi.fn(acquireOk);
+      const r = await runImageCompletion(base(w, acquire));
+      expect(r).toMatchObject({ status: "done", bound: 0, skippedNoImage: 2, fetched: false });
+      expect(acquire).not.toHaveBeenCalled();
+      expect(writes(w)).toEqual(["record_no_image", "record_no_image"]);
+    }
   });
 });

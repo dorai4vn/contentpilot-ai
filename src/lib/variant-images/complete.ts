@@ -33,6 +33,10 @@ const inputsSchema = z.object({
   })),
 });
 const rssPinSchema = z.object({ revision: z.number().int().nullable(), pinned: z.boolean(), rss_image_url: z.string().nullable() });
+const rightsSchema = z.object({
+  revision: z.number().int().nullable(), pinned: z.boolean(),
+  policy_id: uuid.optional(), version: z.string().optional(), reuse_authorized: z.boolean().optional(), allowed_hosts: z.array(z.string().min(1)).optional(),
+});
 const profilesSchema = z.array(z.object({
   snapshot_id: uuid, platform: z.enum(["telegram", "discord", "facebook"]),
   layers: z.array(z.object({ scope: z.enum(["hub", "platform", "brand", "channel"]), profile_id: uuid, revision: z.number().int(), rules_hash: z.string(), rules: z.unknown() })),
@@ -42,12 +46,13 @@ export type CompletionResult =
   | { status: "transient"; reason: string }
   | { status: "waiting_generation" }
   | { status: "waiting_retry"; planned: number }
-  | { status: "blocked"; reason: "retry_profile_unresolvable" }
+  | { status: "blocked"; reason: "retry_profile_unresolvable" | "rights_policy_missing" }
   | { status: "done"; bound: number; skippedNoImage: number; fetched: boolean; round: unknown | null };
 
 export async function runImageCompletion(a: {
   rpc: Rpc; workspaceId: string; hubId: string; selectionId: string; round: number;
-  acquire: (i: StoryImageInput) => Promise<AcquireResult>;
+  /** `allowedHosts` come from the DB-pinned rights policy, never from the caller. */
+  acquire: (i: StoryImageInput, policy: { allowedHosts: readonly string[] }) => Promise<AcquireResult>;
 }): Promise<CompletionResult> {
   const { rpc, workspaceId: ws, hubId: hub, selectionId: sel } = a;
   // Readiness guard (the real rule, not a test helper): planRetries plans/dedups retries from DB state and refuses to finalise while a call is outstanding.
@@ -67,22 +72,30 @@ export async function runImageCompletion(a: {
 
   if (targets.length > 0) {
     if (!inp.source) throw new Error("inputs_no_source");
+    // Source rights gate (before ANY fetch, persist, cache reuse or binding): the policy pinned to this source revision must exist and authorize reuse.
+    const rights = rightsSchema.parse(await rpc("get_source_rights", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
+    if (rights.revision !== inp.source.revision) throw new Error("rights_pin_wrong_revision");
+    if (!rights.pinned || rights.reuse_authorized === undefined || !rights.allowed_hosts) return { status: "blocked", reason: "rights_policy_missing" }; // nothing written: fix the pin, then rerun
+    if (!rights.reuse_authorized) { // Owner policy explicitly denies reuse: confirmed durable skip, no fetch, existing cached asset not bound
+      for (const t of targets) { await recordNoImage(rpc, ws, hub, sel, t.channel_id); skipped++; }
+      noImage = true;
+    }
     const engine = createRpcImageEngine(rpc, { workspaceId: ws, hubId: hub, storyId: inp.story_id });
     let original: PersistedOriginal | null = null;
     let assetId = inp.asset?.asset_id ?? null, originalSha = inp.asset?.sha256 ?? null;
-    if (!assetId) {
+    if (!noImage && !assetId) {
       const pin = rssPinSchema.parse(await rpc("get_source_rss_image", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
       if (pin.revision !== inp.source.revision) throw new Error("rss_pin_wrong_revision"); // both reads must describe the same pinned source revision
       const rssImageUrl = pin.rss_image_url;
-      const r = await a.acquire({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } });
+      const r = await a.acquire({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } }, { allowedHosts: rights.allowed_hosts });
       fetched = true;
       if (!r.ok && r.reason === "transient_error") return { status: "transient", reason: "acquisition_transient" };
       if (r.ok) { original = await persistOriginal(engine, { data: r.data, prov: r.prov }); assetId = original.assetId; originalSha = original.sha256; }
       else noImage = true;
     }
-    if (noImage) {
+    if (noImage && skipped === 0) { // acquisition confirmed no valid image (the denial path above already recorded its skips)
       for (const t of targets) { await recordNoImage(rpc, ws, hub, sel, t.channel_id); skipped++; }
-    } else {
+    } else if (!noImage) {
       const have = new Map((inp.asset?.derivatives ?? []).map((d) => [d.spec_key, d.derivation_key]));
       const loadOriginal = async (): Promise<PersistedOriginal> => {
         if (original) return original;

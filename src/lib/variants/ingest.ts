@@ -26,6 +26,8 @@ export type IngestInput = {
   rssImageUrl: string | null;
   /** Trusted registry id (Owner-published). The registry is loaded from the DB and pinned to the source revision; callers cannot inject entities/outlets. */
   registryId: string;
+  /** Owner-published source reuse-rights policy, pinned atomically with the revision (ingest_story_source_rights). Omitted => revision is unpinned and image acquisition refuses it (fail closed). */
+  rightsPolicyId?: string;
 };
 export type IngestResult = { storyId: string; revision: number; newFacts: number; factIds: string[]; skips: Extract<Extracted, { kind: "skip" }>[] };
 
@@ -63,14 +65,16 @@ export async function ingestSource(a: IngestInput): Promise<IngestResult> {
       return { field: e.field, start: cp(text, e.start), end: cp(text, e.end), span_sha256: e.spanSha256 };
     }),
   }));
-  const r = (await a.rpc("ingest_story_source", {
+  const r = (await a.rpc(a.rightsPolicyId ? "ingest_story_source_rights" : "ingest_story_source", {
     p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_story_id: a.storyId, p_event_key: a.eventKey, p_identity_version: a.identityVersion,
     p_identity_resolved: a.identityResolved, p_follows_story_id: a.followsStoryId ?? null, p_source_url: a.sourceUrl, p_title: title, p_summary: summary,
     p_rss_image_url: a.rssImageUrl, p_facts: facts, p_registry_id: registry.id,
+    ...(a.rightsPolicyId ? { p_rights_policy_id: a.rightsPolicyId } : {}),
   })) as { story_id?: unknown; revision?: unknown; source_sha256?: unknown; registry_id?: unknown; new_facts?: unknown; fact_ids?: unknown } | null;
   if (!r || typeof r.story_id !== "string" || !Number.isInteger(r.revision) || typeof r.new_facts !== "number" || !Array.isArray(r.fact_ids)) throw new IngestError("malformed_result");
   // TS/SQL parity guard: source hash and every fact id must equal the DB's independent computation
   const want = buildFacts(r.story_id, facts.map((f) => f.claim)).map((f) => f.factId).sort();
+  if (a.rightsPolicyId && (r as { rights_policy_id?: unknown }).rights_policy_id !== a.rightsPolicyId) throw new IngestError("hash_parity_mismatch");
   if (r.source_sha256 !== contentSha256 || r.registry_id !== registry.id || JSON.stringify([...r.fact_ids].sort()) !== JSON.stringify(want)) throw new IngestError("hash_parity_mismatch");
   return { storyId: r.story_id, revision: r.revision as number, newFacts: r.new_facts, factIds: want, skips };
 }
