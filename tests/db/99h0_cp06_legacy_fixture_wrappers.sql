@@ -33,3 +33,18 @@ revoke all on function cp06_test.create_canonical_story(uuid, uuid, text, text, 
   cp06_test.add_story_facts(uuid, uuid, uuid, jsonb), cp06_test.pin_source_rss_image(uuid, uuid, uuid, integer, text) from public;
 grant execute on function cp06_test.create_canonical_story(uuid, uuid, text, text, boolean, uuid, text, text, text, text), cp06_test.append_source_revision(uuid, uuid, uuid, text, text, text, text),
   cp06_test.add_story_facts(uuid, uuid, uuid, jsonb), cp06_test.pin_source_rss_image(uuid, uuid, uuid, integer, text) to contentpilot_cp06_engine;
+-- Pins a fixture entity registry (fixed fixture content, DB-computed-style hash) to a hand-built source revision. Production pins ONLY through the 13-arg
+-- ingest_story_source; get_generation_inputs refuses any selected revision without a pin (registry_not_pinned), so fixtures that read inputs must call this
+-- BEFORE create_variant_selection. p_version lets a test pin DIFFERENT registries; p_skip tests use "do not call".
+create function cp06_test.pin_registry(uuid, uuid, uuid, integer, text) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare r uuid; e jsonb := '[{"id":"t_fx","kind":"team","aliases":["Fixture FC"]}]'; o jsonb := '[]';
+begin
+  insert into public.cv_entity_registries (workspace_id, hub_id, version, entities, outlets, registry_sha256)
+  values ($1, $2, $5, e, o, encode(sha256(convert_to('cv_registry_v1|' || e::text || '|' || o::text, 'UTF8')), 'hex')) on conflict (workspace_id, hub_id, version) do nothing;
+  select id into r from public.cv_entity_registries where (workspace_id, hub_id, version) = ($1, $2, $5);
+  insert into public.cv_source_registries (workspace_id, hub_id, story_id, revision, registry_id) values ($1, $2, $3, $4, r);
+  return r;
+end $$;
+revoke all on function cp06_test.pin_registry(uuid, uuid, uuid, integer, text) from public;
+grant execute on function cp06_test.pin_registry(uuid, uuid, uuid, integer, text) to contentpilot_cp06_engine;

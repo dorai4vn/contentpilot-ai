@@ -18,7 +18,7 @@ create function pg_temp.as_user(u text) returns void language sql as $$ select s
 create function pg_temp.sha(t text) returns text language sql as $$ select encode(sha256(convert_to(t, 'UTF8')), 'hex') $$;
 create function pg_temp.ing(hub text, story text, ekey text, title text, reg uuid, pol uuid) returns jsonb language sql as $$
   select public.ingest_story_source_rights('c0e00000-0000-0000-0000-000000000001'::uuid, hub::uuid, story::uuid, ekey, 'event-v4', true, null, 'https://news.example.test/' || ekey, title, 's', null,
-    jsonb_build_array(jsonb_build_object('claim', jsonb_build_object('subject','t_a','predicate','match_result','object','t_b','value','2-1','unit','goals','polarity','affirmed','modality','stated','attribution',null,'time',null),
+    jsonb_build_array(jsonb_build_object('claim', jsonb_build_object('subject','t_a','predicate','match_result','object','t_b','value','2-1','unit','goals','polarity','affirmed','modality','stated','directed',true),
       'evidence', jsonb_build_array(jsonb_build_object('field','title','start',0,'end',char_length(title),'span_sha256',pg_temp.sha(title))))), reg, pol)
 $$;
 \set ws 'c0e00000-0000-0000-0000-000000000001'

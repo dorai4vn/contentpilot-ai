@@ -63,6 +63,7 @@ select cp06_test.add_story_facts(:'ws', :'hub_a', :'story', jsonb_build_array(
   jsonb_build_object('fact_id', :'fact', 'claim_sha256', pg_temp.sha('cd'),
     'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', '1-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),
     'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 21, 'span_sha256', pg_temp.sha('Gamma thang Delta 1-0'))))));
+select cp06_test.pin_registry(:'ws', :'hub_a', :'story', 1, 'fx-v1'); -- registry pin is mandatory before inputs can be read
 reset role;
 set role authenticated; select pg_temp.as_user(:'mgr');
 select public.create_variant_selection(:'ws', :'hub_a', :'story', :'arr'::uuid[], :'pv', :'ph', 'qc-1', 'req-key-e001') as sel \gset
@@ -252,6 +253,31 @@ set role contentpilot_cp06_engine;
 select pg_temp.denied(format('select public.record_no_image(%L,%L,%L,%L)', :'ws', :'hub_a', :'sel', :'ch1'), 'CP601', 'HUB Off blocks record_no_image');
 reset role;
 set role authenticated; select pg_temp.as_user(:'owner'); select public.set_cp06_hub_enabled(:'ws', :'hub_a', true); reset role;
+
+-- E2. registry pin is checked for EVERY selected revision (a DISTINCT/IN read would hide one unpinned revision among pinned ones)
+select channel_id as chm from public.cv_batch_channels where batch_id = :'b_b' limit 1 \gset
+set role contentpilot_cp06_engine;
+select cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-c06e-story-2', 'event-v4', true, null, 'https://example.test/m', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('m1')) as story2 \gset
+select cp06_test.add_story_facts(:'ws', :'hub_a', :'story2', jsonb_build_array(
+  jsonb_build_object('fact_id', 'f_3333333333333333', 'claim_sha256', pg_temp.sha('cm'),
+    'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', '1-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),
+    'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 21, 'span_sha256', pg_temp.sha('Gamma thang Delta 1-0'))))));
+select cp06_test.pin_registry(:'ws', :'hub_a', :'story2', 1, 'fx-v1'); -- revision 1 pinned
+select cp06_test.append_source_revision(:'ws', :'hub_a', :'story2', 'https://example.test/m2', 'Gamma thang Delta 1-0 (cap nhat)', 'Tin ngan hon.', pg_temp.sha('m2')); -- revision 2 deliberately NOT pinned
+reset role;
+set role authenticated; select pg_temp.as_user(:'mgr');
+select public.create_variant_selection(:'ws', :'hub_a', :'story2', array[:'chm']::uuid[], :'pv', :'ph', 'qc-1', 'req-key-e002') as sel2 \gset
+reset role;
+select jsonb_agg(x)::text as pl_m from (select jsonb_build_object('channel_id', :'chm'::uuid, 'compat_key', pg_temp.sha('ka'), 'language', 'vi') x) q \gset
+set role contentpilot_cp06_engine;
+select public.create_generation_batches(:'ws', :'hub_a', :'sel2', :'pl_m'::jsonb, 'initial', 1);
+reset role;
+select id as b_m from public.cv_generation_batches where selection_id = :'sel2' \gset
+set role contentpilot_cp06_engine;
+select public.reserve_generation_budget(:'ws', :'hub_a', :'b_m', pg_temp.sha('rm'), 1000, 100, 1000);
+select public.claim_batch_for_send(:'ws', :'hub_a', :'b_m', :'tok_c');
+select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_m', :'tok_c'), 'CP620', 'one unpinned revision among several selected revisions refuses the inputs (registry_not_pinned)');
+reset role;
 
 -- F. QC evidence completeness (cv_item_problem): never raises, never trusts an empty/partial/malformed result list ------------------------------
 create temp table qctx as select :'fact'::text as fact, :'ws'::uuid as ws, :'hub_a'::uuid as hub, :'sel'::uuid as sel, :'story'::uuid as story;
