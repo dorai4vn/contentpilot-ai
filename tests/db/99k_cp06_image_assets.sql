@@ -77,7 +77,7 @@ select j->>'sha256' as s_sha, (j->>'bytes')::int as s_len from (select public.st
 select pg_temp.denied(format('select public.record_story_image(%L,%L,%L,''search'',''https://img.example.test/s.png'',now(),''{}'',''{}'',%L,''image/png'',800,600,%s,%L,''ipl-1.0'')', :'ws', :'hub_a', :'st2', :'s_sha', :'s_len', 'pg:' || :'s_sha'),
   '23514', 'search source kind is refused (owner decision 2026-12-11: no search fallback)');
 select pg_temp.denied(format('select public.record_story_image(%L,%L,%L,''rss'',''http://img.example.test/s.png'',now(),''{}'',''{}'',%L,''image/png'',800,600,%s,%L,''ipl-1.0'')', :'ws', :'hub_a', :'st2', :'s_sha', :'s_len', 'pg:' || :'s_sha'),
-  '23514', 'non-HTTPS source URL is refused');
+  'CP621', 'non-HTTPS source URL is refused (rights guard, before the CHECK)');
 select pg_temp.denied(format('select public.store_image_blob(%L,%L,''original'',pg_temp.png(800,600,''big'') || decode(repeat(''00'', 2000001), ''hex''))', :'ws', :'hub_a'),
   'CP604', 'original over the 2 000 000 byte cap is refused (actual bytes)');
 select pg_temp.denied(format('select public.store_image_blob(%L,%L,''original'',pg_temp.png(300,300,''small''))', :'ws', :'hub_a'),

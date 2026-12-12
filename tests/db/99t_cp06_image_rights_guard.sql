@@ -33,7 +33,7 @@ insert into public.workspaces (id, name, created_by) values (:'ws', 'CP06 img ri
 set role authenticated;
 select pg_temp.as_user(:'owner');
 select public.create_hub(:'ws', 'C0F Hub', 'c0f-hub') as hub \gset
-select public.create_channel(:'ws', :'hub', 'telegram', 'TG', '-1007000000f01') as tg \gset
+select public.create_channel(:'ws', :'hub', 'telegram', 'TG', '-1007000009901') as tg \gset
 select public.create_content_profile(:'ws', :'hub', 'platform', 'telegram', null, null, 'TG preset', true);
 select public.create_content_profile_snapshot(:'ws', :'hub', :'tg', :'pv', :'ph') as snap \gset
 select public.set_cp06_hub_enabled(:'ws', :'hub', true);
@@ -65,7 +65,7 @@ select pg_temp.check_mode(pg_temp.img(:'ws', :'hub', :'s_host', 'https://cdn.all
 select pg_temp.img(:'ws', :'hub', :'s_chg', 'https://allowed.example.test/chg.png', 'chg1') as asset_chg \gset
 reset role;
 insert into public.cv_selections (id, workspace_id, hub_id, story_id, request_key, snapshot_hash, policy_version, policy_hash, qc_code_version)
-values ('c0f00000-0000-0000-0000-0000000000a1', :'ws', :'hub', :'s_chg', 'rk-c0f', pg_temp.sha('sel'), :'pv', :'ph', 'qc-1');
+values ('c0f00000-0000-0000-0000-0000000000a1', :'ws', :'hub', :'s_chg', 'request-key-c0f-1', pg_temp.sha('sel'), :'pv', :'ph', 'qc-1');
 insert into public.cv_selection_sources (workspace_id, hub_id, selection_id, story_id, source_revision) values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a1', :'s_chg', 1);
 insert into public.cv_selection_channels (workspace_id, hub_id, selection_id, story_id, channel_id, platform, snapshot_id)
 values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a1', :'s_chg', :'tg', 'telegram', :'snap');
@@ -90,21 +90,20 @@ select pg_temp.denied(format('select pg_temp.img(%L,%L,%L,%L,%L)', :'ws', :'hub'
 -- C. bind refuses when the selection's pinned revision is not authorizing (selection #2 pinned to the denying revision)
 reset role;
 insert into public.cv_selections (id, workspace_id, hub_id, story_id, request_key, snapshot_hash, policy_version, policy_hash, qc_code_version)
-values ('c0f00000-0000-0000-0000-0000000000a2', :'ws', :'hub', :'s_chg', 'rk-c0f-2', pg_temp.sha('sel2'), :'pv', :'ph', 'qc-1');
+values ('c0f00000-0000-0000-0000-0000000000a2', :'ws', :'hub', :'s_chg', 'request-key-c0f-2', pg_temp.sha('sel2'), :'pv', :'ph', 'qc-1');
 insert into public.cv_selection_sources (workspace_id, hub_id, selection_id, story_id, source_revision) values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2', :'s_chg', :'rev2'::integer);
 insert into public.cv_selection_channels (workspace_id, hub_id, selection_id, story_id, channel_id, platform, snapshot_id)
 values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2', :'s_chg', :'tg', 'telegram', :'snap');
-insert into public.cv_variants (id, workspace_id, hub_id, story_id, channel_id, platform) values ('c0f00000-0000-0000-0000-0000000000b2', :'ws', :'hub', :'s_chg', :'tg', 'telegram');
 insert into public.cv_variant_revisions (workspace_id, hub_id, variant_id, revision, story_id, channel_id, selection_id, snapshot_id, rendered_text, segments, content_sha256, qc_code_version)
-values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000b2', 1, :'s_chg', :'tg', 'c0f00000-0000-0000-0000-0000000000a2', :'snap', 'Noi dung', '[]', pg_temp.sha('Noi dung'), 'qc-1');
+values (:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000b1', 3, :'s_chg', :'tg', 'c0f00000-0000-0000-0000-0000000000a2', :'snap', 'Noi dung 3', '[]', pg_temp.sha('Noi dung 3'), 'qc-1');
 set role contentpilot_cp06_engine;
-select pg_temp.denied(format('select public.bind_variant_asset(%L,%L,%L,1,%L,''telegram_photo'')', :'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000b2', :'asset_chg'), 'CP621', 'bind of a cached asset under a denying pinned revision is refused');
+select pg_temp.denied(format('select public.bind_variant_asset(%L,%L,%L,3,%L,''telegram_photo'')', :'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000b1', :'asset_chg'), 'CP621', 'bind of a cached asset under a denying pinned revision is refused');
 select pg_temp.check_mode((public.get_image_rights_status(:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2')->>'reason') = 'source_rights_denied', 'status reports the denial reason for that selection');
 select pg_temp.check_mode((public.get_image_rights_status(:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a2')->>'authorized')::boolean is false, 'status: authorized=false');
 -- a story with NO asset reports asset=false (nothing to re-verify)
 reset role;
 insert into public.cv_selections (id, workspace_id, hub_id, story_id, request_key, snapshot_hash, policy_version, policy_hash, qc_code_version)
-values ('c0f00000-0000-0000-0000-0000000000a3', :'ws', :'hub', :'s_none', 'rk-c0f-3', pg_temp.sha('sel3'), :'pv', :'ph', 'qc-1');
+values ('c0f00000-0000-0000-0000-0000000000a3', :'ws', :'hub', :'s_none', 'request-key-c0f-3', pg_temp.sha('sel3'), :'pv', :'ph', 'qc-1');
 set role contentpilot_cp06_engine;
 select pg_temp.check_mode((public.get_image_rights_status(:'ws', :'hub', 'c0f00000-0000-0000-0000-0000000000a3')->>'asset')::boolean is false, 'status: no cached asset => asset=false');
 select pg_temp.denied(format('select public.get_image_rights_status(%L,%L,%L)', :'ws', :'hub', gen_random_uuid()), 'CP404', 'status: unknown selection');
