@@ -1,0 +1,35 @@
+\set ON_ERROR_STOP on
+-- CP06 TEST-ONLY privileged setup. Production gives the engine role NO execute on create_canonical_story / append_source_revision / add_story_facts /
+-- pin_source_rss_image (migration 20261211270000): only ingest_story_source writes source data. Fixtures that need hand-built stories/facts call these
+-- SECURITY DEFINER wrappers (created here by the superuser, never by a migration, engine-only). create/append also insert a cv_ingestions row with a
+-- fixed fixture payload hash so the selection finalization gate (CP607) treats the hand-built revision as finalized. The real gate is tested in 99o.
+create schema if not exists cp06_test;
+revoke all on schema cp06_test from public;
+grant usage on schema cp06_test to contentpilot_cp06_engine;
+
+create function cp06_test.create_canonical_story(uuid, uuid, text, text, boolean, uuid, text, text, text, text) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare s uuid;
+begin
+  s := public.create_canonical_story($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+  insert into public.cv_ingestions (workspace_id, hub_id, story_id, revision, payload_sha256)
+  values ($1, $2, s, 1, encode(sha256('cp06_test_fixture'::bytea), 'hex')) on conflict do nothing;
+  return s;
+end $$;
+create function cp06_test.append_source_revision(uuid, uuid, uuid, text, text, text, text) returns integer
+language plpgsql security definer set search_path = '' as $$
+declare r integer;
+begin
+  r := public.append_source_revision($1, $2, $3, $4, $5, $6, $7);
+  insert into public.cv_ingestions (workspace_id, hub_id, story_id, revision, payload_sha256)
+  values ($1, $2, $3, r, encode(sha256('cp06_test_fixture'::bytea), 'hex')) on conflict do nothing;
+  return r;
+end $$;
+create function cp06_test.add_story_facts(uuid, uuid, uuid, jsonb) returns integer
+language sql security definer set search_path = '' as $$ select public.add_story_facts($1, $2, $3, $4) $$;
+create function cp06_test.pin_source_rss_image(uuid, uuid, uuid, integer, text) returns void
+language sql security definer set search_path = '' as $$ select public.pin_source_rss_image($1, $2, $3, $4, $5) $$;
+revoke all on function cp06_test.create_canonical_story(uuid, uuid, text, text, boolean, uuid, text, text, text, text), cp06_test.append_source_revision(uuid, uuid, uuid, text, text, text, text),
+  cp06_test.add_story_facts(uuid, uuid, uuid, jsonb), cp06_test.pin_source_rss_image(uuid, uuid, uuid, integer, text) from public;
+grant execute on function cp06_test.create_canonical_story(uuid, uuid, text, text, boolean, uuid, text, text, text, text), cp06_test.append_source_revision(uuid, uuid, uuid, text, text, text, text),
+  cp06_test.add_story_facts(uuid, uuid, uuid, jsonb), cp06_test.pin_source_rss_image(uuid, uuid, uuid, integer, text) to contentpilot_cp06_engine;
