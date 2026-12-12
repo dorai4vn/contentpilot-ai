@@ -17,14 +17,14 @@ create function pg_temp.as_user(u text) returns void language sql as $$ select s
 create function pg_temp.sha(t text) returns text language sql as $$ select encode(sha256(convert_to(t, 'UTF8')), 'hex') $$;
 create function pg_temp.ing(hub text, story text, ekey text, title text, reg uuid) returns jsonb language sql as $$
   select public.ingest_story_source('c0d00000-0000-0000-0000-000000000001'::uuid, hub::uuid, story::uuid, ekey, 'event-v4', true, null, 'https://news.example.test/' || ekey, title, 's', null,
-    jsonb_build_array(jsonb_build_object('claim', jsonb_build_object('subject','t_a','predicate','match_result','object','t_b','value','2-1','unit','goals','polarity','affirmed','modality','stated','directed',true),
+    jsonb_build_array(jsonb_build_object('claim', jsonb_build_object('subject','alpha','predicate','match_result','object','beta','value','2-1','unit','goals','polarity','affirmed','modality','stated','directed',true),
       'evidence', jsonb_build_array(jsonb_build_object('field','title','start',0,'end',char_length(title),'span_sha256',pg_temp.sha(title))))), reg)
 $$;
 
 \set ws 'c0d00000-0000-0000-0000-000000000001'
 \set owner '00000000-0000-0000-0000-0000000c0d01'
 \set mgr '00000000-0000-0000-0000-0000000c0d02'
-\set ents '[{"id":"alpha","kind":"team","aliases":["FC Alpha","Alpha"]},{"id":"quang","kind":"person","aliases":["Nam Quang"]}]'
+\set ents '[{"id":"alpha","kind":"team","aliases":["FC Alpha","Alpha"]},{"id":"beta","kind":"team","aliases":["Beta United","Beta"]},{"id":"quang","kind":"person","aliases":["Nam Quang"]}]'
 
 reset role;
 insert into auth.users (id, email) values (:'owner', 'c0d-1@example.test'), (:'mgr', 'c0d-2@example.test');
@@ -93,4 +93,23 @@ select pg_temp.check_mode(not exists (select 1 from pg_proc p where p.pronamespa
   'every SECURITY DEFINER function the engine can execute pins an empty search_path');
 set role contentpilot_cp06_engine;
 select pg_temp.denied('insert into public.cv_entity_registries (workspace_id, hub_id, version, entities, outlets, registry_sha256) values (gen_random_uuid(), gen_random_uuid(), ''x'', ''[]'', ''[]'', repeat(''a'', 64))', '42501', 'engine cannot insert registry rows directly');
+reset role;
+
+-- claim membership in the pinned registry (CP622, before any write): unknown ids, scalar-as-entity, wrong kinds, unapproved outlet; valid reported rumour with a Unicode outlet passes
+create function pg_temp.ingc(hub text, ekey text, claim jsonb, reg uuid) returns jsonb language sql as $$
+  select public.ingest_story_source('c0d00000-0000-0000-0000-000000000001'::uuid, hub::uuid, null, ekey, 'event-v4', true, null, 'https://news.example.test/' || ekey, 'FC Alpha thang Beta 2-1', 's', null,
+    jsonb_build_array(jsonb_build_object('claim', claim, 'evidence', jsonb_build_array(jsonb_build_object('field','title','start',0,'end',23,'span_sha256',pg_temp.sha('FC Alpha thang Beta 2-1'))))), reg)
+$$;
+set role contentpilot_cp06_engine;
+select pg_temp.denied(format('select pg_temp.ingc(%L, %L, %L::jsonb, %L::uuid)', :'hub_a', 'mem-1', '{"subject":"t_a","predicate":"match_result","object":"beta","value":"2-1","unit":"goals","polarity":"affirmed","modality":"stated","directed":true}', :'reg1'), 'CP622', 'unknown subject id refused');
+select pg_temp.denied(format('select pg_temp.ingc(%L, %L, %L::jsonb, %L::uuid)', :'hub_a', 'mem-2', '{"subject":"alpha","predicate":"match_result","object":"2-1","value":"2-1","unit":"goals","polarity":"affirmed","modality":"stated","directed":true}', :'reg1'), 'CP622', 'scalar used as object entity refused');
+select pg_temp.denied(format('select pg_temp.ingc(%L, %L, %L::jsonb, %L::uuid)', :'hub_a', 'mem-3', '{"subject":"quang","predicate":"match_result","object":"beta","value":"2-1","unit":"goals","polarity":"affirmed","modality":"stated","directed":true}', :'reg1'), 'CP622', 'match_result with a person subject refused');
+select pg_temp.denied(format('select pg_temp.ingc(%L, %L, %L::jsonb, %L::uuid)', :'hub_a', 'mem-4', '{"subject":"alpha","predicate":"match_result","object":"alpha","value":"2-1","unit":"goals","polarity":"affirmed","modality":"stated","directed":true}', :'reg1'), 'CP622', 'match_result team against itself refused');
+select pg_temp.denied(format('select pg_temp.ingc(%L, %L, %L::jsonb, %L::uuid)', :'hub_a', 'mem-5', '{"subject":"alpha","predicate":"transfer_status","object":"beta","stage":"talks","polarity":"affirmed","modality":"reported","attributedTo":"Báo Lạ"}', :'reg1'), 'CP622', 'attributedTo outside the registry outlets refused');
+select pg_temp.denied(format('select pg_temp.ingc(%L, %L, %L::jsonb, %L::uuid)', :'hub_a', 'mem-6', '{"subject":"quang","predicate":"quote","speaker":"alpha","text":"x","polarity":"affirmed","modality":"stated"}', :'reg1'), 'CP622', 'quote speaker must be a person');
+reset role;
+select pg_temp.check_mode((select count(*) from public.cv_stories where event_key like 'mem-%') = 0, 'membership refusals leave no story behind');
+set role contentpilot_cp06_engine;
+select (pg_temp.ingc(:'hub_a', 'mem-key-ok', '{"subject":"quang","predicate":"transfer_status","object":"alpha","stage":"talks","polarity":"affirmed","modality":"rumour","attributedTo":"Báo Mẫu"}', :'reg1') ->> 'new_facts') = '1' as mem_ok \gset
+select pg_temp.check_mode(:'mem_ok', 'valid reported rumour from an approved Unicode outlet is accepted');
 reset role;

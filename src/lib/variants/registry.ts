@@ -29,3 +29,20 @@ export function pickRegistry(raw: unknown): Registry {
   if (raw.length > 1) throw new RegistryError("registry_ambiguous");
   return parseRegistry(raw[0]);
 }
+
+/**
+ * Claim membership in the pinned registry (mirror of SQL cv_claim_in_registry): subject/object/speaker are registry entity ids (value/unit/time/text are scalars,
+ * never entities), attributedTo is a registry outlet. match_result = two distinct teams; transfer_* = person subject, team object; quote speaker = person.
+ */
+export function claimInRegistry(c: Record<string, unknown>, reg: { entities: Entity[]; outlets: string[] }): boolean {
+  const kind = (id: unknown) => (typeof id === "string" ? reg.entities.find((e) => e.id === id)?.kind : undefined);
+  const sk = kind(c.subject), ok = c.object === undefined ? undefined : kind(c.object);
+  if (!sk || (c.object !== undefined && !ok)) return false;
+  if (c.speaker !== undefined && kind(c.speaker) !== "person") return false;
+  if (c.attributedTo !== undefined && (typeof c.attributedTo !== "string" || !reg.outlets.includes(c.attributedTo))) return false;
+  switch (c.predicate) {
+    case "match_result": return sk === "team" && ok === "team" && c.subject !== c.object;
+    case "transfer_fee": case "transfer_status": return sk === "person" && (c.object === undefined || ok === "team");
+    default: return true;
+  }
+}

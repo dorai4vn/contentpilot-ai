@@ -122,11 +122,22 @@ describe("runGenerationResult", () => {
     }
   });
 
-  it("D-13: entities come from the registry, not from claims: an alias absent from the registry is not a known entity", async () => {
+  it("D-13: entities come from the registry, not from claims: a pinned claim naming an entity absent from the registry is rejected (batch_rejected), never qc_text_pass", async () => {
     const reg = { ...registryRow, entities: registryRow.entities.filter((e) => e.id !== "beta") };
     const { calls, done } = run(env(out("o1", GOOD, [id("result")])), inputs({ registries: [reg] }));
-    await done;
-    const item = (result(calls).p_result as { items: Item[] }).items[0];
-    expect(item.qc?.outcome).not.toBe("qc_text_pass"); // "Beta United" is unregistered => cannot be bound/verified
+    await expect(done).rejects.toThrow("pinned_fact_invalid_settled");
+    expect(result(calls).p_result).toEqual({ kind: "batch_rejected" });
+  });
+
+  it("pinned fact whose subject is not a registry entity, or whose hash does not match its claim, settles batch_rejected and throws", async () => {
+    const bad = (mut: (f: ReturnType<typeof inputs>["facts"][number]) => void) => { const inp = inputs(); mut(inp.facts[0]); return inp; };
+    for (const inp of [
+      bad((f) => { f.claim = { ...f.claim, subject: "ghost" }; }),
+      bad((f) => { f.claim_sha256 = "0".repeat(64); }),
+    ]) {
+      const r = run(env(out("o1", GOOD, [id("result")])), inp);
+      await expect(r.done).rejects.toThrow(/pinned_fact_invalid_settled$/);
+      expect((result(r.calls).p_result as { kind: string }).kind).toBe("batch_rejected");
+    }
   });
 });

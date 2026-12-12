@@ -1,6 +1,6 @@
 import { boundSource, buildFacts, claimSha256, sourceContentSha256, type Claim, type SourceRevision } from "./claims";
 import type { Rpc } from "./engine-rpc";
-import { parseRegistry } from "./registry";
+import { claimInRegistry, parseRegistry } from "./registry";
 import { extractClaims, validateEvidence, type EvidenceSpan, type Extracted } from "./extract";
 
 /**
@@ -11,7 +11,7 @@ import { extractClaims, validateEvidence, type EvidenceSpan, type Extracted } fr
  * Limits (tracked): validateEvidence proves "this sentence yields this claim by our closed patterns", not semantic truth; the registry is a pinned DB row (publish_entity_registry), its content is Owner-attested, not verified here.
  */
 export class IngestError extends Error {
-  constructor(public readonly code: "invalid_source_text" | "invalid_rss_image_url" | "evidence_rejected" | "too_many_facts" | "hash_parity_mismatch" | "malformed_result") {
+  constructor(public readonly code: "invalid_source_text" | "invalid_rss_image_url" | "evidence_rejected" | "claim_not_in_registry" | "too_many_facts" | "hash_parity_mismatch" | "malformed_result") {
     super(code);
   }
 }
@@ -50,6 +50,7 @@ export async function ingestSource(a: IngestInput): Promise<IngestResult> {
   const skips: IngestResult["skips"] = [];
   for (const x of extractClaims(source, registry.entities, registry.outlets)) {
     if (x.kind === "skip") { skips.push(x); continue; }
+    if (!claimInRegistry(x.claim as unknown as Record<string, unknown>, registry)) throw new IngestError("claim_not_in_registry");
     if (!validateEvidence(source, x.claim, x.evidence, registry.entities, registry.outlets).ok) throw new IngestError("evidence_rejected");
     const h = claimSha256(x.claim);
     const cur = claims.get(h) ?? { claim: x.claim, evidence: [] };

@@ -5,10 +5,10 @@ import { resolveEffectiveProfile } from "@/lib/content-profiles/resolver";
 import { FIELD_KEYS, type Layer, type Platform, type ProfileRules } from "@/lib/content-profiles/types";
 import { mapBatchOutput } from "./batch";
 import { QC_CODE_VERSION, type CheckContext } from "./checks";
-import { canonicalJson, type Claim, type Fact } from "./claims";
+import { canonicalJson, claimSha256, type Claim, type Fact } from "./claims";
 import { engineItem, type Rpc } from "./engine-rpc";
 import { snapshotProfile } from "./profile";
-import { pickRegistry, RegistryError, type Registry } from "./registry";
+import { claimInRegistry, pickRegistry, RegistryError, type Registry } from "./registry";
 import { runQc } from "./qc";
 
 /**
@@ -79,9 +79,11 @@ export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hu
     : new Set(parsed.data.outputs.map((o) => o.output_id)).size !== parsed.data.outputs.length || new Set(parsed.data.outputs.map((o) => o.channel_id)).size !== parsed.data.outputs.length ? "inputs_duplicate_output" : null;
   let registry: Registry | null = null;
   if (!bad && parsed.success) { try { registry = pickRegistry(parsed.data.registries); } catch (e) { if (!(e instanceof RegistryError)) throw e; } }
-  if (bad || !parsed.success || !registry) {
+  // pinned facts must (re)verify against the pinned registry and their canonical hash: otherwise the QC context would be built from unverifiable claims
+  const factBad = registry && parsed.success && parsed.data.facts.some((f) => !claimInRegistry(f.claim, registry!) || claimSha256(f.claim as unknown as Claim) !== f.claim_sha256);
+  if (bad || !parsed.success || !registry || factBad) {
     await settle({ kind: "batch_rejected" });
-    throw new Error(`${bad ?? "registry_unresolved"}_settled`);
+    throw new Error(`${bad ?? (factBad ? "pinned_fact_invalid" : "registry_unresolved")}_settled`);
   }
   const inputs = parsed.data;
   const outputMap = Object.fromEntries(inputs.outputs.map((o) => [o.output_id, o.channel_id]));
