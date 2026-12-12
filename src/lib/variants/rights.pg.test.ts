@@ -34,10 +34,10 @@ insert into auth.users (id,email) values ('${OWNER}','${NS}-o@example.test'),('$
 insert into public.workspaces (id,name,created_by) values ('${WS}','CP06 rights WS','${OWNER}');
 insert into public.workspace_members (workspace_id,user_id,role) values ('${WS}','${MGR}','admin');
 set role authenticated; select set_config('request.jwt.claim.sub','${OWNER}',false);
-select public.create_hub('${WS}','Rights Hub','hub-${NS}') as hub \gset
+select public.create_hub('${WS}','Rights Hub','hub-${NS}') as hub \\gset
 select public.grant_hub_member('${WS}', :'hub', '${MGR}', 'manager');
 select public.create_content_profile('${WS}', :'hub', 'platform', 'telegram', null, null, 'TG preset', true);
-select public.create_channel('${WS}', :'hub', 'telegram', 'R1', '-100${Math.floor(Math.random() * 1e9)}') as ch \gset
+select public.create_channel('${WS}', :'hub', 'telegram', 'R1', '-100${Math.floor(Math.random() * 1e9)}') as ch \\gset
 select public.store_channel_credential('${WS}', :'hub', :'ch', 1, 'k1abcd', '${env}');
 reset role;
 alter table public.social_channels disable trigger social_channels_enabled_guard;
@@ -45,10 +45,10 @@ update public.social_channels set enabled = true where id = :'ch';
 insert into contentpilot_private.cp06_generation_config values ('${WS}', :'hub', 90);
 set role authenticated; select set_config('request.jwt.claim.sub','${OWNER}',false);
 select public.set_cp06_hub_enabled('${WS}', :'hub', true);
-select public.publish_entity_registry('${WS}', :'hub', 'pg-${NS}', '${JSON.stringify(entities).replace(/'/g, "''")}'::jsonb, '["Báo Mẫu"]'::jsonb) as reg \gset
-select public.publish_source_rights_policy('${WS}', :'hub', 'ok-${NS}', array['cdn.example','example.test'], true) as pok \gset
-select public.publish_source_rights_policy('${WS}', :'hub', 'deny-${NS}', array['cdn.example','example.test'], false) as pdeny \gset
-select public.publish_source_rights_policy('${WS}', :'hub', 'other-${NS}', array['other.example','example.test'], true) as pother \gset
+select public.publish_entity_registry('${WS}', :'hub', 'pg-${NS}', '${JSON.stringify(entities).replace(/'/g, "''")}'::jsonb, '["Báo Mẫu"]'::jsonb) as reg \\gset
+select public.publish_source_rights_policy('${WS}', :'hub', 'ok-${NS}', array['cdn.example','example.test'], true) as pok \\gset
+select public.publish_source_rights_policy('${WS}', :'hub', 'deny-${NS}', array['cdn.example','example.test'], false) as pdeny \\gset
+select public.publish_source_rights_policy('${WS}', :'hub', 'other-${NS}', array['other.example','example.test'], true) as pother \\gset
 select public.set_generation_budget('${WS}', :'hub', 500000, 90);
 reset role;
 select :'hub' || ',' || :'ch' || ',' || :'reg' || ',' || :'pok' || ',' || :'pdeny' || ',' || :'pother';`).split("\n").pop()!.split(",");
