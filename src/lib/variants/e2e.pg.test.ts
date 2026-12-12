@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
 vi.mock("server-only", () => ({}));
 import { entities } from "./fixtures";
 import { ingestSource } from "./ingest";
 import { runGenerationResult } from "./result-runner";
 import { planRetries } from "./retry-planner";
 import { QC_CODE_VERSION } from "./checks";
+import { acquireStoryOriginal } from "../variant-images/acquire";
+import { runImageCompletion } from "../variant-images/complete";
 /**
  * CP06 TS <-> real engine RPCs on a DISPOSABLE Postgres (psql transport, no service-role): ingestSource -> create_variant_selection -> create_generation_batches
  * -> reserve/claim -> runGenerationResult with an injected OFFLINE model response (valid, then wrong score). Skipped unless CP06_PG_URL is set
@@ -14,7 +17,7 @@ import { QC_CODE_VERSION } from "./checks";
  */
 const URL_ = process.env.CP06_PG_URL;
 const psql = (sql: string) => execFileSync("psql", [URL_!, "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], { input: sql, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
-const lit = (v: unknown): string => v === null ? "null" : typeof v === "boolean" ? String(v) : typeof v === "string" ? `'${v.replace(/'/g, "''")}'` : typeof v === "number" ? String(v) : `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb`;
+const lit = (v: unknown): string => v === null ? "null" : typeof v === "boolean" ? String(v) : typeof v === "string" ? (v.startsWith("\\x") ? `'${v}'::bytea` : `'${v.replace(/'/g, "''")}'`) : typeof v === "number" ? String(v) : `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb`;
 const rpc = async (fn: string, args: Record<string, unknown>) => {
   const call = Object.entries(args).map(([k, v]) => `${k} => ${lit(v)}`).join(", ");
   let out: string;
@@ -70,9 +73,9 @@ select public.set_generation_budget('${WS}', :'hub', 50000, 90);
 reset role;
 select :'hub' || ',' || :'ch';`).split("\n").pop()!.split(",");
 
-    async function prepare(key: string, title: string) {
+    async function prepare(key: string, title: string, rssImageUrl: string | null = null) {
       const ing = await ingestSource({ rpc, workspaceId: WS, hubId: hub, storyId: null, eventKey: key, identityVersion: "event-v4", identityResolved: true,
-        sourceUrl: `https://example.test/${key}`, title, summary: "", rssImageUrl: null, entities });
+        sourceUrl: `https://example.test/${key}`, title, summary: "", rssImageUrl, entities });
       expect(ing.factIds).toHaveLength(1);
       const sel = psql(`set role authenticated; select set_config('request.jwt.claim.sub','${MGR}',false);
 select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array['${ch}']::uuid[], '${PV}', '${PH}', '${QC_CODE_VERSION}', 'req-${key}');`).split("\n").pop()!.replace(/^"|"$/g, "");
@@ -128,5 +131,82 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     expect(psql(`select count(*) from public.cv_generation_batches where selection_id='${bad.selectionId}'`)).toBe("2");
     expect(psql(`select count(*) from public.cv_generation_batches where selection_id='${ok.selectionId}'`)).toBe("1");
     expect((await planRetries(scope(bad.selectionId))).planned).toEqual([]);
+    const bad2 = await prepare("event-bad-2", "FC Alpha thắng Beta United 3-0.");
+    await run(bad2, "5-0");
+    const rssStory = await prepare("event-rss-1", "FC Alpha thắng Beta United 2-1.", "https://cdn.example/rss-c.png");
+    await run(rssStory, "2-1");
+    const badRss = { ...(await prepare("event-rss-2", "FC Alpha thắng Beta United 2-1.", "https://cdn.example/rss-d.png")), key: "event-rss-2" };
+    await run(badRss, "2-1");
+
+    // ---- image completion (offline fetch fixtures, trusted host policy, pinned RSS URL) -> exact-revision binding -> differentiation. No publish/activation.
+    const png = (c: string, w = 900, h = 700) => sharp({ create: { width: w, height: h, channels: 3, background: c } }).png().toBuffer();
+    const html = (img: string) => `<html><head><meta property="og:image" content="${img}"></head><body></body></html>`;
+    const net = (routes: Record<string, { status?: number; type?: string; body?: Uint8Array | string } | "throw">) => {
+      const seen: string[] = [];
+      const fetchImpl = (async (u: string) => {
+        seen.push(u); const r = routes[u];
+        if (r === "throw") throw new Error("offline network error");
+        if (!r) return new Response("", { status: 404, headers: { "content-type": "text/plain" } });
+        return new Response((r.body ?? "") as BodyInit, { status: r.status ?? 200, headers: { "content-type": r.type ?? "image/png" } });
+      }) as unknown as typeof fetch;
+      return { seen, fetchImpl };
+    };
+    const complete = (selectionId: string, n: ReturnType<typeof net>) => runImageCompletion({ rpc, workspaceId: WS, hubId: hub, selectionId, round: 1,
+      acquire: (i) => acquireStoryOriginal(i, { fetch: n.fetchImpl, allowedHosts: ["cdn.example", "example.test"] }) });
+    // completion is attempted only when planRetries (the real readiness rule) has nothing left to plan
+    const finish = async (selectionId: string, n: ReturnType<typeof net>) => {
+      const p = await planRetries(scope(selectionId));
+      return p.planned.length > 0 ? ({ status: "retry_outstanding" } as const) : complete(selectionId, n);
+    };
+    const bindings = (st: string) => psql(`select count(*) from public.cv_variant_asset_bindings b join public.cv_variant_revisions r using (variant_id, revision) where r.story_id='${st}'`);
+    const assets = (st: string) => psql(`select count(*) from public.cv_image_assets where story_id='${st}'`);
+
+    // (a) retry outstanding: wrong score -> qc_fail with a retry eligible => completion refuses, nothing fetched, no asset
+    const nA = net({});
+    expect(await finish(bad2.selectionId, nA)).toEqual({ status: "retry_outstanding" });
+    expect(nA.seen).toEqual([]);
+    expect(assets(bad2.ing.storyId)).toBe("0");
+
+    // (b) pinned RSS URL, valid image: ONLY the RSS URL is fetched (no article, no search); original + derivative + exact binding; real sha256
+    const rssBytes = await png("#336699");
+    const nB = net({ "https://cdn.example/rss-c.png": { body: rssBytes } });
+    const i1 = await complete(rssStory.selectionId, nB);
+    expect(i1).toMatchObject({ status: "done", bound: 1, skippedNoImage: 0, fetched: true });
+    expect(nB.seen).toEqual(["https://cdn.example/rss-c.png"]);
+    const st = rssStory.ing.storyId;
+    expect(psql(`select source_kind || ',' || sha256 from public.cv_image_assets where story_id='${st}'`)).toBe(`rss,${createHash("sha256").update(rssBytes).digest("hex")}`);
+    expect(assets(st)).toBe("1");
+    expect(bindings(st)).toBe("1");
+    expect(psql(`select count(*) from public.cv_image_derivatives d join public.cv_image_assets a on a.id=d.asset_id where a.story_id='${st}'`)).toBe("1");
+    // the derivative bytes stored are really the sha recorded (blob re-hashed in SQL)
+    expect(psql(`select count(*) from public.cv_image_derivatives d join public.cv_image_blobs bl on bl.workspace_id=d.workspace_id and bl.sha256=d.sha256 and bl.kind='derivative' join public.cv_image_assets a on a.id=d.asset_id where a.story_id='${st}' and encode(sha256(bl.data),'hex')=d.sha256`)).toBe("1");
+    const outcomeOf = (s: string) => psql(`select outcome from public.cv_channel_outcomes where channel_id='${ch}' and story_id='${s}' order by seq desc limit 1`);
+    expect(outcomeOf(st)).toBe("qc_pass"); // differentiation round over the pinned set with the image bound; nothing published or activated
+    expect(psql(`select count(*) from public.cv_variants where story_id='${st}' and active_revision is not null`)).toBe("0");
+    // run again (cache): no fetch at all, nothing duplicated
+    const nB2 = net({});
+    const i2 = await complete(rssStory.selectionId, nB2).catch((e) => e);
+    expect(nB2.seen).toEqual([]);
+    expect(assets(st)).toBe("1"); expect(bindings(st)).toBe("1");
+    expect(i2).toEqual({ status: "done", bound: 0, skippedNoImage: 0, fetched: false, round: null });
+
+    // (c) invalid RSS (truncated) -> article fallback from the pinned source URL; passed story with null RSS pin also uses article only
+    const nC = net({ "https://cdn.example/rss-d.png": { body: rssBytes.subarray(0, 60) }, [`https://example.test/${badRss.key}`]: { type: "text/html", body: html("https://cdn.example/og.png") }, "https://cdn.example/og.png": { body: await png("#aa0000") } });
+    expect(await complete(badRss.selectionId, nC)).toMatchObject({ status: "done", bound: 1, fetched: true });
+    expect(psql(`select source_kind from public.cv_image_assets where story_id='${badRss.ing.storyId}'`)).toBe("article");
+    expect(nC.seen).toEqual(["https://cdn.example/rss-d.png", `https://example.test/${badRss.key}`, "https://cdn.example/og.png"]);
+
+    // (d) separate story, no usable image: transient error writes NOTHING; confirmed no image => durable skipped(no_image), no binding, no asset
+    const noImg = await prepare("event-noimg-1", "FC Alpha thắng Beta United 2-1.");
+    await run(noImg, "2-1");
+    const nT = net({ [`https://example.test/event-noimg-1`]: "throw" });
+    expect(await complete(noImg.selectionId, nT)).toEqual({ status: "transient", reason: "acquisition_transient" });
+    expect(outcomeOf(noImg.ing.storyId)).toBe("qc_text_pass");
+    const nN = net({});
+    expect(await complete(noImg.selectionId, nN)).toMatchObject({ status: "done", bound: 0, skippedNoImage: 1, round: null });
+    expect(nN.seen).toEqual(["https://example.test/event-noimg-1"]); // article only; no host outside the policy, no search
+    expect(psql(`select outcome || ',' || coalesce(reason_code,'') from public.cv_channel_outcomes where channel_id='${ch}' and story_id='${noImg.ing.storyId}' order by seq desc limit 1`)).toMatch(/^skipped,/);
+    expect(bindings(noImg.ing.storyId)).toBe("0"); expect(assets(noImg.ing.storyId)).toBe("0");
+
   }, 120_000);
 });
