@@ -103,6 +103,21 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     // exact retry (same token/response/usage): replayed, still one revision
     expect(((await run(ok, "2-1")) as { replayed?: boolean }).replayed).toBe(true);
     expect(psql(`select count(*) from public.cv_variant_revisions where story_id='${ok.ing.storyId}'`)).toBe("1");
+    // stable replay: answered from the stored row ONLY (no inputs read, no QC, no settlement call), so it cannot depend on current QC code/policy
+    const ledger = () => psql(`select count(*) from public.cv_batch_results where batch_id='${ok.batchId}'`) + "|" + psql(`select string_agg(status || ':' || coalesce(actual_tokens,0) || ':' || settled_at::text, ',') from contentpilot_private.cv_budget_reservations where batch_id='${ok.batchId}'`);
+    const before = ledger();
+    const seen: string[] = [];
+    const spy = async (name: string, args: Record<string, unknown>) => { seen.push(name); if (name !== "get_settled_result") throw new Error(`unexpected ${name}`); return rpc(name, args); };
+    const replay = (over: { usage?: number | null; token?: string; score?: string }) => runGenerationResult({ rpc: spy, workspaceId: WS, hubId: hub, batchId: ok.batchId, claimToken: over.token ?? ok.token, usage: over.usage === undefined ? 1500 : over.usage,
+      response: { text: JSON.stringify({ outputs: [out(ok.outputId, over.score ?? "2-1", ok.ing.factIds)] }) } });
+    expect(((await replay({})) as { replayed?: boolean }).replayed).toBe(true);
+    expect(seen).toEqual(["get_settled_result"]);
+    await expect(replay({ usage: 1501 })).rejects.toMatchObject({ code: "CP614" });
+    await expect(replay({ usage: null })).rejects.toMatchObject({ code: "CP614" });
+    await expect(replay({ score: "2-0" })).rejects.toMatchObject({ code: "CP614" });
+    await expect(replay({ token: randomUUID() })).rejects.toMatchObject({ code: "CP616" });
+    expect(ledger()).toBe(before);
+    expect(psql(`select count(*) from public.cv_variant_revisions where story_id='${ok.ing.storyId}'`)).toBe("1");
 
     const bad = await prepare("event-bad-1", "FC Alpha thắng Beta United 3-0.");
     await run(bad, "5-0");

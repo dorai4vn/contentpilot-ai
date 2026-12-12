@@ -69,8 +69,12 @@ export function profileFromLayers(layers: { scope: Layer["scope"]; profile_id: s
  * (get_generation_inputs serves the settled batch; record_generation_result compares the DB-computed payload+usage identity) and never calls the model.
  */
 export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hubId: string; batchId: string; claimToken: string; usage: number | null; response: ModelResponse; meta?: { modelId?: string; promptHash?: string } }) {
-  const raw = await a.rpc("get_generation_inputs", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken });
   const responseHash = createHash("sha256").update(canonicalJson({ text: a.response.text, refusal: a.response.refusal ?? false, finishReason: a.response.finishReason ?? null })).digest("hex");
+  // Stable replay FIRST: an already-settled batch answers from its stored immutable result (exact response hash + usage + claim token), without reading pinned
+  // inputs or re-running parser/QC, so newer QC code/policy cannot turn an exact retry into a conflict. A changed response/usage/token fails closed in the DB (CP614/CP616).
+  const prior = await a.rpc("get_settled_result", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken, p_usage: a.usage, p_response_hash: responseHash });
+  if (prior && typeof prior === "object" && (prior as { replayed?: unknown }).replayed === true) return prior;
+  const raw = await a.rpc("get_generation_inputs", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken });
   const settle = (result: unknown) => a.rpc("record_generation_result", { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_batch_id: a.batchId, p_claim_token: a.claimToken, p_usage: a.usage, p_response_hash: responseHash, p_result: result });
   const parsed = inputsSchema.safeParse(raw);
   const bad = !parsed.success ? "inputs_malformed" : parsed.data.batch_id !== a.batchId ? "inputs_wrong_batch"

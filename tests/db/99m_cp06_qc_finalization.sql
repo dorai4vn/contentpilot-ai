@@ -96,6 +96,7 @@ select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)',
 reset role;
 set role authenticated; select pg_temp.as_user(:'owner');
 select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_a0', :'tok_a'), '42501', 'authenticated cannot call the engine read');
+select pg_temp.denied(format('select public.get_settled_result(%L,%L,%L,%L,1,%L)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('x')), '42501', 'authenticated cannot call the replay lookup');
 reset role;
 -- A0b. image-completion engine reads (3H): scoped to the selection's own workspace/HUB; engine only; no bytes before an original exists
 set role contentpilot_cp06_engine;
@@ -121,8 +122,18 @@ select pg_temp.denied(format('select public.record_generation_result(%L,%L,%L,%L
 select pg_temp.denied(format('select public.record_generation_result(%L,%L,%L,%L,NULL,%L,%L::jsonb)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('resp-e0'), :'res_a'), 'CP614', 'unknown usage vs actual usage is a different identity');
 select pg_temp.check_mode((public.get_generation_inputs(:'ws', :'hub_a', :'b_a0', :'tok_a') ->> 'batch_id') = :'b_a0', 'SETTLED batch stays readable under its own claim token (exact replay needs no new model call)');
 select pg_temp.denied(format('select public.get_generation_inputs(%L,%L,%L,%L)', :'ws', :'hub_a', :'b_a0', :'tok_b'), 'CP616', 'settled batch is not readable with another claim token');
+-- A0c. get_settled_result: stable replay from the immutable stored row (no QC/profile/inputs involved)
+select pg_temp.check_mode((public.get_settled_result(:'ws', :'hub_a', :'b_a0', :'tok_a', 1500, pg_temp.sha('resp-e0')) ->> 'replayed') = 'true' and (public.get_settled_result(:'ws', :'hub_a', :'b_a0', :'tok_a', 1500, pg_temp.sha('resp-e0')) ->> 'revisions') = '2', 'settled replay returns the stored result');
+select pg_temp.denied(format('select public.get_settled_result(%L,%L,%L,%L,1500,%L)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('other')), 'CP614', 'changed response identity conflicts');
+select pg_temp.denied(format('select public.get_settled_result(%L,%L,%L,%L,1501,%L)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('resp-e0')), 'CP614', 'changed usage conflicts');
+select pg_temp.denied(format('select public.get_settled_result(%L,%L,%L,%L,NULL,%L)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('resp-e0')), 'CP614', 'unknown usage vs actual usage conflicts');
+select pg_temp.denied(format('select public.get_settled_result(%L,%L,%L,%L,1500,%L)', :'ws', :'hub_a', :'b_a0', :'tok_b', pg_temp.sha('resp-e0')), 'CP616', 'other claim token refused');
+select pg_temp.denied(format('select public.get_settled_result(%L,%L,%L,%L,1500,%L)', :'ws', :'hub_a', gen_random_uuid(), :'tok_a', pg_temp.sha('resp-e0')), 'CP404', 'unknown batch');
+select pg_temp.denied(format('select public.get_settled_result(%L,%L,%L,%L,1500,%L)', :'ws', gen_random_uuid(), :'b_a0', :'tok_a', pg_temp.sha('resp-e0')), 'CP404', 'foreign HUB scope refused');
+select pg_temp.denied(format('select public.get_settled_result(%L,%L,%L,%L,-1,%L)', :'ws', :'hub_a', :'b_a0', :'tok_a', pg_temp.sha('resp-e0')), '22023', 'invalid usage refused');
 reset role;
 select pg_temp.check_mode((select count(*) = 1 and bool_and(payload_sha256 ~ '^[0-9a-f]{64}$') from public.cv_batch_results where batch_id = :'b_a0'), 'payload digest stored');
+select pg_temp.check_mode((select count(*) = 2 from public.cv_variant_revisions where batch_id = :'b_a0'), 'replay lookups wrote nothing: still one result row, two revisions');
 
 -- A1. QC-approved hashtags are part of the immutable publishable text (rendered_text + SHA-256 once), kept structured, never dropped
 select pg_temp.check_mode((select r.hashtags = '["#BóngĐá", "#Gamma"]'::jsonb and r.rendered_text = 'Gamma thắng Delta 1-0 trong trận đấu tối qua.' || E'\n' || '#BóngĐá #Gamma'

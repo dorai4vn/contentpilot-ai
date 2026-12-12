@@ -18,7 +18,7 @@ const GOOD = "FC Alpha thắng Beta United 2-1 trong trận đấu tối qua.";
 
 function run(response: { text: string | null; refusal?: boolean }, inp: unknown = inputs(), usage: number | null = 1234) {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
-  const rpc = async (name: string, args: Record<string, unknown>) => { calls.push({ name, args }); return name === "get_generation_inputs" ? inp : { result: "settled" }; };
+  const rpc = async (name: string, args: Record<string, unknown>) => { calls.push({ name, args }); return name === "get_settled_result" ? null : name === "get_generation_inputs" ? inp : { result: "settled" }; };
   return { calls, done: runGenerationResult({ rpc, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage, response }) };
 }
 const result = (calls: { name: string; args: Record<string, unknown> }[]) => calls.find((c) => c.name === "record_generation_result")!.args;
@@ -28,8 +28,8 @@ describe("runGenerationResult", () => {
   it("valid output: real parser + QC pass, settles with the claim token and usage; reads only via the scoped RPC", async () => {
     const { calls, done } = run(env(out("o1", GOOD, [id("result")])));
     await done;
-    expect(calls.map((c) => c.name)).toEqual(["get_generation_inputs", "record_generation_result"]);
-    expect(calls[0].args).toEqual({ p_workspace_id: WS, p_hub_id: HUB, p_batch_id: BATCH, p_claim_token: TOK });
+    expect(calls.map((c) => c.name)).toEqual(["get_settled_result", "get_generation_inputs", "record_generation_result"]);
+    expect(calls[1].args).toEqual({ p_workspace_id: WS, p_hub_id: HUB, p_batch_id: BATCH, p_claim_token: TOK });
     const a = result(calls);
     expect([a.p_claim_token, a.p_usage, a.p_batch_id]).toEqual([TOK, 1234, BATCH]);
     expect(a.p_response_hash).toMatch(/^[0-9a-f]{64}$/);
@@ -74,7 +74,7 @@ describe("runGenerationResult", () => {
     for (const inp of bad) {
       const r = run(env(out("o1", GOOD, [id("result")])), inp);
       await expect(r.done).rejects.toThrow(/_settled$/);
-      expect(r.calls.map((c) => c.name)).toEqual(["get_generation_inputs", "record_generation_result"]);
+      expect(r.calls.map((c) => c.name)).toEqual(["get_settled_result", "get_generation_inputs", "record_generation_result"]);
       expect(result(r.calls).p_result).toEqual({ kind: "batch_rejected" });
       expect(result(r.calls).p_usage).toBe(1234);
     }
@@ -82,9 +82,9 @@ describe("runGenerationResult", () => {
 
   it("a failed engine read (claim mismatch / DB refusal) settles nothing", async () => {
     const calls: string[] = [];
-    const rpc = async (name: string) => { calls.push(name); throw new Error("claim_mismatch"); };
+    const rpc = async (name: string) => { calls.push(name); if (name === "get_settled_result") return null; throw new Error("claim_mismatch"); };
     await expect(runGenerationResult({ rpc, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage: 1, response: env() })).rejects.toThrow("claim_mismatch");
-    expect(calls).toEqual(["get_generation_inputs"]);
+    expect(calls).toEqual(["get_settled_result", "get_generation_inputs"]);
   });
 
   it("exact retry is deterministic: same response + usage give the identical settle payload and response hash (DB replays; no model call here)", async () => {
@@ -99,5 +99,16 @@ describe("runGenerationResult", () => {
     const { calls, done } = run(env(out("o1", GOOD, [id("result")])), inputs({ profiles: [] }));
     await done;
     expect((result(calls).p_result as { items: Item[] }).items).toEqual([{ output_id: "o1", kind: "item_invalid" }]);
+  });
+
+  it("settled batch: stored replay is returned WITHOUT reading inputs, running QC or settling; changed identity errors propagate (fail closed)", async () => {
+    const calls: string[] = [];
+    const stored = { result: "settled", kind: "mapped", revisions: 1, replayed: true };
+    const rpc = async (name: string) => { calls.push(name); return stored; };
+    // qc_version mismatch would normally batch_reject: replay must not depend on current code
+    expect(await runGenerationResult({ rpc, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage: 1, response: env(out("o1", GOOD, [id("result")])) })).toEqual(stored);
+    expect(calls).toEqual(["get_settled_result"]);
+    const conflict = async () => { throw Object.assign(new Error("response_conflict"), { code: "CP614" }); };
+    await expect(runGenerationResult({ rpc: conflict, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage: 2, response: env() })).rejects.toThrow("response_conflict");
   });
 });
