@@ -30,6 +30,7 @@ function world(st: State) {
       case "create_generation_batches": return 1;
       case "get_image_completion_inputs": return { selection_id: SEL, story_id: STORY, source: { revision: 1, source_url: st.sourceUrl ?? "https://news.example/a1", title: "Alpha thắng Beta" }, asset: st.asset, channels: st.channels };
       case "get_source_rights": return st.rights ?? { revision: 1, pinned: true, policy_id: U(50), version: "p1", reuse_authorized: true, allowed_hosts: ["news.example", "cdn.example"] };
+      case "get_image_rights_status": return (st as { rightsStatus?: unknown }).rightsStatus ?? { revision: 1, asset: st.asset !== null, authorized: true, reason: null };
       case "get_source_rss_image": return { revision: st.rssRevision ?? 1, pinned: st.rss !== undefined, rss_image_url: st.rss ?? null };
       case "store_and_record_story_image": { const r = await store({ asset_id: ASSET }); st.asset = { asset_id: ASSET, sha256: r.sha256, derivatives: [] }; st.blob = Buffer.from(String(args.p_data).slice(2), "hex"); return r; }
       case "store_and_record_image_derivative": return store({ derivative_id: U(99) });
@@ -100,7 +101,7 @@ describe("runImageCompletion", () => {
     expect(again.names()).not.toContain("store_and_record_story_image");
     const done = world({ asset: { asset_id: ASSET, sha256: sha256Hex(await img()), derivatives: [] }, channels: two().map((c) => ({ ...c, bound: true })) });
     await runImageCompletion(base(done, acquire));
-    expect(done.names()).toEqual(["get_image_completion_inputs", "get_selection_profiles", "get_differentiation_inputs", "record_differentiation_round"]);
+    expect(done.names()).toEqual(["get_image_completion_inputs", "get_source_rights", "get_image_rights_status", "get_selection_profiles", "get_differentiation_inputs", "record_differentiation_round"]);
   });
   it("tampered stored original (hash differs from the pinned asset) is refused", async () => {
     const w = world({ asset: { asset_id: ASSET, sha256: "a".repeat(64), derivatives: [] }, channels: two(), blob: await img() });
@@ -191,5 +192,43 @@ describe("source rights gate (policy pinned in the DB, never caller hosts)", () 
       expect(acquire).not.toHaveBeenCalled();
       expect(writes(w)).toEqual(["record_no_image", "record_no_image"]);
     }
+  });
+});
+describe("runImageCompletion source-rights enforcement on the runtime boundary", () => {
+  const stored = async () => { const d = await img(); return { asset_id: ASSET, sha256: sha256Hex(d), derivatives: [] }; };
+  it("acquire callback ignoring the DB hosts (final URL outside policy) => blocked, nothing persisted/bound", async () => {
+    const w = world({ asset: null, channels: two() });
+    const acquire = vi.fn(async (): Promise<AcquireResult> => { const r = await acquireOk(); return r.ok ? { ...r, prov: { ...r.prov, sourceUrl: "https://evil.example.net/a.png" } } : r; });
+    expect(await runImageCompletion(base(w, acquire))).toEqual({ status: "blocked", reason: "acquired_host_not_authorized" });
+    expect(w.names().filter((n) => /^(store_|bind_|record_)/.test(n))).toEqual([]);
+  });
+  it("http / userinfo final URL is refused even on an allowed host", async () => {
+    for (const bad of ["http://cdn.example/a.png", "https://u:p@cdn.example/a.png"]) {
+      const w = world({ asset: null, channels: two() });
+      const acquire = vi.fn(async (): Promise<AcquireResult> => { const r = await acquireOk(); return r.ok ? { ...r, prov: { ...r.prov, sourceUrl: bad } } : r; });
+      expect(await runImageCompletion(base(w, acquire))).toEqual({ status: "blocked", reason: "acquired_host_not_authorized" });
+    }
+  });
+  it("cached asset no longer authorized by the pinned policy => unbound channels skipped (durable), no fetch/bind/round", async () => {
+    const w = world({ asset: await stored(), channels: two(), rightsStatus: { revision: 1, asset: true, authorized: false, reason: "source_host_not_allowed" } } as never);
+    const acquire = vi.fn(acquireOk);
+    expect(await runImageCompletion(base(w, acquire))).toEqual({ status: "done", bound: 0, skippedNoImage: 2, fetched: false, round: null });
+    expect(acquire).not.toHaveBeenCalled();
+    expect(w.names().filter((n) => /^(store_|bind_|get_differentiation|record_differentiation)/.test(n))).toEqual([]);
+  });
+  it("ALREADY-BOUND candidate under a now-unauthorized asset => blocked rights_denied, no round (the old binding is never handed on)", async () => {
+    const w = world({ asset: await stored(), channels: [ch({ channel_id: C1, platform: "telegram", bound: true }), ch({ channel_id: C2, platform: "facebook" })],
+      rightsStatus: { revision: 1, asset: true, authorized: false, reason: "source_rights_not_pinned" } } as never);
+    expect(await runImageCompletion(base(w, vi.fn(acquireOk)))).toEqual({ status: "blocked", reason: "rights_denied" });
+    expect(w.names().filter((n) => /^(get_differentiation|record_differentiation|get_selection_profiles)/.test(n))).toEqual([]);
+  });
+  it("policy denies reuse and a channel is already bound => blocked, no round", async () => {
+    const w = world({ asset: await stored(), channels: [ch({ channel_id: C1, platform: "telegram", bound: true })], rights: { revision: 1, pinned: true, policy_id: U(50), version: "p1", reuse_authorized: false, allowed_hosts: ["cdn.example"] } });
+    expect(await runImageCompletion(base(w, vi.fn(acquireOk)))).toEqual({ status: "blocked", reason: "rights_denied" });
+  });
+  it("already-bound channels with missing policy pin => blocked before any round", async () => {
+    const w = world({ asset: await stored(), channels: [ch({ channel_id: C1, platform: "telegram", bound: true })], rights: { revision: 1, pinned: false } });
+    expect(await runImageCompletion(base(w, vi.fn(acquireOk)))).toEqual({ status: "blocked", reason: "rights_policy_missing" });
+    expect(w.names().filter((n) => /^(get_differentiation|record_differentiation)/.test(n))).toEqual([]);
   });
 });

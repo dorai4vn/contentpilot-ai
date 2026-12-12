@@ -48,3 +48,18 @@ begin
 end $$;
 revoke all on function cp06_test.pin_registry(uuid, uuid, uuid, integer, text) from public;
 grant execute on function cp06_test.pin_registry(uuid, uuid, uuid, integer, text) to contentpilot_cp06_engine;
+-- Pins a fixture source-rights policy (hosts: example.test + subdomains, reuse authorized) to a hand-built source revision. Production pins ONLY through
+-- ingest_story_source_rights; record_story_image / bind_variant_asset refuse (CP621) without an authorizing pin, so fixtures that persist or bind images call this
+-- once per hand-built story revision. p_authorized=false pins a DENYING policy ('fx-rights-deny'); p_host replaces the host list for host-denial tests.
+create function cp06_test.pin_rights(uuid, uuid, uuid, integer, boolean default true, text default 'example.test') returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare r uuid; v text := case when $5 then 'fx-rights-' || $6 else 'fx-rights-deny-' || $6 end;
+begin
+  insert into public.cv_source_rights_policies (workspace_id, hub_id, version, allowed_hosts, reuse_authorized, policy_sha256)
+  values ($1, $2, v, array[$6], $5, encode(sha256(convert_to('cp06_test_rights|' || v, 'UTF8')), 'hex')) on conflict (workspace_id, hub_id, version) do nothing;
+  select id into r from public.cv_source_rights_policies where (workspace_id, hub_id, version) = ($1, $2, v);
+  insert into public.cv_source_rights_pins (workspace_id, hub_id, story_id, revision, policy_id) values ($1, $2, $3, $4, r);
+  return r;
+end $$;
+revoke all on function cp06_test.pin_rights(uuid, uuid, uuid, integer, boolean, text) from public;
+grant execute on function cp06_test.pin_rights(uuid, uuid, uuid, integer, boolean, text) to contentpilot_cp06_engine;

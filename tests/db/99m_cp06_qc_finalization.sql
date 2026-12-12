@@ -59,6 +59,7 @@ select jsonb_agg(jsonb_build_object('channel_id', id, 'compat_key', pg_temp.sha(
 set role authenticated; select pg_temp.as_user(:'owner'); select public.set_cp06_hub_enabled(:'ws', :'hub_a', true); reset role;
 set role contentpilot_cp06_engine;
 select cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-c06e-story-1', 'event-v4', true, null, 'https://example.test/d', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('d1')) as story \gset
+select cp06_test.pin_rights(:'ws', :'hub_a', :'story', 1);
 select cp06_test.add_story_facts(:'ws', :'hub_a', :'story', jsonb_build_array(
   jsonb_build_object('fact_id', :'fact', 'claim_sha256', pg_temp.sha('cd'),
     'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', '1-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),
@@ -258,6 +259,7 @@ set role authenticated; select pg_temp.as_user(:'owner'); select public.set_cp06
 select channel_id as chm from public.cv_batch_channels where batch_id = :'b_b' limit 1 \gset
 set role contentpilot_cp06_engine;
 select cp06_test.create_canonical_story(:'ws', :'hub_a', 'key-c06e-story-2', 'event-v4', true, null, 'https://example.test/m', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('m1')) as story2 \gset
+select cp06_test.pin_rights(:'ws', :'hub_a', :'story2', 1);
 select cp06_test.add_story_facts(:'ws', :'hub_a', :'story2', jsonb_build_array(
   jsonb_build_object('fact_id', 'f_3333333333333333', 'claim_sha256', pg_temp.sha('cm'),
     'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', '1-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),

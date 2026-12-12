@@ -59,6 +59,7 @@ select jsonb_agg(jsonb_build_object('channel_id', id, 'compat_key', pg_temp.sha(
 set role authenticated; select pg_temp.as_user(:'owner'); select public.set_cp06_hub_enabled(:'ws', :'hub', true); reset role;
 set role contentpilot_cp06_engine;
 select cp06_test.create_canonical_story(:'ws', :'hub', 'key-c0b-story-1', 'event-v4', true, null, 'https://example.test/w', 'Gamma thang Delta 1-0', 'Tin ngan.', pg_temp.sha('w1')) as story \gset
+select cp06_test.pin_rights(:'ws', :'hub', :'story', 1);
 select cp06_test.add_story_facts(:'ws', :'hub', :'story', jsonb_build_array(
   jsonb_build_object('fact_id', :'fact', 'claim_sha256', pg_temp.sha('cw'),
     'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', '1-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),

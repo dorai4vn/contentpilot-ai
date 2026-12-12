@@ -6,7 +6,7 @@ import { derivationKey, specKeyFor, type SpecKey } from "../variants/derive";
 import { recordNoImage, runDifferentiationRound, type Rpc } from "../variants/engine-rpc";
 import { profileFromLayers } from "../variants/result-runner";
 import { planRetries } from "../variants/retry-planner";
-import type { StoryImageInput } from "../variants/shared-image";
+import { inAllowlist, type StoryImageInput } from "../variants/shared-image";
 import type { AcquireResult } from "./acquire";
 import { bindVariantRevision, createRpcImageEngine, persistDerivative, persistOriginal, sha256Hex, validateOriginal, type PersistedOriginal } from "./process";
 
@@ -37,16 +37,21 @@ const rightsSchema = z.object({
   revision: z.number().int().nullable(), pinned: z.boolean(),
   policy_id: uuid.optional(), version: z.string().optional(), reuse_authorized: z.boolean().optional(), allowed_hosts: z.array(z.string().min(1)).optional(),
 });
+const rightsStatusSchema = z.object({ revision: z.number().int().nullable(), asset: z.boolean(), authorized: z.boolean().optional(), reason: z.string().nullable().optional() });
 const profilesSchema = z.array(z.object({
   snapshot_id: uuid, platform: z.enum(["telegram", "discord", "facebook"]),
   layers: z.array(z.object({ scope: z.enum(["hub", "platform", "brand", "channel"]), profile_id: uuid, revision: z.number().int(), rules_hash: z.string(), rules: z.unknown() })),
 }));
 
+const hostAuthorized = (url: string, allowed: readonly string[]): boolean => {
+  try { const u = new URL(url); return u.protocol === "https:" && !u.username && !u.password && inAllowlist(u.hostname.toLowerCase(), allowed); } catch { return false; }
+};
+
 export type CompletionResult =
   | { status: "transient"; reason: string }
   | { status: "waiting_generation" }
   | { status: "waiting_retry"; planned: number }
-  | { status: "blocked"; reason: "retry_profile_unresolvable" | "rights_policy_missing" }
+  | { status: "blocked"; reason: "retry_profile_unresolvable" | "rights_policy_missing" | "rights_denied" | "acquired_host_not_authorized" }
   | { status: "done"; bound: number; skippedNoImage: number; fetched: boolean; round: unknown | null };
 
 export async function runImageCompletion(a: {
@@ -68,18 +73,30 @@ export async function runImageCompletion(a: {
 
   const targets = inp.channels.filter((c) => c.outcome === "qc_text_pass" && !c.bound && c.variant_id !== null && c.revision !== null);
   const textPass = inp.channels.filter((c) => c.outcome === "qc_text_pass");
-  let bound = 0, skipped = 0, fetched = false, noImage = false;
+  let bound = 0, skipped = 0, fetched = false, noImage = false, allowedHosts: readonly string[] = [];
 
-  if (targets.length > 0) {
+  if (textPass.length > 0) {
     if (!inp.source) throw new Error("inputs_no_source");
-    // Source rights gate (before ANY fetch, persist, cache reuse or binding): the policy pinned to this source revision must exist and authorize reuse.
+    // Source rights gate (before ANY fetch, persist, cache reuse, binding or round) for EVERY text-pass channel, bound or not: the policy pinned to this source
+    // revision must exist and authorize reuse, and an already cached original must still be inside that policy (a changed pin/policy must not keep an old asset live).
     const rights = rightsSchema.parse(await rpc("get_source_rights", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
     if (rights.revision !== inp.source.revision) throw new Error("rights_pin_wrong_revision");
     if (!rights.pinned || rights.reuse_authorized === undefined || !rights.allowed_hosts) return { status: "blocked", reason: "rights_policy_missing" }; // nothing written: fix the pin, then rerun
-    if (!rights.reuse_authorized) { // Owner policy explicitly denies reuse: confirmed durable skip, no fetch, existing cached asset not bound
-      for (const t of targets) { await recordNoImage(rpc, ws, hub, sel, t.channel_id); skipped++; }
-      noImage = true;
+    allowedHosts = rights.allowed_hosts;
+    let authorized = rights.reuse_authorized;
+    if (authorized && inp.asset) {
+      const st = rightsStatusSchema.parse(await rpc("get_image_rights_status", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
+      if (st.revision !== inp.source.revision) throw new Error("rights_status_wrong_revision");
+      authorized = !st.asset || st.authorized === true;
     }
+    if (!authorized) { // confirmed denial (policy denies reuse, or the cached original's provenance is outside the pinned policy): no fetch, no binding, no round
+      for (const t of targets) { await recordNoImage(rpc, ws, hub, sel, t.channel_id); skipped++; }
+      if (textPass.some((c) => c.bound)) return { status: "blocked", reason: "rights_denied" }; // an exact-revision binding exists: never hand it on, never skip it
+      return { status: "done", bound: 0, skippedNoImage: skipped, fetched: false, round: null };
+    }
+  }
+  if (targets.length > 0) {
+    if (!inp.source) throw new Error("inputs_no_source");
     const engine = createRpcImageEngine(rpc, { workspaceId: ws, hubId: hub, storyId: inp.story_id });
     let original: PersistedOriginal | null = null;
     let assetId = inp.asset?.asset_id ?? null, originalSha = inp.asset?.sha256 ?? null;
@@ -87,9 +104,11 @@ export async function runImageCompletion(a: {
       const pin = rssPinSchema.parse(await rpc("get_source_rss_image", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
       if (pin.revision !== inp.source.revision) throw new Error("rss_pin_wrong_revision"); // both reads must describe the same pinned source revision
       const rssImageUrl = pin.rss_image_url;
-      const r = await a.acquire({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } }, { allowedHosts: rights.allowed_hosts });
+      const r = await a.acquire({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } }, { allowedHosts });
       fetched = true;
       if (!r.ok && r.reason === "transient_error") return { status: "transient", reason: "acquisition_transient" };
+      // The acquire callback is caller supplied: never trust it to honour the policy. The FINAL (post-redirect) URL must be https inside the DB-pinned hosts.
+      if (r.ok && !hostAuthorized(r.prov.sourceUrl, allowedHosts)) return { status: "blocked", reason: "acquired_host_not_authorized" }; // nothing persisted
       if (r.ok) { original = await persistOriginal(engine, { data: r.data, prov: r.prov }); assetId = original.assetId; originalSha = original.sha256; }
       else noImage = true;
     }

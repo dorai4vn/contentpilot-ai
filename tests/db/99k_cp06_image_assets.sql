@@ -43,7 +43,9 @@ select public.create_content_profile_snapshot(:'ws', :'hub_a', :'tg', :'pv', :'p
 select public.set_cp06_hub_enabled(:'ws', :'hub_a', true);
 reset role; set role contentpilot_cp06_engine;
 select cp06_test.create_canonical_story(:'ws', :'hub_a', 'img-story-1', 'event-v4', true, null, 'https://example.test/1', 'Alpha thang Beta', 's', pg_temp.sha('s1')) as st1 \gset
+select cp06_test.pin_rights(:'ws', :'hub_a', :'st1', 1);
 select cp06_test.create_canonical_story(:'ws', :'hub_a', 'img-story-2', 'event-v4', true, null, 'https://example.test/2', 'Gamma thang Delta', 's', pg_temp.sha('s2')) as st2 \gset
+select cp06_test.pin_rights(:'ws', :'hub_a', :'st2', 1);
 reset role;
 -- variant + revision fixture (superuser)
 insert into public.cv_selections (id, workspace_id, hub_id, story_id, request_key, snapshot_hash, policy_version, policy_hash, qc_code_version)
@@ -165,6 +167,7 @@ select pg_temp.check_mode(not has_table_privilege('anon', 'public.cv_image_asset
 select count(*) as blobs0 from public.cv_image_blobs \gset
 set role contentpilot_cp06_engine;
 select cp06_test.create_canonical_story(:'ws', :'hub_a', 'img-story-3', 'event-v4', true, null, 'https://example.test/3', 'Eps thang Zeta', 's', pg_temp.sha('s3')) as st3 \gset
+select cp06_test.pin_rights(:'ws', :'hub_a', :'st3', 1);
 select (j->>'asset_id') as asset3, j->>'sha256' as e_sha from (select public.store_and_record_story_image(:'ws', :'hub_a', :'st3', 'rss', 'https://img.example.test/e.png', now(), '{"basis":"publisher_feed"}', '{}', pg_temp.png(800, 600, 'img-e'), 'ipl-1.0') j) x \gset
 select pg_temp.check_mode(public.store_and_record_story_image(:'ws', :'hub_a', :'st3', 'rss', 'https://img.example.test/e.png', now(), '{}', '{}', pg_temp.png(800, 600, 'img-e'), 'ipl-1.0')->>'asset_id' = :'asset3', 'atomic original: replay = same asset id');
 select pg_temp.denied(format('select public.store_and_record_story_image(%L,%L,%L,''rss'',''https://img.example.test/f.png'',now(),''{}'',''{}'',pg_temp.png(800,600,''img-f''),''ipl-1.0'')', :'ws', :'hub_a', :'st3'),
