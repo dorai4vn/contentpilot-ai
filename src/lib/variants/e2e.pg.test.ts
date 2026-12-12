@@ -73,15 +73,15 @@ select public.set_generation_budget('${WS}', :'hub', 50000, 90);
 reset role;
 select :'hub' || ',' || :'ch';`).split("\n").pop()!.split(",");
 
-    async function prepare(key: string, title: string, rssImageUrl: string | null = null) {
+    async function prepare(key: string, title: string, rssImageUrl: string | null = null, reqKey = `req-${key}`, n = 1) {
       const ing = await ingestSource({ rpc, workspaceId: WS, hubId: hub, storyId: null, eventKey: key, identityVersion: "event-v4", identityResolved: true,
         sourceUrl: `https://example.test/${key}`, title, summary: "", rssImageUrl, entities });
       expect(ing.factIds).toHaveLength(1);
       const sel = psql(`set role authenticated; select set_config('request.jwt.claim.sub','${MGR}',false);
-select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array['${ch}']::uuid[], '${PV}', '${PH}', '${QC_CODE_VERSION}', 'req-${key}');`).split("\n").pop()!.replace(/^"|"$/g, "");
+select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array['${ch}']::uuid[], '${PV}', '${PH}', '${QC_CODE_VERSION}', '${reqKey}');`).split("\n").pop()!.replace(/^"|"$/g, "");
       const selectionId = /^[0-9a-f-]{36}$/.test(sel) ? sel : (JSON.parse(sel).selection_id ?? JSON.parse(sel).id);
       await rpc("create_generation_batches", { p_workspace_id: WS, p_hub_id: hub, p_selection_id: selectionId, p_channels: [{ channel_id: ch, compat_key: sha("compat"), language: "vi" }], p_reason: "initial", p_attempt: 1 });
-      return { ing, selectionId, ...(await reserveClaim(selectionId, key, 1)) };
+      return { ing, selectionId, ...(await reserveClaim(selectionId, key, n)) };
     }
     // reserve + claim the newest unreserved batch of a selection (exactly once each)
     async function reserveClaim(selectionId: string, key: string, n: number) {
@@ -153,19 +153,27 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     };
     const complete = (selectionId: string, n: ReturnType<typeof net>) => runImageCompletion({ rpc, workspaceId: WS, hubId: hub, selectionId, round: 1,
       acquire: (i) => acquireStoryOriginal(i, { fetch: n.fetchImpl, allowedHosts: ["cdn.example", "example.test"] }) });
-    // completion is attempted only when planRetries (the real readiness rule) has nothing left to plan
-    const finish = async (selectionId: string, n: ReturnType<typeof net>) => {
-      const p = await planRetries(scope(selectionId));
-      return p.planned.length > 0 ? ({ status: "retry_outstanding" } as const) : complete(selectionId, n);
-    };
     const bindings = (st: string) => psql(`select count(*) from public.cv_variant_asset_bindings b join public.cv_variant_revisions r using (variant_id, revision) where r.story_id='${st}'`);
     const assets = (st: string) => psql(`select count(*) from public.cv_image_assets where story_id='${st}'`);
 
-    // (a) retry outstanding: wrong score -> qc_fail with a retry eligible => completion refuses, nothing fetched, no asset
+    // (a) retry outstanding: wrong score -> qc_fail with a retry eligible => the REAL completion code plans it, reports waiting_retry, fetches/binds/writes nothing else
     const nA = net({});
-    expect(await finish(bad2.selectionId, nA)).toEqual({ status: "retry_outstanding" });
+    const batchesOf = (sel: string) => psql(`select count(*) from public.cv_generation_batches where selection_id='${sel}'`);
+    expect(batchesOf(bad2.selectionId)).toBe("1");
+    expect(await complete(bad2.selectionId, nA)).toEqual({ status: "waiting_retry", planned: 1 });
+    expect(batchesOf(bad2.selectionId)).toBe("2");
+    // direct invocation while the retry batch is outstanding (planned, then reserved): no fetch, no asset, no new batch, no outcome row
+    const outcomesOf = (st: string) => psql(`select count(*) from public.cv_channel_outcomes where story_id='${st}'`);
+    const o0 = outcomesOf(bad2.ing.storyId);
+    expect(await complete(bad2.selectionId, nA)).toEqual({ status: "waiting_retry", planned: 0 });
+    const rc = await reserveClaim(bad2.selectionId, "event-bad-2", 2); // reserved + claimed (sent): still outstanding
+    expect(await complete(bad2.selectionId, nA)).toEqual({ status: "waiting_retry", planned: 0 });
     expect(nA.seen).toEqual([]);
-    expect(assets(bad2.ing.storyId)).toBe("0");
+    expect(assets(bad2.ing.storyId)).toBe("0"); expect(bindings(bad2.ing.storyId)).toBe("0");
+    expect(batchesOf(bad2.selectionId)).toBe("2"); expect(outcomesOf(bad2.ing.storyId)).toBe(o0);
+    // once the retry settles with a correct response, completion proceeds (and fetches article only: this story has no RSS pin)
+    await run({ ...bad2, ...rc }, "3-0");
+    expect(psql(`select outcome from public.cv_channel_outcomes where channel_id='${ch}' and story_id='${bad2.ing.storyId}' order by seq desc limit 1`)).toBe("qc_text_pass");
 
     // (b) pinned RSS URL, valid image: ONLY the RSS URL is fetched (no article, no search); original + derivative + exact binding; real sha256
     const rssBytes = await png("#336699");
@@ -190,6 +198,17 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     expect(assets(st)).toBe("1"); expect(bindings(st)).toBe("1");
     expect(i2).toEqual({ status: "done", bound: 0, skippedNoImage: 0, fetched: false, round: null });
 
+    // (b2) second selection of the SAME story, distinct valid output => revision 2; original + derivative are reused (no fetch), bound to the exact new revision
+    const again = await prepare("event-rss-1", "FC Alpha thắng Beta United 2-1.", "https://cdn.example/rss-c.png", "req-event-rss-1-b", 2);
+    await run(again, "2-1");
+    expect(psql(`select string_agg(revision::text, ',' order by revision) from public.cv_variant_revisions where story_id='${st}'`)).toBe("1,2");
+    const nB3 = net({});
+    expect(await complete(again.selectionId, nB3)).toMatchObject({ status: "done", bound: 1, fetched: false });
+    expect(nB3.seen).toEqual([]);
+    expect(assets(st)).toBe("1");
+    expect(psql(`select count(*) from public.cv_image_derivatives d join public.cv_image_assets a on a.id=d.asset_id where a.story_id='${st}'`)).toBe("1");
+    expect(psql(`select string_agg(b.revision::text, ',' order by b.revision) from public.cv_variant_asset_bindings b join public.cv_variant_revisions r using (variant_id, revision) where r.story_id='${st}'`)).toBe("1,2");
+
     // (c) invalid RSS (truncated) -> article fallback from the pinned source URL; passed story with null RSS pin also uses article only
     const nC = net({ "https://cdn.example/rss-d.png": { body: rssBytes.subarray(0, 60) }, [`https://example.test/${badRss.key}`]: { type: "text/html", body: html("https://cdn.example/og.png") }, "https://cdn.example/og.png": { body: await png("#aa0000") } });
     expect(await complete(badRss.selectionId, nC)).toMatchObject({ status: "done", bound: 1, fetched: true });
@@ -205,7 +224,7 @@ select public.create_variant_selection('${WS}','${hub}','${ing.storyId}', array[
     const nN = net({});
     expect(await complete(noImg.selectionId, nN)).toMatchObject({ status: "done", bound: 0, skippedNoImage: 1, round: null });
     expect(nN.seen).toEqual(["https://example.test/event-noimg-1"]); // article only; no host outside the policy, no search
-    expect(psql(`select outcome || ',' || coalesce(reason_code,'') from public.cv_channel_outcomes where channel_id='${ch}' and story_id='${noImg.ing.storyId}' order by seq desc limit 1`)).toMatch(/^skipped,/);
+    expect(psql(`select outcome || ',' || coalesce(reason_code,'') from public.cv_channel_outcomes where channel_id='${ch}' and story_id='${noImg.ing.storyId}' order by seq desc limit 1`)).toBe("skipped,no_image");
     expect(bindings(noImg.ing.storyId)).toBe("0"); expect(assets(noImg.ing.storyId)).toBe("0");
 
   }, 120_000);

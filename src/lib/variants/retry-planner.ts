@@ -47,7 +47,7 @@ function languageOf(r: RetryRow): string | null {
 }
 
 export type PlannedGroup = { attempt: 2 | 3; reason: "regenerate" | "retry"; channelIds: string[]; batches: number };
-export type RetryPlanResult = { planned: PlannedGroup[]; feedback: RetryFeedback[]; outstanding: boolean; finalized: number | null };
+export type RetryPlanResult = { planned: PlannedGroup[]; feedback: RetryFeedback[]; outstanding: boolean; finalized: number | null; skipped: number };
 
 const hasCode = (e: unknown, code: string) => `${(e as { code?: unknown })?.code ?? ""} ${(e as { message?: unknown })?.message ?? ""}`.includes(code);
 
@@ -58,10 +58,12 @@ const hasCode = (e: unknown, code: string) => `${(e as { code?: unknown })?.code
 export async function planRetries(a: { rpc: Rpc; workspaceId: string; hubId: string; selectionId: string }): Promise<RetryPlanResult> {
   const scope = { p_workspace_id: a.workspaceId, p_hub_id: a.hubId, p_selection_id: a.selectionId };
   const rows = (await a.rpc("get_retry_plan", scope)) as RetryRow[];
+  if (!Array.isArray(rows)) throw new Error("retry_plan_malformed");
   const groups = new Map<string, RetryRow[]>();
+  let skipped = 0; // eligible rows we refuse to plan (bad key/attempt/pinned profile): reported so callers never read it as "nothing to retry"
   for (const r of rows) {
-    if (r.compat_key == null || (r.attempt !== 2 && r.attempt !== 3)) continue; // never invent a key/attempt
-    if (!languageOf(r)) continue; // unresolvable/unsupported pinned profile: fail closed
+    if (r.compat_key == null || (r.attempt !== 2 && r.attempt !== 3)) { skipped++; continue; } // never invent a key/attempt
+    if (!languageOf(r)) { skipped++; continue; } // unresolvable/unsupported pinned profile: fail closed
     const k = `${r.attempt}|${r.reason}`;
     groups.set(k, [...(groups.get(k) ?? []), r]);
   }
@@ -73,11 +75,11 @@ export async function planRetries(a: { rpc: Rpc; workspaceId: string; hubId: str
     planned.push({ attempt: g[0].attempt, reason: g[0].reason, channelIds: g.map((r) => r.channel_id), batches });
     feedback.push(...g.map(retryFeedback));
   }
-  if (planned.length > 0) return { planned, feedback, outstanding: true, finalized: null };
+  if (planned.length > 0) return { planned, feedback, outstanding: true, finalized: null, skipped };
   try {
-    return { planned, feedback, outstanding: false, finalized: (await a.rpc("finalize_exhausted_channels", { ...scope, p_abandon: false })) as number };
+    return { planned, feedback, outstanding: skipped > 0, finalized: (await a.rpc("finalize_exhausted_channels", { ...scope, p_abandon: false })) as number, skipped };
   } catch (e) {
-    if (hasCode(e, "CP620")) return { planned, feedback, outstanding: true, finalized: null }; // a call is still outstanding: not ready, nothing terminalised
+    if (hasCode(e, "CP620")) return { planned, feedback, outstanding: true, finalized: null, skipped }; // a call is still outstanding: not ready, nothing terminalised
     throw e;
   }
 }

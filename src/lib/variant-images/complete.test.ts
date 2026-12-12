@@ -15,7 +15,7 @@ type Ch = { channel_id: string; platform: string; outcome: string; reason_code: 
 const ch = (o: Partial<Ch> & { channel_id: string; platform: string }): Ch => ({ outcome: "qc_text_pass", reason_code: null, variant_id: o.channel_id === C1 ? V1 : V2, revision: 1, bound: false, ...o });
 const TEXT: Record<string, string> = { [C1]: "FC Alpha thắng Beta United 2-1 tối qua.", [C2]: "Alpha giành chiến thắng sát nút trước Beta United." };
 
-type State = { asset: { asset_id: string; sha256: string; derivatives: { spec_key: string; derivation_key: string; sha256: string }[] } | null; channels: Ch[]; blob?: Buffer; sourceUrl?: string; rss?: string | null; rssRevision?: number };
+type State = { retry?: unknown[]; finalizeError?: unknown; asset: { asset_id: string; sha256: string; derivatives: { spec_key: string; derivation_key: string; sha256: string }[] } | null; channels: Ch[]; blob?: Buffer; sourceUrl?: string; rss?: string | null; rssRevision?: number };
 function world(st: State) {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const rpc = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
@@ -25,6 +25,9 @@ function world(st: State) {
       return { sha256: sha, blob_ref: `pg:${sha}`, mime: `image/${m.format}`, width: m.width, height: m.height, bytes: data.length, ...extra };
     };
     switch (name) {
+      case "get_retry_plan": return st.retry ?? [];
+      case "finalize_exhausted_channels": if (st.finalizeError) throw st.finalizeError; return 0;
+      case "create_generation_batches": return 1;
       case "get_image_completion_inputs": return { selection_id: SEL, story_id: STORY, source: { revision: 1, source_url: st.sourceUrl ?? "https://news.example/a1", title: "Alpha thắng Beta" }, asset: st.asset, channels: st.channels };
       case "get_source_rss_image": return { revision: st.rssRevision ?? 1, pinned: st.rss !== undefined, rss_image_url: st.rss ?? null };
       case "store_and_record_story_image": { const r = await store({ asset_id: ASSET }); st.asset = { asset_id: ASSET, sha256: r.sha256, derivatives: [] }; st.blob = Buffer.from(String(args.p_data).slice(2), "hex"); return r; }
@@ -42,11 +45,35 @@ function world(st: State) {
     }
     throw new Error(`unexpected ${name}`);
   };
-  return { calls, rpc, names: () => calls.map((c) => c.name) };
+  return { calls, rpc, names: () => calls.map((c) => c.name).filter((n) => n !== "get_retry_plan" && n !== "finalize_exhausted_channels"), all: () => calls.map((c) => c.name) };
 }
 const acquireOk = async (): Promise<AcquireResult> => ({ ok: true, stage: "rss", data: await img(), facts: { mime: "image/png", width: 900, height: 700, bytes: 1 }, prov: { sourceKind: "rss", sourceUrl: "https://cdn.example/a.png", retrievedAt: new Date(0).toISOString(), policyVersion: "ipl-1.0", rights: { basis: "publisher_feed" }, relevance: { basis: "feed_item" } } });
 const two = () => [ch({ channel_id: C1, platform: "telegram" }), ch({ channel_id: C2, platform: "facebook" })];
 const base = (w: ReturnType<typeof world>, acquire: (i: { item: { imageUrl?: string } }) => Promise<AcquireResult>) => ({ rpc: w.rpc, workspaceId: WS, hubId: HUB, selectionId: SEL, round: 1, acquire });
+
+describe("runImageCompletion readiness guard (real completion code)", () => {
+  const retryRow = (lay: unknown[]) => ({ channel_id: C1, snapshot_id: S1, platform: "telegram", compat_key: "k", attempt: 2, reason: "retry", layers: lay, outcome: "qc_fail", reason_code: null, failures: [] });
+  const untouched = (w: ReturnType<typeof world>, acquire: unknown) => {
+    expect(acquire).not.toHaveBeenCalled();
+    expect(w.names().filter((n) => /^(get_image_completion_inputs|get_source_rss_image|store_|bind_|record_)/.test(n))).toEqual([]);
+  };
+  it("eligible text retry => plans it, returns waiting_retry, no read of inputs, no fetch/bind/round", async () => {
+    const w = world({ asset: null, channels: two(), retry: [retryRow([layer])] }); const acquire = vi.fn(acquireOk);
+    expect(await runImageCompletion(base(w, acquire))).toEqual({ status: "waiting_retry", planned: 1 });
+    untouched(w, acquire);
+  });
+  it("planned/reserved/sent batch outstanding (DB CP620 on finalise) => waiting_retry, no writes beyond planning", async () => {
+    const w = world({ asset: null, channels: two(), finalizeError: Object.assign(new Error("selection_not_ready"), { code: "CP620" }) }); const acquire = vi.fn(acquireOk);
+    expect(await runImageCompletion(base(w, acquire))).toEqual({ status: "waiting_retry", planned: 0 });
+    untouched(w, acquire);
+    expect(w.all()).toEqual(["get_retry_plan", "finalize_exhausted_channels"]);
+  });
+  it("eligible retry with an unresolvable pinned profile => explicit blocked, never a false done", async () => {
+    const w = world({ asset: null, channels: two(), retry: [retryRow([{ ...layer, rules: { schema: 1, fields: { language: { value: "en", mandatory: false, enabled: true } } } }])] }); const acquire = vi.fn(acquireOk);
+    expect(await runImageCompletion(base(w, acquire))).toEqual({ status: "blocked", reason: "retry_profile_unresolvable" });
+    untouched(w, acquire);
+  });
+});
 
 describe("runImageCompletion", () => {
   it("no asset: one acquisition, one original, one derivative per platform spec, exact-revision bindings, then the pinned differentiation round", async () => {
@@ -106,7 +133,8 @@ describe("runImageCompletion", () => {
     const w = world({ asset: null, channels: two() });
     const rpc = async (n: string, a: Record<string, unknown>) => (n === "get_selection_profiles" ? [] : w.rpc(n, a));
     await expect(runImageCompletion({ ...base(w, acquireOk), rpc })).rejects.toThrow("profile_not_pinned");
-    await expect(runImageCompletion({ ...base(w, acquireOk), rpc: async () => ({ junk: true }) })).rejects.toThrow("inputs_malformed");
+    await expect(runImageCompletion({ ...base(w, acquireOk), rpc: async () => ({ junk: true }) })).rejects.toThrow("retry_plan_malformed");
+    await expect(runImageCompletion({ ...base(w, acquireOk), rpc: async (n) => (n === "get_retry_plan" ? [] : n === "finalize_exhausted_channels" ? 0 : { junk: true }) })).rejects.toThrow("inputs_malformed");
   });
   it("RSS URL comes only from the DB pin of the selection's source revision (no caller URL); unpinned/NULL => article only; wrong revision refused", async () => {
     const seen: (string | undefined)[] = [];

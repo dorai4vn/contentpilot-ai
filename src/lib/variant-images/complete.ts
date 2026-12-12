@@ -5,6 +5,7 @@ import type { Platform } from "@/lib/content-profiles/types";
 import { derivationKey, specKeyFor, type SpecKey } from "../variants/derive";
 import { recordNoImage, runDifferentiationRound, type Rpc } from "../variants/engine-rpc";
 import { profileFromLayers } from "../variants/result-runner";
+import { planRetries } from "../variants/retry-planner";
 import type { StoryImageInput } from "../variants/shared-image";
 import type { AcquireResult } from "./acquire";
 import { bindVariantRevision, createRpcImageEngine, persistDerivative, persistOriginal, sha256Hex, validateOriginal, type PersistedOriginal } from "./process";
@@ -40,6 +41,8 @@ const profilesSchema = z.array(z.object({
 export type CompletionResult =
   | { status: "transient"; reason: string }
   | { status: "waiting_generation" }
+  | { status: "waiting_retry"; planned: number }
+  | { status: "blocked"; reason: "retry_profile_unresolvable" }
   | { status: "done"; bound: number; skippedNoImage: number; fetched: boolean; round: unknown | null };
 
 export async function runImageCompletion(a: {
@@ -47,6 +50,11 @@ export async function runImageCompletion(a: {
   acquire: (i: StoryImageInput) => Promise<AcquireResult>;
 }): Promise<CompletionResult> {
   const { rpc, workspaceId: ws, hubId: hub, selectionId: sel } = a;
+  // Readiness guard (the real rule, not a test helper): planRetries plans/dedups retries from DB state and refuses to finalise while a call is outstanding.
+  // Any planned/reserved/sent batch or eligible text retry => no fetch, no binding, no round. A legit differentiation-regenerate is just such a retry.
+  const plan = await planRetries({ rpc, workspaceId: ws, hubId: hub, selectionId: sel });
+  if (plan.planned.length > 0 || (plan.outstanding && plan.skipped === 0)) return { status: "waiting_retry", planned: plan.planned.length };
+  if (plan.skipped > 0) return { status: "blocked", reason: "retry_profile_unresolvable" };
   const parsed = inputsSchema.safeParse(await rpc("get_image_completion_inputs", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
   if (!parsed.success) throw new Error("inputs_malformed");
   const inp = parsed.data;
