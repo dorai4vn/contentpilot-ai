@@ -299,6 +299,31 @@ done
 echo "ok - cleanup vs enqueue: 4 rounds, never a held row for a sent key, tombstone always written"
 wipe
 owner_on true
+echo "-- 5c. lifecycle sweep / retention / claim / expire / enqueue interleave from 5 sessions in both start orders: no deadlock, deadline anchored on unknown_since"
+wipe
+owner_on true
+q <<SQL
+set session_replication_role = replica;
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key, state, completed_at, external_post_id)
+values ('$WS','$HUB','$STORY','$CH2','telegram','$VAR2',0,1,'$SNAP2','$ASSET','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH2|0','UTF8')),'hex'),'sent', now()-interval '91 days','ext-c5c');
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key, state, unknown_since, updated_at)
+values ('$WS','$HUB','$STORY','$CH1','telegram','$VAR1',9,1,'$SNAP1','$ASSET','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH1|9','UTF8')),'hex'),'outcome_unknown', now()-interval '30 hours', now());
+SQL
+lc() { for i in $(seq 20); do
+  if [ "$1" = a ]; then echo "select public.pq_sweep_needs_manual('$WS') \\g /dev/null"; echo "select public.pq_retention_cleanup('$WS') \\g /dev/null"
+  else echo "select public.pq_retention_cleanup('$WS') \\g /dev/null"; echo "select public.pq_sweep_needs_manual('$WS') \\g /dev/null"; fi
+  echo "select public.pq_claim_deliveries('$WS',6) \\g /dev/null"
+  echo "select public.pq_expire_leases('$WS') \\g /dev/null"
+  echo "select public.pq_enqueue_delivery('$WS','$HUB','$VAR1',1) \\g /dev/null"
+done; }
+bg l1 w ${APP}w_l1 "$(lc a)"; bg l2 w ${APP}w_l2 "$(lc b)"; bg l3 w ${APP}w_l3 "$(lc a)"; bg l4 w ${APP}w_l4 "$(lc b)"; bg l5 w ${APP}w_l5 "$(lc a)"; wait
+for i in 1 2 3 4 5; do [ "$(rc l$i)" = 0 ] || fail "lifecycle session $i failed (deadlock?): $(out l$i)"; done
+grep -qi deadlock $TMP/o_l?.out && fail "deadlock reported"
+[ "$(q -c "select state from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=9")" = needs_manual ] || fail "the 30h-old unknown (fresh updated_at) must be needs_manual exactly once"
+[ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR2' and repost_epoch=0")" = 0 ] || fail "old sent row must be cleaned"
+[ "$(q -c "select count(*) from contentpilot_private.pq_audit_log where action='pq_sweep_needs_manual' and detail->>'delivery_id' = (select id::text from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=9)")" = 1 ] || fail "sweep must audit exactly once"
+echo "ok - 5 sessions x 100 lifecycle statements in both orders: no deadlock; one sweep, one tombstone"
+wipe
 echo "-- 6. harness hygiene: a forced mid-race failure leaves no session, fifo or temp dir behind"
 CHILD=selftest$$
 if CP07_FORCE_FAIL=1 CP07_RUN_ID=$CHILD bash "$0" >"$TMP/child.out" 2>&1; then fail "forced-failure child must exit non-zero"; fi

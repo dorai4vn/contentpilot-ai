@@ -217,6 +217,8 @@ create table public.pq_deliveries (
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
   completed_at      timestamptz,
+  -- entry into outcome_unknown, stamped by the guard only (needs_manual deadline anchor; updated_at is touched by every update)
+  unknown_since     timestamptz,
   constraint pq_deliveries_logical_key unique (workspace_id, hub_id, story_id, channel_id, repost_epoch),
   constraint pq_deliveries_scope_key unique (workspace_id, hub_id, id),
   constraint pq_deliveries_idempotency_key_key unique (idempotency_key),
@@ -317,6 +319,7 @@ begin
   if new.attempt_count < old.attempt_count then raise exception 'Immutable record' using errcode = '42501'; end if;
   if not contentpilot_private.pq_delivery_edge_ok(old.state, new.state) then raise exception 'Transition not allowed' using errcode = 'CP703'; end if;
   new.updated_at := now();
+  new.unknown_since := case when new.state <> 'outcome_unknown' then old.unknown_since when old.state <> 'outcome_unknown' then now() else old.unknown_since end;
   return new;
 end $$;
 create trigger pq_deliveries_guard before insert or update on public.pq_deliveries for each row execute function contentpilot_private.pq_deliveries_guard();

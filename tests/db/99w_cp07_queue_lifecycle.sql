@@ -81,7 +81,8 @@ end $$;
 create function pg_temp.age(d uuid, iv interval) returns void language plpgsql as $$
 begin
   alter table public.pq_deliveries disable trigger pq_deliveries_guard;
-  update public.pq_deliveries set updated_at = now() - iv, completed_at = case when completed_at is null then null else now() - iv end where id = d;
+  update public.pq_deliveries set updated_at = now() - iv, unknown_since = case when unknown_since is null then null else now() - iv end,
+    completed_at = case when completed_at is null then null else now() - iv end where id = d;
   alter table public.pq_deliveries enable trigger pq_deliveries_guard;
 end $$;
 create function pg_temp.st(d uuid) returns text language sql as $$ select state from public.pq_deliveries where id = d $$;
@@ -124,6 +125,20 @@ set role authenticated; select pg_temp.as_user(:'dw');
 select public.pq_sweep_needs_manual(:'ws'), public.pq_expire_leases(:'ws'), public.pq_claim_deliveries(:'ws', 10);
 reset role;
 select pg_temp.check_mode(pg_temp.st(:'u1') = 'needs_manual' and (select count(*) = 1 from public.pq_delivery_attempts where delivery_id = :'u1'), 'A4 40 days later: still needs_manual, sweep/expire/claim never requeued it and no new attempt exists');
+
+-- A5. the deadline is the immutable entry into outcome_unknown, not updated_at
+select pg_temp.mk(303, 1, 'unknown') as u4 \gset
+select pg_temp.age(:'u4', interval '30 hours');
+update public.pq_deliveries set last_error_code = 'touched' where id = :'u4'; -- any update stamps updated_at := now()
+select pg_temp.check_mode((select updated_at > now() - interval '1 minute' and unknown_since < now() - interval '29 hours' from public.pq_deliveries where id = :'u4'), 'A5 a touch refreshes updated_at but leaves unknown_since alone');
+update public.pq_deliveries set unknown_since = now() where id = :'u4';
+select pg_temp.check_mode((select unknown_since < now() - interval '29 hours' from public.pq_deliveries where id = :'u4'), 'A5b unknown_since cannot be rewritten by an update (guard preserves it)');
+select pg_temp.mk(304, 1, 'unknown') as u5 \gset
+select pg_temp.check_mode((select unknown_since is not null and unknown_since >= now() - interval '1 minute' from public.pq_deliveries where id = :'u5'), 'A5c entering outcome_unknown stamps unknown_since');
+set role authenticated; select pg_temp.as_user(:'dw');
+select (public.pq_sweep_needs_manual(:'ws')->>'moved')::int as a5 \gset
+reset role;
+select pg_temp.check_mode(:'a5' = 1 and pg_temp.st(:'u4') = 'needs_manual' and pg_temp.st(:'u5') = 'outcome_unknown', 'A5d the touched-but-old unknown moves; the fresh one stays');
 
 -- B. audited DLQ requeue ----------------------------------------------------------------------------------------------------------------------------
 select pg_temp.mk(310, 1, 'dead') as d1 \gset
@@ -222,7 +237,7 @@ select pg_temp.check_mode(exists (select 1 from contentpilot_private.pq_dedup_to
     and t.external_post_id_hash = pg_temp.sha(:'s0ext')), 'C6 the sent row left a tombstone (logical key + hash of the external id, no body/token)');
 select pg_temp.check_mode((select count(*) = 1 from contentpilot_private.pq_dedup_tombstones where workspace_id = :'ws' and channel_id = :'ch1' and repost_epoch = 320)
   and not exists (select 1 from contentpilot_private.pq_dedup_tombstones where workspace_id = :'ws' and repost_epoch in (322, 323, 324)), 'C7 tombstones only for the deleted sent rows (not cancelled, not the skipped ones)');
-select pg_temp.check_mode((:'c1'::jsonb->>'deleted')::int >= 3 and (:'c1'::jsonb->>'tombstones')::int >= 2 and (:'c1'::jsonb->>'skipped')::int >= 2, 'C8 result counts deleted/tombstones/skipped');
+select pg_temp.check_mode((:'c1'::jsonb->>'deleted')::int >= 3 and (:'c1'::jsonb->>'tombstones')::int >= 2 and (:'c1'::jsonb->>'skipped')::int = 0, 'C8 result counts deleted/tombstones; ineligible rows are filtered out of the shortlist, not counted as skipped');
 select pg_temp.check_mode((select count(*) = 3 from contentpilot_private.pq_audit_log where action = 'pq_retention_delete' and detail->>'delivery_id' in (:'s0', :'s1', :'s4')), 'C9 every deletion is audited');
 select pg_temp.refused(format('delete from contentpilot_private.pq_dedup_tombstones where workspace_id = %L and repost_epoch = 0 and channel_id = %L', :'ws', :'ch2'), 'C10 a tombstone cannot be deleted (even by the superuser: trigger)');
 set role authenticated; select pg_temp.as_user(:'dw');
@@ -231,6 +246,31 @@ select (public.pq_retention_cleanup(:'ws')->>'deleted')::int as c12 \gset
 reset role;
 select pg_temp.check_mode(:'c11' = 'already_sent' and (select count(*) = 0 from public.pq_deliveries where variant_id = :'var2' and repost_epoch = 0), 'C11 enqueue of the cleaned logical key answers already_sent and creates no row');
 select pg_temp.check_mode(:'c12' = 0, 'C12 a second cleanup deletes nothing more');
+
+-- C2. dead retention (180d), starvation, and the pending cap on requeue ------------------------------------------------------------------------
+select pg_temp.mk(330, 1, 'dead') as x1 \gset
+select pg_temp.mk(331, 1, 'dead') as x2 \gset
+select pg_temp.mk(332, 1, 'dead') as x3 \gset
+select pg_temp.mk(333, 1, 'dead') as x4 \gset
+begin;
+set local session_replication_role = replica;
+update public.pq_delivery_attempts set outcome = 'unknown' where delivery_id = :'x2'; -- a sender of unknown outcome: the row must outlive the DLQ window (attempts are frozen once settled; disposable DB only)
+update public.pq_dead_letters set dead_at = now() - interval '181 days' where delivery_id in (:'x1', :'x2');
+update public.pq_dead_letters set dead_at = now() - interval '100 days' where delivery_id = :'x3';
+commit;
+select pg_temp.age(:'s3', interval '400 days'); -- oldest row, ineligible (unfinished attempt): it must not occupy the limit
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_retention_cleanup(:'ws', 1) as c13 \gset
+reset role;
+select pg_temp.check_mode(not pg_temp.exists_d(:'x1') and (:'c13'::jsonb->>'deleted')::int = 1, 'C13 a dead row past 180d is deleted even with limit 1 and an older ineligible row ahead of it (no starvation)');
+select pg_temp.check_mode(pg_temp.exists_d(:'x2') and pg_temp.exists_d(:'x3') and pg_temp.exists_d(:'s3'), 'C14 dead with an unknown-outcome attempt, dead younger than 180d and a row with an unfinished sender all stay');
+select pg_temp.check_mode(not exists (select 1 from contentpilot_private.pq_dedup_tombstones where idempotency_key = (select idempotency_key from public.pq_deliveries where id = :'x2')), 'C15 no tombstone is invented for a dead (never sent) row');
+-- requeue must fit the pending caps: fill channel 1 to 200 pending rows (outcome_unknown fixtures), then a dead row cannot re-enter pending
+select pg_temp.mk(2000 + g, 1, 'unknown') from generate_series(1, 200) g;
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.pq_requeue_dead(%L)', :'x4'), 'CP712', 'C16 requeue_dead is refused with queue_full when the channel already has 200 pending rows');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'x4') = 'dead', 'C17 the refused requeue left the row dead');
 
 -- D. wrap-up -----------------------------------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries where state = 'queued' and id in (:'u1', :'u2', :'u3', :'d1', :'d2', :'d4', :'d6', :'d7')), 'D1 no unknown/needs_manual/dead fixture row was requeued without evidence');
