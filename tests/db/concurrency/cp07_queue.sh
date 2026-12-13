@@ -9,6 +9,8 @@
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
 #  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
 #  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
+#  4f. fairness: 3 racing claims, p_limit=1, 2 tokens, 2 HUBs/3 channels, adversarial uuid => aged + oldest win, smallest uuid delayed
+#  7. mock-only benchmark: 120 deliveries through claim/begin_send/finish (no network), correctness asserted
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 set -euo pipefail
 : "${TEST_DATABASE_URL:?}"
@@ -288,6 +290,44 @@ echo "ok - rollback leaves buckets at 2; the committed claim debits exactly 1 ea
 generous
 wipe
 
+echo "-- 4f. fairness across HUBs/channels under 3 racing claims with p_limit=1 and ONE platform token left for 2 rows: rank (aged, then oldest), never UUID order or session order"
+# X: aged row of HUB C; Y: older row of channel 1; Z: newest row of channel 2. Adversarial: Z must hold the SMALLEST uuid (id order would serve it first).
+q <<SQL
+$(as $OWNER)
+select public.set_pq_hub_enabled('$WS','$HUBC',true) \g /dev/null
+SQL
+for k in "channel $CHX" "bot $CHX"; do set -- $k; q -c "insert into contentpilot_private.pq_rate_buckets (workspace_id, scope_kind, scope_key, tokens, capacity, refill_per_sec) values ('$WS','$1','$2',1000,1000,1000) on conflict (workspace_id, scope_kind, scope_key) do update set tokens=1000, capacity=1000, refill_per_sec=1000, updated_at=clock_timestamp()"; done
+for try in $(seq 30); do
+  wipe; generous
+  X=$(q <<SQL
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select '$WS','$HUBC', v.story_id, v.channel_id, 'telegram', v.id, 0, 1, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version, encode(sha256(convert_to('$WS|$HUBC|'||v.story_id||'|'||v.channel_id||'|0','UTF8')),'hex')
+  from public.cv_variants v join public.cv_variant_revisions r on (r.variant_id, r.revision) = (v.id, 1) join public.cv_variant_asset_bindings b on (b.variant_id, b.revision) = (v.id, 1) join public.social_channels c on c.id = v.channel_id
+  where v.id = '${XV[0]}' returning id;
+SQL
+)
+  X=$(echo "$X" | head -1); q -c "update public.pq_deliveries set state='queued' where id='$X'"
+  Y=$(nd 0 1); Z=$(nd 0 2)
+  [ "$(q -c "select '$Z'::uuid < least('$X'::uuid,'$Y'::uuid)")" = t ] && break
+done
+[ "$(q -c "select '$Z'::uuid < least('$X'::uuid,'$Y'::uuid)")" = t ] || fail "could not build the adversarial uuid order"
+q -c "update public.pq_deliveries set next_attempt_at = case id when '$X' then now()-interval '20 minutes' when '$Y' then now()-interval '2 minutes' else now()-interval '1 minute' end where id in ('$X','$Y','$Z')"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+bk platform telegram 2 0
+H_open; H_send "begin; $ADV"; H_ready
+for i in 1 2 3; do bg f$i w ${APP}w_f$i "select jsonb_array_length(public.pq_claim_deliveries('$WS',1))::text;"; done
+blocked 3
+H_send "commit;"; H_close; wait
+for i in 1 2 3; do [ "$(rc f$i)" = 0 ] || fail "fairness claim $i failed: $(out f$i)"; done
+[ "$(( $(out f1) + $(out f2) + $(out f3) ))" = 2 ] || fail "exactly 2 leases for 2 platform tokens: $(out f1) $(out f2) $(out f3)"
+[ "$(st "$X")" = leased ] && [ "$(st "$Y")" = leased ] && [ "$(st "$Z")" = queued ] || fail "winners must be the aged row and the older row, not the smallest uuid: X=$(st "$X") Y=$(st "$Y") Z=$(st "$Z")"
+[ "$(tok platform telegram)" = 0 ] || fail "platform bucket drained exactly, got $(tok platform telegram)"
+[ "$(q -c "select count(*) from public.pq_deliveries where id='$Z' and attempt_count=0 and next_attempt_at > now()+interval '3000 seconds'")" = 1 ] || fail "the loser is delayed with no attempt consumed"
+[ "$(q -c "select count(*) from contentpilot_private.pq_fair_state where workspace_id='$WS' and hub_id in ('$HUB','$HUBC')")" = 2 ] || fail "both HUBs recorded as served"
+echo "ok - 3 sessions, p_limit=1, 2 tokens: aged HUB-C row + older channel-1 row served, smallest-uuid row delayed without an attempt"
+generous
+wipe
+
 echo "-- 5. hammer: claim / expire / enqueue / heartbeat from 5 sessions, no deadlock"
 nd 0 1 >/dev/null; D=$(nd 0 2)
 gen() { for i in $(seq 25); do
@@ -355,6 +395,36 @@ grep -qi deadlock $TMP/o_l?.out && fail "deadlock reported"
 [ "$(q -c "select count(*) from contentpilot_private.pq_audit_log where action='pq_sweep_needs_manual' and detail->>'delivery_id' = (select id::text from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=9)")" = 1 ] || fail "sweep must audit exactly once"
 echo "ok - 5 sessions x 100 lifecycle statements in both orders: no deadlock; one sweep, one tombstone"
 wipe
+echo "-- 7. mock-only benchmark (phase 4): 120 synthetic deliveries, 2 channels, CP08 hook = test allow, no network. Asserts correctness; the rate is informational only"
+generous; set_hook allow
+q <<SQL
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select '$WS','$HUB', v.story_id, v.channel_id, 'telegram', v.id, g, 1, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version, encode(sha256(convert_to('$WS|$HUB|'||v.story_id||'|'||v.channel_id||'|'||g,'UTF8')),'hex')
+  from public.cv_variants v join public.cv_variant_revisions r on (r.variant_id, r.revision) = (v.id, 1) join public.cv_variant_asset_bindings b on (b.variant_id, b.revision) = (v.id, 1) join public.social_channels c on c.id = v.channel_id, generate_series(1,60) g
+  where v.id in ('$VAR1','$VAR2');
+update public.pq_deliveries set state='queued' where workspace_id='$WS' and state='held';
+SQL
+T0=$(date +%s%N)
+w ${APP}w_bench "do \$\$ declare j jsonb; e jsonb; n int := 0; guard int := 0;
+begin
+  while n < 120 and guard < 400 loop
+    guard := guard + 1;
+    j := public.pq_claim_deliveries('$WS', 6);
+    for e in select * from jsonb_array_elements(j) loop
+      perform public.pq_begin_send((e->>'delivery_id')::uuid, (e->>'lease_token')::uuid, (e->>'fence')::bigint);
+      perform public.pq_finish_delivery((e->>'delivery_id')::uuid, (e->>'lease_token')::uuid, (e->>'fence')::bigint, 'sent', 'bench-' || (e->>'delivery_id'));
+      n := n + 1;
+    end loop;
+  end loop;
+  if n <> 120 then raise exception 'bench drained % of 120', n; end if;
+end \$\$;" || fail "benchmark loop failed"
+T1=$(date +%s%N)
+[ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state='sent'")" = 120 ] || fail "all 120 mock deliveries must be sent"
+[ "$(q -c "select count(*) from public.pq_delivery_attempts where workspace_id='$WS'")" = 120 ] || fail "exactly one attempt per delivery"
+echo "ok - mock benchmark: 120 deliveries claimed/begun/settled in $(( (T1 - T0) / 1000000 )) ms (informational, no provider call)"
+set_hook 'deny:cp08_not_installed'
+wipe
+
 echo "-- 6. harness hygiene: a forced mid-race failure leaves no session, fifo or temp dir behind"
 CHILD=selftest$$
 if CP07_FORCE_FAIL=1 CP07_RUN_ID=$CHILD bash "$0" >"$TMP/child.out" 2>&1; then fail "forced-failure child must exit non-zero"; fi

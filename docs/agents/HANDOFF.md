@@ -83,6 +83,10 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 - Bucket scope (verified from schema, not from any provider): `channel` and `bot` keys are `social_channels.id` (credentials are 1:1 with the channel; bot id is never a token), `platform` key is the platform string, all per workspace. The numeric rates (channel 2 burst/1 per 3 s, bot 5/5 s, platform 8/4 s) are provisional [U] conservative defaults, unverified against any provider; no live call, activation gate.
 - NOT done: multi-session fairness test with p_limit=1 across several HUBs/channels (fairness is covered single-session by R5/R6/R7); phase 4 not started.
 
+## Phase 3g / 4 draft (this chunk; pending exact-head PG17 CI + independent QC)
+- `cp07_queue.sh` 4f: 3 racing claims, p_limit=1, platform bucket 2 tokens, rows X (aged, HUB C), Y (older, ch1), Z (newest, ch2, adversarially the SMALLEST uuid) => X,Y leased, Z delayed with no attempt, both HUBs in `pq_fair_state`. Step 7: mock-only benchmark (120 deliveries claim/begin_send/finish, CP08 hook = test allow, no network; asserts 120 sent + 120 attempts, prints ms only). `docs/CP07_ACCEPTANCE.md` = draft checklist (no acceptance claimed).
+- Evidence: NO Postgres in this cloud session; only `bash -n` on the script was run. 4f and step 7 are UNRUN until exact-head CI; if CI fails read it first (likely suspects: `returning id` capture in 4f, DO-block quoting in step 7). Runtime SQL unchanged (no migration/allowlist change).
+
 ## Phase 4 acceptance checklist (draft for coordinator QC; no acceptance claimed)
 | Design area | Implemented RPC / object | Tests |
 |---|---|---|
