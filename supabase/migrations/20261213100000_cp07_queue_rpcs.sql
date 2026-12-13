@@ -4,7 +4,7 @@
 -- Lock order (N-H1), every RPC: pq_hub_settings (SHARE) -> cv_variants (SHARE) -> pq_deliveries (UPDATE) -> pq_leases / attempts / fences.
 -- Rate buckets are phase 3 (their slot sits between variants and deliveries); until then the claim serialises per workspace with an advisory
 -- transaction lock taken FIRST (no other RPC takes it), which keeps the in-flight ceilings exact under concurrency.
--- Class N (feature_disabled when Off): enqueue, claim, begin_send. Class S (always run): finish, heartbeat, expire.
+-- Class N (feature_disabled when Off): enqueue, claim, begin_send (+ generation enqueue/claim/begin). Class S (always run): finish, heartbeat, expire, pq_cancel (O).
 -- SQLSTATEs: CP701 feature_disabled, CP703 bad transition (phase 1), CP710 stale_lease, CP711 not eligible (message = reason code),
 --   CP712 queue_full, CP714 send_denied (CP08 hook), CP715 no_handoff (no valid image), 42501 wrong principal, CP404 unknown variant.
 -- Rollback: supabase/rollback/20261213100000_cp07_queue_rpcs_down.sql (before the phase-1 down script).
@@ -303,11 +303,177 @@ begin
   return jsonb_build_object('result', 'late_report', 'state', 'reconciled_sent');
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- Phase 2b: cancel (N-16) and the generation-job envelope (design §1.2, N-18). Same N-H1 order; no network, no LLM call.
+-- ---------------------------------------------------------------------------
+-- O: HUB manager+ cancels a not-yet-sending delivery. Takes the SAME locks as begin_send (settings -> variant -> delivery -> lease): exactly one wins.
+-- cancel first => begin_send sees state cancelled and gets stale_lease (0 calls); begin_send first => state is `sending` and cancel answers too_late (nothing changes).
+create function public.pq_cancel(p_delivery_id uuid, p_reason text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v_var uuid; d public.pq_deliveries;
+begin
+  select x.workspace_id, x.hub_id, x.variant_id into v_ws, v_hub, v_var from public.pq_deliveries x where x.id = p_delivery_id;
+  if v_ws is null or public.hub_access_role(v_ws, v_hub) is distinct from 'manager' then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if p_reason is not null and p_reason !~ '^[a-z][a-z0-9_]{0,39}$' then raise exception 'Invalid request' using errcode = '22023'; end if;
+  perform 1 from contentpilot_private.pq_hub_settings s where (s.workspace_id, s.hub_id) = (v_ws, v_hub) for share;
+  perform 1 from public.cv_variants x where x.id = v_var for share;
+  select * into d from public.pq_deliveries x where x.id = p_delivery_id for update;
+  if d.state not in ('held', 'queued', 'leased') then
+    return jsonb_build_object('result', 'too_late', 'state', d.state); -- sending / unknown / sent are never cancelled by a click (design §2.1)
+  end if;
+  update public.pq_deliveries set state = 'cancelled', completed_at = now(), held_reason = null where id = d.id;
+  perform contentpilot_private.pq_drop_lease(d.id);
+  insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+    values (d.workspace_id, d.hub_id, (select auth.uid()), 'pq_cancel', jsonb_build_object('delivery_id', d.id, 'from', d.state, 'reason', coalesce(p_reason, 'manual')));
+  return jsonb_build_object('result', 'cancelled', 'from', d.state);
+end $$;
+
+-- N: wrap a CP06 batch in a queue job (scheduling envelope only). Idempotent per (workspace, hub, batch).
+create function public.pq_enqueue_generation(p_workspace_id uuid, p_hub_id uuid, p_batch_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare b public.cv_generation_batches; j public.pq_generation_jobs; v_id uuid;
+begin
+  if p_workspace_id is null or p_hub_id is null or p_batch_id is null then raise exception 'Invalid request' using errcode = '22023'; end if;
+  if not contentpilot_private.can_run_generation_worker(p_workspace_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(p_workspace_id, p_hub_id);
+  select * into b from public.cv_generation_batches x where (x.workspace_id, x.hub_id, x.id) = (p_workspace_id, p_hub_id, p_batch_id);
+  if not found then raise exception 'Not found' using errcode = 'CP404'; end if;
+  if b.status <> 'planned' then raise exception 'batch_not_planned' using errcode = 'CP711'; end if; -- CP06 owns the batch lifecycle; only a planned batch can be scheduled
+  insert into public.pq_generation_jobs (workspace_id, hub_id, selection_id, batch_id, max_attempts)
+    values (p_workspace_id, p_hub_id, b.selection_id, p_batch_id, contentpilot_private.pq_cfg(p_workspace_id, 'retry_max_generation', 3))
+    on conflict (workspace_id, hub_id, batch_id) do nothing returning id into v_id;
+  if v_id is null then
+    select * into j from public.pq_generation_jobs x where (x.workspace_id, x.hub_id, x.batch_id) = (p_workspace_id, p_hub_id, p_batch_id);
+    return jsonb_build_object('result', 'existing', 'job_id', j.id, 'state', j.state);
+  end if;
+  return jsonb_build_object('result', 'created', 'job_id', v_id, 'state', 'queued');
+end $$;
+
+-- N: lease queued (or retry-due) jobs. Lock order: settings (SHARE) -> jobs (id order, SKIP LOCKED) -> lease. Never touches delivery tables.
+create function public.pq_claim_generation(p_workspace_id uuid, p_limit integer) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_limit integer; v_hubs uuid[]; j public.pq_generation_jobs; v_out jsonb := '[]'::jsonb; v_n integer := 0; v_token uuid; v_fence bigint; v_exp timestamptz;
+begin
+  if p_workspace_id is null or p_limit is null or p_limit < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
+  if not contentpilot_private.can_run_generation_worker(p_workspace_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  v_limit := least(p_limit, contentpilot_private.pq_cfg(p_workspace_id, 'claim_batch', 6));
+  if not exists (select 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.enabled) then raise exception 'feature_disabled' using errcode = 'CP701'; end if;
+  select coalesce(array_agg(distinct x.hub_id), '{}'::uuid[]) into v_hubs from public.pq_generation_jobs x
+   where x.workspace_id = p_workspace_id and x.state in ('queued', 'failed_retryable') and x.next_attempt_at <= clock_timestamp();
+  perform 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.hub_id = any (v_hubs) order by s.hub_id for share;
+  for j in select x.* from public.pq_generation_jobs x
+            where x.workspace_id = p_workspace_id and x.hub_id = any (v_hubs) and x.state in ('queued', 'failed_retryable') and x.next_attempt_at <= clock_timestamp()
+            order by x.next_attempt_at, x.id for update skip locked loop
+    exit when v_n >= v_limit;
+    if not exists (select 1 from contentpilot_private.pq_hub_settings s where (s.workspace_id, s.hub_id) = (j.workspace_id, j.hub_id) and s.enabled) then continue; end if; -- Off won the race
+    if j.attempt_count >= j.max_attempts then continue; end if;
+    if j.state = 'failed_retryable' then update public.pq_generation_jobs set state = 'queued' where id = j.id; end if;
+    v_token := gen_random_uuid();
+    v_exp := clock_timestamp() + make_interval(secs => contentpilot_private.pq_cfg(j.workspace_id, 'lease_leased_s', 30));
+    insert into contentpilot_private.pq_leases (generation_job_id, lease_token, fence, worker_id, lease_expires_at) values (j.id, v_token, 1, (select auth.uid()), v_exp)
+      on conflict (generation_job_id) where generation_job_id is not null
+      do update set lease_token = excluded.lease_token, worker_id = excluded.worker_id, lease_expires_at = excluded.lease_expires_at, fence = contentpilot_private.pq_leases.fence + 1
+      returning fence into v_fence;
+    update public.pq_generation_jobs set state = 'leased' where id = j.id;
+    v_n := v_n + 1;
+    v_out := v_out || jsonb_build_object('job_id', j.id, 'batch_id', j.batch_id, 'lease_token', v_token, 'fence', v_fence, 'lease_expires_at', v_exp);
+  end loop;
+  return v_out;
+end $$;
+
+-- N: leased -> running, the commit that precedes the (CP06-owned) model call. After this a lapse is outcome_unknown, never a re-queue.
+create function public.pq_begin_generation(p_job_id uuid, p_lease_token uuid, p_fence bigint) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; j public.pq_generation_jobs; l contentpilot_private.pq_leases;
+begin
+  select x.workspace_id, x.hub_id into v_ws, v_hub from public.pq_generation_jobs x where x.id = p_job_id;
+  if v_ws is null or not contentpilot_private.can_run_generation_worker(v_ws) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(v_ws, v_hub);
+  select * into j from public.pq_generation_jobs x where x.id = p_job_id for update;
+  select * into l from contentpilot_private.pq_leases x where x.generation_job_id = j.id for update;
+  if j.state <> 'leased' or p_lease_token is null or p_fence is null or l.lease_token is distinct from p_lease_token or l.fence is distinct from p_fence
+     or l.worker_id is distinct from (select auth.uid()) or l.lease_expires_at <= clock_timestamp() then
+    raise exception 'stale_lease' using errcode = 'CP710';
+  end if;
+  update public.pq_generation_jobs set state = 'running', attempt_count = j.attempt_count + 1 where id = j.id;
+  update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() + make_interval(secs => contentpilot_private.pq_cfg(j.workspace_id, 'lease_sending_s', 90)) where generation_job_id = j.id;
+  return jsonb_build_object('result', 'running', 'attempt_no', j.attempt_count + 1, 'fence', l.fence);
+end $$;
+
+-- S: settle a job. The outcome is DERIVED from the CP06 batch (the caller supplies no outcome): settled => succeeded; ambiguous/claimed/sent => outcome_unknown
+-- (a model call may exist: no re-send); planned (CP06 never claimed it, so no call was made) + p_error_code => failed_retryable (or dead at max_attempts);
+-- planned without an error => refused. Live lease required; a stale token changes nothing.
+create function public.pq_finish_generation(p_job_id uuid, p_lease_token uuid, p_fence bigint, p_error_code text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; j public.pq_generation_jobs; l contentpilot_private.pq_leases; v_status text; v_to text;
+begin
+  select x.workspace_id, x.hub_id into v_ws, v_hub from public.pq_generation_jobs x where x.id = p_job_id;
+  if v_ws is null or not contentpilot_private.can_run_generation_worker(v_ws) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if p_lease_token is null or p_fence is null or (p_error_code is not null and p_error_code !~ '^[a-z][a-z0-9_]{0,39}$') then raise exception 'Invalid request' using errcode = '22023'; end if;
+  perform 1 from contentpilot_private.pq_hub_settings s where (s.workspace_id, s.hub_id) = (v_ws, v_hub) for share;
+  select * into j from public.pq_generation_jobs x where x.id = p_job_id for update;
+  select * into l from contentpilot_private.pq_leases x where x.generation_job_id = j.id for update;
+  if j.state not in ('leased', 'running') or l.lease_token is distinct from p_lease_token or l.fence is distinct from p_fence
+     or l.worker_id is distinct from (select auth.uid()) or l.lease_expires_at <= clock_timestamp() then
+    raise exception 'stale_lease' using errcode = 'CP710';
+  end if;
+  select b.status into v_status from public.cv_generation_batches b where (b.workspace_id, b.hub_id, b.id) = (j.workspace_id, j.hub_id, j.batch_id);
+  if j.state = 'running' and v_status = 'settled' then v_to := 'succeeded';
+  elsif j.state = 'running' and v_status in ('claimed', 'sent', 'ambiguous') then v_to := 'outcome_unknown';
+  elsif j.state = 'running' and v_status = 'planned' and p_error_code is not null then v_to := case when j.attempt_count >= j.max_attempts then 'dead' else 'failed_retryable' end;
+  elsif j.state = 'leased' and v_status = 'planned' and p_error_code is not null then v_to := 'queued'; -- gave the lease back before running: no attempt consumed
+  else raise exception 'not_settled' using errcode = 'CP711';
+  end if;
+  update public.pq_generation_jobs set state = v_to, last_error_code = case when v_to in ('failed_retryable', 'dead') then p_error_code else last_error_code end,
+    completed_at = case when v_to = 'succeeded' then now() end,
+    next_attempt_at = case when v_to = 'failed_retryable' then clock_timestamp() + interval '60 seconds' else next_attempt_at end where id = j.id;
+  if v_to = 'dead' then
+    insert into public.pq_dead_letters (workspace_id, hub_id, generation_job_id, reason_code, final_state)
+      values (j.workspace_id, j.hub_id, j.id, 'attempts_exhausted', jsonb_build_object('state', 'dead', 'attempts', j.attempt_count));
+  end if;
+  update contentpilot_private.pq_leases set lease_token = null, worker_id = null, lease_expires_at = null, fence = fence + 1 where generation_job_id = j.id;
+  return jsonb_build_object('result', 'settled', 'state', v_to);
+end $$;
+
+-- S: lapsed generation leases. leased => queued (nothing ran); running => outcome_unknown (a model call may exist; the job never goes back to queued).
+-- Also: an outcome_unknown job whose CP06 batch is now `settled` (CP06 settled it later) becomes succeeded. State is read from CP06; the caller supplies nothing.
+create function public.pq_expire_generation(p_workspace_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_hubs uuid[]; j public.pq_generation_jobs; l contentpilot_private.pq_leases; v_requeued integer := 0; v_unknown integer := 0; v_healed integer := 0;
+begin
+  if p_workspace_id is null then raise exception 'Invalid request' using errcode = '22023'; end if;
+  if not contentpilot_private.can_run_generation_worker(p_workspace_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  select coalesce(array_agg(distinct x.hub_id), '{}'::uuid[]) into v_hubs from public.pq_generation_jobs x where x.workspace_id = p_workspace_id and x.state in ('leased', 'running', 'outcome_unknown');
+  perform 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.hub_id = any (v_hubs) order by s.hub_id for share;
+  for j in select x.* from public.pq_generation_jobs x where x.workspace_id = p_workspace_id and x.hub_id = any (v_hubs) and x.state in ('leased', 'running', 'outcome_unknown')
+            order by x.id for update skip locked loop
+    if j.state = 'outcome_unknown' then
+      if exists (select 1 from public.cv_generation_batches b where (b.workspace_id, b.hub_id, b.id) = (j.workspace_id, j.hub_id, j.batch_id) and b.status = 'settled') then
+        update public.pq_generation_jobs set state = 'succeeded', completed_at = now() where id = j.id;
+        v_healed := v_healed + 1;
+      end if;
+      continue;
+    end if;
+    select * into l from contentpilot_private.pq_leases x where x.generation_job_id = j.id for update;
+    if not found or l.lease_expires_at is null or l.lease_expires_at >= clock_timestamp() then continue; end if;
+    update public.pq_generation_jobs set state = case j.state when 'leased' then 'queued' else 'outcome_unknown' end where id = j.id;
+    update contentpilot_private.pq_leases set lease_token = null, worker_id = null, lease_expires_at = null, fence = fence + 1 where generation_job_id = j.id;
+    if j.state = 'leased' then v_requeued := v_requeued + 1; else v_unknown := v_unknown + 1; end if;
+  end loop;
+  return jsonb_build_object('requeued', v_requeued, 'outcome_unknown', v_unknown, 'succeeded', v_healed);
+end $$;
+
 revoke all on function contentpilot_private.pq_cfg(uuid, text, integer), contentpilot_private.pq_expire_one(uuid), contentpilot_private.pq_drop_lease(uuid),
   contentpilot_private.pq_h1_reason(uuid, uuid, uuid, integer, uuid, uuid, text, integer) from public, anon, authenticated, service_role;
 revoke all on function public.pq_enqueue_delivery(uuid, uuid, uuid, integer), public.pq_claim_deliveries(uuid, integer), public.pq_expire_leases(uuid),
   public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text)
   from public, anon, authenticated, service_role;
+revoke all on function public.pq_cancel(uuid, text), public.pq_enqueue_generation(uuid, uuid, uuid), public.pq_claim_generation(uuid, integer), public.pq_begin_generation(uuid, uuid, bigint),
+  public.pq_finish_generation(uuid, uuid, bigint, text), public.pq_expire_generation(uuid)
+  from public, anon, authenticated, service_role;
 grant execute on function public.pq_enqueue_delivery(uuid, uuid, uuid, integer), public.pq_claim_deliveries(uuid, integer), public.pq_expire_leases(uuid),
   public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text) to authenticated;
+grant execute on function public.pq_cancel(uuid, text), public.pq_enqueue_generation(uuid, uuid, uuid), public.pq_claim_generation(uuid, integer), public.pq_begin_generation(uuid, uuid, bigint),
+  public.pq_finish_generation(uuid, uuid, bigint, text), public.pq_expire_generation(uuid)
+  to authenticated;
 commit;
