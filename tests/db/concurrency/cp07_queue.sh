@@ -7,6 +7,7 @@
 #  3. Off wins the race against a claim / a begin_send that already passed the cheap check => nothing leased / nothing sent (C-1, C-8)
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
 #  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
+#  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 set -euo pipefail
 : "${TEST_DATABASE_URL:?}"
@@ -268,6 +269,34 @@ for i in 1 2 3 4 5; do bg h$i w ${APP}w_h$i "$(gen)"; done; wait
 for i in 1 2 3 4 5; do [ "$(rc h$i)" = 0 ] || fail "hammer session $i failed (deadlock?): $(out h$i)"; done
 grep -qi deadlock $TMP/o_h?.out && fail "deadlock reported"
 echo "ok - 5 sessions x 100 statements: no deadlock, no error"
+wipe
+owner_on true
+echo "-- 5b. C-10 retention cleanup vs enqueue of the same logical key (4 rounds, alternating start order): never a new row for a sent key"
+for i in 1 2 3 4; do
+  wipe
+  q <<SQL
+set session_replication_role = replica;
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key, state, completed_at, external_post_id)
+values ('$WS','$HUB','$STORY','$CH2','telegram','$VAR2',0,1,'$SNAP2','$ASSET','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH2|0','UTF8')),'hex'),'sent', now()-interval '91 days','ext-c10');
+SQL
+  H_open; H_send "begin; $ADV"; H_ready
+  if [ $((i % 2)) = 0 ]; then
+    bg cl w ${APP}w_cl "select public.pq_retention_cleanup('$WS')::text;"; sleep 0.5
+    bg en w ${APP}w_en "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"
+  else
+    bg en w ${APP}w_en "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"; sleep 0.5
+    bg cl w ${APP}w_cl "select public.pq_retention_cleanup('$WS')::text;"
+  fi
+  blocked 2
+  H_send "commit;"; H_close; wait
+  [ "$(rc cl)" = 0 ] && [ "$(rc en)" = 0 ] || fail "round $i: cleanup/enqueue failed: $(out cl) / $(out en)"
+  grep -q '"deleted": 1' $TMP/o_cl.out || fail "round $i: cleanup must delete the sent row: $(out cl)"
+  grep -Eq '"result": "(already_sent|existing)"' $TMP/o_en.out || fail "round $i: enqueue must answer already_sent or the old row, never create: $(out en)"
+  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR2' and repost_epoch=0")" = 0 ] || fail "round $i: a row exists for a sent key after cleanup"
+  [ "$(q -c "select count(*) from contentpilot_private.pq_dedup_tombstones where workspace_id='$WS' and channel_id='$CH2' and repost_epoch=0")" = 1 ] || fail "round $i: tombstone missing"
+  w ${APP}w_x "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;" | grep -q already_sent || fail "round $i: later enqueue must answer already_sent"
+done
+echo "ok - cleanup vs enqueue: 4 rounds, never a held row for a sent key, tombstone always written"
 wipe
 owner_on true
 echo "-- 6. harness hygiene: a forced mid-race failure leaves no session, fifo or temp dir behind"
