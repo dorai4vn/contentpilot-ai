@@ -7,8 +7,8 @@ import { evaluateRound, inputSetHash, type Candidate } from "../variants/differe
 import { profileFromLayers } from "../variants/result-runner";
 import type { AcquireResult } from "./acquire";
 // acquireStoryOriginal is mocked ONLY to script outcomes; it is still called by the real completion code with the DB-pinned hosts (see the allowedHosts assertion).
-const acq = vi.hoisted(() => ({ fn: undefined as unknown as (i: never, p: { allowedHosts: readonly string[] }) => Promise<unknown> }));
-vi.mock("./acquire", () => ({ acquireStoryOriginal: (i: never, d: { allowedHosts: readonly string[] }) => acq.fn(i, { allowedHosts: d.allowedHosts }) }));
+const acq = vi.hoisted(() => ({ fn: undefined as unknown as (i: never, p: { allowedHosts: readonly string[] }) => Promise<unknown>, lastFetch: undefined as unknown as typeof fetch }));
+vi.mock("./acquire", () => ({ acquireStoryOriginal: (i: never, d: { allowedHosts: readonly string[]; fetch: typeof fetch }) => (acq.lastFetch = d.fetch, acq.fn)(i, { allowedHosts: d.allowedHosts }) }));
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [WS, HUB, SEL, STORY, C1, C2, V1, V2, S1, S2, PROF, ASSET] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(U);
@@ -233,5 +233,11 @@ describe("runImageCompletion source-rights enforcement on the runtime boundary",
     const w = world({ asset: await stored(), channels: [ch({ channel_id: C1, platform: "telegram", bound: true })], rights: { revision: 1, pinned: false } });
     expect(await runImageCompletion(base(w, vi.fn(acquireOk)))).toEqual({ status: "blocked", reason: "rights_policy_missing" });
     expect(w.names().filter((n) => /^(get_differentiation|record_differentiation)/.test(n))).toEqual([]);
+  });
+  it("fetch omitted => the production default is createPinnedFetch (https-only, no IP literals/credentials), not an open fetch; no network is touched", async () => {
+    const w = world({ asset: null, channels: two() }); const acquire = vi.fn(acquireOk);
+    const { fetch: _omit, ...rest } = base(w, acquire); void _omit;
+    await runImageCompletion(rest);
+    for (const u of ["http://cdn.example/a.png", "https://127.0.0.1/a.png", "https://u:p@cdn.example/a.png"]) await expect(acq.lastFetch(u)).rejects.toThrow("unsafe_url");
   });
 });

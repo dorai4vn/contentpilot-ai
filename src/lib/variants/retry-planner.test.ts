@@ -68,4 +68,29 @@ describe("retry planner language", () => {
     const c = f.calls.find((x) => x.name === "create_generation_batches")!;
     expect(c.args.p_channels).toEqual([{ channel_id: "c1", compat_key: "k".repeat(64), language: "vi" }]);
   });
+  it("partial cap headroom: chunks of 10 per batch are planned until the DB refuses with CP611; the rest is left (not thrown, not claimed planned)", async () => {
+    const rows = Array.from({ length: 25 }, (_, n) => row({ channel_id: `c${String(n).padStart(2, "0")}` }));
+    let created = 0;
+    const calls: unknown[][] = [];
+    const rpc = async (name: string, args: Record<string, unknown>) => {
+      if (name === "get_retry_plan") return rows;
+      if (name === "create_generation_batches") {
+        if (created >= 2) throw Object.assign(new Error("call_cap_exceeded"), { code: "CP611" });
+        created++; calls.push(args.p_channels as unknown[]); return 1;
+      }
+      return 0;
+    };
+    const r = await planRetries({ rpc, workspaceId: "w", hubId: "h", selectionId: "s" });
+    expect(calls.map((c) => c.length)).toEqual([10, 10]);
+    expect(r.planned).toHaveLength(1);
+    expect(r.planned[0].channelIds).toHaveLength(20);
+    expect(r.planned[0].batches).toBe(2);
+    expect(r.outstanding).toBe(true);
+  });
+  it("cap refuses even the first chunk => nothing planned, reported as skipped (blocked), never a throw or a false 'nothing to retry'", async () => {
+    const rpc = async (name: string) => { if (name === "get_retry_plan") return [row()]; if (name === "create_generation_batches") throw Object.assign(new Error("x"), { code: "CP611" }); return 0; };
+    const r = await planRetries({ rpc, workspaceId: "w", hubId: "h", selectionId: "s" });
+    expect(r.planned).toEqual([]);
+    expect(r.skipped).toBe(1);
+  });
 });

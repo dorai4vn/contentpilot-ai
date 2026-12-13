@@ -69,11 +69,29 @@ export async function planRetries(a: { rpc: Rpc; workspaceId: string; hubId: str
   }
   const planned: PlannedGroup[] = [];
   const feedback: RetryFeedback[] = [];
+  let capHit = false; // call cap reached mid-pass: later chunks are NOT planned (the DB refuses them); finalize_exhausted_channels terminalises them as budget_exhausted next pass
   for (const [, g] of [...groups].sort(([x], [y]) => (x < y ? -1 : 1))) {
-    const channels = g.map((r) => ({ channel_id: r.channel_id, compat_key: r.compat_key, language: languageOf(r)! }));
-    const batches = (await a.rpc("create_generation_batches", { ...scope, p_channels: channels, p_reason: g[0].reason, p_attempt: g[0].attempt })) as number;
-    planned.push({ attempt: g[0].attempt, reason: g[0].reason, channelIds: g.map((r) => r.channel_id), batches });
-    feedback.push(...g.map(retryFeedback));
+    // Plan in chunks of K=10 per (platform, compat_key), sorted by channel id: each chunk is exactly one batch, so a cap with only PARTIAL headroom still
+    // authorises the chunks that fit instead of the whole group being refused (CP611). The DB remains the only authority on the cap.
+    const byBatch = new Map<string, RetryRow[]>();
+    for (const r of [...g].sort((x, y) => (x.channel_id < y.channel_id ? -1 : 1))) byBatch.set(`${r.platform}|${r.compat_key}`, [...(byBatch.get(`${r.platform}|${r.compat_key}`) ?? []), r]);
+    const done: RetryRow[] = [];
+    let batches = 0;
+    for (const [, rows2] of byBatch) {
+      for (let i = 0; i < rows2.length && !capHit; i += 10) {
+        const chunk = rows2.slice(i, i + 10);
+        try {
+          batches += (await a.rpc("create_generation_batches", { ...scope, p_channels: chunk.map((r) => ({ channel_id: r.channel_id, compat_key: r.compat_key, language: languageOf(r)! })), p_reason: g[0].reason, p_attempt: g[0].attempt })) as number;
+          done.push(...chunk);
+        } catch (e) {
+          if (!hasCode(e, "CP611")) throw e;
+          capHit = true;
+        }
+      }
+    }
+    if (done.length === 0) { skipped += g.length; continue; } // eligible but the cap refused everything: reported, never read as "nothing to retry"
+    planned.push({ attempt: g[0].attempt, reason: g[0].reason, channelIds: done.map((r) => r.channel_id), batches });
+    feedback.push(...done.map(retryFeedback));
   }
   if (planned.length > 0) return { planned, feedback, outstanding: true, finalized: null, skipped };
   try {

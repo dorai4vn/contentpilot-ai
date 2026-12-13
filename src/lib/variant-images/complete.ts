@@ -8,6 +8,7 @@ import { profileFromLayers } from "../variants/result-runner";
 import { planRetries } from "../variants/retry-planner";
 import { inAllowlist } from "../variants/shared-image";
 import { acquireStoryOriginal } from "./acquire";
+import { createPinnedFetch } from "./safe-image-fetch";
 import { bindVariantRevision, createRpcImageEngine, persistDerivative, persistOriginal, sha256Hex, validateOriginal, type PersistedOriginal } from "./process";
 
 /**
@@ -56,9 +57,11 @@ export type CompletionResult =
 
 export async function runImageCompletion(a: {
   rpc: Rpc; workspaceId: string; hubId: string; selectionId: string; round: number;
-  /** Transport only (production: createPinnedFetch; tests: offline fixtures). Acquisition itself is always the server-only acquireStoryOriginal and its
+  /** Transport only (default when omitted = createPinnedFetch with connect-time public-IP pinning; tests inject offline fixtures). Acquisition itself is always the server-only acquireStoryOriginal and its
    *  `allowedHosts` come from the DB-pinned rights policy: there is no caller-supplied acquire callback and no caller-supplied host list. */
-  fetch: typeof fetch;
+  fetch?: typeof fetch;
+  /** Used only when `fetch` is omitted: a FRESH createPinnedFetch per acquisition (its 90 s budget is per instance). Tests inject a request/resolver double; no live network in CI. */
+  pinned?: Parameters<typeof createPinnedFetch>[0];
 }): Promise<CompletionResult> {
   const { rpc, workspaceId: ws, hubId: hub, selectionId: sel } = a;
   // Readiness guard (the real rule, not a test helper): planRetries plans/dedups retries from DB state and refuses to finalise while a call is outstanding.
@@ -105,7 +108,7 @@ export async function runImageCompletion(a: {
       const pin = rssPinSchema.parse(await rpc("get_source_rss_image", { p_workspace_id: ws, p_hub_id: hub, p_selection_id: sel }));
       if (pin.revision !== inp.source.revision) throw new Error("rss_pin_wrong_revision"); // both reads must describe the same pinned source revision
       const rssImageUrl = pin.rss_image_url;
-      const r = await acquireStoryOriginal({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } }, { fetch: a.fetch, allowedHosts });
+      const r = await acquireStoryOriginal({ storyId: inp.story_id, item: { source: "", url: inp.source.source_url, title: inp.source.title, summary: "", publishedAt: 0, ...(rssImageUrl ? { imageUrl: rssImageUrl } : {}) } }, { fetch: a.fetch ?? createPinnedFetch(a.pinned), allowedHosts });
       fetched = true;
       if (!r.ok && r.reason === "transient_error") return { status: "transient", reason: "acquisition_transient" };
       // Defence in depth (acquireStoryOriginal already enforces this per hop): the FINAL (post-redirect) URL must be https inside the DB-pinned hosts.

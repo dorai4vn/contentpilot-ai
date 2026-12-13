@@ -690,3 +690,18 @@ Round 1: `egm:egm-design` (findings 1â€“15) and `egm:egm-zoom-out` (findings 1â€
 ### Addendum (2026-12-12): D-13 partial, entity/outlet registry pinning
 
 `publish_entity_registry` (Owner only) writes an immutable, versioned registry (entities `{id, kind, aliases}` + outlets, DB-computed sha256, no alias shared by two entities). `ingest_story_source` (13 args) pins it to each source revision (`cv_source_registries`); replay with another registry or a late pin is CP602. `get_generation_inputs` returns the registry pinned by the selection's sources and the result runner fails closed (usage settled as `batch_rejected`) unless exactly one resolves; names are never derived from claims. Engine role boundary verified on a disposable DB (NOLOGIN, noinherit, no memberships either way, no table writes, no service-role). **Still an activation gate:** how the runtime authenticates as `contentpilot_cp06_engine` (credential provisioning) is undecided, there is no production entrypoint; registry content is Owner-attested, not verified.
+
+## Release closeout checklist (offline implementation; NOT activation approval)
+
+Implemented offline, evidence = unit tests + mandatory PG17 CI (`CP06_REQUIRE_PG=1`):
+- Image transport: `runImageCompletion` defaults to `createPinnedFetch` (https only, connect-time public-IP pinning, identity encoding, shared 90 s budget, per-instance) when no `fetch` is injected; tests inject doubles. A live TLS peer test does not exist.
+- Retry cap allocation: `planRetries` plans in chunks of 10 per (platform, compat_key) so partial call-cap headroom authorises the chunks that fit; first `CP611` stops the pass; leftover channels are terminalised by `finalize_exhausted_channels` (`budget_exhausted`); a pass where the cap refuses everything reports `skipped` (blocked), never "nothing to retry". The DB remains the only cap authority.
+- No concrete TLS/cache concurrency defect was found in `safe-image-fetch.ts` / `acquire.ts` (concurrent store is idempotent in the DB, covered by existing CP06 concurrency tests); not re-audited further.
+
+Owner prerequisites before any activation (gates, not done here):
+- D-8: configure `cp06_generation_config.selection_cap` and the owner-set generation budget per HUB (no default real budget exists; unset => generation refused).
+- D-13: provision the least-privilege engine runtime identity/credentials (no service-role); verify role boundary on the real deployment.
+- Source reuse-rights policy per source (host/CDN allowlist + explicit reuse authorisation) pinned at ingestion.
+- Offline human evaluation of Vietnamese output quality, and TLS test against a real peer.
+
+Backlog (non-blocking): DB types regeneration, fixture repeat-run hygiene, lead-selection ambiguity resolved per approved design (no new requirement).
