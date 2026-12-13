@@ -43,7 +43,7 @@ done
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "${base%%_*}" < "$FIRST_CP06" ]] && continue
-  [[ "$base" == "20261213090000_cp07_queue_schema" || "$base" == "20261213100000_cp07_queue_rpcs" ]] && continue # explicitly owned by cp07_rollback.sh (exact name only)
+  [[ "$base" == "20261213090000_cp07_queue_schema" || "$base" == "20261213100000_cp07_queue_rpcs" || "$base" == "20261213110000_cp07_queue_lifecycle" ]] && continue # explicitly owned by cp07_rollback.sh (exact name only)
   printf '%s\n' "${CP06_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is not covered by the CP06 rollback test" >&2; exit 1; }
 done
 
