@@ -26,3 +26,5 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 - L-CP07-filter: a filtered local suite lacks other fixtures (foreign-scope batch); asserts that need them fail with `\gset no rows`, which is a local-only artefact: verify in the full CI suite, never weaken the committed test.
 - L-CP07-rate: debit buckets only for the row that is actually leased, after every other check, inside the same tx (rollback = no double debit); a shortage must move `next_attempt_at` without touching `attempt_count`. Fail closed on a missing bucket; provisioning is insert-only so it never refills a drained bucket. Direct-insert fixtures bypass enqueue and need their own buckets.
 - L-CP07-harness: shell concurrency harness = run-scoped tmp dir + application_name prefix + EXIT/INT/TERM trap that reaps only its own sessions; prove it with a forced-failure child run.
+
+- CP07 claim fairness: `for update skip locked` with `order by id` discards any earlier fair ranking. Lock in id order first (deadlock-free), then process only the locked rows in the ranked order (`unnest(ids) with ordinality`). Test with the aged row holding the greater UUID and `p_limit=1`.

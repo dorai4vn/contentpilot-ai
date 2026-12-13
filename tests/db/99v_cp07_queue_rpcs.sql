@@ -794,6 +794,22 @@ select pg_temp.check_mode((select served_count >= 2 and last_served_at is not nu
 select pg_temp.bk('channel', :'ch1', 1000, 1000); select pg_temp.bk('bot', :'ch1', 1000, 1000); select pg_temp.bk('channel', :'ch2', 1000, 1000); select pg_temp.bk('bot', :'ch2', 1000, 1000); select pg_temp.bk('platform', 'telegram', 1000, 1000);
 reset role;
 
+-- R6 fair rank decides who is served, never UUID order (p_limit=1 < candidates; two channels, so both are leasable). Adversarial: the AGED row has the GREATER id.
+set role authenticated; select pg_temp.as_user(:'owner');
+select count(public.pq_cancel(id, 'r6_setup')) from public.pq_deliveries where workspace_id = :'ws' and state in ('queued', 'leased', 'held') \gset
+reset role;
+select pg_temp.as_user(:'dw');
+select pg_temp.nd(180, 1) as r6a \gset
+select pg_temp.nd(181, 2) as r6b \gset
+select pg_temp.only(:'r6a'); select pg_temp.only(:'r6b');
+select (case when :'r6a'::uuid > :'r6b'::uuid then :'r6a' else :'r6b' end) as r6hi, (case when :'r6a'::uuid > :'r6b'::uuid then :'r6b' else :'r6a' end) as r6lo \gset
+update public.pq_deliveries set next_attempt_at = now() - interval '20 minutes' where id = :'r6hi';
+update public.pq_deliveries set next_attempt_at = now() - interval '1 minute' where id = :'r6lo';
+set role authenticated;
+select jsonb_array_length(public.pq_claim_deliveries(:'ws', 1)) as r6n \gset
+reset role;
+select pg_temp.check_mode(:'r6n' = 1 and pg_temp.st(:'r6hi') = 'leased' and pg_temp.st(:'r6lo') = 'queued', 'R6 p_limit=1: the aged row wins although its UUID is the greater one (rank, not id order)');
+
 -- J. Wrap-up --------------------------------------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d join contentpilot_private.pq_leases l on l.delivery_id = d.id
   where d.state in ('sent', 'reconciled_sent', 'dead', 'outcome_unknown') and l.lease_token is not null), 'J1 no settled delivery keeps a live lease token');

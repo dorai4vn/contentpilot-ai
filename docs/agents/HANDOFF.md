@@ -62,3 +62,7 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 ## Next action and permissions
 - Coordinator: exact-head QC + CI on the draft PR, then continue phase 2 on the **same branch/PR** (lock order N-H1 for every write RPC; class N gate via `pq_assert_enabled`; tests C-1..C-10, N-5, N-16).
 - Forbidden without separate owner GO: merge/auto-merge, push to main, Production migration/deploy/activation, workflow/security/Vercel/Supabase changes, live RSS/social posts, real credentials/principals, service-role, CP08 scope.
+
+## CP07 phase 3d (this commit, head after 60fd1c3)
+- Done: `pq_claim_deliveries` now locks candidates in id order (SKIP LOCKED), then leases in fair rank order (aged > round-robin > least-recently-served HUB); test R6 (p_limit=1, aged row has greater UUID). No local PG server in this job: unverified locally, rely on PG17 CI.
+- NOT done (remaining): needs_manual sweep after 24h, audited DLQ requeue, retention/tombstone atomicity, 200-pending enqueue channel-cap race with distinct stories, multi-session fairness test, 500-row shortlist starvation review. Phase 4 only after independent phase 3 QC. CP06/07 stay OFF.

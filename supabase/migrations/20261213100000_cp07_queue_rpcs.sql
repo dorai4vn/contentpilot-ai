@@ -126,7 +126,7 @@ create function public.pq_claim_deliveries(p_workspace_id uuid, p_limit integer)
 language plpgsql security definer set search_path = '' as $$
 declare v_limit integer; v_ids uuid[]; v_hubs uuid[]; v_vars uuid[]; d public.pq_deliveries; l contentpilot_private.pq_leases; v_reason text; v_on boolean;
   v_out jsonb := '[]'::jsonb; v_n integer := 0; v_token uuid; v_fence bigint; v_exp timestamptz; v_lease_s integer;
-  v_tok numeric[]; v_missing boolean; v_wait numeric;
+  v_tok numeric[]; v_missing boolean; v_wait numeric; v_locked uuid[];
 begin
   if p_workspace_id is null or p_limit is null or p_limit < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
   if not contentpilot_private.can_run_delivery_worker(p_workspace_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
@@ -135,15 +135,15 @@ begin
   if not exists (select 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.enabled) then raise exception 'feature_disabled' using errcode = 'CP701'; end if;
   perform pg_advisory_xact_lock(hashtextextended('pq_claim:' || p_workspace_id::text, 0));
   -- (1) candidate hint, no row locks
-  select coalesce(array_agg(x.id), '{}'::uuid[]) into v_ids from (
+  select coalesce(array_agg(x.id order by x.g, x.ord), '{}'::uuid[]) into v_ids from (
     -- fair order: aged (>10 min) first, then round-robin over (HUB, channel) by rank, then the least recently served HUB, then oldest. The 500 oldest due rows bound the cost.
-    (select d1.id from (select d0.id, d0.hub_id, d0.next_attempt_at, row_number() over (partition by d0.hub_id, d0.channel_id order by d0.next_attempt_at, d0.id) rn
+    (select d1.id, 0 g, row_number() over (order by (d1.next_attempt_at < clock_timestamp() - interval '10 minutes') desc, d1.rn, f.last_served_at nulls first, d1.next_attempt_at, d1.id) ord from (select d0.id, d0.hub_id, d0.next_attempt_at, row_number() over (partition by d0.hub_id, d0.channel_id order by d0.next_attempt_at, d0.id) rn
         from (select x.id, x.hub_id, x.channel_id, x.next_attempt_at from public.pq_deliveries x join contentpilot_private.pq_hub_settings s on (s.workspace_id, s.hub_id) = (x.workspace_id, x.hub_id) and s.enabled
           where x.workspace_id = p_workspace_id and x.state = 'queued' and x.next_attempt_at <= clock_timestamp() and x.attempt_count < x.max_attempts order by x.next_attempt_at, x.id limit 500) d0) d1
       left join contentpilot_private.pq_fair_state f on (f.workspace_id, f.hub_id) = (p_workspace_id, d1.hub_id)
       order by (d1.next_attempt_at < clock_timestamp() - interval '10 minutes') desc, d1.rn, f.last_served_at nulls first, d1.next_attempt_at, d1.id limit v_limit * 3)
     union all
-    (select d2.id from public.pq_deliveries d2 join contentpilot_private.pq_leases ls on ls.delivery_id = d2.id
+    (select d2.id, 1 g, 0 ord from public.pq_deliveries d2 join contentpilot_private.pq_leases ls on ls.delivery_id = d2.id
       where d2.workspace_id = p_workspace_id and d2.state in ('leased', 'sending') and ls.lease_expires_at < clock_timestamp() order by d2.id limit 100)) x;
   if cardinality(v_ids) = 0 then return v_out; end if;
   select array_agg(distinct x.hub_id), array_agg(distinct x.variant_id) into v_hubs, v_vars from public.pq_deliveries x where x.id = any (v_ids);
@@ -153,7 +153,9 @@ begin
   perform 1 from contentpilot_private.pq_rate_buckets b where b.workspace_id = p_workspace_id and exists (
     select 1 from public.pq_deliveries x where x.id = any (v_ids) and ((b.scope_kind in ('channel', 'bot') and b.scope_key = x.channel_id::text) or (b.scope_kind = 'platform' and b.scope_key = x.platform)))
     order by b.scope_kind, b.scope_key for update;
-  for d in select x.* from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked loop
+  -- lock in id order (deadlock-free), remember which rows we won, then process ONLY those in the fair rank order of v_ids (id order must not decide who is served)
+  select coalesce(array_agg(y.id), '{}'::uuid[]) into v_locked from (select x.id from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked) y;
+  for d in select x.* from unnest(v_ids) with ordinality u (id, ord) join public.pq_deliveries x on x.id = u.id where u.id = any (v_locked) order by u.ord loop
     if d.state in ('leased', 'sending') then
       perform contentpilot_private.pq_expire_one(d.id);
       continue;
@@ -220,7 +222,9 @@ begin
   select array_agg(distinct x.hub_id), array_agg(distinct x.variant_id) into v_hubs, v_vars from public.pq_deliveries x where x.id = any (v_ids);
   perform 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.hub_id = any (v_hubs) order by s.hub_id for share;
   perform 1 from public.cv_variants x where x.id = any (v_vars) order by x.id for share;
-  for d in select x.* from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked loop
+  -- lock in id order (deadlock-free), remember which rows we won, then process ONLY those in the fair rank order of v_ids (id order must not decide who is served)
+  select coalesce(array_agg(y.id), '{}'::uuid[]) into v_locked from (select x.id from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked) y;
+  for d in select x.* from unnest(v_ids) with ordinality u (id, ord) join public.pq_deliveries x on x.id = u.id where u.id = any (v_locked) order by u.ord loop
     v_to := contentpilot_private.pq_expire_one(d.id); -- re-checks the expiry under the lock
     if v_to = 'queued' then v_requeued := v_requeued + 1; elsif v_to = 'outcome_unknown' then v_unknown := v_unknown + 1; end if;
   end loop;
