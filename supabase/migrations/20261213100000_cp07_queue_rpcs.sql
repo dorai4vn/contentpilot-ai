@@ -279,6 +279,9 @@ begin
     if p_outcome = 'sent' then
       update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = 'sent', external_post_id = p_external_id where (delivery_id, attempt_no) = (d.id, d.attempt_count);
       update public.pq_deliveries set state = 'sent', external_post_id = p_external_id, completed_at = now(), last_error_code = null where id = d.id;
+      insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail) -- an older unknown attempt stays open: its sender is unresolved
+        select d.workspace_id, d.hub_id, (select auth.uid()), 'pq_unresolved_sender', jsonb_build_object('delivery_id', d.id, 'settled_attempt', d.attempt_count, 'via', 'live', 'open_attempts', pg_catalog.count(*))
+          from public.pq_delivery_attempts x where x.delivery_id = d.id and x.attempt_no <> d.attempt_count and x.ended_at is null having pg_catalog.count(*) > 0;
     elsif p_outcome in ('rejected', 'credential_invalid') or (p_outcome in ('connect_failed', 'rate_limited') and d.attempt_count >= d.max_attempts) then
       update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = case when p_outcome in ('rejected', 'credential_invalid') then 'rejected' else 'transient_prelive' end, error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
       update public.pq_deliveries set state = 'dead', last_error_code = v_code where id = d.id;
@@ -286,7 +289,7 @@ begin
         values (d.workspace_id, d.hub_id, d.id, case when p_outcome in ('rejected', 'credential_invalid') then v_code else 'attempts_exhausted' end, jsonb_build_object('state', 'dead', 'attempts', d.attempt_count));
     elsif p_outcome in ('connect_failed', 'rate_limited') then
       v_cap := contentpilot_private.pq_cfg(d.workspace_id, 'backoff_cap_s', 900);
-      v_delay := greatest(least(coalesce(p_retry_after_s, 0), contentpilot_private.pq_config_cap('backoff_cap_s')),
+      v_delay := greatest(coalesce(p_retry_after_s, 0), -- never earlier than the provider's window, even above the backoff hard cap (input bounded to 86400 s)
                           5 + random() * (greatest(least(v_cap::numeric, 30 * power(2, d.attempt_count - 1)), 5) - 5));
       update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = case p_outcome when 'rate_limited' then 'rate_limited' else 'transient_prelive' end, error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
       update public.pq_deliveries set state = 'queued', last_error_code = v_code, next_attempt_at = clock_timestamp() + make_interval(secs => v_delay) where id = d.id;
@@ -307,9 +310,10 @@ begin
     return jsonb_build_object('result', 'late_failure_ignored', 'state', d.state);
   end if;
   update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = 'late_report', external_post_id = p_external_id where (delivery_id, attempt_no) = (a.delivery_id, a.attempt_no);
-  -- the post exists: any newer attempt still open is moot (its sender gets stale_lease); close it so nothing stays "in flight" on a settled delivery
-  update public.pq_delivery_attempts set ended_at = clock_timestamp(), error_code = 'superseded_late_report'
-   where delivery_id = d.id and attempt_no <> a.attempt_no and ended_at is null;
+  -- fencing is not stopping: another attempt's sender may still be live, so its row is NOT closed (evidence kept); the audit row says so
+  insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+    select d.workspace_id, d.hub_id, (select auth.uid()), 'pq_unresolved_sender', jsonb_build_object('delivery_id', d.id, 'settled_attempt', a.attempt_no, 'via', 'late_report', 'open_attempts', pg_catalog.count(*))
+      from public.pq_delivery_attempts x where x.delivery_id = d.id and x.attempt_no <> a.attempt_no and x.ended_at is null having pg_catalog.count(*) > 0;
   update public.pq_deliveries set state = 'reconciled_sent', external_post_id = p_external_id, completed_at = now(), last_error_code = null where id = d.id;
   perform contentpilot_private.pq_drop_lease(d.id);
   return jsonb_build_object('result', 'late_report', 'state', 'reconciled_sent');
@@ -504,7 +508,9 @@ begin
   select * into d from public.pq_deliveries x where x.id = p_delivery_id for update;
   if d.state not in ('outcome_unknown', 'needs_manual') then return jsonb_build_object('result', 'not_reconcilable', 'state', d.state); end if;
   if p_action = 'confirm_sent' then
-    update public.pq_delivery_attempts set ended_at = clock_timestamp(), error_code = 'reconciled_by_manager' where delivery_id = d.id and ended_at is null;
+    insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail) -- a statement does not say which attempt posted or that no sender is live: rows stay open
+      select v_ws, v_hub, (select auth.uid()), 'pq_unresolved_sender', jsonb_build_object('delivery_id', d.id, 'via', 'manager_confirm', 'open_attempts', pg_catalog.count(*))
+        from public.pq_delivery_attempts x where x.delivery_id = d.id and x.ended_at is null having pg_catalog.count(*) > 0;
     update public.pq_deliveries set state = 'reconciled_sent', external_post_id = p_external_id, completed_at = now(), last_error_code = null where id = d.id;
     perform contentpilot_private.pq_drop_lease(d.id);
   elsif p_action = 'needs_manual' then
@@ -515,10 +521,10 @@ begin
     v_e := contentpilot_private.pq_provider_absence_evidence(d.id);
     v_f := contentpilot_private.pq_provider_idempotency_enforced(d.id);
     v_s := not exists (select 1 from public.pq_delivery_attempts a where a.delivery_id = d.id and a.ended_at is null);
-    if not (coalesce(v_e, false) and (coalesce(v_s, false) or coalesce(v_f, false))) then
+    if d.attempt_count >= d.max_attempts or not (coalesce(v_e, false) and (coalesce(v_s, false) or coalesce(v_f, false))) then -- exhausted: claim would never pick it up
       insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
-        values (v_ws, v_hub, (select auth.uid()), 'pq_reconcile_refused', jsonb_build_object('delivery_id', d.id, 'e', coalesce(v_e, false), 's', coalesce(v_s, false), 'f', coalesce(v_f, false)));
-      return jsonb_build_object('result', 'refused', 'reason', 'evidence_insufficient', 'state', d.state);
+        values (v_ws, v_hub, (select auth.uid()), 'pq_reconcile_refused', jsonb_build_object('delivery_id', d.id, 'e', coalesce(v_e, false), 's', coalesce(v_s, false), 'f', coalesce(v_f, false), 'exhausted', d.attempt_count >= d.max_attempts));
+      return jsonb_build_object('result', 'refused', 'reason', case when d.attempt_count >= d.max_attempts then 'attempts_exhausted' else 'evidence_insufficient' end, 'state', d.state);
     end if;
     update public.pq_deliveries set state = 'queued', next_attempt_at = clock_timestamp() where id = d.id;
   end if;

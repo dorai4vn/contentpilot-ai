@@ -394,7 +394,7 @@ select pg_temp.nd(153, 1) as n5 \gset
 select pg_temp.drive(:'n5') as rn5 \gset
 select split_part(:'rn5', ' ', 1) as tn5, split_part(:'rn5', ' ', 2) as fn5 \gset
 select pg_temp.settle2(:'n5', :'tn5', :'fn5', 'rate_limited', 86400)->>'state' as st_n5 \gset
-select pg_temp.check_mode(:'st_n5' = 'queued' and pg_temp.nxt(:'n5') between 3590 and 3605, 'N5 a huge retry-after is capped at the hard backoff cap (3600 s)');
+select pg_temp.check_mode(:'st_n5' = 'queued' and pg_temp.nxt(:'n5') between 86390 and 86410, 'N5 a retry-after above the 3600 s backoff cap is honoured in full (never sent earlier than the provider window)');
 delete from contentpilot_private.pq_config where workspace_id = :'ws' and key = 'provider_429_rejects_telegram';
 -- N6 full jitter: first attempt delay in [5, 30]; after 3 earlier attempts in [5, 240]
 select pg_temp.nd(154, 1) as n6 \gset
@@ -456,9 +456,11 @@ select pg_temp.check_mode((public.pq_reconcile_delivery(:'r11', 'needs_manual') 
 select public.pq_reconcile_delivery(:'r11', 'confirm_sent', 'post-r11') ->> 'result' as res12 \gset
 select pg_temp.check_mode(:'res12' = 'confirm_sent' and pg_temp.st(:'r11') = 'reconciled_sent'
   and (select external_post_id = 'post-r11' from public.pq_deliveries where id = :'r11')
-  and (select count(*) = 1 and bool_and(ended_at is not null and error_code = 'reconciled_by_manager') from public.pq_delivery_attempts where delivery_id = :'r11'), 'R12 confirm_sent with external id => reconciled_sent, attempt closed not deleted');
+  and (select count(*) = 1 and bool_and(ended_at is null and error_code = 'http_timeout') from public.pq_delivery_attempts where delivery_id = :'r11'),
+  'R12 confirm_sent with external id => reconciled_sent; the attempt row is NOT closed (a statement is no proof that no sender is live)');
 select pg_temp.check_mode((public.pq_reconcile_delivery(:'r11', 'needs_manual') ->> 'result') = 'not_reconcilable', 'R13 a settled delivery cannot be reconciled again');
 reset role;
+select pg_temp.check_mode((select count(*) = 1 from contentpilot_private.pq_audit_log where action = 'pq_unresolved_sender' and detail ->> 'delivery_id' = :'r11' and detail ->> 'via' = 'manager_confirm' and (detail ->> 'open_attempts')::int = 1), 'R12b the unresolved sender is audited');
 select pg_temp.as_user(:'dw');
 
 -- H. Off: class N stops, class S keeps settling ---------------------------------------------------------------------------------------------------
@@ -541,8 +543,11 @@ alter table contentpilot_private.pq_attempt_fences enable trigger pq_attempt_fen
 set role authenticated; select pg_temp.as_user(:'dw');
 select pg_temp.check_mode((public.pq_finish_delivery(:'k', :'tk1', :'fk1'::bigint, 'sent', 'post-k') ->> 'result') = 'late_report', 'K4 the original sender''s late success is accepted');
 reset role;
-select pg_temp.check_mode(pg_temp.st(:'k') = 'reconciled_sent' and (select count(*) = 0 from public.pq_delivery_attempts where delivery_id = :'k' and ended_at is null)
-  and (select error_code = 'superseded_late_report' from public.pq_delivery_attempts where delivery_id = :'k' and attempt_no = 2), 'K5 the newer open attempt is closed (superseded_late_report): nothing stays in flight on a settled delivery');
+select pg_temp.check_mode(pg_temp.st(:'k') = 'reconciled_sent'
+  and (select outcome = 'late_report' and ended_at is not null from public.pq_delivery_attempts where delivery_id = :'k' and attempt_no = 1)
+  and (select ended_at is null and error_code is distinct from 'superseded_late_report' from public.pq_delivery_attempts where delivery_id = :'k' and attempt_no = 2)
+  and (select count(*) = 1 from contentpilot_private.pq_audit_log where action = 'pq_unresolved_sender' and detail ->> 'delivery_id' = :'k' and detail ->> 'via' = 'late_report' and (detail ->> 'open_attempts')::int = 1),
+  'K5 late success settles only its own attempt; the newer attempt stays open (its sender may be live; fencing is not stopping) and is audited as unresolved');
 select pg_temp.check_mode((select lease_token is null from contentpilot_private.pq_leases where delivery_id = :'k'), 'K6 no live lease remains');
 -- L. Cancel vs begin_send in both orders (N-16), audit -------------------------------------------------------------------------------------------
 -- (the CP08 ALLOW test double is still installed here; J3 restores the DENY stub)
@@ -669,6 +674,55 @@ select pg_temp.check_mode((public.pq_finish_generation(:'j2', :'t4', :'f4'::bigi
   and pg_temp.jdl(:'j2') = 1, 'M17 attempts exhausted => dead + one DLQ row');
 select pg_temp.check_mode(not exists (select 1 from pg_proc p where p.proname like 'pq\_%generation' and pg_get_function_arguments(p.oid) ~* 'outcome|status|state'), 'M18 no generation RPC takes an outcome/status from the caller');
 reset role;
+
+-- S. Both settlement orders after a SYNTHETIC E/F requeue; unresolved sender evidence is preserved; exhausted attempts are not requeued -----------------
+reset role;
+create or replace function contentpilot_private.pq_provider_absence_evidence(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select true $$;
+create or replace function contentpilot_private.pq_provider_idempotency_enforced(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select true $$;
+select pg_temp.as_user(:'dw');
+-- S1/S2: live success of the NEW attempt; the older unknown attempt stays open
+select pg_temp.nd(160, 1) as s1 \gset
+select pg_temp.drive(:'s1') as rs1 \gset
+select split_part(:'rs1', ' ', 1) as ts1a, split_part(:'rs1', ' ', 2) as fs1a \gset
+select pg_temp.settle(:'s1', :'ts1a', :'fs1a', 'unknown', null, 'http_timeout');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((public.pq_reconcile_delivery(:'s1', 'requeue') ->> 'result') = 'requeue', 'S1 synthetic E AND F requeue of an unknown delivery (attempt 1 still open)');
+reset role; select pg_temp.as_user(:'dw');
+select pg_temp.drive(:'s1') as rs1b \gset
+select split_part(:'rs1b', ' ', 1) as ts1b, split_part(:'rs1b', ' ', 2) as fs1b \gset
+select pg_temp.settle(:'s1', :'ts1b', :'fs1b', 'sent', 'post-s1');
+select pg_temp.check_mode(pg_temp.st(:'s1') = 'sent' and (select count(*) = 1 and bool_and(attempt_no = 1) from public.pq_delivery_attempts where delivery_id = :'s1' and ended_at is null)
+  and (select count(*) = 1 from contentpilot_private.pq_audit_log where action = 'pq_unresolved_sender' and detail ->> 'delivery_id' = :'s1' and detail ->> 'via' = 'live'),
+  'S2 live success: the older unknown attempt stays OPEN and is audited as an unresolved sender (never implied "no outstanding sender")');
+-- S3/S4: the OLD attempt's late success wins; the newer open attempt stays open
+select pg_temp.nd(161, 1) as s2 \gset
+select pg_temp.drive(:'s2') as rs2 \gset
+select split_part(:'rs2', ' ', 1) as ts2a, split_part(:'rs2', ' ', 2) as fs2a \gset
+select pg_temp.settle(:'s2', :'ts2a', :'fs2a', 'unknown', null, 'http_timeout');
+set role authenticated; select pg_temp.as_user(:'owner');
+select public.pq_reconcile_delivery(:'s2', 'requeue');
+reset role; select pg_temp.as_user(:'dw');
+select pg_temp.drive(:'s2') as rs2b \gset
+select split_part(:'rs2b', ' ', 1) as ts2b, split_part(:'rs2b', ' ', 2) as fs2b \gset
+select pg_temp.settle(:'s2', :'ts2a', :'fs2a', 'sent', 'post-s2') ->> 'result' as res_s3 \gset
+select pg_temp.check_mode(:'res_s3' = 'late_report' and pg_temp.st(:'s2') = 'reconciled_sent'
+  and (select count(*) = 1 and bool_and(attempt_no = 2) from public.pq_delivery_attempts where delivery_id = :'s2' and ended_at is null)
+  and (select count(*) = 1 from contentpilot_private.pq_audit_log where action = 'pq_unresolved_sender' and detail ->> 'delivery_id' = :'s2' and detail ->> 'via' = 'late_report'),
+  'S3 late success of the old attempt: the newer attempt stays open and is audited (fencing is not stopping the external send)');
+select pg_temp.denied(format('select pg_temp.settle(%L,%L,%L,%L,%L)', :'s2', :'ts2b', :'fs2b', 'sent', 'post-s2b'), 'CP710', 'S4 the newer sender cannot settle afterwards (fence dropped), its evidence row is untouched');
+-- S5: exhausted attempts are never requeued, even with E AND F
+select pg_temp.nd(162, 1) as s3 \gset
+update public.pq_deliveries set max_attempts = 1 where id = :'s3';
+select pg_temp.drive(:'s3') as rs3 \gset
+select split_part(:'rs3', ' ', 1) as ts3, split_part(:'rs3', ' ', 2) as fs3 \gset
+select pg_temp.settle(:'s3', :'ts3', :'fs3', 'unknown', null, 'http_timeout');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((public.pq_reconcile_delivery(:'s3', 'requeue') ->> 'reason') = 'attempts_exhausted' and pg_temp.st(:'s3') = 'outcome_unknown', 'S5 an exhausted delivery is refused even with E AND F (it would never be claimed)');
+reset role;
+select pg_temp.check_mode((select count(*) = 1 from contentpilot_private.pq_audit_log where action = 'pq_reconcile_refused' and detail ->> 'delivery_id' = :'s3' and (detail ->> 'exhausted')::boolean), 'S5b the exhausted refusal is audited');
+create or replace function contentpilot_private.pq_provider_absence_evidence(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select false $$;
+create or replace function contentpilot_private.pq_provider_idempotency_enforced(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select false $$;
+select pg_temp.check_mode(not contentpilot_private.pq_provider_absence_evidence(gen_random_uuid()) and not contentpilot_private.pq_provider_idempotency_enforced(gen_random_uuid()), 'S6 provider evidence stubs restored to fail-closed');
 
 -- J. Wrap-up --------------------------------------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d join contentpilot_private.pq_leases l on l.delivery_id = d.id
