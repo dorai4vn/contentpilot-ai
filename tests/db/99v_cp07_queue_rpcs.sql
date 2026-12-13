@@ -413,6 +413,43 @@ rollback;
 select pg_temp.expire_lease(:'i1');
 select public.pq_expire_leases(:'ws');
 
+-- K. Stale reports cannot mutate a newer attempt; late reports are bound to the original sender (review items) ------------------------------------
+select pg_temp.nd(61, 1) as k \gset
+select pg_temp.only(:'k');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_claim_deliveries(:'ws', 6)::text as clk1 \gset
+select (:'clk1'::jsonb -> 0 ->> 'lease_token') as tk1, (:'clk1'::jsonb -> 0 ->> 'fence') as fk1 \gset
+select public.pq_begin_send(:'k', :'tk1', :'fk1'::bigint);
+reset role;
+select pg_temp.expire_lease(:'k');
+set role authenticated; select pg_temp.as_user(:'dw'); select public.pq_expire_leases(:'ws'); reset role;
+update public.pq_deliveries set state = 'queued', next_attempt_at = now() - interval '1 minute' where id = :'k'; -- stand-in for a future reconcile
+select pg_temp.only(:'k');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_claim_deliveries(:'ws', 6)::text as clk2 \gset
+select (:'clk2'::jsonb -> 0 ->> 'lease_token') as tk2, (:'clk2'::jsonb -> 0 ->> 'fence') as fk2 \gset
+select public.pq_begin_send(:'k', :'tk2', :'fk2'::bigint);
+reset role;
+select pg_temp.expire_lease(:'k'); -- the newer attempt's lease has lapsed but is not swept: the old stale failure must NOT settle it
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.check_mode((public.pq_finish_delivery(:'k', :'tk1', :'fk1'::bigint, 'rejected', null, 'old_fail') ->> 'result') = 'late_failure_ignored', 'K1 a stale failure is ignored');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'k') = 'sending' and (select lease_token = :'tk2'::uuid and fence = :'fk2'::bigint from contentpilot_private.pq_leases where delivery_id = :'k')
+  and (select ended_at is null from public.pq_delivery_attempts where delivery_id = :'k' and attempt_no = 2), 'K2 ... and wrote nothing: the newer sending attempt, its lease and fence are untouched');
+-- a different principal that learned the token and fence cannot report late (stored original sender differs)
+alter table contentpilot_private.pq_attempt_fences disable trigger pq_attempt_fences_immutable;
+update contentpilot_private.pq_attempt_fences set worker_id = :'nope' where delivery_id = :'k' and attempt_no = 1;
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'',''post-k'')', :'k', :'tk1', :'fk1'), 'CP710', 'K3 late success from a principal other than the original sender => stale_lease');
+reset role;
+update contentpilot_private.pq_attempt_fences set worker_id = :'dw' where delivery_id = :'k' and attempt_no = 1;
+alter table contentpilot_private.pq_attempt_fences enable trigger pq_attempt_fences_immutable;
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.check_mode((public.pq_finish_delivery(:'k', :'tk1', :'fk1'::bigint, 'sent', 'post-k') ->> 'result') = 'late_report', 'K4 the original sender''s late success is accepted');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'k') = 'reconciled_sent' and (select count(*) = 0 from public.pq_delivery_attempts where delivery_id = :'k' and ended_at is null)
+  and (select error_code = 'superseded_late_report' from public.pq_delivery_attempts where delivery_id = :'k' and attempt_no = 2), 'K5 the newer open attempt is closed (superseded_late_report): nothing stays in flight on a settled delivery');
+select pg_temp.check_mode((select lease_token is null from contentpilot_private.pq_leases where delivery_id = :'k'), 'K6 no live lease remains');
 -- J. Wrap-up --------------------------------------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d join contentpilot_private.pq_leases l on l.delivery_id = d.id
   where d.state in ('sent', 'reconciled_sent', 'dead', 'outcome_unknown') and l.lease_token is not null), 'J1 no settled delivery keeps a live lease token');
