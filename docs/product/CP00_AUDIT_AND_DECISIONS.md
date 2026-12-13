@@ -89,7 +89,7 @@ Kết luận: nội dung PR #40 không được dùng làm nguồn; tài liệu 
 | DEC-03 | Credential kênh lưu mã hoá (envelope/Vault — lựa chọn cuối ở CP04), không ENV, không trả về client. | `SPORTS_NEWS_SOCIAL_TOKENS` ≤12 và cần redeploy. |
 | DEC-04 | Kết quả không xác định → `outcome_unknown` + reconcile, cấm blind retry (yêu cầu thiết kế cho CP07; hiện hữu đã không tự retry, §2.2). | Biến bảo vệ ngầm (`next_attempt_at = NULL`) thành trạng thái tường minh, kiểm thử được. |
 | DEC-05 | Kênh/HUB mới luôn inert (disabled, mode Off) cho tới khi Owner/Admin bật. | CR09, CP03. |
-| DEC-06 | CR13 (fallback tìm ảnh Internet sau RSS và ảnh bài gốc) **đã được Owner duyệt thuộc CP06**; **triển khai** ở CP06 (không phải CP00), chỉ khi Owner duyệt milestone CP06 và qua các cổng: allow-list nguồn uy tín, quyền sử dụng/provenance được ghi nhận, độ liên quan tới đúng story, SSRF/size/MIME, QC; không ảnh AI, không dịch vụ ảnh AI trả phí, không stock không liên quan; không đạt → skip. | CR13/CR16. |
+| DEC-06 | **[SUPERSEDED bởi Owner A1 (#117, comment 7615464238, 2026-12-11)]** CR13 (fallback tìm ảnh Internet) ban đầu được Owner duyệt thuộc CP06, nay **bị gỡ**: RSS → ảnh bài gốc → skip (`no_valid_image`); không search API, không ảnh AI. Quyết định gốc giữ ở lịch sử git. | CR13/CR16. |
 | DEC-07 | Content Studio & AI Agent đóng băng; không thêm calendar/media/AI copilot/engine nền tảng khác. | Phạm vi Owner. |
 
 ## 6. Rủi ro mở
