@@ -28,22 +28,22 @@ create function pg_temp.png(w integer, h integer, seed text) returns bytea langu
 create function pg_temp.jpg(w integer, h integer, seed text) returns bytea language sql as $$
   select '\xffd8ffc0001108'::bytea || substring(int4send(h) from 3) || substring(int4send(w) from 3) || '\x03010000020000030000000000000000000000000000'::bytea || convert_to(seed, 'UTF8') $$;
 
-\set ws 'c0700000-0000-0000-0000-000000000001'
-\set owner '00000000-0000-0000-0000-0000000c0701'
-\set mgr '00000000-0000-0000-0000-0000000c0702'
-\set viewer '00000000-0000-0000-0000-0000000c0703'
+\set ws 'c7a00000-0000-0000-0000-000000000001'
+\set owner '00000000-0000-0000-0000-0000000c7a01'
+\set mgr '00000000-0000-0000-0000-0000000c7a02'
+\set viewer '00000000-0000-0000-0000-0000000c7a03'
 \set pv 'cp05-2026-12-08'
 \set ph '40b3813a1c1416c3a96aa7312869a65822836078479a8fa425c0d3f25e9f8dbc'
-\set tok 'c0000000-0000-0000-0000-0000000c07a1'
+\set tok 'c0000000-0000-0000-0000-0000000c7aa1'
 \set fact 'f_3333333333333333'
 reset role;
 insert into contentpilot_private.cv_qc_rules (qc_code_version, rule_id, mandatory) values ('qc-1', 'facts', true) on conflict do nothing;
-insert into auth.users (id, email) select u::uuid, 'c07-' || n || '@example.test' from (values (:'owner', 1), (:'mgr', 2), (:'viewer', 3)) v(u, n);
+insert into auth.users (id, email) select u::uuid, 'c7a-' || n || '@example.test' from (values (:'owner', 1), (:'mgr', 2), (:'viewer', 3)) v(u, n);
 insert into public.workspaces (id, name, created_by) values (:'ws', 'CP06 regression WS', :'owner');
 insert into public.workspace_members (workspace_id, user_id, role) values (:'ws', :'mgr', 'admin'), (:'ws', :'viewer', 'member');
 set role authenticated;
 select pg_temp.as_user(:'owner');
-select public.create_hub(:'ws', 'C07 Hub', 'c07-hub') as hub \gset
+select public.create_hub(:'ws', 'C07 Hub', 'c7a-hub') as hub \gset
 select public.grant_hub_member(:'ws', :'hub', :'mgr', 'manager');
 select public.grant_hub_member(:'ws', :'hub', :'viewer', 'viewer');
 select public.create_content_profile(:'ws', :'hub', 'platform', 'telegram', null, null, 'TG preset', true);
@@ -105,15 +105,15 @@ exception when others then
 end $$;
 create function pg_temp.ik(w text, h text, s text, c text, e integer) returns text language sql as $$
   select encode(sha256(convert_to(w || '|' || h || '|' || s || '|' || c || '|' || e::text, 'UTF8')), 'hex') $$;
-\set dw '00000000-0000-0000-0000-0000000c0711'
-\set gw '00000000-0000-0000-0000-0000000c0712'
-\set nw '00000000-0000-0000-0000-0000000c0713'
-\set stranger '00000000-0000-0000-0000-0000000c0714'
+\set dw '00000000-0000-0000-0000-0000000c7a11'
+\set gw '00000000-0000-0000-0000-0000000c7a12'
+\set nw '00000000-0000-0000-0000-0000000c7a13'
+\set stranger '00000000-0000-0000-0000-0000000c7a14'
 reset role;
-insert into auth.users (id, email) select u::uuid, 'c07-w' || n || '@example.test' from (values (:'dw', 1), (:'gw', 2), (:'nw', 3), (:'stranger', 4)) v(u, n);
+insert into auth.users (id, email) select u::uuid, 'c7a-w' || n || '@example.test' from (values (:'dw', 1), (:'gw', 2), (:'nw', 3), (:'stranger', 4)) v(u, n);
 insert into public.workspace_members (workspace_id, user_id, role) values (:'ws', :'dw', 'member'), (:'ws', :'gw', 'member'), (:'ws', :'nw', 'member');
 set role authenticated; select pg_temp.as_user(:'owner');
-select public.create_hub(:'ws', 'C07 Hub B', 'c07-hub-b') as hubb \gset
+select public.create_hub(:'ws', 'C07 Hub B', 'c7a-hub-b') as hubb \gset
 reset role;
 select workspace_id as snap_ws, snapshot_id as snap1 from public.cv_variant_revisions where variant_id = :'var1' and revision = 1 \gset
 select snapshot_id as snap2 from public.cv_variant_revisions where variant_id = :'var2' and revision = 1 \gset
@@ -216,8 +216,8 @@ select pg_temp.denied(format('update contentpilot_private.pq_config set value = 
 create function pg_temp.mk(s text, c text, v text, e integer, snap text, rev integer default 1, spec text default 'telegram_photo', st text default 'held') returns text language plpgsql as $$
 begin
   execute format('insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, state, idempotency_key)
-    values (%L,%L,%L,%L,''telegram'',%L,%s,%s,%L,%L,%L,1,%L,%L)', 'c0700000-0000-0000-0000-000000000001', current_setting('c07.hub'), s, c, v, e, rev, snap, current_setting('c07.asset'), spec, st,
-    pg_temp.ik('c0700000-0000-0000-0000-000000000001', current_setting('c07.hub'), s, c, e));
+    values (%L,%L,%L,%L,''telegram'',%L,%s,%s,%L,%L,%L,1,%L,%L)', 'c7a00000-0000-0000-0000-000000000001', current_setting('c07.hub'), s, c, v, e, rev, snap, current_setting('c07.asset'), spec, st,
+    pg_temp.ik('c7a00000-0000-0000-0000-000000000001', current_setting('c07.hub'), s, c, e));
   return 'ok';
 end $$;
 select set_config('c07.hub', :'hub', false), set_config('c07.asset', :'asset1', false);

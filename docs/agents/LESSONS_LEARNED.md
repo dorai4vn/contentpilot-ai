@@ -15,3 +15,6 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 ## L-03 — local PG18 vs CI PG17 differences (verified)
 - PL/pgSQL: a `CASE ... WHEN ... THEN` inside `IF <expr> THEN` ends the expression at the first `THEN` (syntax error at end of input); compute it into a variable first (hit in `pq_config_guard`).
 - `ON DELETE RESTRICT` violation is SQLSTATE 23503 on PG17 (CI) but 23001 on PG18: `tests/db/20_content_management.sql` fails locally on PG18 even on `main`. CP07 delete-restrict assertions accept both. Status: documented; CI PG17 is authoritative.
+
+## L-04 — fixture ID namespace must be unique across the whole `tests/db` suite
+- Suites share one DB and fixed IDs (`c0X…` workspace, `…0cXX0N` users, `cXX-n@example.test` emails). CP07 reused `c07` already used by `99k` → duplicate `auth.users_pkey` in CI. Before adding a suite: `grep` the new prefix across `tests/db`; used so far: c05–c0f, c30, c31, cd4, ce4, cf4, c7a (CP07). Never mask with ON CONFLICT.
