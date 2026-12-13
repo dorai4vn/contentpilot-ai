@@ -84,6 +84,13 @@ Read `docs/agents/HANDOFF.md` first (rolling state, next action, permissions), t
 - End / at each checkpoint: update HANDOFF (and RUNBOOK/LESSONS only for new verified facts, no duplicates), commit and push
   early (before the ~60-request/session cap). Never record secrets or personal data; never invent a self-referential SHA.
 
+### Integration discipline (mandatory)
+
+- Start every milestone from the latest **green** `main`. Before an owner-authorized merge: verify the branch contains/syncs `main`,
+  full CI is green, and migration/RLS/regression for CP04/05/06/legacy pass. After merge: full CI on `main` at the actual merge SHA.
+- Next milestone only on green integrated `main`. Separate identity/principal ≠ separate repo. Merge ≠ deploy ≠ activation.
+- Never push to `main`; never merge without explicit owner approval.
+
 ### Plugin selection and evidence (mandatory per task)
 
 Pick only the plugins the task needs; no irrelevant calls. Architecture/design/PRD review → **egm** agents (real `Agent`

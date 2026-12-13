@@ -22,6 +22,11 @@
 - ~60 requests per session cap: commit and push a checkpoint early.
 - Use context-mode / filtering for long output. Never route `.env*`, keys, tokens, cookies or personal data through any tool.
 
+## Integration discipline
+- Start from latest green `main`. Before an owner-authorized merge: confirm `main` ancestry/sync, full CI, migration/RLS/regression for CP04/05/06/legacy.
+- After merge: full CI on `main` at the actual merge SHA (not the PR head). Next milestone only on green integrated `main`.
+- Separate identity/principal ≠ separate repo. Merge ≠ deploy ≠ activation. No direct push to `main`; no merge without explicit owner approval.
+
 ## Plugin selection and evidence
 - Pinned in `.claude/settings.json` (context-mode, ponytail, unslop, egm, humanizer); details `docs/CLAUDE_CLOUD_PLUGINS.md`. Never change pins/config in a task.
 - Check availability with a real call (`ctx_doctor`, listed `egm:*` agents), not by reading config.

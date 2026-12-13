@@ -16,7 +16,10 @@ CP06 stays **OFF** (#118). No merge, deploy or activation without owner GO.
 - Final consolidated design pass: D-3 **closed** (owner-approved: dedicated delivery identity, private registry, distinct principal, least-privilege, no service-role, no credential provisioning). §3.3 findings are now normative (N-H1 lock order for all RPCs, N-ID, N-LS private `pq_leases`, N-ZB, N-RL, N-TB tombstone+lock), §2.1 full transition table, §3.0 per-RPC principal table, composite FKs (attempts/DLQ/supersede), ACs N-12..N-18, C-3b/C-8/C-9/C-10.
 - Key rule (N-ZB): local timeout/lease expiry never proves non-delivery nor fences a paused zombie; `outcome_unknown` stays held; requeue only with positive conclusive evidence + no outstanding sender (or verified provider idempotency/fencing, currently [U]=absent), else `needs_manual`. CP08 must not add timeout auto-retry.
 
+- Consistency pass (input head `64c128a`, CI 49086002577 2/2 PASS per owner): N-H1 claim = unlocked candidate read → settings → variants → buckets → deliveries `SKIP LOCKED` last (tokens only for locked rows); classifier: TLS/reset ⇒ `unknown`, only connect-fail retries, 429 retries only if `provider_429_rejects` (default off, [U]); N-ZB(c) = `E AND (S OR F)`, manager assertion is not E; sent tombstone never deleted for same-epoch resend (repost = new epoch, audit kept). CLAUDE.md/RUNBOOK integration-discipline rule added.
+
 ## Plugin evidence (this checkpoint)
+- Consistency pass: docs-only edits by ponytail (minimal). egm/context-mode not re-run this pass (no new design surface; contradictions were owner-supplied and fixed in place). A Bash-run edit script was denied by the auto-mode classifier; edits done via Edit tool instead.
 - egm: `egm:egm-design` real run on final doc: 0 blocker, 6 major, 2 minor → all applied (lock-order contradiction, tombstone race, variant↔story↔channel binding, per-RPC principal, `late_report` needs lease_token hash, pre-live classifier limited to 429/connect-fail; plus dead/needs_manual edge, XOR DLQ, generation-job AC).
 - ponytail: docs-only, minimal edits. context-mode: doc read via offset/limit. humanizer/unslop: not used (no prose-polish/UI task).
 
