@@ -28,3 +28,5 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 - L-CP07-harness: shell concurrency harness = run-scoped tmp dir + application_name prefix + EXIT/INT/TERM trap that reaps only its own sessions; prove it with a forced-failure child run.
 
 - CP07 claim fairness: `for update skip locked` with `order by id` discards any earlier fair ranking. Lock in id order first (deadlock-free), then process only the locked rows in the ranked order (`unnest(ids) with ordinality`). Test with the aged row holding the greater UUID and `p_limit=1`.
+
+- **CP07 multi-match edit (db7288d):** a "replace this loop" edit matched two identical lines (`pq_claim_deliveries` and `pq_expire_leases`); the second had no `v_locked` declaration, so the migration failed to compile in CI (49157259464). Before replacing a line, grep its occurrence count, edit by unique context, and `git diff` the whole file after. Fair-ranked locking belongs only in claim; the sweeper keeps the plain id-ordered `FOR UPDATE SKIP LOCKED`.

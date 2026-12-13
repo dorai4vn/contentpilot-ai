@@ -222,9 +222,7 @@ begin
   select array_agg(distinct x.hub_id), array_agg(distinct x.variant_id) into v_hubs, v_vars from public.pq_deliveries x where x.id = any (v_ids);
   perform 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.hub_id = any (v_hubs) order by s.hub_id for share;
   perform 1 from public.cv_variants x where x.id = any (v_vars) order by x.id for share;
-  -- lock in id order (deadlock-free), remember which rows we won, then process ONLY those in the fair rank order of v_ids (id order must not decide who is served)
-  select coalesce(array_agg(y.id), '{}'::uuid[]) into v_locked from (select x.id from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked) y;
-  for d in select x.* from unnest(v_ids) with ordinality u (id, ord) join public.pq_deliveries x on x.id = u.id where u.id = any (v_locked) order by u.ord loop
+  for d in select x.* from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked loop
     v_to := contentpilot_private.pq_expire_one(d.id); -- re-checks the expiry under the lock
     if v_to = 'queued' then v_requeued := v_requeued + 1; elsif v_to = 'outcome_unknown' then v_unknown := v_unknown + 1; end if;
   end loop;
