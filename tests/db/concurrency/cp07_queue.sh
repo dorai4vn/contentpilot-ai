@@ -6,6 +6,7 @@
 #  2. 4 parallel enqueues of one logical key => exactly 1 row (C-4)
 #  3. Off wins the race against a claim / a begin_send that already passed the cheap check => nothing leased / nothing sent (C-1, C-8)
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
+#  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 set -euo pipefail
 : "${TEST_DATABASE_URL:?}"
@@ -18,6 +19,12 @@ fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
 as() { printf '%s\n' "set role authenticated;" "select set_config('request.jwt.claim.sub','$1',false) \\g /dev/null"; }
 w() { local app=$1; shift; PGAPPNAME=$app psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose <<SQL
 $(as $DW)
+set lock_timeout='20s'; set statement_timeout='30s';
+$*
+SQL
+}
+wo() { local app=$1; shift; PGAPPNAME=$app psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose <<SQL
+$(as $OWNER)
 set lock_timeout='20s'; set statement_timeout='30s';
 $*
 SQL
@@ -156,6 +163,30 @@ S=$(st "$D"); EXT=$(q -c "select external_post_id from public.pq_deliveries wher
 { [ "$S" = sent ] && [ "$EXT" = post-live ]; } || { [ "$S" = reconciled_sent ] && [ "$EXT" = post-late ]; } || fail "terminal state must match the winner: $S $EXT"
 [ "$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D' and external_post_id is not null")" = 1 ] || fail "exactly one attempt carries an external id"
 echo "ok - one settlement ($S/$EXT), the other report got stale_lease"
+wipe
+
+echo "-- 4b. cancel vs begin_send raced (N-16): both are queued behind one delivery row lock, whichever the lock manager grants first wins; exactly one may win"
+for r in 1 2 3 4 5 6; do
+  D=$(nd $r 1); park "$D"
+  read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "round $r: claim returned nothing"
+  H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
+  if [ $((r % 2)) = 0 ]; then
+    bg cx wo c7aw_cx "select public.pq_cancel('$D','race')::text;"; blocked 1
+    bg bs w c7aw_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 2
+  else
+    bg bs w c7aw_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 1
+    bg cx wo c7aw_cx "select public.pq_cancel('$D','race')::text;"; blocked 2
+  fi
+  H_send "rollback;"; H_close; wait
+  S=$(st "$D"); N=$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'")
+  if [ "$S" = cancelled ]; then
+    [ "$N" = 0 ] && grep -q '"result": "cancelled"' /tmp/c7a_cx.out && grep -q CP710 /tmp/c7a_bs.out || fail "round $r: cancel won but begin_send was not stale / an attempt exists: $(out cx) $(out bs)"
+  elif [ "$S" = sending ]; then
+    [ "$N" = 1 ] && grep -q '"result": "too_late"' /tmp/c7a_cx.out && grep -q '"result": "sending"' /tmp/c7a_bs.out || fail "round $r: begin_send won but cancel was not too_late: $(out cx) $(out bs)"
+  else fail "round $r: neither a clean cancel nor a clean begin_send ($S)"; fi
+  echo "ok - round $r: exactly one winner ($S, attempts=$N)"
+  wipe
+done
 wipe
 
 echo "-- 5. hammer: claim / expire / enqueue / heartbeat from 5 sessions, no deadlock"
