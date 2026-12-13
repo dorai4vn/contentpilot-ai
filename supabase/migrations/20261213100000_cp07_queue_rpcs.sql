@@ -338,7 +338,7 @@ begin
   perform contentpilot_private.pq_assert_enabled(p_workspace_id, p_hub_id);
   select * into b from public.cv_generation_batches x where (x.workspace_id, x.hub_id, x.id) = (p_workspace_id, p_hub_id, p_batch_id);
   if not found then raise exception 'Not found' using errcode = 'CP404'; end if;
-  if b.status <> 'planned' then raise exception 'batch_not_planned' using errcode = 'CP711'; end if; -- CP06 owns the batch lifecycle; only a planned batch can be scheduled
+  if (select st.status from public.cv_batch_state st where (st.workspace_id, st.hub_id, st.batch_id) = (p_workspace_id, p_hub_id, p_batch_id)) is distinct from 'planned' then raise exception 'batch_not_planned' using errcode = 'CP711'; end if; -- CP06 (cv_batch_state) owns the batch lifecycle; only a planned batch can be scheduled
   insert into public.pq_generation_jobs (workspace_id, hub_id, selection_id, batch_id, max_attempts)
     values (p_workspace_id, p_hub_id, b.selection_id, p_batch_id, contentpilot_private.pq_cfg(p_workspace_id, 'retry_max_generation', 3))
     on conflict (workspace_id, hub_id, batch_id) do nothing returning id into v_id;
@@ -400,8 +400,8 @@ begin
   return jsonb_build_object('result', 'running', 'attempt_no', j.attempt_count + 1, 'fence', l.fence);
 end $$;
 
--- S: settle a job. The outcome is DERIVED from the CP06 batch (the caller supplies no outcome): settled => succeeded; ambiguous/claimed/sent => outcome_unknown
--- (a model call may exist: no re-send); planned (CP06 never claimed it, so no call was made) + p_error_code => failed_retryable (or dead at max_attempts);
+-- S: settle a job. The outcome is DERIVED from the CP06 batch (the caller supplies no outcome): settled => succeeded; sent/ambiguous/reconciled_consumed|actual => outcome_unknown
+-- (a model call may exist: no re-send); planned (or reserved / failed_definitive / reconciled_released: CP06 says no call is outstanding) + p_error_code => failed_retryable (or dead at max_attempts);
 -- planned without an error => refused. Live lease required; a stale token changes nothing.
 create function public.pq_finish_generation(p_job_id uuid, p_lease_token uuid, p_fence bigint, p_error_code text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -417,11 +417,11 @@ begin
      or l.worker_id is distinct from (select auth.uid()) or l.lease_expires_at <= clock_timestamp() then
     raise exception 'stale_lease' using errcode = 'CP710';
   end if;
-  select b.status into v_status from public.cv_generation_batches b where (b.workspace_id, b.hub_id, b.id) = (j.workspace_id, j.hub_id, j.batch_id);
+  select st.status into v_status from public.cv_batch_state st where (st.workspace_id, st.hub_id, st.batch_id) = (j.workspace_id, j.hub_id, j.batch_id);
   if j.state = 'running' and v_status = 'settled' then v_to := 'succeeded';
-  elsif j.state = 'running' and v_status in ('claimed', 'sent', 'ambiguous') then v_to := 'outcome_unknown';
-  elsif j.state = 'running' and v_status = 'planned' and p_error_code is not null then v_to := case when j.attempt_count >= j.max_attempts then 'dead' else 'failed_retryable' end;
-  elsif j.state = 'leased' and v_status = 'planned' and p_error_code is not null then v_to := 'queued'; -- gave the lease back before running: no attempt consumed
+  elsif j.state = 'running' and v_status in ('sent', 'ambiguous', 'reconciled_consumed', 'reconciled_actual') then v_to := 'outcome_unknown';
+  elsif j.state = 'running' and v_status in ('planned', 'reserved', 'failed_definitive', 'reconciled_released') and p_error_code is not null then v_to := case when j.attempt_count >= j.max_attempts then 'dead' else 'failed_retryable' end;
+  elsif j.state = 'leased' and v_status in ('planned', 'reserved') and p_error_code is not null then v_to := 'queued'; -- gave the lease back before running: no attempt consumed
   else raise exception 'not_settled' using errcode = 'CP711';
   end if;
   update public.pq_generation_jobs set state = v_to, last_error_code = case when v_to in ('failed_retryable', 'dead') then p_error_code else last_error_code end,
@@ -448,7 +448,7 @@ begin
   for j in select x.* from public.pq_generation_jobs x where x.workspace_id = p_workspace_id and x.hub_id = any (v_hubs) and x.state in ('leased', 'running', 'outcome_unknown')
             order by x.id for update skip locked loop
     if j.state = 'outcome_unknown' then
-      if exists (select 1 from public.cv_generation_batches b where (b.workspace_id, b.hub_id, b.id) = (j.workspace_id, j.hub_id, j.batch_id) and b.status = 'settled') then
+      if exists (select 1 from public.cv_batch_state st where (st.workspace_id, st.hub_id, st.batch_id) = (j.workspace_id, j.hub_id, j.batch_id) and st.status = 'settled') then
         update public.pq_generation_jobs set state = 'succeeded', completed_at = now() where id = j.id;
         v_healed := v_healed + 1;
       end if;

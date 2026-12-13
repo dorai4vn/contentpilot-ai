@@ -414,7 +414,7 @@ select pg_temp.expire_lease(:'i1');
 select public.pq_expire_leases(:'ws');
 
 -- K. Stale reports cannot mutate a newer attempt; late reports are bound to the original sender (review items) ------------------------------------
-select pg_temp.nd(61, 1) as k \gset
+select pg_temp.nd(91, 1) as k \gset
 select pg_temp.only(:'k');
 set role authenticated; select pg_temp.as_user(:'dw');
 select public.pq_claim_deliveries(:'ws', 6)::text as clk1 \gset
@@ -450,6 +450,123 @@ reset role;
 select pg_temp.check_mode(pg_temp.st(:'k') = 'reconciled_sent' and (select count(*) = 0 from public.pq_delivery_attempts where delivery_id = :'k' and ended_at is null)
   and (select error_code = 'superseded_late_report' from public.pq_delivery_attempts where delivery_id = :'k' and attempt_no = 2), 'K5 the newer open attempt is closed (superseded_late_report): nothing stays in flight on a settled delivery');
 select pg_temp.check_mode((select lease_token is null from contentpilot_private.pq_leases where delivery_id = :'k'), 'K6 no live lease remains');
+-- L. Cancel vs begin_send in both orders (N-16), audit -------------------------------------------------------------------------------------------
+-- (the CP08 ALLOW test double is still installed here; J3 restores the DENY stub)
+reset role; update contentpilot_private.pq_hub_settings set enabled = true where workspace_id = :'ws' and hub_id = :'hub';
+select pg_temp.nd(93, 1) as l1 \gset
+select pg_temp.only(:'l1');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_cancel(%L)', :'l1'), '42501', 'L0 the delivery worker is not a HUB manager: cancel refused');
+select public.pq_claim_deliveries(:'ws', 6)::text as cl1 \gset
+select (:'cl1'::jsonb -> 0 ->> 'delivery_id') as lid, (:'cl1'::jsonb -> 0 ->> 'lease_token') as ltk, (:'cl1'::jsonb -> 0 ->> 'fence') as lfn \gset
+select pg_temp.check_mode(:'lid' = :'l1', 'L1 fixture delivery leased');
+-- order A: cancel first => begin_send is stale (0 attempts, 0 calls)
+select pg_temp.as_user(:'mgr');
+select pg_temp.check_mode((public.pq_cancel(:'l1', 'owner_stop') ->> 'result') = 'cancelled' and pg_temp.st(:'l1') = 'cancelled', 'L2 cancel from leased wins');
+select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'l1', :'ltk', :'lfn'), 'CP710', 'L3 begin_send after cancel => stale_lease');
+select pg_temp.check_mode(not exists (select 1 from public.pq_delivery_attempts where delivery_id = :'l1'), 'L4 cancel won: no attempt exists (0 external calls)');
+select pg_temp.as_user(:'mgr');
+select pg_temp.check_mode((public.pq_cancel(:'l1') ->> 'result') = 'too_late', 'L4b a cancelled delivery answers too_late (no second cancel)');
+-- order B: begin_send first => cancel is too_late and changes nothing
+reset role; select pg_temp.nd(94, 1) as l2 \gset
+select pg_temp.only(:'l2');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_claim_deliveries(:'ws', 6)::text as cl2 \gset
+select (:'cl2'::jsonb -> 0 ->> 'lease_token') as ltk2, (:'cl2'::jsonb -> 0 ->> 'fence') as lfn2 \gset
+select pg_temp.check_mode((public.pq_begin_send(:'l2', :'ltk2', :'lfn2'::bigint) ->> 'result') = 'sending', 'L5 begin_send wins');
+select pg_temp.as_user(:'mgr');
+select pg_temp.check_mode((public.pq_cancel(:'l2') ->> 'result') = 'too_late' and pg_temp.st(:'l2') = 'sending'
+  and (select count(*) = 1 and bool_and(ended_at is null) from public.pq_delivery_attempts where delivery_id = :'l2'), 'L6 cancel after begin_send => too_late; still sending, attempt untouched');
+-- unknown outcome is not cancellable by click either
+select pg_temp.as_user(:'dw');
+select public.pq_finish_delivery(:'l2', :'ltk2', :'lfn2'::bigint, 'unknown', null, 'timeout_after_write');
+select pg_temp.as_user(:'mgr');
+select pg_temp.check_mode((public.pq_cancel(:'l2') ->> 'result') = 'too_late' and pg_temp.st(:'l2') = 'outcome_unknown'
+  and (select ended_at is null from public.pq_delivery_attempts where delivery_id = :'l2'), 'L7 outcome_unknown: cancel too_late, the open attempt (unknown evidence) is preserved');
+reset role;
+select pg_temp.check_mode((select count(*) = 1 from contentpilot_private.pq_audit_log where action = 'pq_cancel' and detail ->> 'delivery_id' = :'l1' and detail ->> 'reason' = 'owner_stop'), 'L8 the cancel is audited once (no token/fence in detail)');
+reset role;
+
+-- M. Generation envelope: separate principal, CP06 owns settlement (state derived, never caller-supplied) ----------------------------------------
+-- planned batches: plain valid INSERTs (same selection/story/platform, new chunk) -- no FK or trigger bypass; the CP06 status changes below are the only
+-- synthetic step (a disposable-DB stand-in for CP06's own claim/settle RPCs, which are exercised by 99l/99u).
+create function pg_temp.jst(j uuid) returns text language sql security definer as $$ select state from public.pq_generation_jobs where id = j $$;
+create function pg_temp.jat(j uuid) returns integer language sql security definer as $$ select attempt_count from public.pq_generation_jobs where id = j $$;
+create function pg_temp.jdl(j uuid) returns bigint language sql security definer as $$ select count(*) from public.pq_dead_letters where generation_job_id = j $$;
+select id as bset from public.cv_generation_batches order by created_at limit 1 \gset
+create function pg_temp.nb(c integer) returns uuid language plpgsql as $$
+declare v uuid;
+begin
+  insert into public.cv_generation_batches (workspace_id, hub_id, selection_id, story_id, platform, compat_key, attempt, chunk, reason, output_map, status)
+    select workspace_id, hub_id, selection_id, story_id, platform, compat_key, attempt, c, reason, output_map, 'planned' from public.cv_generation_batches where id = current_setting('c07v.bset')::uuid
+    returning id into v;
+  insert into public.cv_batch_state (batch_id, workspace_id, hub_id) select id, workspace_id, hub_id from public.cv_generation_batches where id = v;
+  return v;
+end $$;
+select set_config('c07v.bset', :'bset', false);
+select pg_temp.nb(11) as gb1, pg_temp.nb(12) as gb2, pg_temp.nb(13) as gb3 \gset
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_enqueue_generation(%L,%L,%L)', :'ws', :'hub', :'gb1'), '42501', 'M1 the delivery worker cannot schedule generation (separate principal)');
+select pg_temp.as_user(:'gw');
+select pg_temp.denied(format('select public.pq_enqueue_delivery(%L,%L,%L,1)', :'ws', :'hub', :'var2'), '42501', 'M1b the generation worker cannot enqueue deliveries');
+select pg_temp.denied(format('select public.pq_enqueue_generation(%L,%L,%L)', :'ws', :'hub', :'bset'), 'CP711', 'M2 a batch CP06 already settled cannot be scheduled');
+select (public.pq_enqueue_generation(:'ws', :'hub', :'gb1') ->> 'result') as e1, (public.pq_enqueue_generation(:'ws', :'hub', :'gb1') ->> 'result') as e2 \gset
+select pg_temp.check_mode(:'e1' = 'created' and :'e2' = 'existing', 'M3 enqueue is idempotent per batch');
+select public.pq_enqueue_generation(:'ws', :'hub', :'gb2'), public.pq_enqueue_generation(:'ws', :'hub', :'gb3');
+select pg_temp.as_user(:'owner'); select public.set_pq_hub_enabled(:'ws', :'hub', false); select pg_temp.as_user(:'gw');
+select pg_temp.denied(format('select public.pq_claim_generation(%L,5)', :'ws'), 'CP701', 'M4 Off: generation claim refused');
+select pg_temp.denied(format('select public.pq_enqueue_generation(%L,%L,%L)', :'ws', :'hub', :'gb1'), 'CP701', 'M4b Off: generation enqueue refused');
+select pg_temp.as_user(:'owner'); select public.set_pq_hub_enabled(:'ws', :'hub', true); select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_claim_generation(%L,5)', :'ws'), '42501', 'M5 the delivery worker cannot claim generation jobs');
+select pg_temp.as_user(:'gw');
+-- lease only gb1 (park the others an hour out)
+reset role; update public.pq_generation_jobs set next_attempt_at = now() + interval '1 hour' where batch_id in (:'gb2', :'gb3');
+set role authenticated; select pg_temp.as_user(:'gw');
+select public.pq_claim_generation(:'ws', 5)::text as gc1 \gset
+select (:'gc1'::jsonb -> 0 ->> 'job_id') as j1, (:'gc1'::jsonb -> 0 ->> 'lease_token') as t1, (:'gc1'::jsonb -> 0 ->> 'fence') as f1 \gset
+select pg_temp.check_mode(jsonb_array_length(:'gc1'::jsonb) = 1 and (:'gc1'::jsonb -> 0 ->> 'batch_id') = :'gb1' and pg_temp.jst(:'j1') = 'leased', 'M6 one job leased');
+select pg_temp.check_mode((public.pq_begin_generation(:'j1', :'t1', :'f1'::bigint) ->> 'attempt_no') = '1', 'M7 begin_generation: running, attempt 1');
+select pg_temp.denied(format('select public.pq_finish_generation(%L,%L,%s)', :'j1', :'t1', :'f1'), 'CP711', 'M8 no caller-supplied success: the CP06 batch is still planned and no error was given => not_settled');
+select pg_temp.denied(format('select public.pq_finish_generation(%L,%L,%s)', :'j1', gen_random_uuid(), :'f1'), 'CP710', 'M8b wrong token => stale_lease');
+select pg_temp.check_mode((public.pq_finish_generation(:'j1', :'t1', :'f1'::bigint, 'worker_crash') ->> 'state') = 'failed_retryable', 'M9 CP06 never claimed the batch (planned) + infra error => failed_retryable');
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_generation(:'ws', 5)) = 0, 'M10 backoff: not claimable immediately');
+reset role; update public.pq_generation_jobs set next_attempt_at = now() - interval '1 second' where id = :'j1';
+set role authenticated; select pg_temp.as_user(:'gw');
+select public.pq_claim_generation(:'ws', 5)::text as gc2 \gset
+select (:'gc2'::jsonb -> 0 ->> 'lease_token') as t2, (:'gc2'::jsonb -> 0 ->> 'fence') as f2 \gset
+select pg_temp.check_mode((public.pq_begin_generation(:'j1', :'t2', :'f2'::bigint) ->> 'attempt_no') = '2' and (:'f2')::bigint > (:'f1')::bigint, 'M11 retry leased again: attempt 2, fence moved on');
+select pg_temp.denied(format('select public.pq_begin_generation(%L,%L,%s)', :'j1', :'t1', :'f1'), 'CP710', 'M11b the old token is dead');
+-- CP06 claims the batch (model call may now exist); the worker dies => the lease lapses while `running`
+reset role; update public.cv_batch_state set status = 'reserved' where batch_id = :'gb1'; update public.cv_batch_state set status = 'sent', claim_token = gen_random_uuid(), claimed_at = now() where batch_id = :'gb1';
+update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() - interval '1 second' where generation_job_id = :'j1';
+set role authenticated; select pg_temp.as_user(:'gw');
+select pg_temp.check_mode((public.pq_expire_generation(:'ws') ->> 'outcome_unknown')::int = 1 and pg_temp.jst(:'j1') = 'outcome_unknown', 'M12 lapsed running lease => outcome_unknown (never queued)');
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_generation(:'ws', 5)) = 0 and pg_temp.jst(:'j1') = 'outcome_unknown', 'M13 an unknown job is never re-claimed (no blind LLM re-call)');
+select pg_temp.denied(format('select public.pq_finish_generation(%L,%L,%s)', :'j1', :'t2', :'f2'), 'CP710', 'M14 the dead worker cannot settle it afterwards');
+-- CP06 settles the batch later: only then does the job close, derived from CP06 (sweeper), not from any caller input
+reset role; update public.cv_batch_state set status = 'settled' where batch_id = :'gb1';
+set role authenticated; select pg_temp.as_user(:'gw');
+select pg_temp.check_mode((public.pq_expire_generation(:'ws') ->> 'succeeded')::int = 1 and pg_temp.jst(:'j1') = 'succeeded', 'M15 CP06 settled => job succeeded via the sweeper');
+-- a leased (not running) job that lapses goes back to queued: nothing ran
+reset role; update public.pq_generation_jobs set next_attempt_at = now() - interval '1 second' where batch_id = :'gb2';
+set role authenticated; select pg_temp.as_user(:'gw');
+select public.pq_claim_generation(:'ws', 5)::text as gc3 \gset
+select (:'gc3'::jsonb -> 0 ->> 'job_id') as j2 \gset
+reset role; update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() - interval '1 second' where generation_job_id = :'j2';
+set role authenticated; select pg_temp.as_user(:'gw');
+select pg_temp.check_mode((public.pq_expire_generation(:'ws') ->> 'requeued')::int = 1 and pg_temp.jst(:'j2') = 'queued' and pg_temp.jat(:'j2') = 0, 'M16 lapsed leased job => queued, no attempt consumed');
+-- exhaustion: running + CP06 planned + infra errors until max_attempts => dead + DLQ
+reset role; update public.pq_generation_jobs set max_attempts = 1, next_attempt_at = now() - interval '1 second' where id = :'j2';
+set role authenticated; select pg_temp.as_user(:'gw');
+select public.pq_claim_generation(:'ws', 5)::text as gc4 \gset
+select (:'gc4'::jsonb -> 0 ->> 'lease_token') as t4, (:'gc4'::jsonb -> 0 ->> 'fence') as f4 \gset
+select public.pq_begin_generation(:'j2', :'t4', :'f4'::bigint);
+select pg_temp.check_mode((public.pq_finish_generation(:'j2', :'t4', :'f4'::bigint, 'worker_crash') ->> 'state') = 'dead'
+  and pg_temp.jdl(:'j2') = 1, 'M17 attempts exhausted => dead + one DLQ row');
+select pg_temp.check_mode(not exists (select 1 from pg_proc p where p.proname like 'pq\_%generation' and pg_get_function_arguments(p.oid) ~* 'outcome|status|state'), 'M18 no generation RPC takes an outcome/status from the caller');
+reset role;
+
 -- J. Wrap-up --------------------------------------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d join contentpilot_private.pq_leases l on l.delivery_id = d.id
   where d.state in ('sent', 'reconciled_sent', 'dead', 'outcome_unknown') and l.lease_token is not null), 'J1 no settled delivery keeps a live lease token');
