@@ -75,3 +75,11 @@ GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAU
   app runtime.
 - EGM artifact directory: docs/egm
 - Never change this repo's Node version to make a plugin work. A plugin check passes only with real output.
+
+## Cross-session memory (agents)
+
+Read `docs/agents/HANDOFF.md` first (rolling state, next action, permissions), then only the relevant sections of
+`docs/agents/RUNBOOK.md` (verified commands, cloud/PG setup, CI triage) and `docs/agents/LESSONS_LEARNED.md`.
+- Start: read HANDOFF; recheck `main` and open PRs; do not repeat setup/debug already recorded.
+- End / at each checkpoint: update HANDOFF (and RUNBOOK/LESSONS only for new verified facts, no duplicates), commit and push
+  early (before the ~60-request/session cap). Never record secrets or personal data; never invent a self-referential SHA.
