@@ -245,15 +245,19 @@ end $$;
 -- S: settle a send. Live (token + fence + unexpired + sending) => normal settlement. Otherwise a report that matches the stored fence AND the
 -- hash of the lease token of a still-open attempt is a late_report: only a success is believed (=> reconciled_sent, any pending re-send is
 -- cancelled); a late failure changes nothing (it proves nothing about other senders). Anything else => stale_lease, no change.
--- shortcut: transient_prelive retries after a fixed 30 s (no backoff/jitter/retry-after yet: phase 3).
-create function public.pq_finish_delivery(p_delivery_id uuid, p_lease_token uuid, p_fence bigint, p_outcome text, p_external_id text default null, p_error_code text default null) returns jsonb
+-- Classifier (design §4.5, conservative): the worker reports what it OBSERVED, never a generic "transient". Only a connect-phase failure (DNS/TCP, nothing was
+-- written) retries; HTTP 429 retries only when the per-platform flag provider_429_rejects_<platform> is 1 (default off => unknown); 400/403/404 and
+-- invalid credentials are dead; everything else (TLS, reset, timeout after write, 5xx) is `unknown` => outcome_unknown. Retry delay: full jitter
+-- uniform [floor, min(cap, base*2^(n-1))], never earlier than retry-after (itself capped at backoff_cap_s hard cap).
+create function public.pq_finish_delivery(p_delivery_id uuid, p_lease_token uuid, p_fence bigint, p_outcome text, p_external_id text default null, p_error_code text default null, p_retry_after_s integer default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare v_ws uuid; v_hub uuid; v_var uuid; d public.pq_deliveries; l contentpilot_private.pq_leases; f contentpilot_private.pq_attempt_fences; a public.pq_delivery_attempts;
-  v_live boolean; v_code text;
+  v_live boolean; v_code text; v_retry boolean; v_delay numeric; v_cap integer;
 begin
   select x.workspace_id, x.hub_id, x.variant_id into v_ws, v_hub, v_var from public.pq_deliveries x where x.id = p_delivery_id;
   if v_ws is null or not contentpilot_private.can_run_delivery_worker(v_ws) then raise exception 'Not allowed' using errcode = '42501'; end if;
-  if p_lease_token is null or p_fence is null or p_outcome is null or p_outcome not in ('sent', 'rejected', 'transient_prelive', 'unknown')
+  if p_lease_token is null or p_fence is null or p_outcome is null or p_outcome not in ('sent', 'rejected', 'credential_invalid', 'connect_failed', 'rate_limited', 'unknown')
+     or (p_retry_after_s is not null and (p_outcome <> 'rate_limited' or p_retry_after_s < 0 or p_retry_after_s > 86400))
      or (p_outcome = 'sent') <> (p_external_id is not null and char_length(p_external_id) between 1 and 512)
      or (p_outcome = 'sent' and p_error_code is not null) or (p_outcome <> 'sent' and p_external_id is not null)
      or (p_error_code is not null and p_error_code !~ '^[a-z][a-z0-9_]{0,39}$') then
@@ -265,19 +269,27 @@ begin
   select * into l from contentpilot_private.pq_leases x where x.delivery_id = d.id for update;
   v_live := d.state = 'sending' and l.lease_token is not distinct from p_lease_token and l.fence is not distinct from p_fence
             and l.worker_id is not distinct from (select auth.uid()) and l.lease_expires_at > clock_timestamp();
-  v_code := coalesce(p_error_code, p_outcome);
+  v_code := case when p_outcome = 'credential_invalid' then 'credential_invalid' else coalesce(p_error_code, p_outcome) end;
+  if v_live and p_outcome = 'rate_limited' then -- unverified 429 is NOT a "nothing happened" proof: it is unknown unless the platform flag says otherwise
+    select coalesce(pg_catalog.max(c.value), 0) = 1 into v_retry from contentpilot_private.pq_config c
+     where c.workspace_id = d.workspace_id and c.key = 'provider_429_rejects_' || d.platform;
+    p_outcome := case when v_retry then 'rate_limited' else 'unknown' end;
+  end if;
   if v_live then
     if p_outcome = 'sent' then
       update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = 'sent', external_post_id = p_external_id where (delivery_id, attempt_no) = (d.id, d.attempt_count);
       update public.pq_deliveries set state = 'sent', external_post_id = p_external_id, completed_at = now(), last_error_code = null where id = d.id;
-    elsif p_outcome = 'rejected' or (p_outcome = 'transient_prelive' and d.attempt_count >= d.max_attempts) then
-      update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = case p_outcome when 'rejected' then 'rejected' else 'transient_prelive' end, error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
+    elsif p_outcome in ('rejected', 'credential_invalid') or (p_outcome in ('connect_failed', 'rate_limited') and d.attempt_count >= d.max_attempts) then
+      update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = case when p_outcome in ('rejected', 'credential_invalid') then 'rejected' else 'transient_prelive' end, error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
       update public.pq_deliveries set state = 'dead', last_error_code = v_code where id = d.id;
       insert into public.pq_dead_letters (workspace_id, hub_id, delivery_id, reason_code, final_state)
-        values (d.workspace_id, d.hub_id, d.id, case p_outcome when 'rejected' then v_code else 'attempts_exhausted' end, jsonb_build_object('state', 'dead', 'attempts', d.attempt_count));
-    elsif p_outcome = 'transient_prelive' then
-      update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = 'transient_prelive', error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
-      update public.pq_deliveries set state = 'queued', last_error_code = v_code, next_attempt_at = clock_timestamp() + interval '30 seconds' where id = d.id;
+        values (d.workspace_id, d.hub_id, d.id, case when p_outcome in ('rejected', 'credential_invalid') then v_code else 'attempts_exhausted' end, jsonb_build_object('state', 'dead', 'attempts', d.attempt_count));
+    elsif p_outcome in ('connect_failed', 'rate_limited') then
+      v_cap := contentpilot_private.pq_cfg(d.workspace_id, 'backoff_cap_s', 900);
+      v_delay := greatest(least(coalesce(p_retry_after_s, 0), contentpilot_private.pq_config_cap('backoff_cap_s')),
+                          5 + random() * (greatest(least(v_cap::numeric, 30 * power(2, d.attempt_count - 1)), 5) - 5));
+      update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = case p_outcome when 'rate_limited' then 'rate_limited' else 'transient_prelive' end, error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
+      update public.pq_deliveries set state = 'queued', last_error_code = v_code, next_attempt_at = clock_timestamp() + make_interval(secs => v_delay) where id = d.id;
     else -- unknown: the attempt stays open so a late_report can still settle it
       update public.pq_delivery_attempts set error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
       update public.pq_deliveries set state = 'outcome_unknown', last_error_code = v_code where id = d.id;
@@ -463,16 +475,72 @@ begin
   return jsonb_build_object('requeued', v_requeued, 'outcome_unknown', v_unknown, 'succeeded', v_healed);
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- Phase 3: reconcile (design §4.4, N-ZB(c)). No network. Provider evidence is a fail-closed stub: E (read-only provider lookup authoritatively
+-- confirms no matching post) and F (provider enforces idempotency/fencing) are [U] => false until a verified provider integration replaces them.
+-- ---------------------------------------------------------------------------
+create function contentpilot_private.pq_provider_absence_evidence(p_delivery_id uuid) returns boolean
+language sql stable security definer set search_path = '' as $$ select false $$;
+create function contentpilot_private.pq_provider_idempotency_enforced(p_delivery_id uuid) returns boolean
+language sql stable security definer set search_path = '' as $$ select false $$;
+
+-- O: HUB manager+ (requeue: workspace Owner). confirm_sent (needs external_id; closes the open attempts, keeps their evidence rows) | needs_manual | requeue.
+-- requeue only when E AND (S OR F): S = no unfinished sender attempt remains. A manager statement alone is never E; elapsed time is never evidence.
+-- A refusal is audited and changes nothing. The attempt rows and attempt_count are never rewritten; the next begin_send still passes the CP08 hook.
+create function public.pq_reconcile_delivery(p_delivery_id uuid, p_action text, p_external_id text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v_var uuid; d public.pq_deliveries; v_on boolean; v_e boolean; v_s boolean; v_f boolean;
+begin
+  select x.workspace_id, x.hub_id, x.variant_id into v_ws, v_hub, v_var from public.pq_deliveries x where x.id = p_delivery_id;
+  if v_ws is null or public.hub_access_role(v_ws, v_hub) is distinct from 'manager' then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if p_action is null or p_action not in ('confirm_sent', 'needs_manual', 'requeue')
+     or (p_action = 'confirm_sent') <> (p_external_id is not null and char_length(p_external_id) between 1 and 512)
+     or (p_action <> 'confirm_sent' and p_external_id is not null) then
+    raise exception 'Invalid request' using errcode = '22023';
+  end if;
+  if p_action = 'requeue' and not public.has_workspace_role(v_ws, array['owner']::public.workspace_role[]) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform 1 from contentpilot_private.pq_hub_settings s where (s.workspace_id, s.hub_id) = (v_ws, v_hub) for share;
+  perform 1 from public.cv_variants x where x.id = v_var for share;
+  select * into d from public.pq_deliveries x where x.id = p_delivery_id for update;
+  if d.state not in ('outcome_unknown', 'needs_manual') then return jsonb_build_object('result', 'not_reconcilable', 'state', d.state); end if;
+  if p_action = 'confirm_sent' then
+    update public.pq_delivery_attempts set ended_at = clock_timestamp(), error_code = 'reconciled_by_manager' where delivery_id = d.id and ended_at is null;
+    update public.pq_deliveries set state = 'reconciled_sent', external_post_id = p_external_id, completed_at = now(), last_error_code = null where id = d.id;
+    perform contentpilot_private.pq_drop_lease(d.id);
+  elsif p_action = 'needs_manual' then
+    update public.pq_deliveries set state = 'needs_manual' where id = d.id;
+  else
+    select s.enabled into v_on from contentpilot_private.pq_hub_settings s where (s.workspace_id, s.hub_id) = (v_ws, v_hub);
+    if v_on is distinct from true then raise exception 'feature_disabled' using errcode = 'CP701'; end if; -- requeue starts work: class N
+    v_e := contentpilot_private.pq_provider_absence_evidence(d.id);
+    v_f := contentpilot_private.pq_provider_idempotency_enforced(d.id);
+    v_s := not exists (select 1 from public.pq_delivery_attempts a where a.delivery_id = d.id and a.ended_at is null);
+    if not (coalesce(v_e, false) and (coalesce(v_s, false) or coalesce(v_f, false))) then
+      insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+        values (v_ws, v_hub, (select auth.uid()), 'pq_reconcile_refused', jsonb_build_object('delivery_id', d.id, 'e', coalesce(v_e, false), 's', coalesce(v_s, false), 'f', coalesce(v_f, false)));
+      return jsonb_build_object('result', 'refused', 'reason', 'evidence_insufficient', 'state', d.state);
+    end if;
+    update public.pq_deliveries set state = 'queued', next_attempt_at = clock_timestamp() where id = d.id;
+  end if;
+  insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+    values (v_ws, v_hub, (select auth.uid()), 'pq_reconcile_' || p_action, jsonb_build_object('delivery_id', d.id, 'from', d.state));
+  return jsonb_build_object('result', p_action, 'from', d.state);
+end $$;
+
+revoke all on function contentpilot_private.pq_provider_absence_evidence(uuid), contentpilot_private.pq_provider_idempotency_enforced(uuid) from public, anon, authenticated, service_role;
+revoke all on function public.pq_reconcile_delivery(uuid, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.pq_reconcile_delivery(uuid, text, text) to authenticated;
+
 revoke all on function contentpilot_private.pq_cfg(uuid, text, integer), contentpilot_private.pq_expire_one(uuid), contentpilot_private.pq_drop_lease(uuid),
   contentpilot_private.pq_h1_reason(uuid, uuid, uuid, integer, uuid, uuid, text, integer) from public, anon, authenticated, service_role;
 revoke all on function public.pq_enqueue_delivery(uuid, uuid, uuid, integer), public.pq_claim_deliveries(uuid, integer), public.pq_expire_leases(uuid),
-  public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text)
+  public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text, integer)
   from public, anon, authenticated, service_role;
 revoke all on function public.pq_cancel(uuid, text), public.pq_enqueue_generation(uuid, uuid, uuid), public.pq_claim_generation(uuid, integer), public.pq_begin_generation(uuid, uuid, bigint),
   public.pq_finish_generation(uuid, uuid, bigint, text), public.pq_expire_generation(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.pq_enqueue_delivery(uuid, uuid, uuid, integer), public.pq_claim_deliveries(uuid, integer), public.pq_expire_leases(uuid),
-  public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text) to authenticated;
+  public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text, integer) to authenticated;
 grant execute on function public.pq_cancel(uuid, text), public.pq_enqueue_generation(uuid, uuid, uuid), public.pq_claim_generation(uuid, integer), public.pq_begin_generation(uuid, uuid, bigint),
   public.pq_finish_generation(uuid, uuid, bigint, text), public.pq_expire_generation(uuid)
   to authenticated;

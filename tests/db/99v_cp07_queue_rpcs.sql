@@ -78,7 +78,7 @@ delete from public.pq_deliveries where variant_id = :'var2' and repost_epoch = 0
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries where variant_id = :'var2'), 'fixture: no delivery left for variant 2');
 
 -- A. Principals, grants, Off ------------------------------------------------------------------------------------------------------------------
-select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['pq_begin_generation', 'pq_begin_send', 'pq_cancel', 'pq_claim_deliveries', 'pq_claim_generation', 'pq_enqueue_delivery', 'pq_enqueue_generation', 'pq_expire_generation', 'pq_expire_leases', 'pq_finish_delivery', 'pq_finish_generation', 'pq_heartbeat', 'set_pq_hub_enabled']
+select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['pq_begin_generation', 'pq_begin_send', 'pq_cancel', 'pq_claim_deliveries', 'pq_claim_generation', 'pq_enqueue_delivery', 'pq_enqueue_generation', 'pq_expire_generation', 'pq_expire_leases', 'pq_finish_delivery', 'pq_finish_generation', 'pq_heartbeat', 'pq_reconcile_delivery', 'set_pq_hub_enabled']
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like '%pq\_%' and has_function_privilege('authenticated', p.oid, 'execute')),
   'A0 exactly the twelve phase-2 RPCs + the Owner switch are executable by authenticated');
 select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -301,7 +301,7 @@ reset role;
 select pg_temp.expire_lease(:'c');
 set role authenticated; select pg_temp.as_user(:'dw');
 select public.pq_expire_leases(:'ws');
-select pg_temp.check_mode((public.pq_finish_delivery(:'c', :'tc', :'fc'::bigint, 'transient_prelive') ->> 'result') = 'late_failure_ignored', 'F1 a late FAILURE report is ignored');
+select pg_temp.check_mode((public.pq_finish_delivery(:'c', :'tc', :'fc'::bigint, 'connect_failed') ->> 'result') = 'late_failure_ignored', 'F1 a late FAILURE report is ignored');
 reset role;
 select pg_temp.check_mode(pg_temp.st(:'c') = 'outcome_unknown' and (select ended_at is null from public.pq_delivery_attempts where delivery_id = :'c'), 'F2 it is no evidence of "not sent": still outcome_unknown, attempt still open');
 -- stand-in for a future reconcile that put it back in the queue and another worker re-leased it
@@ -355,7 +355,7 @@ select pg_temp.check_mode((select ended_at is null and outcome = 'unknown' and e
 select pg_temp.nd(33, 1) as g3 \gset
 select pg_temp.drive(:'g3') as r3 \gset
 select split_part(:'r3', ' ', 1) as t3, split_part(:'r3', ' ', 2) as f3 \gset
-select pg_temp.check_mode((pg_temp.settle(:'g3', :'t3', :'f3', 'transient_prelive', null, 'connect_failed') ->> 'state') = 'queued', 'G6 connect failure => queued');
+select pg_temp.check_mode((pg_temp.settle(:'g3', :'t3', :'f3', 'connect_failed', null, 'connect_failed') ->> 'state') = 'queued', 'G6 connect failure => queued');
 select pg_temp.check_mode((select attempt_count = 1 and next_attempt_at > now() and last_error_code = 'connect_failed' from public.pq_deliveries where id = :'g3')
   and (select outcome = 'transient_prelive' and ended_at is not null from public.pq_delivery_attempts where delivery_id = :'g3'), 'G7 retry scheduled in the future, attempt counted and settled');
 select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'G8 not claimable before next_attempt_at');
@@ -364,8 +364,102 @@ select pg_temp.nd(34, 2) as g4 \gset
 update public.pq_deliveries set max_attempts = 1 where id = :'g4';
 select pg_temp.drive(:'g4') as r4 \gset
 select split_part(:'r4', ' ', 1) as t4, split_part(:'r4', ' ', 2) as f4 \gset
-select pg_temp.check_mode((pg_temp.settle(:'g4', :'t4', :'f4', 'transient_prelive', null, 'connect_failed') ->> 'state') = 'dead', 'G9 max_attempts reached => dead');
+select pg_temp.check_mode((pg_temp.settle(:'g4', :'t4', :'f4', 'connect_failed', null, 'connect_failed') ->> 'state') = 'dead', 'G9 max_attempts reached => dead');
 select pg_temp.check_mode((select reason_code = 'attempts_exhausted' from public.pq_dead_letters where delivery_id = :'g4'), 'G10 ... with a DLQ row attempts_exhausted');
+
+-- N. Phase 3: conservative classifier, backoff/jitter/retry-after, reconcile (E AND (S OR F)), no caller-supplied generic transient --------------------
+reset role;
+create function pg_temp.settle2(d uuid, tok text, fnc text, outcome text, ra integer) returns jsonb security definer language sql as $$
+  select public.pq_finish_delivery(d, tok::uuid, fnc::bigint, outcome, null, null, ra) $$;
+create function pg_temp.nxt(d uuid) returns numeric language sql as $$ select extract(epoch from next_attempt_at - clock_timestamp()) from public.pq_deliveries where id = d $$;
+select pg_temp.nd(151, 1) as n1 \gset
+select pg_temp.drive(:'n1') as rn1 \gset
+select split_part(:'rn1', ' ', 1) as tn1, split_part(:'rn1', ' ', 2) as fn1 \gset
+select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select pg_temp.settle(%L,%L,%L,%L)', :'n1', :'tn1', :'fn1', 'transient_prelive'), '22023', 'N1 a caller-supplied generic "transient_prelive" outcome is not accepted');
+select pg_temp.denied(format('select pg_temp.settle2(%L,%L,%L,%L,30)', :'n1', :'tn1', :'fn1', 'connect_failed'), '22023', 'N2 retry-after is only valid with rate_limited');
+select pg_temp.check_mode(pg_temp.st(:'n1') = 'sending', 'N2b rejected reports changed nothing');
+-- N3 unverified 429 (platform flag off by default) is NOT proof of "nothing happened" => outcome_unknown, attempt left open
+select pg_temp.check_mode((pg_temp.settle2(:'n1', :'tn1', :'fn1', 'rate_limited', 60) ->> 'state') = 'outcome_unknown'
+  and (select ended_at is null from public.pq_delivery_attempts where delivery_id = :'n1'), 'N3 429 without the verified-provider flag => outcome_unknown (no retry)');
+-- N4 with the flag on, a 429 retries no earlier than retry-after
+insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'provider_429_rejects_telegram', 1) on conflict (workspace_id, key) do update set value = 1;
+select pg_temp.nd(152, 2) as n4 \gset
+select pg_temp.drive(:'n4') as rn4 \gset
+select split_part(:'rn4', ' ', 1) as tn4, split_part(:'rn4', ' ', 2) as fn4 \gset
+select pg_temp.settle2(:'n4', :'tn4', :'fn4', 'rate_limited', 120)->>'state' as st_n4 \gset
+select pg_temp.check_mode(:'st_n4' = 'queued' and pg_temp.nxt(:'n4') between 110 and 125
+  and (select outcome = 'rate_limited' and ended_at is not null from public.pq_delivery_attempts where delivery_id = :'n4'), 'N4 verified 429 => queued, delay >= retry-after (120 s), attempt settled as rate_limited');
+select pg_temp.nd(153, 1) as n5 \gset
+select pg_temp.drive(:'n5') as rn5 \gset
+select split_part(:'rn5', ' ', 1) as tn5, split_part(:'rn5', ' ', 2) as fn5 \gset
+select pg_temp.settle2(:'n5', :'tn5', :'fn5', 'rate_limited', 86400)->>'state' as st_n5 \gset
+select pg_temp.check_mode(:'st_n5' = 'queued' and pg_temp.nxt(:'n5') between 3590 and 3605, 'N5 a huge retry-after is capped at the hard backoff cap (3600 s)');
+delete from contentpilot_private.pq_config where workspace_id = :'ws' and key = 'provider_429_rejects_telegram';
+-- N6 full jitter: first attempt delay in [5, 30]; after 3 earlier attempts in [5, 240]
+select pg_temp.nd(154, 1) as n6 \gset
+select pg_temp.drive(:'n6') as rn6 \gset
+select split_part(:'rn6', ' ', 1) as tn6, split_part(:'rn6', ' ', 2) as fn6 \gset
+select pg_temp.settle2(:'n6', :'tn6', :'fn6', 'connect_failed', null)->>'state' as st_n6 \gset
+select pg_temp.check_mode(:'st_n6' = 'queued' and pg_temp.nxt(:'n6') between 3 and 31, 'N6 connect failure: first delay within full-jitter [5, 30] s');
+select pg_temp.nd(155, 2) as n7 \gset
+update public.pq_deliveries set attempt_count = 3 where id = :'n7';
+select pg_temp.drive(:'n7') as rn7 \gset
+select split_part(:'rn7', ' ', 1) as tn7, split_part(:'rn7', ' ', 2) as fn7 \gset
+select pg_temp.settle2(:'n7', :'tn7', :'fn7', 'connect_failed', null)->>'state' as st_n7 \gset
+select pg_temp.check_mode(:'st_n7' = 'queued' and pg_temp.nxt(:'n7') between 3 and 241, 'N7 4th attempt: delay within [5, 240] s (exponential ceiling, jittered)');
+-- N8 invalid credentials: dead + DLQ credential_invalid, never retried with the same credential
+select pg_temp.nd(156, 1) as n8 \gset
+select pg_temp.drive(:'n8') as rn8 \gset
+select split_part(:'rn8', ' ', 1) as tn8, split_part(:'rn8', ' ', 2) as fn8 \gset
+select pg_temp.settle2(:'n8', :'tn8', :'fn8', 'credential_invalid', null)->>'state' as st_n8 \gset
+select pg_temp.check_mode(:'st_n8' = 'dead'
+  and (select reason_code = 'credential_invalid' from public.pq_dead_letters where delivery_id = :'n8'), 'N8 credential_invalid => dead + DLQ credential_invalid');
+
+-- R. reconcile: fail closed ---------------------------------------------------------------------------------------------------------------------
+-- g2 (G4) is outcome_unknown with its attempt still open
+set role authenticated; select pg_temp.as_user(:'stranger');
+select pg_temp.denied(format('select public.pq_reconcile_delivery(%L, %L)', :'g2', 'needs_manual'), '42501', 'R1 a stranger cannot reconcile');
+select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_reconcile_delivery(%L, %L)', :'g2', 'needs_manual'), '42501', 'R2 the delivery worker is not a HUB manager');
+select pg_temp.as_user(:'mgr');
+select pg_temp.denied(format('select public.pq_reconcile_delivery(%L, %L)', :'g2', 'requeue'), '42501', 'R3 requeue is Owner-only (a manager is not enough)');
+select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.pq_reconcile_delivery(%L, %L, %L)', :'g2', 'requeue', 'x'), '22023', 'R4 requeue takes no external id');
+select pg_temp.denied(format('select public.pq_reconcile_delivery(%L, %L)', :'g2', 'confirm_sent'), '22023', 'R5 confirm_sent needs an external id');
+select pg_temp.check_mode((public.pq_reconcile_delivery(:'g2', 'requeue') ->> 'result') = 'refused' and pg_temp.st(:'g2') = 'outcome_unknown'
+  and (select ended_at is null from public.pq_delivery_attempts where delivery_id = :'g2'), 'R6 requeue without provider evidence is refused: state and open attempt untouched');
+reset role;
+select pg_temp.check_mode((select count(*) = 1 and bool_and((detail ->> 'e') = 'false') from contentpilot_private.pq_audit_log where action = 'pq_reconcile_refused' and detail ->> 'delivery_id' = :'g2'), 'R7 the refusal is audited with E=false');
+-- E AND (S OR F): replace the two provider stubs (disposable DB only), prove each combination, restore the DENY stubs
+create or replace function contentpilot_private.pq_provider_absence_evidence(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select true $$;
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((public.pq_reconcile_delivery(:'g2', 'requeue') ->> 'result') = 'refused', 'R8 E alone is not enough (an unfinished sender still exists, F unavailable)');
+reset role;
+create or replace function contentpilot_private.pq_provider_idempotency_enforced(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select true $$;
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((public.pq_reconcile_delivery(:'g2', 'requeue') ->> 'result') = 'requeue' and pg_temp.st(:'g2') = 'queued'
+  and (select attempt_count = 1 from public.pq_deliveries where id = :'g2') and (select ended_at is null from public.pq_delivery_attempts where delivery_id = :'g2'), 'R9 E AND F => queued; attempt_count and the old open attempt (evidence) are preserved');
+reset role;
+create or replace function contentpilot_private.pq_provider_absence_evidence(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select false $$;
+create or replace function contentpilot_private.pq_provider_idempotency_enforced(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select false $$;
+select pg_temp.check_mode(not contentpilot_private.pq_provider_absence_evidence(gen_random_uuid()) and not contentpilot_private.pq_provider_idempotency_enforced(gen_random_uuid()), 'R10 provider evidence stubs restored to fail-closed');
+update public.pq_deliveries set next_attempt_at = now() + interval '1 hour' where id = :'g2' and state = 'queued';
+-- manager statement with an external id => reconciled_sent (design §4.4 (1)); closes open attempts but keeps them
+select pg_temp.as_user(:'dw');
+select pg_temp.nd(157, 1) as r11 \gset
+select pg_temp.drive(:'r11') as rr11 \gset
+select split_part(:'rr11', ' ', 1) as tr11, split_part(:'rr11', ' ', 2) as fr11 \gset
+select pg_temp.settle(:'r11', :'tr11', :'fr11', 'unknown', null, 'http_timeout');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((public.pq_reconcile_delivery(:'r11', 'needs_manual') ->> 'result') = 'needs_manual' and pg_temp.st(:'r11') = 'needs_manual', 'R11 outcome_unknown -> needs_manual');
+select public.pq_reconcile_delivery(:'r11', 'confirm_sent', 'post-r11') ->> 'result' as res12 \gset
+select pg_temp.check_mode(:'res12' = 'confirm_sent' and pg_temp.st(:'r11') = 'reconciled_sent'
+  and (select external_post_id = 'post-r11' from public.pq_deliveries where id = :'r11')
+  and (select count(*) = 1 and bool_and(ended_at is not null and error_code = 'reconciled_by_manager') from public.pq_delivery_attempts where delivery_id = :'r11'), 'R12 confirm_sent with external id => reconciled_sent, attempt closed not deleted');
+select pg_temp.check_mode((public.pq_reconcile_delivery(:'r11', 'needs_manual') ->> 'result') = 'not_reconcilable', 'R13 a settled delivery cannot be reconciled again');
+reset role;
+select pg_temp.as_user(:'dw');
 
 -- H. Off: class N stops, class S keeps settling ---------------------------------------------------------------------------------------------------
 select pg_temp.nd(41, 1) as h1d, pg_temp.nd(42, 2) as h2d \gset
