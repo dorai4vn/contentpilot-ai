@@ -83,3 +83,10 @@ Read `docs/agents/HANDOFF.md` first (rolling state, next action, permissions), t
 - Start: read HANDOFF; recheck `main` and open PRs; do not repeat setup/debug already recorded.
 - End / at each checkpoint: update HANDOFF (and RUNBOOK/LESSONS only for new verified facts, no duplicates), commit and push
   early (before the ~60-request/session cap). Never record secrets or personal data; never invent a self-referential SHA.
+
+### Plugin selection and evidence (mandatory per task)
+
+Pick only the plugins the task needs; no irrelevant calls. Architecture/design/PRD review → **egm** agents (real `Agent`
+invocation, record findings). Long logs/large files → **context-mode** (filtered, non-sensitive). Any code/docs change →
+**ponytail** (smallest change). UI-only → **unslop**; prose-only → **humanizer**. Record in HANDOFF which plugin ran and the
+result, or why it was unavailable. Never claim use without actual output.

@@ -21,3 +21,10 @@
 ## Session hygiene
 - ~60 requests per session cap: commit and push a checkpoint early.
 - Use context-mode / filtering for long output. Never route `.env*`, keys, tokens, cookies or personal data through any tool.
+
+## Plugin selection and evidence
+- Pinned in `.claude/settings.json` (context-mode, ponytail, unslop, egm, humanizer); details `docs/CLAUDE_CLOUD_PLUGINS.md`. Never change pins/config in a task.
+- Check availability with a real call (`ctx_doctor`, listed `egm:*` agents), not by reading config.
+- Choose per task: design/architecture review → `egm:egm-design` (+ `egm:egm-codebase-details` for code facts); big output → `ctx_execute` with `intent`; simplicity → ponytail; UI → unslop; prose → humanizer.
+- Read-only EGM agents return findings in chat (no artifact file unless the skill writes one to `docs/egm`); copy ranked findings into HANDOFF/PR comment.
+- Evidence = plugin, input scope, actual result (or unavailable reason). `ctx_doctor` WARN on version is not a failure; do not upgrade in-task.
