@@ -2,6 +2,7 @@
 # CP06 generation-result concurrency (real sessions, DISPOSABLE database of scripts/test-db.sh), synthetic data only:
 #  1. two sessions record the SAME result at once => both succeed, exactly one first-writer, one revision, ledger settled once
 #  2. two sessions record DIFFERENT responses for one batch => exactly one wins, the other is CP614, one revision
+#  2b/2c/2d. a result racing a differentiation round: organic race, then BOTH lock orderings forced (round first => CP620 selection_not_ready; result first => CP617 stale_round)
 #  3. a result racing the HUB switch Off => either mapped (1 revision) or discarded_hub_off (0 revisions); settled and in_flight 0 in both orders
 set -euo pipefail
 : "${TEST_DATABASE_URL:?}"
@@ -15,6 +16,8 @@ q() { psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
 as() { printf "set role authenticated;\nselect set_config('request.jwt.claim.sub','%s',false);\n" "$1"; }
 fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
 sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+# exact refusal identity: psql VERBOSITY=verbose prints "ERROR:  <SQLSTATE>: <message>" (default psql hides the SQLSTATE); a bare grep for a code or word is NOT enough
+round_refusal() { grep -qx 'ERROR:  CP620: selection_not_ready' "$1" || grep -qx 'ERROR:  CP617: stale_round' "$1"; }
 BOUND="set lock_timeout='20s'; set statement_timeout='30s';"
 ENV="v1.k1abcd.$(printf 'S%.0s' $(seq 22)).$(printf 'I%.0s' $(seq 16)).$(printf 'T%.0s' $(seq 22)).$(printf 'A%.0s' $(seq 40))"
 q -o /dev/null <<SQL
@@ -32,7 +35,7 @@ q -o /dev/null <<SQL
 $(as $OWNER)
 select public.grant_hub_member('$WS','$HUB','$MGR','manager');
 select public.create_content_profile('$WS','$HUB','platform','telegram',null,null,'C69 TG',true);
-select public.create_channel('$WS','$HUB','telegram','C69 TG'||n,'-100690000000'||n) from generate_series(1,4) n;
+select public.create_channel('$WS','$HUB','telegram','C69 TG'||n,'-100690000000'||n) from generate_series(1,6) n;
 select public.store_channel_credential('$WS','$HUB',id,1,'k1abcd','$ENV') from public.social_channels where hub_id='$HUB';
 select public.set_cp06_hub_enabled('$WS','$HUB',true);
 select public.set_generation_budget('$WS','$HUB',20000,90);
@@ -41,6 +44,7 @@ q -o /dev/null <<SQL
 alter table public.social_channels disable trigger social_channels_enabled_guard;
 update public.social_channels set enabled = true where hub_id = '$HUB';
 alter table public.social_channels enable trigger social_channels_enabled_guard;
+update contentpilot_private.cv_budget_ledgers set max_in_flight = 6 where hub_id = '$HUB'; -- fixture only: six batches are in flight at once (default cap 4)
 SQL
 STORY=$(q <<SQL | tail -1
 set role contentpilot_cp06_engine;
@@ -67,13 +71,13 @@ set role contentpilot_cp06_engine;
 select public.create_generation_batches('$WS','$HUB','$SEL','$PLAN'::jsonb,'initial',1);
 SQL
 )
-[ "$N" = "4" ] || fail "expected 4 batches, got $N"
+[ "$N" = "6" ] || fail "expected 6 batches, got $N"
 mapfile -t B < <(q <<SQL
 select id from public.cv_generation_batches where selection_id='$SEL' order by id;
 SQL
 )
-TOK=(c0000000-0000-0000-0000-0000000000e0 c0000000-0000-0000-0000-0000000000e1 c0000000-0000-0000-0000-0000000000e2 c0000000-0000-0000-0000-0000000000e3)
-for i in 0 1 2 3; do
+TOK=(c0000000-0000-0000-0000-0000000000e0 c0000000-0000-0000-0000-0000000000e1 c0000000-0000-0000-0000-0000000000e2 c0000000-0000-0000-0000-0000000000e3 c0000000-0000-0000-0000-0000000000e4 c0000000-0000-0000-0000-0000000000e5)
+for i in 0 1 2 3 4 5; do
   R=$(q <<SQL | tail -1
 set role contentpilot_cp06_engine;
 select public.reserve_generation_budget('$WS','$HUB','${B[$i]}','$(sha "req$i")',1000,100,1000) ->> 'result';
@@ -109,20 +113,60 @@ grep -q "CP614\|response_conflict" /tmp/c69_b0.out /tmp/c69_b1.out || fail "the 
 [ "$(revs 1)" = 1 ] || fail "exactly one revision expected"
 echo "ok - one winner, loser conflicted, one revision"
 
-H0=$(q <<<"select contentpilot_private.cv_diff_set_hash('$SEL')")
-echo "-- 2b. result racing a differentiation round of the same selection (shared selection lock, no deadlock, no abort of the settlement)"
+hset() { q <<<"select contentpilot_private.cv_diff_set_hash('$SEL')"; }
+round_sql() { printf '%s\n' '\set VERBOSITY verbose' 'set role contentpilot_cp06_engine;' "$BOUND" "select public.record_differentiation_round('$WS','$HUB','$SEL',$1,'$2','[]'::jsonb);"; }
+rounds() { q <<<"select count(*) from public.cv_differentiation_rounds where selection_id='$SEL'"; }
+H0=$(hset)
+echo "-- 2b. result racing a differentiation round of the same selection (organic race: shared selection lock, no deadlock, no abort of the settlement)"
 (set +e; q <<<"$(rec 3 racer)" >/tmp/c69_d0.out 2>&1; echo $? >/tmp/c69_d0.rc) &
-(set +e; q <<SQL >/tmp/c69_d1.out 2>&1; echo $? >/tmp/c69_d1.rc) &
-set role contentpilot_cp06_engine;
-$BOUND
-select public.record_differentiation_round('$WS','$HUB','$SEL',1,'$H0','[]'::jsonb);
-SQL
+(set +e; round_sql 1 "$H0" | q >/tmp/c69_d1.out 2>&1; echo $? >/tmp/c69_d1.rc) &
 wait
 [ "$(cat /tmp/c69_d0.rc)" = 0 ] || fail "the settlement must never be aborted by a racing round: $(cat /tmp/c69_d0.out)"
-if [ "$(cat /tmp/c69_d1.rc)" != 0 ]; then grep -q "CP620\|selection_not_ready\|CP617\|Verdicts do not match" /tmp/c69_d1.out || fail "round may only refuse cleanly, got: $(cat /tmp/c69_d1.out)"; fi
+if [ "$(cat /tmp/c69_d1.rc)" != 0 ]; then round_refusal /tmp/c69_d1.out || fail "round may only refuse cleanly (CP620 selection_not_ready or CP617 stale_round), got: $(cat /tmp/c69_d1.out)"; fi
 grep -q "deadlock\|lock timeout" /tmp/c69_d0.out /tmp/c69_d1.out && fail "no deadlock/lock timeout expected"
 [ "$(revs 3)" = 1 ] || fail "the racing settlement must still persist its revision"
 echo "ok - result vs round: no deadlock, settlement intact"
+
+# Forced ordering: a helper session holds the selection lock; the FIRST session queues on it, then the SECOND (PG lock queues are FIFO); then release.
+# $1 = round|result goes first, $2 = batch index of the settlement, $3 = expected round error line, $4 = tag
+ordered() {
+  local first=$1 b=$2 want=$3 tag=$4 hh i n
+  hh=$(hset); rm -f /tmp/c69_release /tmp/c69_o*
+  (set +e; q >/tmp/c69_oh.out 2>&1 <<SQL; echo $? >/tmp/c69_oh.rc) &
+select pg_advisory_lock(hashtextextended('cv_selection:$SEL',0));
+\\! while [ ! -e /tmp/c69_release ]; do sleep 0.1; done
+SQL
+  waiting() { for i in $(seq 150); do n=$(q <<<"select count(*) from pg_locks where locktype='advisory' and not granted"); [ "$n" = "$1" ] && return 0; sleep 0.1; done; fail "$tag: expected $1 queued lock waiters, saw $n"; }
+  for i in $(seq 150); do [ "$(q <<<"select count(*) from pg_locks where locktype='advisory' and granted")" -ge 1 ] && break; sleep 0.1; done
+  start_round() { (set +e; round_sql 1 "$hh" | q >/tmp/c69_or.out 2>&1; echo $? >/tmp/c69_or.rc) & }
+  start_result() { (set +e; q <<<"$(rec "$b" "$tag")" >/tmp/c69_os.out 2>&1; echo $? >/tmp/c69_os.rc) & }
+  if [ "$first" = round ]; then start_round; waiting 1; start_result; waiting 2; else start_result; waiting 1; start_round; waiting 2; fi
+  touch /tmp/c69_release
+  wait
+  [ "$(cat /tmp/c69_os.rc)" = 0 ] || fail "$tag: settlement aborted: $(cat /tmp/c69_os.out)"
+  [ "$(cat /tmp/c69_or.rc)" != 0 ] || fail "$tag: round was expected to refuse"
+  grep -qx "$want" /tmp/c69_or.out || fail "$tag: expected '$want', got: $(cat /tmp/c69_or.out)"
+  round_refusal /tmp/c69_or.out || fail "$tag: matcher must accept the exact refusal"
+  grep -q "deadlock\|lock timeout" /tmp/c69_or.out /tmp/c69_os.out && fail "$tag: no deadlock/lock timeout expected"
+  [ "$(revs "$b")" = 1 ] || fail "$tag: the settlement must persist exactly one revision"
+  [ "$(rounds)" = 0 ] || fail "$tag: a refused round must write nothing"
+}
+echo "-- 2c. forced order: round takes the selection lock FIRST (batch still outstanding => CP620 selection_not_ready)"
+ordered round 4 'ERROR:  CP620: selection_not_ready' ord-round-first
+echo "ok - round first: clean CP620, settlement intact"
+echo "-- 2d. forced order: result takes the selection lock FIRST (set hash changes => CP617 stale_round)"
+ordered result 5 'ERROR:  CP617: stale_round' ord-result-first
+echo "ok - result first: clean CP617 stale_round, settlement intact"
+
+echo "-- 2e. negative control: unrelated errors must NOT pass the matcher"
+printf 'ERROR:  CP614: round_conflict\n' >/tmp/c69_n1; printf 'ERROR:  deadlock detected\n' >/tmp/c69_n2
+printf 'ERROR:  CP620: stale_round\n' >/tmp/c69_n3; printf 'ERROR:  CP617: selection_not_ready\n' >/tmp/c69_n4; printf 'ERROR:  CP617: stale_round_x\n' >/tmp/c69_n5
+for k in 1 2 3 4 5; do round_refusal /tmp/c69_n$k && fail "negative control $k wrongly accepted"; done
+# a REAL unrelated refusal with the same SQLSTATE CP617 (round out of order) must be rejected too
+round_sql 7 "$(hset)" | q >/tmp/c69_n6 2>&1 && fail "out-of-order round should have failed"
+grep -qx 'ERROR:  CP617: Round out of order' /tmp/c69_n6 || fail "expected the real out-of-order error, got: $(cat /tmp/c69_n6)"
+round_refusal /tmp/c69_n6 && fail "negative control: CP617 'Round out of order' wrongly accepted"
+echo "ok - matcher rejects unrelated errors (synthetic and real)"
 
 echo "-- 3. result racing the HUB switch Off"
 (set +e; q <<<"$(rec 2 off)" >/tmp/c69_c0.out 2>&1; echo $? >/tmp/c69_c0.rc) &
@@ -139,5 +183,5 @@ case "$KIND" in
   discarded_hub_off) [ "$(revs 2)" = 0 ] || fail "late Off must admit no revision";;
   *) fail "unexpected result kind '$KIND'";;
 esac
-[ "$(q <<<"select reserved_tokens||':'||in_flight||':'||consumed_tokens from contentpilot_private.cv_budget_ledgers where hub_id='$HUB'")" = "0:0:6000" ] || fail "all four results must be settled once (consumed 4 x 1500)"
+[ "$(q <<<"select reserved_tokens||':'||in_flight||':'||consumed_tokens from contentpilot_private.cv_budget_ledgers where hub_id='$HUB'")" = "0:0:9000" ] || fail "all six results must be settled once (consumed 6 x 1500)"
 echo "ok - Off race ($KIND): settled, no stuck reservation"
