@@ -75,3 +75,25 @@ GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAU
   app runtime.
 - EGM artifact directory: docs/egm
 - Never change this repo's Node version to make a plugin work. A plugin check passes only with real output.
+
+## Cross-session memory (agents)
+
+Read `docs/agents/HANDOFF.md` first (rolling state, next action, permissions), then only the relevant sections of
+`docs/agents/RUNBOOK.md` (verified commands, cloud/PG setup, CI triage) and `docs/agents/LESSONS_LEARNED.md`.
+- Start: read HANDOFF; recheck `main` and open PRs; do not repeat setup/debug already recorded.
+- End / at each checkpoint: update HANDOFF (and RUNBOOK/LESSONS only for new verified facts, no duplicates), commit and push
+  early (before the ~60-request/session cap). Never record secrets or personal data; never invent a self-referential SHA.
+
+### Integration discipline (mandatory)
+
+- Start every milestone from the latest **green** `main`. Before an owner-authorized merge: verify the branch contains/syncs `main`,
+  full CI is green, and migration/RLS/regression for CP04/05/06/legacy pass. After merge: full CI on `main` at the actual merge SHA.
+- Next milestone only on green integrated `main`. Separate identity/principal ≠ separate repo. Merge ≠ deploy ≠ activation.
+- Never push to `main`; never merge without explicit owner approval.
+
+### Plugin selection and evidence (mandatory per task)
+
+Pick only the plugins the task needs; no irrelevant calls. Architecture/design/PRD review → **egm** agents (real `Agent`
+invocation, record findings). Long logs/large files → **context-mode** (filtered, non-sensitive). Any code/docs change →
+**ponytail** (smallest change). UI-only → **unslop**; prose-only → **humanizer**. Record in HANDOFF which plugin ran and the
+result, or why it was unavailable. Never claim use without actual output.

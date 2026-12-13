@@ -49,11 +49,11 @@ Kế thừa HUB → Platform → Brand → Channel, quy tắc biên tập có ve
 AC: resolver kế thừa thuần (pure function) có test property: rule `mandatory` editorial thắng tầng thấp khi còn bật, **system rule luôn thắng mọi thứ**; Owner tắt từng rule/tất cả/khôi phục, Admin/Member không vượt qua được; mỗi revision bất biến; xác minh chính sách chính thức tại thời điểm làm, mục chưa xác minh được gắn cờ [U]; không giả định quyền vô hạn. Phụ thuộc CP04.
 
 ## CP06 — Content Variant Engine & Shared Images
-Canonical source/facts; batch theo nền tảng; biến thể phân biệt theo khán giả; QC/regenerate theo variant; ngân sách token; asset ảnh dùng chung. Không AI image. **Bao gồm CR13 (đã duyệt): fallback tìm ảnh Internet sau RSS và ảnh bài gốc** — chỉ triển khai khi Owner duyệt milestone CP06, qua cổng nguồn/quyền/provenance/liên quan/SSRF/size/MIME/QC; không ảnh AI, không dịch vụ ảnh AI trả phí, không stock không liên quan.
-AC: xem CR03/05/07/08/11–16 (test dương/âm của CR13 ở `PRODUCT_REQUIREMENTS.md` AC13). Kiểm thử bằng LLM giả (test double chỉ trong unit test) + fixture; đo token thật chỉ khi Owner cho phép gọi AI. Phụ thuộc CP05.
+Canonical source/facts; batch theo nền tảng; biến thể phân biệt theo khán giả; QC/regenerate theo variant; ngân sách token; asset ảnh dùng chung. Không AI image. **CR13 đã bị gỡ theo Owner A1 (#117, comment 7615464238, 2026-12-11)**: chuỗi ảnh = RSS → ảnh bài gốc → skip (`no_valid_image`), không tìm kiếm Internet, không search API, không chi phí search/model thêm; giữ nguyên cổng nguồn/quyền/SSRF/size/MIME/QC.
+AC: xem CR03/05/07/08/11–16 (AC13 đã được thay bằng A1: RSS → bài gốc → skip, chứng minh không có lời gọi search). Kiểm thử bằng LLM giả (test double chỉ trong unit test) + fixture; đo token thật chỉ khi Owner cho phép gọi AI. Phụ thuộc CP05.
 
 ## CP07 — Publishing Queue & Delivery Workers
-Job bền vững có giới hạn, lease, concurrency, lập lịch công bằng, rate-limit theo nền tảng/bot/kênh, retry/backoff, đối soát kết quả không xác định (không retry mù), idempotency, DLQ, benchmark worker runtime; tách sinh nội dung và gửi.
+Job bền vững có giới hạn, lease, concurrency, lập lịch công bằng, rate-limit theo nền tảng/bot/kênh, retry/backoff, đối soát kết quả không xác định (không retry mù), idempotency, DLQ, benchmark worker runtime; tách sinh nội dung và gửi. Thiết kế: `docs/architecture/CP07_PUBLISHING_QUEUE_AND_DELIVERY_WORKERS.md` (design-only, #119).
 AC: test: 2 worker song song không claim trùng; job sinh nội dung bền vững và job giao tách biệt; lease hết hạn khi đang `sending` → `outcome_unknown` → reconcile, không resend (hiện hữu: `next_attempt_at=NULL` đã chặn auto-reclaim — CP07 làm nó tường minh); backoff có jitter; DLQ sau N lần. Benchmark runtime với publisher mock. Phụ thuộc CP04, CP06.
 
 ## CP08 — Multi-Channel Auto Post
