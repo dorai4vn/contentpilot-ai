@@ -9,21 +9,21 @@ CP06 stays **OFF** (#118). No merge, deploy or activation without owner GO.
 ## Prior code reference (CP06, #117)
 - Merged: PR #117, branch `claude/issue-116-20261210-1741`, merge commit `30d1b718ce75da8cdae019d1d4c569e4340234fd` on `main`.
 - Verified CI on main: https://github.com/dorai4vn/contentpilot-ai/actions/runs/49082205081 (success).
-- Design PR base head (before this handoff commit): `cfb470c02fa3152c15ef39bcadf115873ca95829`, branch `claude/issue-119-20261213-0744`.
+- Design PR branch `claude/issue-119-20261213-0744`; final-QC input head `eed3aaaffabe4bbbe3366051faa2947672bc4bc1` (CI 49084662984, both jobs PASS per owner).
 
 ## Done
-- CP07 design doc + A1 CR13 correction (`docs/architecture/CP07_...md`, product docs).
-- Agent memory files (this folder) + CLAUDE.md pointer.
+- CP07 design doc + A1 CR13 correction; agent memory files + CLAUDE.md pointer/plugin routine.
+- Final consolidated design pass: D-3 **closed** (owner-approved: dedicated delivery identity, private registry, distinct principal, least-privilege, no service-role, no credential provisioning). §3.3 findings are now normative (N-H1 lock order for all RPCs, N-ID, N-LS private `pq_leases`, N-ZB, N-RL, N-TB tombstone+lock), §2.1 full transition table, §3.0 per-RPC principal table, composite FKs (attempts/DLQ/supersede), ACs N-12..N-18, C-3b/C-8/C-9/C-10.
+- Key rule (N-ZB): local timeout/lease expiry never proves non-delivery nor fences a paused zombie; `outcome_unknown` stays held; requeue only with positive conclusive evidence + no outstanding sender (or verified provider idempotency/fencing, currently [U]=absent), else `needs_manual`. CP08 must not add timeout auto-retry.
 
 ## Plugin evidence (this checkpoint)
-- context-mode: `ctx_doctor` real run, v2.2.7 all PASS (only update WARN); `ctx_execute` used to filter 35 KB design doc/migrations.
-- egm: `egm:egm-codebase-details` real run (read-only, findings in chat) → fixed in §1.3 (no `variant_revision_id` column; FK is `(workspace_id,hub_id,variant_id,revision)`) and §5.2/D-3 (`can_run_news` is an identity table check, dedicated function needs own private table + distinct auth user). `egm:egm-design` real run: 4 blockers (H1 chỉ kiểm lúc enqueue; định danh/grant D-3 mâu thuẫn; `lease_token` lộ qua RLS select; zombie gửi sau hết lease) + 5 major → added as CP07 §3.3 (requirements, not yet implemented; major items need explicit state-transition table at implement time). Reviewer did not read PRODUCT_ROADMAP.md.
-- ponytail: docs-only minimal edits. unslop/humanizer: not used (no UI/prose task).
+- egm: `egm:egm-design` real run on final doc: 0 blocker, 6 major, 2 minor → all applied (lock-order contradiction, tombstone race, variant↔story↔channel binding, per-RPC principal, `late_report` needs lease_token hash, pre-live classifier limited to 429/connect-fail; plus dead/needs_manual edge, XOR DLQ, generation-job AC).
+- ponytail: docs-only, minimal edits. context-mode: doc read via offset/limit. humanizer/unslop: not used (no prose-polish/UI task).
 
 ## Remaining / open
-- OPEN: PR #120 CI run 49083716001 DB job fails in `tests/db/concurrency/cp06_result.sh` step 2b (see LESSONS L-01). Not fixed in this design PR.
-- Independent coordinator QC of CP07 design, then owner GO.
+- OPEN (separate, untouched): CP06 `tests/db/concurrency/cp06_result.sh` step 2b `stale_round` (LESSONS L-01). Owner decides fix in a CP06 task.
+- Design verdict: no known design blocker remains. Unverified [U] gates remain for activation (provider rate limits, idempotency/lookup, worker runtime, principal provisioning, delivery-worker credential-read RPC, `cv_variants` unique for variant↔story↔channel FK).
+- Needs independent coordinator QC, then owner GO for implement step (1).
 
 ## Next action and permissions
-- Owner decides how to fix L-01 (separate CP06 task; design PR must not touch CP06 code or weaken tests).
 - Allowed in design PR: docs only. Forbidden: merge, auto-merge, push to main, Production, workflow/security/Vercel/Supabase changes, live RSS, social posts.

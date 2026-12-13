@@ -33,7 +33,7 @@ Tiền tố `pq_`. Bảng nghiệp vụ ở `public` (RLS bật, `revoke all` t�
 `(workspace_id, hub_id, enabled boolean not null default false, set_by, set_at)`; absence = Off. Đổi chỉ qua RPC Owner-only `set_pq_hub_enabled` (cả hai chiều, ghi `pq_audit_log`). Độc lập với `cp06_hub_settings`; **delivery cần cả hai bật**? Không: CP06 Off chặn *sinh mới*, không chặn giao variant đã `qc_pass` (an toàn, tránh kẹt). CP07 Off chặn mọi việc mới của CP07 (lớp N §5).
 
 ### 1.2 `pq_generation_jobs` — job sinh nội dung (bao quanh CP06 batch) [A]
-`id, workspace_id, hub_id, selection_id, batch_id (FK cv_generation_batches, restrict), state, attempt_count, max_attempts, lease_token uuid, lease_expires_at, fence bigint, next_attempt_at, worker_id, last_error_code, created_at, updated_at, completed_at`; `unique (workspace_id, hub_id, batch_id)`.
+`id, workspace_id, hub_id, selection_id, batch_id (FK composite (workspace_id, hub_id, batch_id) → cv_generation_batches, restrict), state, attempt_count, max_attempts, next_attempt_at, last_error_code, created_at, updated_at, completed_at`; `unique (workspace_id, hub_id, batch_id)`. Lease của job sinh (`lease_token, fence, worker_id, lease_expires_at`) cũng ở bảng private `pq_leases` (khoá `(kind, job_id)`), cùng quy tắc N-LS.
 State: `queued → leased → running → succeeded | failed_retryable(→queued) | dead | outcome_unknown | cancelled`.
 Ranh giới: job chỉ là **phong bì lập lịch**. Token budget, reservation, claim gửi LLM, settlement, retry-planner (regenerate batch 2/variant 3) vẫn do RPC CP06 (`claim_batch_for_send`, `record_generation_result`…) — CP07 chỉ gọi chúng. `attempt_count` ở đây đếm lỗi hạ tầng (worker chết, lease hết), **không** đếm vòng regenerate QC của CP06. Lease hết khi `running` (đã có reservation CP06 ambiguous) ⇒ `outcome_unknown`; xử lý bằng RPC settle/reconcile của CP06 (lớp S), **không** gọi lại LLM mù.
 
@@ -47,23 +47,25 @@ snapshot_id          -- FK content_profile_snapshots (restrict)
 asset_id, spec_key   -- FK (asset_id,spec_key) -> cv_image_derivatives (restrict)
 credential_version int,                                  -- FK/ghi nhận để CP08 phát hiện drift
 state text, attempt_count, max_attempts, next_attempt_at,
-lease_token uuid, lease_expires_at, fence bigint not null default 0, worker_id,
+-- lease_token/fence/worker_id/lease_expires_at: KHÔNG ở bảng public này, nằm ở contentpilot_private.pq_leases (§3.3 N-LS)
 external_post_id text null, idempotency_key text not null, last_error_code text null,
 held_reason text null, created_at, updated_at, completed_at
 UNIQUE (workspace_id, hub_id, story_id, channel_id, repost_epoch)   -- AC10 logic dedup
+-- Ràng buộc variant↔story↔channel: thêm FK (workspace_id,hub_id,variant_id,story_id,channel_id) -> cv_variants nếu unique tương ứng tồn tại [U: kiểm khi implement]; nếu không, trigger BEFORE INSERT/UPDATE bắt buộc variant_id thuộc đúng (story_id, channel_id). Tương tự cho attempts (variant_id = delivery.variant_id lúc ghi). Trigger bất biến định danh KHÔNG khoá revision/snapshot_id/asset_id/spec_key (supersede đổi chúng).
+UNIQUE (workspace_id, hub_id, id)                  -- đích FK composite của pq_delivery_attempts / pq_dead_letters
 UNIQUE (idempotency_key)  -- = sha256 hex của (workspace_id|hub_id|story_id|channel_id|repost_epoch); KHÔNG chứa revision
 ```
 Ràng buộc: FK composite `(workspace_id, hub_id, story_id, channel_id)` → `cv_variants` (khoá logic variant, [V] có unique); CHECK `external_post_id is null or state in ('sent','reconciled_sent')`; CHECK `completed_at` ⇔ trạng thái terminal; trigger chặn `fence`/`attempt_count` giảm và chặn sửa cột định danh (kiểu `guard_destination_channel`). `idempotency_key` ổn định qua revision ⇒ cùng khoá gửi tới provider nếu provider hỗ trợ idempotency [U].
 
 ### 1.4 `pq_delivery_attempts` — nhật ký append-only [A]
-`(delivery_id, attempt_no, fence, variant_revision_id, started_at, ended_at, outcome ∈ {sent, rejected, rate_limited, transient_prelive, unknown, late_report}, error_code, external_post_id)`; `unique (delivery_id, attempt_no)`; chỉ INSERT/UPDATE-once qua RPC. Chỉ lưu mã lỗi nội bộ `^[a-z][a-z0-9_]{0,39}$` (như `publish_deliveries.last_error_code`); không lưu body/token/message provider.
+`(workspace_id, hub_id, delivery_id, attempt_no, variant_id, revision, started_at, ended_at, outcome ∈ {sent, rejected, rate_limited, transient_prelive, unknown, late_report}, error_code, external_post_id)`; `unique (delivery_id, attempt_no)`; **FK composite** `(workspace_id, hub_id, delivery_id) → pq_deliveries (workspace_id, hub_id, id)` (cần `unique (workspace_id, hub_id, id)` trên `pq_deliveries`) **ON DELETE RESTRICT** và `(workspace_id, hub_id, variant_id, revision) → cv_variant_revisions` scope_key **RESTRICT** (revision của attempt không bị mất; supersede chỉ đổi `pq_deliveries.revision`, attempt cũ giữ revision cũ). `fence` thật không lưu ở bảng đọc được (N-LS); `late_report` đối chiếu qua `pq_leases`/cột private `attempt_fence` ở `contentpilot_private.pq_attempt_fences (delivery_id, attempt_no, fence)`; chỉ INSERT/UPDATE-once qua RPC. Chỉ lưu mã lỗi nội bộ `^[a-z][a-z0-9_]{0,39}$` (như `publish_deliveries.last_error_code`); không lưu body/token/message provider.
 
 ### 1.5 `pq_rate_buckets` (private) và `pq_fair_state` (private) [A]
 - `pq_rate_buckets (scope_kind ∈ {platform, bot, channel}, scope_key, workspace_id, tokens numeric, capacity, refill_per_sec, updated_at)`; `bot` khoá = `(workspace, hub, channel_credential)` (nhận diện bằng id nội bộ, không bao giờ bằng giá trị token).
 - `pq_fair_state (workspace_id, hub_id, last_served_at, served_count)`.
 
 ### 1.6 `pq_dead_letters` [A]
-`(delivery_id|generation_job_id, reason_code, final_state snapshot jsonb ≤ 2KB, dead_at, resolved_by, resolution ∈ {requeued, abandoned})`. `dead` là trạng thái; bảng DLQ là bản ghi vận hành có retention (§6.4). Requeue từ DLQ chỉ qua RPC có vai trò + chứng cứ "chưa gửi" (§4.4).
+`(workspace_id, hub_id, delivery_id xor generation_job_id [CHECK XOR + FK composite tới `pq_deliveries`/`pq_generation_jobs`, cả hai có unique (workspace_id,hub_id,id)], reason_code, final_state snapshot jsonb ≤ 2KB, dead_at, resolved_by, resolution ∈ {requeued, abandoned})`. `dead` là trạng thái; bảng DLQ là bản ghi vận hành có retention (§6.4). FK composite `(workspace_id, hub_id, delivery_id) → pq_deliveries` **RESTRICT** (job `dead` còn dòng DLQ không bị dọn trước retention DLQ). Requeue từ DLQ chỉ qua RPC có vai trò + chứng cứ N-ZB(c) nếu từng `sending` (§4.4).
 
 ### 1.7 `pq_audit_log` (private), `pq_config` (private)
 Audit mọi đổi Off/On, requeue/resolve, đổi cấu hình. `pq_config` giữ tham số §6 với **trần cứng nằm trong code SQL** (cấu hình chỉ hạ, không nâng quá trần).
@@ -80,17 +82,41 @@ Audit mọi đổi Off/On, requeue/resolve, đổi cấu hình. `pq_config` gi�
                       │                                   │ begin_send (commit TRƯỚC khi gọi ngoài; CP08 hook ALLOW)
                       │                                   ▼
                       │                                 sending ── finish ──► sent
-                      │                                   │   │── finish(định nghĩa 'chắc chắn chưa gửi': 429/pre-connect) ──► failed_retryable → queued | dead
+                      │                                   │   │── finish(lỗi pre-live đã ghi nhận: 429/trước khi ghi request) ──► queued (backoff) | dead (hết attempt)
                       │                                   │   │── finish(4xx từ chối chắc chắn) ──► dead (rejected)
                       │                                   │   └── lease hết / timeout / 5xx / reset sau khi đã ghi request ──► outcome_unknown
                       │                                   ▼
                       │                          outcome_unknown ── reconcile: bằng chứng đã gửi ──► reconciled_sent
-                      │                                   │         reconcile: bằng chứng CHƯA gửi (được uỷ quyền) ──► queued (attempt tiếp)
-                      │                                   └── không xác định được / quá hạn ──► needs_manual (người dùng quyết) 
+                      │                                   │         reconcile: CHỨNG CỨ DƯƠNG kết luận chưa gửi + không còn sender/provider ép idempotency (§3.3 N-ZB) ──► queued
+                      │                                   └── không đủ điều kiện / quá hạn (chỉ để GHI NHẬN) ──► needs_manual (người dùng quyết) 
  cancelled: từ held|queued|leased (không từ sending/outcome_unknown)
- Terminal: sent, reconciled_sent, dead, cancelled. `outcome_unknown`/`needs_manual` KHÔNG tự thoát bằng thời gian.
+ Terminal: sent, reconciled_sent, cancelled; `dead` là điểm dừng có thể requeue có audit (§2.1). `outcome_unknown`/`needs_manual` KHÔNG tự thoát bằng thời gian.
 ```
 Bất biến: **không có cạnh nào từ `sending`/`outcome_unknown` về `queued` mà không có chứng cứ "chưa gửi" được ghi** (AC N-1, N-2). `leased` ≠ `sending`: chỉ `begin_send` (một commit riêng, trước cuộc gọi ngoài) tạo trạng thái có thể đã gửi; vì vậy lease hết ở `leased` an toàn để reclaim, ở `sending` phải là `outcome_unknown`. Thay thế `next_attempt_at = NULL` ngầm của FN12 bằng trạng thái tường minh (roadmap CP07 AC).
+
+### 2.1 Bảng chuyển trạng thái giao — chuẩn tắc (cạnh ngoài bảng bị trigger từ chối)
+| Từ | Sang | Chỉ qua | Điều kiện / ghi chú |
+|---|---|---|---|
+| (none) | `held` | `pq_enqueue_delivery` | H1 OK, chưa có tombstone |
+| `held` | `queued` | `pq_release` (CP08, stub deny) | approval đúng revision |
+| `queued` | `leased` | `pq_claim_deliveries` | fence+1, token, bucket, in-flight |
+| `leased` | `queued` | `pq_expire_leases` | chưa `begin_send` ⇒ không tính attempt |
+| `leased`/`queued` | `held` | claim/`pq_supersede_revision`/H1 stale | fence+1 |
+| `leased` | `sending` | `pq_begin_send` | hook ALLOW, H1 OK, lease khớp |
+| `sending` | `sent` | `pq_finish_delivery` | fence khớp, `external_id` |
+| `sending` | `queued` | `pq_finish_delivery` | chỉ **hai** ca: HTTP 429 (đã nhận phản hồi) hoặc lỗi DNS/TCP **connect** (chưa mở được kết nối). TLS/reset/bất kỳ lỗi sau khi có thể đã ghi byte ⇒ `unknown`. Classifier là hàm thuần có test (N-17); attempt `transient_prelive`/`rate_limited`, backoff+jitter |
+| `sending` | `outcome_unknown` | (đã nêu) | mọi lỗi còn lại |
+| `sending` | `dead` | `pq_finish_delivery` | 4xx từ chối / 401 / hết `max_attempts` |
+| `sending` | `outcome_unknown` | `pq_finish_delivery` hoặc `pq_expire_leases` | timeout/5xx/reset/lease hết |
+| `outcome_unknown` | `reconciled_sent` | `pq_reconcile_delivery` / `late_report` | bằng chứng đã gửi |
+| `outcome_unknown` | `queued` | `pq_reconcile_delivery` | **chỉ** theo N-ZB(c): chứng cứ dương + không sender/idempotency ép; audit; Owner nếu từng `sending` |
+| `outcome_unknown` | `needs_manual` | `pq_reconcile_delivery` / sweeper | chỉ để ghi nhận quá `reconcile_deadline`; **không** về `queued` |
+| `needs_manual` | `reconciled_sent` / `queued` / `cancelled` | `pq_reconcile_delivery` / `pq_cancel` | `queued` theo N-ZB(c); `cancelled` bởi manager+ kèm lý do (xác nhận không gửi) |
+| `held`/`queued`/`leased` | `cancelled` | `pq_cancel` | khoá `pq_deliveries FOR UPDATE`; thua `begin_send` ⇒ `cancel` trả `too_late`, thắng ⇒ `begin_send` trả `stale_lease`; **không** từ `sending` |
+| `dead` | `queued` | `pq_requeue_dead` | manager+, audit; nếu từng `sending` cần chứng cứ N-ZB(c) |
+| `dead` | `needs_manual` | `pq_requeue_dead` | từng `sending` mà thiếu chứng cứ; **không** terminal, `completed_at` NULL khi rời `dead` |
+| mọi non-terminal trừ `held` | `reconciled_sent` | `late_report` (§3.2) | khớp `(delivery_id, fence)` của attempt; huỷ re-send đang chờ |
+Terminal thật: `sent`, `reconciled_sent`, `cancelled`. `dead` có thể requeue có audit. `failed_retryable` chỉ tồn tại ở job sinh (§1.2), không ở giao.
 
 Máy trạng thái job sinh nội dung: §1.2 (tương tự, `running` ≙ `sending`).
 
@@ -107,22 +133,36 @@ Mọi RPC là `security definer set search_path=''`, `revoke all from public, an
 | (cuộc gọi ngoài) | — | **ngoài mọi giao dịch DB** | Không giữ khoá DB khi gọi mạng. Timeout cứng < `lease_sending`. |
 | `pq_finish_delivery(id, lease_token, fence, outcome, external_id, error_code)` | S | 1 tx | Fence khớp (hoặc `late_report`, §3.2). Một kết quả duy nhất (`external_id` xor `error_code`, như `finish_social_delivery`). Lớp S: chạy được khi Off. |
 | `pq_heartbeat(id, lease_token, fence)` | S | 1 tx | Gia hạn lease tối đa `max_total_lease`; chỉ ở `leased`/`running` (sinh) — **không** gia hạn `sending` (thời gian gửi bị chặn bởi timeout). |
-| `pq_expire_leases()` | S | 1 tx, gọi trong claim + sweeper | `leased` hết hạn ⇒ `queued` (không tính attempt, `fence` giữ nguyên để token cũ vô hiệu); `sending` hết hạn ⇒ `outcome_unknown`; `running` (sinh) hết hạn ⇒ `outcome_unknown`. Dùng `clock_timestamp()` của DB, không dùng đồng hồ worker. |
+| `pq_expire_leases()` | S | 1 tx, gọi trong claim + sweeper | `leased` hết hạn ⇒ `queued` (không tính attempt, `fence+1` để token cũ vô hiệu); `sending` hết hạn ⇒ `outcome_unknown` (**giữ**, không bao giờ `queued` — N-ZB); `running` (sinh) hết hạn ⇒ `outcome_unknown`. Dùng `clock_timestamp()` của DB, không dùng đồng hồ worker. Hết hạn cục bộ chỉ chứng minh "DB không còn thấy lease", không chứng minh provider chưa nhận. |
 | `pq_reconcile_delivery(id, evidence_kind, external_id?)` | O/S | 1 tx | Xem §4.4. |
 | `pq_requeue_dead`, `pq_cancel`, `set_pq_hub_enabled` | O | 1 tx + audit | Vai trò ≥ `manager` (HUB) cho requeue/cancel có điều kiện; Owner cho công tắc. |
+
+### 3.0 Principal, vai trò, phạm vi workspace theo RPC (chuẩn tắc)
+| RPC | Principal | Vai trò/ cổng | Workspace lấy từ |
+|---|---|---|---|
+| `pq_enqueue_delivery`, `pq_supersede_revision` | worker giao (`can_run_delivery_worker`) hoặc thành viên HUB `editor`+ qua RPC bọc của CP08 | cổng trong thân | dòng `cv_variants` |
+| `pq_claim_deliveries(ws,…)` | worker giao | `can_run_delivery_worker(ws)` | tham số `ws` được kiểm với registry |
+| `pq_begin_send/finish/heartbeat` | worker giao | cổng + `(lease_token, fence)` | dòng delivery |
+| `pq_expire_leases(ws)` | worker giao (per-workspace; **không** sweep toàn cục, **không** grant chung cho `authenticated` không cổng) | `can_run_delivery_worker(ws)` | tham số `ws` kiểm registry |
+| `pq_reconcile_delivery`, `pq_cancel`, `pq_requeue_dead` | thành viên HUB `manager`+ (Owner cho requeue từ `sending`), hoặc worker giao chỉ với bằng chứng `sent`/`late_report` | `hub_access_role` | dòng delivery |
+| `set_pq_hub_enabled` | Owner | owner check | tham số, kiểm |
+| RPC job sinh | worker sinh (`can_run_generation_worker`) | cổng trong thân | dòng job |
+N-13 phải test sai principal cho **từng** RPC trong bảng này (kể cả `expire`, `enqueue`, `supersede`).
 
 ### 3.1 Fencing fail-closed
 Mọi RPC ghi trạng thái so khớp `(lease_token, fence)`; thiếu/lệch ⇒ `stale_lease` (SQLSTATE riêng, không sửa gì). `fence` tăng đơn điệu mỗi lần claim/reclaim, không bao giờ giảm (trigger). Worker "zombie" sau khi lease hết không thể ghi `sent`/`failed`. Kiểm tra lease **trong cùng câu lệnh UPDATE** (`WHERE … lease_token=$1 AND fence=$2 AND lease_expires_at > clock_timestamp()`), không đọc-rồi-ghi.
 
 ### 3.2 `late_report` an toàn
-Worker hoàn tất cuộc gọi sau khi job đã `outcome_unknown` do lease hết: `pq_finish_delivery` với `fence` trùng attempt `sending` cuối cùng được ghi là `late_report`: kết quả **gửi thành công + external_id** ⇒ `reconciled_sent` (đây là thông tin, không phải gửi thêm); kết quả thất bại chắc chắn ⇒ vẫn là `outcome_unknown` cho tới khi reconcile (không tự nhận "chưa gửi" từ báo cáo trễ, vì có thể là của cuộc gọi khác). Fence khác ⇒ `stale_lease`.
+Worker hoàn tất cuộc gọi sau khi job rời `sending` (`outcome_unknown`, `needs_manual`, hoặc đã requeue `queued/leased`): `pq_finish_delivery` với `(delivery_id, fence)` trùng một attempt `sending` đã ghi (đối chiếu `pq_attempt_fences`) **và `lease_token` khớp hash đã lưu trong `pq_attempt_fences (delivery_id, attempt_no, fence, lease_token_hash)`** (fence là số nhỏ dễ đoán, không đủ để xác thực) được ghi là `late_report`: **gửi thành công + external_id** ⇒ `reconciled_sent` từ bất kỳ trạng thái non-terminal nào trừ `held` và **huỷ mọi re-send đang chờ** (job requeue/leased được chuyển thẳng `reconciled_sent`; worker đang giữ lease mới sẽ nhận `stale_lease`); thất bại ⇒ giữ nguyên trạng thái, **không** coi là bằng chứng "chưa gửi" (có thể của cuộc gọi khác, và một báo cáo thất bại không chứng minh không có sender khác). Fence không khớp attempt nào ⇒ `stale_lease`. Test P-6, N-12.
 
-### 3.3 Bổ sung sau EGM review (egm-design) — yêu cầu bắt buộc cho implement
-- **B1 H1 tái kiểm trong tx:** CP06 không có trigger sang CP07, nên `pq_claim_deliveries` và `pq_begin_send` phải, trong cùng tx, lấy `FOR SHARE` dòng `cv_variants` (thứ tự khoá: `pq_hub_settings` → `cv_variants` → `pq_deliveries`) và xác minh lại: `active_revision = revision` của job, outcome mới nhất `qc_pass`, derivative chưa invalid, snapshot khớp kênh, `credential_version` hiện hành, kênh `active/enabled`. Lệch ⇒ chuyển `held` (`held_reason='h1_stale'`), `fence+1`, không gửi. Thêm test C-3b: `activate_variant_revision` đua với `begin_send`. (Áp dụng cả khi CP06 Off.)
-- **B2 Định danh:** D-3 nghiêng về hàm riêng nhưng chỉ có nghĩa khi bảng private riêng + user auth khác (§5.2). RPC theo id (`finish/begin_send/heartbeat`) suy `workspace_id` từ dòng, không từ tham số; `pq_claim_deliveries` là per-workspace (`can_run_delivery_worker(ws)` bắt buộc). `pq_claim/enqueue_generation` do cổng riêng của worker sinh; worker giao không gọi được.
-- **B3 Bí mật lease:** `lease_token`, `fence`, `worker_id` không thuộc quyền `select` của thành viên HUB (view/column grant hoặc bảng lease private); loại khỏi `pq_dead_letters.final_state`, attempts đọc được, và thêm vào test chuỗi nhạy cảm N-8.
-- **B4 Zombie sau lease:** "hết lease ⇔ cuộc gọi đã kết thúc" chỉ đúng nếu worker tự huỷ trước hạn: worker tính deadline đơn điệu từ `lease_sending` trừ biên và **không phát request nếu quá hạn**; reconcile "chưa gửi" chỉ hợp lệ sau `lease_sending + http_timeout + biên lệch đồng hồ` kể từ `begin_send`, giữ nguyên `idempotency_key`. Bỏ chữ "chắc chắn" nếu không có biên này.
-- **M (ghi nhận, chi tiết chốt ở implement; thêm vào sổ rủi ro):** `late_report` nhận theo `(delivery_id, fence)` của attempt từ `outcome_unknown/needs_manual/queued/leased` (thành công ⇒ `reconciled_sent`, huỷ re-send; test requeue-rồi-late-success) · cap in-flight phải tuần tự hoá theo kênh (khoá dòng `pq_rate_buckets`/advisory lock trước khi đếm) + test max in-flight · bảng chuyển trạng thái tường minh: `needs_manual` có lối ra (reconcile có chứng cứ / manager huỷ), `dead→queued` là chuyển có audit không terminal, `failed_retryable` chỉ ở job sinh, test cancel vs begin_send · requeue "chưa gửi" cần loại chứng cứ có cấu trúc + ghi `pq_audit_log` (Owner cho requeue từ `sending`) · `pq_enqueue_delivery` trả `(state, revision)` hiện có khi conflict.
+### 3.3 Quy tắc chuẩn tắc (đã hợp nhất từ EGM review; không còn mục "để sau")
+- **N-H1 Tái kiểm H1 trong tx.** CP06 không có trigger sang CP07 ⇒ `pq_claim_deliveries` và `pq_begin_send` phải, cùng tx, khoá theo **thứ tự cố định** `pq_hub_settings (FOR SHARE)` → `cv_variants (FOR SHARE)` → `pq_rate_buckets` (theo `scope_kind, scope_key` tăng dần) → `pq_deliveries (FOR UPDATE)` và xác minh lại: `active_revision = revision`, outcome mới nhất `qc_pass`, derivative chưa invalid, snapshot khớp kênh, `credential_version` hiện hành, kênh `active/enabled`. Lệch ⇒ `held` (`held_reason='h1_stale'`), `fence+1`, không gửi. Áp dụng cả khi CP06 Off. **Thứ tự khoá toàn cục cho MỌI RPC ghi** (enqueue, supersede, claim, expire, begin_send, finish, heartbeat, reconcile, late_report, cancel, requeue_dead, dọn retention, set_pq_hub_enabled): `pq_hub_settings` → `cv_variants` → `pq_rate_buckets` → `pq_deliveries` → `pq_leases`/`pq_attempt_fences`; nhiều dòng cùng bảng luôn khoá theo `id` tăng dần. `pq_expire_leases` **không** UPDATE trước: nó chọn ứng viên (đọc không khoá), rồi khoá theo thứ tự trên và kiểm lại điều kiện hết hạn dưới khoá. Bucket chỉ khoá **sau** khi đã chọn ứng viên bằng `SKIP LOCKED` và chỉ trừ token cho ứng viên thực sự được nhận (ứng viên bị bỏ qua không tốn token). `set_pq_hub_enabled` khoá `pq_hub_settings FOR UPDATE` đầu tiên (test C-1, C-8 phủ tất cả RPC trên).
+- **N-ID Định danh và ranh giới grant (D-3 ĐÃ ĐÓNG, Owner duyệt).** Worker giao có **định danh riêng**: bảng private `contentpilot_private.pq_delivery_workers (workspace_id pk, user_id unique)` (không grant, cùng mô hình `sports_news_workers`), hàm `contentpilot_private.can_run_delivery_worker(ws)` kiểm `auth.uid()` trên bảng đó, **principal auth khác** với worker tin (FN12/`can_run_news`) và worker sinh (`pq_generation_workers`/`can_run_generation_worker`). Mỗi tập RPC chỉ gọi được bởi principal của mình: RPC giao kiểm `can_run_delivery_worker`, RPC sinh kiểm `can_run_generation_worker`, worker tin không gọi được `pq_*`; không principal nào được cả hai. RPC theo id suy `workspace_id` từ dòng, không từ tham số; `pq_claim_deliveries` per-workspace. Không service-role, không bypass RLS; CP07 **không cấp phát/tạo credential hay user thật** (chỉ spec; provisioning là cổng kích hoạt, §10). CP04.1 `read_route_channel_credential` kiểm `can_run_news` nên worker giao **không** dùng được nguyên trạng: CP07 không sửa CP04.1; đường đọc credential của worker giao là cổng CP08/implement (RPC riêng đọc credential theo `channel_id`, kiểm `can_run_delivery_worker` + route, trả giá trị chỉ trong bộ nhớ worker), nếu chưa có ⇒ `begin_send` không thể chạy (fail-closed).
+- **N-LS Bí mật lease.** `lease_token`, `fence`, `worker_id`, `lease_expires_at` nằm ở **bảng private `contentpilot_private.pq_leases (delivery_id pk, lease_token, fence, worker_id, lease_expires_at)`** (không grant); `pq_deliveries` public chỉ có cột an toàn (`state, attempt_count, next_attempt_at, external_post_id, last_error_code, held_reason…`) và `authenticated` chỉ có **column-level select** các cột đó. `pq_dead_letters.final_state`, attempts đọc được và audit không chứa token/fence/worker_id; test chuỗi nhạy cảm N-8 + test `select lease_token` bị từ chối.
+- **N-ZB Zombie/hết hạn cục bộ KHÔNG chứng minh "chưa gửi".** Hết `lease_sending`, hết `http_timeout`, hay bất kỳ thời gian trôi qua nào **không** chứng minh provider chưa nhận request, và **không** fence được worker bị tạm dừng (GC/SIGSTOP/VM freeze) rồi gửi muộn tại provider. Quy tắc: (a) mặc định `outcome_unknown` ⇒ **giữ** (held); (b) **không** chuyển về `queued` chỉ vì timeout/elapsed/lease hết/chứng cứ không kiểm chứng được; (c) về `queued` chỉ khi hội đủ: **bằng chứng dương, kết luận** "chưa gửi" (platform tra cứu chỉ-đọc xác nhận không tồn tại post khớp `idempotency_key`, hoặc manager xác nhận có cấu trúc + lý do) **VÀ** không còn sender chưa kết thúc (attempt cuối đã có `finish`/`late_report` kết thúc, hoặc xác nhận tiến trình worker đã chết/được cô lập) **HOẶC** provider **ép buộc idempotency/fencing** theo `idempotency_key` (đã xác minh bằng tài liệu chính thức — hiện [U], coi như **không có**); (d) còn lại ⇒ `needs_manual`. Worker vẫn tự hủy trước hạn và không phát request nếu quá deadline đơn điệu, nhưng đó chỉ là giảm rủi ro, **không** là cơ sở an toàn. CP08 nhận hợp đồng này: không có đường tự retry từ `outcome_unknown`/`needs_manual`.
+- **N-RL Rate và in-flight nguyên tử.** Trong `pq_claim_deliveries`, sau khoá `pq_hub_settings` và `cv_variants`, khoá các dòng `pq_rate_buckets` (kênh, bot, nền tảng) theo thứ tự tăng dần của `(scope_kind, scope_key)` rồi **mới** đếm in-flight (`leased+sending`) và trừ token; vì mọi claim cùng kênh tuần tự trên dòng bucket ⇒ trần in-flight/rate không bị vượt khi đồng thời (C-6, C-9).
+- **N-TB Dedup tombstone qua retention.** Dọn terminal (90 ngày) **không xoá khoá logic**: trước khi xoá job `sent/reconciled_sent`, RPC dọn ghi `contentpilot_private.pq_dedup_tombstones (workspace_id, hub_id, story_id, channel_id, repost_epoch, idempotency_key, external_post_id_hash, sent_at)` unique trên khoá logic; RPC dọn khoá `cv_variants FOR UPDATE` (cùng thứ tự N-H1) khi ghi tombstone + xoá; `pq_enqueue_delivery` kiểm tombstone **sau** khi đã giữ khoá `cv_variants` ⇒ không có cửa sổ tombstone-chưa-ghi/job-đã-xoá (test C-10 cleanup vs enqueue). `pq_enqueue_delivery` kiểm tombstone ⇒ `already_sent` (không tạo lần gửi 2). Tombstone chỉ bị xoá qua repost (epoch mới) hoặc Owner có audit. Không lưu body/token.
+- **N-TX Chuyển trạng thái chuẩn tắc.** Xem bảng §2.1; mọi cạnh không có trong bảng bị trigger từ chối. `pq_enqueue_delivery` trả `(state, revision)` hiện có khi conflict.
 
 ## 4. Dedup logic, revision, repost, đối soát
 
@@ -138,9 +178,9 @@ Worker hoàn tất cuộc gọi sau khi job đã `outcome_unknown` do lease hế
 ### 4.4 Reconcile — không blind resend [A]
 `outcome_unknown` thoát chỉ bằng một trong:
 1. **Bằng chứng đã gửi** (platform tra cứu chỉ-đọc trả post id, hoặc `late_report`, hoặc người có quyền xác nhận kèm `external_id`) ⇒ `reconciled_sent`.
-2. **Bằng chứng chưa gửi** (platform xác nhận không có post khớp `idempotency_key`/nội dung trong cửa sổ, hoặc người có quyền `manager` xác nhận bằng tay và ghi lý do) ⇒ `queued` với `attempt_count` giữ nguyên + audit; vẫn qua CP08 hook ở lần `begin_send` tiếp.
-3. Quá `reconcile_deadline` mặc định 24h không có bằng chứng ⇒ `needs_manual` (không tự gửi, không tự huỷ). Không bao giờ tự về `queued`.
-**[U]** Telegram/Discord/Facebook có cung cấp tra cứu theo idempotency/nội dung hay không chưa xác minh bằng tài liệu chính thức ⇒ mặc định đối soát **thủ công**; tự động hoá chỉ thêm sau khi xác minh (cổng kích hoạt, §10). CP07 chỉ định nghĩa giao diện `reconcile` (đầu vào bằng chứng), không gọi mạng.
+2. **Về `queued` (gửi lại) chỉ khi hội đủ N-ZB(c):** (i) **bằng chứng dương, kết luận** rằng chưa gửi (platform tra cứu chỉ-đọc xác nhận không có post khớp `idempotency_key`; hoặc `manager`+ xác nhận có cấu trúc `evidence_kind` + lý do; **Owner** nếu job từng `sending`), **VÀ** (ii) không còn sender chưa kết thúc (attempt cuối đã kết thúc bằng `finish`/`late_report`, hoặc worker đã bị xác nhận chết/cô lập) **HOẶC** provider ép idempotency/fencing theo `idempotency_key` (đã xác minh tài liệu; hiện [U] ⇒ coi như không có). Ghi `pq_audit_log` + `attempt_count` giữ nguyên; vẫn qua hook CP08 ở `begin_send`.
+3. **Thời gian trôi qua KHÔNG phải bằng chứng.** Không có bằng chứng (kể cả quá `lease_sending`, `http_timeout`, 24h) ⇒ giữ `outcome_unknown`; quá `reconcile_deadline` (24h) chỉ chuyển `needs_manual` để báo người vận hành (không tự gửi, không tự huỷ, không tự `queued`). Bằng chứng không kiểm chứng được (log tự khai của worker, "không thấy lỗi") bị từ chối.
+**[U]** Telegram/Discord/Facebook có cung cấp tra cứu theo idempotency/nội dung hay ép idempotency/fencing hay không chưa xác minh bằng tài liệu chính thức ⇒ mặc định đối soát **thủ công**, và đường (ii)-provider coi như **không tồn tại** cho tới khi xác minh (cổng kích hoạt, §10). CP07 chỉ định nghĩa giao diện `reconcile` (đầu vào bằng chứng), không gọi mạng. **CP08 handoff:** CP08 không được thêm retry/auto-requeue từ `outcome_unknown`/`needs_manual` dựa trên timeout; mọi requeue đi qua `pq_reconcile_delivery` với điều kiện trên.
 
 ### 4.5 Phân loại lỗi gửi [A] (mock định nghĩa mã; nhà cung cấp thật [U])
 | Quan sát | Kết quả |
@@ -156,7 +196,7 @@ Worker hoàn tất cuộc gọi sau khi job đã `outcome_unknown` do lease hế
 **N** (việc mới; chặn khi Off, kể cả gọi trực tiếp, `feature_disabled`): `pq_enqueue_delivery, pq_supersede_revision, pq_claim_deliveries, pq_begin_send, pq_enqueue_generation, pq_claim_generation`. **S** (an toàn/thanh toán, luôn chạy): `pq_finish_*, pq_heartbeat, pq_expire_leases, pq_reconcile_*`. **O** (Owner/manager): `set_pq_hub_enabled, pq_requeue_dead, pq_cancel`. Race: RPC lớp N đọc `pq_hub_settings` `FOR SHARE`, `set_pq_hub_enabled` `FOR UPDATE` (như CP06 §3.4) ⇒ disable thắng hoặc claim đã commit trước đó; claim đã commit rồi `begin_send` sau Off bị chặn ⇒ không có cuộc gọi mới sau khi Off quan sát được (không hứa 0 tuyệt đối cho cuộc gọi đã rời đi — TOCTOU, đúng ngôn ngữ roadmap CP08).
 
 ### 5.2 Quyền, RLS, least privilege
-- Worker identity: tái dùng cơ chế `can_run_*` hiện hữu (không service-role bypass RLS, không khoá mới). **Quyết định mở D-3:** hàm kiểm riêng `can_run_delivery_worker(ws)` hay mở rộng `can_run_news` — mặc định đề xuất hàm riêng, grant tách khỏi worker tin để worker giao không đọc được bảng sinh nội dung ngoài `pq_*`. **[V]** `can_run_news` không phải grant mà là kiểm danh tính trên bảng private `sports_news_workers` (PK `workspace_id` ⇒ 1 user/workspace; `security invoker`, `search_path=''`). Hàm riêng ⇒ cần bảng private riêng (không grant) **và user auth khác**; cùng user thì tách chỉ là hình thức (cùng JWT/role `authenticated`, chỉ khác ở thân RPC). RPC `pq_*` của worker: `security definer`, `search_path=''`, revoke `public, anon, authenticated, service_role` rồi grant `authenticated` kèm cổng trong thân (như `claim_social_deliveries`). RPC CP04.1 tái dùng (`revalidate_route_send`, `read_route_channel_credential`) vẫn kiểm `can_run_news`: giai đoạn implement phải chốt worker giao có được ghi trong `sports_news_workers` hay có RPC đọc credential riêng (không sửa CP04.1).
+- Worker identity — **D-3 ĐÃ ĐÓNG (Owner duyệt):** định danh giao riêng, registry private riêng, principal auth riêng, grant tối thiểu, không service-role, không provisioning credential thật trong CP07. Chi tiết chuẩn tắc ở §3.3 N-ID. **[V]** `can_run_news` không phải grant mà là kiểm danh tính trên bảng private `sports_news_workers` (PK `workspace_id`; `security invoker`, `search_path=''`) ⇒ tách chỉ có nghĩa khi **bảng riêng + user auth khác** (cùng user = hình thức). Ba principal tách biệt: worker tin (FN12) / worker sinh / worker giao. RPC `pq_*`: `security definer`, `search_path=''`, revoke `public, anon, authenticated, service_role` rồi grant `authenticated` kèm cổng `can_run_delivery_worker`/`can_run_generation_worker` trong thân (như `claim_social_deliveries`); không grant chéo (test N-8, N-13).
 - RLS: `pq_*` public: `select` cho thành viên HUB (`hub_access_role` ≥ viewer, đúng mô hình CP03/CP04), **không** policy ghi; ghi chỉ qua RPC. Bảng private: không grant.
 - Payload job chỉ chứa id tham chiếu; worker lấy body/asset/credential qua RPC đọc có kiểm quyền (credential qua cơ chế CP04 `read_*_credential`, không bao giờ nằm trong job/log/DLQ).
 - Không giá trị bí mật trong `pq_dead_letters.final_state`, attempts, audit; mã lỗi nội bộ.
@@ -172,7 +212,7 @@ Worker hoàn tất cuộc gọi sau khi job đã `outcome_unknown` do lease hế
 | Claim batch | 6 | 10 | Khớp FN12 `limit 6` đã vận hành |
 | Lease `leased` | 30 s | 120 s | Chỉ chuẩn bị tới `begin_send`; ngắn để reclaim nhanh khi worker chết, an toàn vì chưa gửi |
 | Lease `sending` | 90 s | 300 s | ≥ 3× timeout HTTP (20 s) + dự phòng lệch giờ; hết hạn ⇒ `outcome_unknown` (bảo thủ) |
-| Timeout HTTP gửi | 20 s | 30 s | Phải < lease_sending để "hết lease" ⇔ cuộc gọi chắc chắn đã kết thúc/bị huỷ |
+| Timeout HTTP gửi | 20 s | 30 s | Giảm rủi ro: timeout < lease_sending để worker tự huỷ sớm. **Không** chứng minh chưa gửi và không fence zombie tạm dừng (§3.3 N-ZB) |
 | Lease sinh (`running`) / heartbeat | 180 s / 60 s, tổng ≤ 10 phút | 20 phút | Một batch LLM; tổng bị chặn để không treo ngân sách CP06 |
 | Retry tối đa (giao / sinh hạ tầng) | 5 / 3 | 8 / 5 | Hơn FN12 (4) vì có jitter+DLQ; sinh ít hơn vì tốn token |
 | Backoff | `min(cap, base·2^(n-1))`, **full jitter** uniform `[floor, d]`; `base=30s, cap=15min, floor=5s`; tôn trọng `retry-after` (lấy max) | cap 1 h | Jitter tránh đồng loạt thử lại (FN12 không có jitter [V]) |
@@ -183,7 +223,7 @@ Worker hoàn tất cuộc gọi sau khi job đã `outcome_unknown` do lease hế
 | Retention | terminal 90 ngày, DLQ 180 ngày, attempts theo job | — | Có giới hạn, job dọn bằng RPC lớp S (thiết kế, chưa lịch) |
 
 ### 6.2 Thuật toán claim (tóm tắt) [A]
-1 tx: `pq_expire_leases` → chọn ứng viên `state='queued' and next_attempt_at<=now()` kèm HUB On, kênh `active/enabled`, `attempt_count<max` → sắp theo `(hub.last_served_at, aging, next_attempt_at, id)` → áp trần in-flight (đếm `leased+sending`) → lấy token bucket channel/bot/platform (thiếu token ⇒ dời `next_attempt_at` = thời điểm bucket đủ, **không** tính attempt) → `FOR UPDATE SKIP LOCKED` → `leased`. Mọi thứ nguyên tử trong 1 tx; hai worker không thể nhận cùng job (AC C-1).
+1 tx: `pq_expire_leases` → chọn ứng viên `state='queued' and next_attempt_at<=now()` kèm HUB On, kênh `active/enabled`, `attempt_count<max` → sắp theo `(hub.last_served_at, aging, next_attempt_at, id)` → khoá `pq_rate_buckets` theo thứ tự cố định (N-RL, §3.3) → áp trần in-flight (đếm `leased+sending`) → trừ token channel/bot/platform (thiếu token ⇒ dời `next_attempt_at` = thời điểm bucket đủ, **không** tính attempt) → `FOR UPDATE SKIP LOCKED` → `leased`. Mọi thứ nguyên tử trong 1 tx; hai worker không thể nhận cùng job (AC C-1).
 
 ### 6.3 Job sinh nội dung và job giao tách biệt
 Hai bảng, hai tập RPC, hai pool in-flight riêng (sinh không làm đói giao và ngược lại), lease/retry/DLQ độc lập; liên kết duy nhất: giao chỉ enqueue khi variant đạt H1. Không bảng/counter chung với ledger token CP06 hay quota CP08 (H3).
@@ -210,8 +250,8 @@ Không mạng, không model, không publisher thật, không Production. Ghi mô
 - P-8 Rate: bucket hết token ⇒ claim dời lịch, không tính attempt, mock đếm 0 lời gọi vượt bucket.
 
 **Âm (N)**
-- N-1 Lease `sending` hết ⇒ `outcome_unknown`; **mock đếm 0 lần gửi tiếp**; không có đường tự về `queued`.
-- N-2 Reconcile "chưa gửi" thiếu bằng chứng/vai trò ⇒ từ chối; `member` không reconcile được; `needs_manual` không tự thoát theo thời gian.
+- N-1 Lease `sending` hết ⇒ `outcome_unknown`; **mock đếm 0 lần gửi tiếp**; không có đường tự về `queued` — kể cả sau `lease_sending + http_timeout + 24h` giả lập (đồng hồ DB tua): vẫn `outcome_unknown`/`needs_manual`, 0 requeue.
+- N-2 Reconcile "chưa gửi" thiếu bằng chứng dương, hoặc bằng chứng không kiểm chứng được, hoặc còn sender chưa kết thúc mà provider không ép idempotency ⇒ từ chối; `member` không reconcile được; `needs_manual` không tự thoát theo thời gian.
 - N-3 Variant revision mới sau `sending/sent/outcome_unknown` ⇒ `pq_supersede_revision` từ chối; 0 job thứ hai; unique `(ws,hub,story,channel,epoch)` vi phạm khi chèn tay.
 - N-4 Variant không active / outcome ≠ `qc_pass` / `no_valid_image` / revision của story khác / asset story khác / snapshot kênh khác / credential_version cũ ⇒ enqueue từ chối (từng ca một test).
 - N-5 Stale `(lease_token, fence)` (worker zombie) ⇒ `stale_lease`, không đổi trạng thái; token đúng nhưng fence cũ ⇒ từ chối.
@@ -220,6 +260,13 @@ Không mạng, không model, không publisher thật, không Production. Ghi mô
 - N-8 Phân quyền: `anon`/`authenticated` không gọi được RPC worker, không DML bảng `pq_*`; chéo workspace/HUB bị RLS/FK chặn; `viewer` không `select` HUB khác; credential/body không xuất hiện trong job/attempts/DLQ/log (test chuỗi).
 - N-9 Lỗi 401 ⇒ `dead(credential_invalid)`, không retry; lỗi 4xx từ chối ⇒ không retry; 1 kênh 5xx/401 không đổi trạng thái kênh khác (chaos, AC10).
 - N-10 Queue đầy ⇒ `queue_full`; tham số vượt trần cứng ⇒ từ chối.
+- N-17 Classifier + late_report auth: lỗi TLS/reset/timeout ⇒ `unknown` (không requeue); chỉ 429/connect-fail ⇒ retry; `late_report` với fence đoán đúng nhưng sai `lease_token` ⇒ `stale_lease`, không đổi trạng thái/không tạo tombstone.
+- N-18 Job sinh: lease `running` hết ⇒ `outcome_unknown`, thoát chỉ qua RPC settle/reconcile CP06 (không gọi lại LLM mù, 0 lời gọi model thêm theo mock); `dead_letters` XOR (delivery|generation) bằng CHECK + FK composite tới bảng tương ứng; thứ tự retention: attempts/DLQ không bị dọn trước delivery tham chiếu (RESTRICT), tombstone giữ lâu hơn tất cả.
+- N-12 Zombie: worker bị tạm dừng qua lease hết rồi gửi muộn (mock) ⇒ `late_report` thành công ⇒ `reconciled_sent`, 0 re-send; chuỗi requeue-rồi-late-success: job đã `queued/leased` được chuyển `reconciled_sent`, worker mới nhận `stale_lease`, mock đếm đúng 1 lần gửi nếu worker mới chưa phát; thất bại muộn không mở đường requeue.
+- N-13 Ranh giới identity/grant: principal worker giao không gọi được RPC sinh và ngược lại; worker tin (`can_run_news`) không gọi được `pq_*`; không principal nào gọi được cả hai; `select lease_token/fence/worker_id` bởi `authenticated` bị từ chối (column grant); `pq_leases`, `pq_delivery_workers`, `pq_dedup_tombstones` không grant; không service-role trong thân RPC.
+- N-14 Khoá ngoại: xoá/đổi `cv_variant_revisions` còn attempt/delivery tham chiếu ⇒ bị `RESTRICT`; `pq_delivery_attempts`/`pq_dead_letters` không chèn được với `(workspace_id, hub_id)` lệch delivery; supersede giữ revision cũ trên attempt cũ.
+- N-15 Dedup qua retention: dọn terminal rồi `pq_enqueue_delivery` cùng khoá logic ⇒ `already_sent` (tombstone), 0 job mới; repost (epoch mới) mới tạo được.
+- N-16 Cancel vs begin_send (đủ hai thứ tự): đúng một thắng; `cancel` thắng ⇒ 0 cuộc gọi; `begin_send` thắng ⇒ `cancel` trả `too_late`.
 - N-11 Boundary tĩnh: `pq_*`/worker CP07 không import `src/lib/variants/**` ngoài RPC đã đặc tả; FN12 (`worker.ts`, `delivery-worker.ts`, `dispatch.ts`, `auto-delivery.ts`) không bị sửa và không tham chiếu `pq_*`; không import SDK model/search/publisher mới; `package.json` không đổi.
 
 **Đồng thời (C)** (DB disposable, N phiên song song, lặp ≥ 200 vòng/ca)
@@ -229,6 +276,10 @@ Không mạng, không model, không publisher thật, không Production. Ghi mô
 - C-4 Enqueue song song cùng variant / cùng khoá logic ⇒ đúng 1 dòng.
 - C-5 `pq_expire_leases` vs `finish` ngay mép lease: kết quả xác định (finish thắng ⇒ sent; expire thắng ⇒ `outcome_unknown` rồi `late_report`), không mất/ghi đè.
 - C-6 Token bucket dưới tải song song ⇒ không vượt capacity (đếm bằng mock).
+- C-3b `activate_variant_revision` (CP06) đua với `begin_send`/`claim`: không gửi revision cũ; lệch ⇒ `held(h1_stale)`.
+- C-8 Thứ tự khoá: `set_pq_hub_enabled`, claim, begin_send, supersede, cancel chạy đồng thời ≥ 200 vòng ⇒ 0 deadlock (thứ tự N-H1).
+- C-10 Dọn retention (ghi tombstone + xoá) đua `pq_enqueue_delivery` cùng khoá logic ⇒ luôn đúng 1 trong {`already_sent`, dòng cũ}; không bao giờ tạo dòng `held` mới cho khoá đã gửi.
+- C-9 Trần in-flight (per-channel 1/HUB 2/platform 4) dưới 16 worker ⇒ không bao giờ vượt (đo bằng mock + truy vấn).
 - C-7 Kill worker (pg_terminate_backend) ở mỗi bước (`leased`, sau `begin_send`, trước `finish`) ⇒ trạng thái nhất quán, `outcome_unknown` đúng ca.
 
 **Rollback (R)**
@@ -246,7 +297,7 @@ Mỗi AC phải có test tự động nêu tên trong `CP07_ACCEPTANCE.md` khi i
 
 ## 10. Cổng kích hoạt chưa giải quyết (#118 — chỉ ghi nhận, không triển khai)
 Từ `CP06_ACCEPTANCE.md`: **D-8** (budget + selection_cap), **D-13** (engine runtime identity), chính sách reuse-rights theo nguồn, Humanizer token bound (chưa kiểm), đánh giá người (≥20 mẫu), TLS peer test, PG test cho partial call-cap. CP06 **giữ Off**.
-Bổ sung do CP07 (cũng là cổng, **[U]**): giới hạn rate chính thức từng nền tảng; khả năng tra cứu/idempotency để đối soát tự động; hosting/runtime thật của worker (cron/Vercel có giới hạn thời gian — chưa đo); định danh worker giao (D-3); số đo benchmark trên hạ tầng thật (CP10); CP08 hook thật. Không cổng nào được coi là đã đạt.
+Bổ sung do CP07 (cũng là cổng, **[U]**): giới hạn rate chính thức từng nền tảng; khả năng tra cứu/idempotency để đối soát tự động; hosting/runtime thật của worker (cron/Vercel có giới hạn thời gian — chưa đo); provisioning thật principal worker giao/sinh + đường đọc credential riêng của worker giao (D-3 đã chốt thiết kế, chưa cấp phát); số đo benchmark trên hạ tầng thật (CP10); CP08 hook thật. Không cổng nào được coi là đã đạt.
 
 ## 11. Sổ đăng ký quyết định & rủi ro
 
@@ -254,9 +305,9 @@ Bổ sung do CP07 (cũng là cổng, **[U]**): giới hạn rate chính thức t
 |---|---|---|---|---|
 | D-1 | Queue CP07 = bảng `pq_*` mới | song song FN12 | mở rộng `publish_deliveries` | tránh phá `unique(request_id)`/FK FN12; additive |
 | D-2 | Khoá dedup không chứa revision | `(ws,hub,story,channel,epoch)` | khoá theo variant_revision | revision mới không tạo lần gửi 2 (AC10) |
-| D-3 | Định danh worker giao | hàm riêng (đề xuất) | mở rộng `can_run_news` | **mở — chờ Owner** |
+| D-3 | Định danh worker giao | `can_run_delivery_worker` + registry private riêng + principal auth riêng (khác worker tin và worker sinh); least-privilege; không service-role; không provision credential thật | mở rộng `can_run_news` / dùng chung user | **ĐÓNG — Owner duyệt (PR #120)** |
 | D-4 | `leased` vs `sending` tách bằng commit riêng | có | một trạng thái `claimed` | lease hết có nghĩa an toàn/không an toàn rõ ràng |
-| D-5 | Hết lease `sending` | `outcome_unknown` | `failed` (FN12) / retry | không blind resend |
+| D-5 | Hết lease `sending` | `outcome_unknown`, giữ; requeue chỉ theo N-ZB(c) | `failed` (FN12) / retry theo timeout | thời gian cục bộ không chứng minh chưa gửi, không fence zombie |
 | D-6 | Reconcile mặc định thủ công | có | tự động | tra cứu nền tảng [U] |
 | D-7 | Approval/quota/stop/send authorization | CP08 qua hook, stub DENY | CP07 tự quyết | CP07 không gửi được tới CP08 |
 | D-8' | CP07 Off riêng, độc lập CP06 | có | dùng chung `cp06_hub_settings` | CP06 Off không kẹt job `qc_pass` |
