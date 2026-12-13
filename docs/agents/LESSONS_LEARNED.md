@@ -11,3 +11,7 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 
 ## L-02 — CP06 PG tests must not silently skip
 - Verified: CI sets `CP06_REQUIRE_PG=1` with `postgres:17`. Source: `.github/workflows/ci.yml`. Status: closed (documented in RUNBOOK).
+
+## L-03 — local PG18 vs CI PG17 differences (verified)
+- PL/pgSQL: a `CASE ... WHEN ... THEN` inside `IF <expr> THEN` ends the expression at the first `THEN` (syntax error at end of input); compute it into a variable first (hit in `pq_config_guard`).
+- `ON DELETE RESTRICT` violation is SQLSTATE 23503 on PG17 (CI) but 23001 on PG18: `tests/db/20_content_management.sql` fails locally on PG18 even on `main`. CP07 delete-restrict assertions accept both. Status: documented; CI PG17 is authoritative.

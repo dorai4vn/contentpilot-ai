@@ -57,6 +57,7 @@ done
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "${base%%_*}" < "$FIRST_CP04" ]] && continue
+  [[ "${base%%_*}" < "20261213090000" ]] || continue # CP07 migrations are covered by cp07_rollback.sh
   [[ "${base%%_*}" > "$LAST_CP04" ]] && { printf '%s\n' "${CP041_MIGRATIONS[@]}" "${CP05_MIGRATIONS[@]}" "${CP06_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is covered by neither the CP04, CP04.1, CP05 nor CP06 rollback test" >&2; exit 1; }; continue; }
   printf '%s\n' "${CP04_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is not covered by the CP04 rollback test" >&2; exit 1; }
 done

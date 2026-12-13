@@ -3,30 +3,25 @@
 Read first. Keep only the current state. Self-referential SHA is deliberately not recorded: use `git log -1` on the branch.
 
 ## Current milestone
-CP07 Publishing Queue & Delivery Workers — **design only** (draft PR #120, issue #119). No code/migration/workflow.
-CP06 stays **OFF** (#118). No merge, deploy or activation without owner GO.
+CP07 Publishing Queue & Delivery Workers — **implementation, one branch / one draft PR** (issue #123; design PR #120 merged; hotfix #122 merged).
+Baseline `main` b14675cda81eebd8b55ace944570fdeb7307d379 (CI 49112879224 2/2 PASS per owner). CP06 and CP07 stay **OFF**; no merge/deploy/activation.
+Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pending exact-head CI + coordinator QC**; (2) claim/lease/fence/expire/finish + concurrency; (3) rate/retry/jitter/DLQ/reconcile; (4) mock benchmark + `CP07_ACCEPTANCE.md`.
 
-## Prior code reference (CP06, #117)
-- Merged: PR #117, branch `claude/issue-116-20261210-1741`, merge commit `30d1b718ce75da8cdae019d1d4c569e4340234fd` on `main`.
-- Verified CI on main: https://github.com/dorai4vn/contentpilot-ai/actions/runs/49082205081 (success).
-- Design PR branch `claude/issue-119-20261213-0744`; final-QC input head `eed3aaaffabe4bbbe3366051faa2947672bc4bc1` (CI 49084662984, both jobs PASS per owner).
+## Phase 1 delivered (migration `20261213090000_cp07_queue_schema.sql`, down `supabase/rollback/..._down.sql`)
+- Tables: private `pq_hub_settings` (absent = Off), `pq_audit_log` (append-only), `pq_config` (+ `pq_config_cap` hard caps), `pq_delivery_workers`/`pq_generation_workers` (D-3, disjoint from each other and from `sports_news_workers`), `pq_rate_buckets`, `pq_fair_state`, `pq_dedup_tombstones` (immutable), `pq_leases`, `pq_attempt_fences`; public (RLS select for HUB viewers, no API write) `pq_generation_jobs`, `pq_deliveries` (column-level select, no `idempotency_key`), `pq_delivery_attempts`, `pq_dead_letters`.
+- Real keys used: FK to `cv_variants_owner_key` (variant↔story↔channel), `cv_variant_revisions_scope_key`, `content_profile_snapshots_hub_channel_platform_key`, `cv_image_derivatives_scope_key`, `cv_generation_batches_scope_key` — all `on delete restrict`. The design's [U] about the variant↔story↔channel FK is resolved (owner key exists).
+- Guards: delivery/job state-edge triggers (design §2.1/§1.2; held-only start; no edge out of `sent`/`reconciled_sent`/`cancelled`; generation `outcome_unknown` never back to `queued`), fence monotonic, attempts frozen once settled, idempotency key = sha256(ws|hub|story|channel|epoch).
+- RPC surface (only): `public.set_pq_hub_enabled` (Owner, audited). Private: `pq_assert_enabled` (CP701), `can_run_delivery_worker`/`can_run_generation_worker`, `pq_send_authorization`/`pq_release_authorization` (DENY stubs `deny:cp08_not_installed`). No API role can execute any other pq function. No entrypoint, worker, cron, network, credential, service-role.
+- Not in phase 1 (by design): claim/begin_send/finish/expire/heartbeat/enqueue/supersede/reconcile/cancel/requeue RPCs, `pq_release`, config setter, retention cleanup.
+- Tests: `tests/db/99u_cp07_queue_schema.sql` (real CP06 pipeline fixture, A–I groups), `tests/db/rollback/cp07_rollback.sh` (catalog fingerprint equality, apply/down/apply, data identical, CP06 core down refused while CP07 exists). `cp04/05/06_rollback.sh` coverage loops now ignore migrations >= `20261213090000` (covered by cp07 script; nothing else weakened).
 
-## Done
-- CP07 design doc + A1 CR13 correction; agent memory files + CLAUDE.md pointer/plugin routine.
-- Final consolidated design pass: D-3 **closed** (owner-approved: dedicated delivery identity, private registry, distinct principal, least-privilege, no service-role, no credential provisioning). §3.3 findings are now normative (N-H1 lock order for all RPCs, N-ID, N-LS private `pq_leases`, N-ZB, N-RL, N-TB tombstone+lock), §2.1 full transition table, §3.0 per-RPC principal table, composite FKs (attempts/DLQ/supersede), ACs N-12..N-18, C-3b/C-8/C-9/C-10.
-- Key rule (N-ZB): local timeout/lease expiry never proves non-delivery nor fences a paused zombie; `outcome_unknown` stays held; requeue only with positive conclusive evidence + no outstanding sender (or verified provider idempotency/fencing, currently [U]=absent), else `needs_manual`. CP08 must not add timeout auto-retry.
+## Local verification (PG 18 only; CI PG17 is authoritative)
+- Local PG18: legacy `20_content_management.sql` fails on **main too** (RESTRICT reports SQLSTATE 23001 on PG18, 23503 on PG17), so the full suite cannot be run locally; `99h0` + `99u` ran green (130 `ok -` lines) and all four rollback scripts (cp04/05/06/07) passed. Full PG17 `CP06_REQUIRE_PG=1` proof = PR CI on the exact head.
+- `npm run check` not applicable to phase 1 (no TS/app change); PR CI runs it.
 
-- Consistency pass (input head `64c128a`, CI 49086002577 2/2 PASS per owner): N-H1 claim = unlocked candidate read → settings → variants → buckets → deliveries `SKIP LOCKED` last (tokens only for locked rows); classifier: TLS/reset ⇒ `unknown`, only connect-fail retries, 429 retries only if `provider_429_rejects` (default off, [U]); N-ZB(c) = `E AND (S OR F)`, manager assertion is not E; sent tombstone never deleted for same-epoch resend (repost = new epoch, audit kept). CLAUDE.md/RUNBOOK integration-discipline rule added.
-
-## Plugin evidence (this checkpoint)
-- Consistency pass: docs-only edits by ponytail (minimal). egm/context-mode not re-run this pass (no new design surface; contradictions were owner-supplied and fixed in place). A Bash-run edit script was denied by the auto-mode classifier; edits done via Edit tool instead.
-- egm: `egm:egm-design` real run on final doc: 0 blocker, 6 major, 2 minor → all applied (lock-order contradiction, tombstone race, variant↔story↔channel binding, per-RPC principal, `late_report` needs lease_token hash, pre-live classifier limited to 429/connect-fail; plus dead/needs_manual edge, XOR DLQ, generation-job AC).
-- ponytail: docs-only, minimal edits. context-mode: doc read via offset/limit. humanizer/unslop: not used (no prose-polish/UI task).
-
-## Remaining / open
-- CP06.1 hotfix (issue #121, test+docs only, draft PR): `cp06_result.sh` 2b matcher made exact + both race orderings forced + negative control (LESSONS L-01). QC round 2 hardened `ordered()` harness (bounded waits, exact selection-lock checks, EXIT-trap cleanup; see L-01). Needs exact-head independent QC + green CI; owner authorizes coordinator merge; then verify CI on actual main SHA and resume CP07 from green main. Plugins: ponytail (minimal change), context-mode (filtered output). egm/unslop/humanizer not used (test/docs only).
-- Design verdict: no known design blocker remains. Unverified [U] gates remain for activation (provider rate limits, idempotency/lookup, worker runtime, principal provisioning, delivery-worker credential-read RPC, `cv_variants` unique for variant↔story↔channel FK).
-- Needs independent coordinator QC, then owner GO for implement step (1).
+## Plugin evidence
+- ponytail: smallest additive schema; reused CP06 patterns (hub switch, audit, refuse_change, RLS loop). context-mode: design doc/test output read via `ctx_execute` with intent. egm/unslop/humanizer: not used (no new design surface/UI/prose); independent exact-head QC is the coordinator's.
 
 ## Next action and permissions
-- Allowed in design PR: docs only. Forbidden: merge, auto-merge, push to main, Production, workflow/security/Vercel/Supabase changes, live RSS, social posts.
+- Coordinator: exact-head QC + CI on the draft PR, then continue phase 2 on the **same branch/PR** (lock order N-H1 for every write RPC; class N gate via `pq_assert_enabled`; tests C-1..C-10, N-5, N-16).
+- Forbidden without separate owner GO: merge/auto-merge, push to main, Production migration/deploy/activation, workflow/security/Vercel/Supabase changes, live RSS/social posts, real credentials/principals, service-role, CP08 scope.

@@ -11,6 +11,8 @@
 - CP06 PG suites cover 4 adapters, rollback scripts in `supabase/rollback/`,
   and the no-duplicate-dispatch guarantee. Fixtures use **fixed IDs**; do not randomise them.
 
+- Local PG18 only (no PG17 binaries): run a filtered copy of `scripts/test-db.sh` (tests loop limited to `99h0*` + the suite under test; rollback scripts unchanged). See LESSONS L-03 for the PG18 `20_content_management` difference.
+
 ## CI triage
 1. `gh run list` / Actions are **repository-wide, including `main`** — compare the same job on main before blaming the branch.
 2. Filter big logs, never dump them: `gh run view <run> --job <id> --log | grep -n "ASSERTION FAILED\|not ok\|FAIL"` then read ±30 lines.
