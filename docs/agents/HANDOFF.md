@@ -36,6 +36,7 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 ## Plugin evidence
 - ponytail: smallest additive schema; reused CP06 patterns (hub switch, audit, refuse_change, RLS loop). context-mode: design doc/test output read via `ctx_execute` with intent. egm/unslop/humanizer: not used (no new design surface/UI/prose); independent exact-head QC is the coordinator's.
 
+- 99v M2 fix (CI 49148825209): batch fixture now scoped to :ws/:hub/:sel (chunk 0, settled by CP06 record_generation_result) with count/status asserts; M2b/M2c test unknown and foreign-scope CP404. Not run locally (no PG server in this session); exact-head CI pending. Channel-cap race and harness cleanup: not done in this commit.
 ## Next action and permissions
 - Coordinator: exact-head QC + CI on the draft PR, then continue phase 2 on the **same branch/PR** (lock order N-H1 for every write RPC; class N gate via `pq_assert_enabled`; tests C-1..C-10, N-5, N-16).
 - Forbidden without separate owner GO: merge/auto-merge, push to main, Production migration/deploy/activation, workflow/security/Vercel/Supabase changes, live RSS/social posts, real credentials/principals, service-role, CP08 scope.

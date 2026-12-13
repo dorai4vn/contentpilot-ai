@@ -494,7 +494,12 @@ reset role;
 create function pg_temp.jst(j uuid) returns text language sql security definer as $$ select state from public.pq_generation_jobs where id = j $$;
 create function pg_temp.jat(j uuid) returns integer language sql security definer as $$ select attempt_count from public.pq_generation_jobs where id = j $$;
 create function pg_temp.jdl(j uuid) returns bigint language sql security definer as $$ select count(*) from public.pq_dead_letters where generation_job_id = j $$;
-select id as bset from public.cv_generation_batches order by created_at limit 1 \gset
+-- scoped to this fixture's :ws/:hub/:sel (never a global "oldest" row: the full suite holds other fixtures' batches); CP06's record_generation_result settled chunk 0 in 99u
+select pg_temp.check_mode((select count(*) = 1 from public.cv_generation_batches where workspace_id = :'ws' and hub_id = :'hub' and selection_id = :'sel' and chunk = 0), 'M0a exactly one chunk-0 batch in this fixture scope');
+select id as bset from public.cv_generation_batches where workspace_id = :'ws' and hub_id = :'hub' and selection_id = :'sel' and chunk = 0 \gset
+select pg_temp.check_mode((select count(*) = 1 and bool_and(status = 'settled') from public.cv_batch_state where (workspace_id, hub_id, batch_id) = (:'ws', :'hub', :'bset')), 'M0b the scoped batch is settled in cv_batch_state');
+-- a batch of another workspace/hub (if the full suite has one) for the foreign-scope check
+select id as fbatch from public.cv_generation_batches where workspace_id <> :'ws' order by id limit 1 \gset
 create function pg_temp.nb(c integer) returns uuid language plpgsql as $$
 declare v uuid;
 begin
@@ -511,6 +516,10 @@ select pg_temp.denied(format('select public.pq_enqueue_generation(%L,%L,%L)', :'
 select pg_temp.as_user(:'gw');
 select pg_temp.denied(format('select public.pq_enqueue_delivery(%L,%L,%L,1)', :'ws', :'hub', :'var2'), '42501', 'M1b the generation worker cannot enqueue deliveries');
 select pg_temp.denied(format('select public.pq_enqueue_generation(%L,%L,%L)', :'ws', :'hub', :'bset'), 'CP711', 'M2 a batch CP06 already settled cannot be scheduled');
+select pg_temp.denied(format('select public.pq_enqueue_generation(%L,%L,%L)', :'ws', :'hub', gen_random_uuid()), 'CP404', 'M2b an unknown batch id in scope: not found');
+\if :{?fbatch}
+select pg_temp.denied(format('select public.pq_enqueue_generation(%L,%L,%L)', :'ws', :'hub', :'fbatch'), 'CP404', 'M2c a batch of another workspace is invisible: not found (scoped lookup)');
+\endif
 select (public.pq_enqueue_generation(:'ws', :'hub', :'gb1') ->> 'result') as e1, (public.pq_enqueue_generation(:'ws', :'hub', :'gb1') ->> 'result') as e2 \gset
 select pg_temp.check_mode(:'e1' = 'created' and :'e2' = 'existing', 'M3 enqueue is idempotent per batch');
 select public.pq_enqueue_generation(:'ws', :'hub', :'gb2'), public.pq_enqueue_generation(:'ws', :'hub', :'gb3');
