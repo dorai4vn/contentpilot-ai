@@ -98,3 +98,17 @@ describe("request lifecycle (injected request double; not a live TLS peer)", () 
     expect(spy).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 });
+
+describe("TLS verification is never relaxed (offline, injected request)", () => {
+  it("passes the URL (hostname => SNI + cert check) and no rejectUnauthorized/checkServerIdentity/ca override", async () => {
+    const seen: { url?: URL; opts?: Record<string, unknown> } = {};
+    const request = vi.fn((u: URL, o: Record<string, unknown>, cb: (r: unknown) => void) => {
+      seen.url = u; seen.opts = o;
+      queueMicrotask(() => cb({ statusCode: 302, headers: {}, resume() {}, destroy() {}, on() {}, pipe() {} }));
+      return { on() {}, end() {}, destroy() {} };
+    });
+    await createPinnedFetch({ request: request as never })("https://img.example.test/a.jpg");
+    expect(seen.url?.hostname).toBe("img.example.test");
+    for (const k of ["rejectUnauthorized", "checkServerIdentity", "ca", "servername", "secureContext", "minVersion"]) expect(seen.opts).not.toHaveProperty(k);
+  });
+});
