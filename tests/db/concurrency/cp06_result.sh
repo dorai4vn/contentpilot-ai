@@ -128,28 +128,55 @@ grep -q "deadlock\|lock timeout" /tmp/c69_d0.out /tmp/c69_d1.out && fail "no dea
 echo "ok - result vs round: no deadlock, settlement intact"
 
 # Forced ordering: a helper session holds the selection lock; the FIRST session queues on it, then the SECOND (PG lock queues are FIFO); then release.
+# Harness safety: private temp dir + unique application_name per run (never matches another run), exact selection-lock key in pg_locks
+# (classid/objid of hashtextextended('cv_selection:<sel>',0), objsubid 1) instead of any advisory lock, every wait bounded (holder 60s, polls 15s),
+# and an EXIT trap that always releases the holder, terminates only this run's sessions, reaps children and proves none are left.
+ORD_PFX="c69_$$_$(date +%s)"; ORD_DIR=""
+KEYQ="select ((k>>32)&4294967295)::bigint::oid as c, (k&4294967295)::bigint::oid as o from (select hashtextextended('cv_selection:$SEL',0) as k) s"
+lk() { PGOPTIONS='-c statement_timeout=5000' PGCONNECT_TIMEOUT=5 q <<<"$1"; }
+sel_locks() { lk "select count(*) from pg_locks l, ($KEYQ) k where l.locktype='advisory' and l.objsubid=1 and l.classid=k.c and l.objid=k.o and l.granted=$1 ${2:-}"; }
+ord_sessions() { lk "select count(*) from pg_stat_activity where application_name like '$ORD_PFX%' and pid<>pg_backend_pid()"; }
+ord_cleanup() {
+  local rc=$? n=1 i
+  [ -n "$ORD_DIR" ] || return 0
+  touch "$ORD_DIR/release" 2>/dev/null || true
+  lk "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name like '$ORD_PFX%' and pid<>pg_backend_pid()" >/dev/null 2>&1 || true
+  wait 2>/dev/null || true
+  for i in $(seq 50); do n=$(ord_sessions 2>/dev/null || echo "?"); [ "$n" = 0 ] && break; sleep 0.1; done
+  rm -rf "$ORD_DIR"; ORD_DIR=""
+  if [ "$n" != 0 ]; then echo "ASSERTION FAILED: harness cleanup left $n lingering session(s) named $ORD_PFX*" >&2; exit 1; fi
+  return "$rc"
+}
+trap ord_cleanup EXIT
 # $1 = round|result goes first, $2 = batch index of the settlement, $3 = expected round error line, $4 = tag
 ordered() {
-  local first=$1 b=$2 want=$3 tag=$4 hh i n
-  hh=$(hset); rm -f /tmp/c69_release /tmp/c69_o*
-  (set +e; q >/tmp/c69_oh.out 2>&1 <<SQL; echo $? >/tmp/c69_oh.rc) &
+  local first=$1 b=$2 want=$3 tag=$4 hh i n D
+  hh=$(hset); D=$(mktemp -d /tmp/c69_ord.XXXXXX); ORD_DIR=$D
+  local HP="${ORD_PFX}_${tag}_holder"
+  (set +e; PGAPPNAME=$HP q >"$D/oh.out" 2>&1 <<SQL; echo $? >"$D/oh.rc") &
 select pg_advisory_lock(hashtextextended('cv_selection:$SEL',0));
-\\! while [ ! -e /tmp/c69_release ]; do sleep 0.1; done
+\\! n=0; while [ ! -e "$D/release" ] && [ \$n -lt 600 ]; do sleep 0.1; n=\$((n+1)); done; [ -e "$D/release" ]
 SQL
-  waiting() { for i in $(seq 150); do n=$(q <<<"select count(*) from pg_locks where locktype='advisory' and not granted"); [ "$n" = "$1" ] && return 0; sleep 0.1; done; fail "$tag: expected $1 queued lock waiters, saw $n"; }
-  for i in $(seq 150); do [ "$(q <<<"select count(*) from pg_locks where locktype='advisory' and granted")" -ge 1 ] && break; sleep 0.1; done
-  start_round() { (set +e; round_sql 1 "$hh" | q >/tmp/c69_or.out 2>&1; echo $? >/tmp/c69_or.rc) & }
-  start_result() { (set +e; q <<<"$(rec "$b" "$tag")" >/tmp/c69_os.out 2>&1; echo $? >/tmp/c69_os.rc) & }
+  # holder readiness: exactly one granted exact-selection lock held by THIS run's holder session, else fail (no fall-through)
+  n=0; for i in $(seq 150); do n=$(sel_locks true "and l.pid in (select pid from pg_stat_activity where application_name='$HP')"); [ "$n" = 1 ] && break; sleep 0.1; done
+  [ "$n" = 1 ] || fail "$tag: holder never took the exact selection lock (saw $n)"
+  waiting() { local w; for i in $(seq 150); do w=$(sel_locks false); [ "$w" = "$1" ] && return 0; sleep 0.1; done; fail "$tag: expected $1 exact-selection lock waiters, saw $w"; }
+  start_round() { (set +e; round_sql 1 "$hh" | PGAPPNAME="${ORD_PFX}_${tag}_round" q >"$D/or.out" 2>&1; echo $? >"$D/or.rc") & }
+  start_result() { (set +e; PGAPPNAME="${ORD_PFX}_${tag}_result" q <<<"$(rec "$b" "$tag")" >"$D/os.out" 2>&1; echo $? >"$D/os.rc") & }
+  [ -z "${C69_FORCE_FAIL:-}" ] || fail "$tag: forced harness failure (cleanup negative test)"
   if [ "$first" = round ]; then start_round; waiting 1; start_result; waiting 2; else start_result; waiting 1; start_round; waiting 2; fi
-  touch /tmp/c69_release
+  touch "$D/release"
   wait
-  [ "$(cat /tmp/c69_os.rc)" = 0 ] || fail "$tag: settlement aborted: $(cat /tmp/c69_os.out)"
-  [ "$(cat /tmp/c69_or.rc)" != 0 ] || fail "$tag: round was expected to refuse"
-  grep -qx "$want" /tmp/c69_or.out || fail "$tag: expected '$want', got: $(cat /tmp/c69_or.out)"
-  round_refusal /tmp/c69_or.out || fail "$tag: matcher must accept the exact refusal"
-  grep -q "deadlock\|lock timeout" /tmp/c69_or.out /tmp/c69_os.out && fail "$tag: no deadlock/lock timeout expected"
+  [ "$(cat "$D/oh.rc")" = 0 ] || fail "$tag: lock holder helper failed (rc $(cat "$D/oh.rc")): $(cat "$D/oh.out")"
+  [ "$(cat "$D/os.rc")" = 0 ] || fail "$tag: settlement aborted: $(cat "$D/os.out")"
+  [ "$(cat "$D/or.rc")" != 0 ] || fail "$tag: round was expected to refuse"
+  grep -qx "$want" "$D/or.out" || fail "$tag: expected '$want', got: $(cat "$D/or.out")"
+  round_refusal "$D/or.out" || fail "$tag: matcher must accept the exact refusal"
+  grep -q "deadlock\|lock timeout" "$D/or.out" "$D/os.out" && fail "$tag: no deadlock/lock timeout expected"
   [ "$(revs "$b")" = 1 ] || fail "$tag: the settlement must persist exactly one revision"
   [ "$(rounds)" = 0 ] || fail "$tag: a refused round must write nothing"
+  [ "$(ord_sessions)" = 0 ] || fail "$tag: harness sessions still alive after the ordering"
+  rm -rf "$D"; ORD_DIR=""
 }
 echo "-- 2c. forced order: round takes the selection lock FIRST (batch still outstanding => CP620 selection_not_ready)"
 ordered round 4 'ERROR:  CP620: selection_not_ready' ord-round-first

@@ -24,7 +24,7 @@ CP06 stays **OFF** (#118). No merge, deploy or activation without owner GO.
 - ponytail: docs-only, minimal edits. context-mode: doc read via offset/limit. humanizer/unslop: not used (no prose-polish/UI task).
 
 ## Remaining / open
-- CP06.1 hotfix (issue #121, test+docs only, draft PR): `cp06_result.sh` 2b matcher made exact + both race orderings forced + negative control (LESSONS L-01). Needs exact-head independent QC + green CI; owner authorizes coordinator merge; then verify CI on actual main SHA and resume CP07 from green main. Plugins: ponytail (minimal change), context-mode (filtered output). egm/unslop/humanizer not used (test/docs only).
+- CP06.1 hotfix (issue #121, test+docs only, draft PR): `cp06_result.sh` 2b matcher made exact + both race orderings forced + negative control (LESSONS L-01). QC round 2 hardened `ordered()` harness (bounded waits, exact selection-lock checks, EXIT-trap cleanup; see L-01). Needs exact-head independent QC + green CI; owner authorizes coordinator merge; then verify CI on actual main SHA and resume CP07 from green main. Plugins: ponytail (minimal change), context-mode (filtered output). egm/unslop/humanizer not used (test/docs only).
 - Design verdict: no known design blocker remains. Unverified [U] gates remain for activation (provider rate limits, idempotency/lookup, worker runtime, principal provisioning, delivery-worker credential-read RPC, `cv_variants` unique for variant↔story↔channel FK).
 - Needs independent coordinator QC, then owner GO for implement step (1).
 
