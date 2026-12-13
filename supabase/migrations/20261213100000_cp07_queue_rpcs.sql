@@ -139,7 +139,13 @@ begin
     -- fair order: aged (>10 min) first, then round-robin over (HUB, channel) by rank, then the least recently served HUB, then oldest. The 500 oldest due rows bound the cost.
     (select d1.id, 0 g, row_number() over (order by (d1.next_attempt_at < clock_timestamp() - interval '10 minutes') desc, d1.rn, f.last_served_at nulls first, d1.next_attempt_at, d1.id) ord from (select d0.id, d0.hub_id, d0.next_attempt_at, row_number() over (partition by d0.hub_id, d0.channel_id order by d0.next_attempt_at, d0.id) rn
         from (select x.id, x.hub_id, x.channel_id, x.next_attempt_at from public.pq_deliveries x join contentpilot_private.pq_hub_settings s on (s.workspace_id, s.hub_id) = (x.workspace_id, x.hub_id) and s.enabled
-          where x.workspace_id = p_workspace_id and x.state = 'queued' and x.next_attempt_at <= clock_timestamp() and x.attempt_count < x.max_attempts order by x.next_attempt_at, x.id limit 500) d0) d1
+          where x.workspace_id = p_workspace_id and x.state = 'queued' and x.next_attempt_at <= clock_timestamp() and x.attempt_count < x.max_attempts
+            -- starvation guard: rows that cannot be leased right now (in-flight ceiling reached, rate bucket missing) must not occupy the bounded shortlist
+            and (select count(*) from public.pq_deliveries y where y.channel_id = x.channel_id and y.state in ('leased', 'sending')) < contentpilot_private.pq_cfg(p_workspace_id, 'inflight_channel', 1)
+            and (select count(*) from public.pq_deliveries y where (y.workspace_id, y.hub_id) = (x.workspace_id, x.hub_id) and y.state in ('leased', 'sending')) < contentpilot_private.pq_cfg(p_workspace_id, 'inflight_hub', 2)
+            and (select count(*) from public.pq_deliveries y where (y.workspace_id, y.platform) = (x.workspace_id, x.platform) and y.state in ('leased', 'sending')) < contentpilot_private.pq_cfg(p_workspace_id, 'inflight_platform', 4)
+            and (select count(*) from contentpilot_private.pq_rate_buckets b where b.workspace_id = x.workspace_id and ((b.scope_kind in ('channel', 'bot') and b.scope_key = x.channel_id::text) or (b.scope_kind = 'platform' and b.scope_key = x.platform))) = 3
+            order by x.next_attempt_at, x.id limit 500) d0) d1
       left join contentpilot_private.pq_fair_state f on (f.workspace_id, f.hub_id) = (p_workspace_id, d1.hub_id)
       order by (d1.next_attempt_at < clock_timestamp() - interval '10 minutes') desc, d1.rn, f.last_served_at nulls first, d1.next_attempt_at, d1.id limit v_limit * 3)
     union all
@@ -542,6 +548,9 @@ begin
     raise exception 'Invalid request' using errcode = '22023';
   end if;
   if p_action = 'requeue' and not public.has_workspace_role(v_ws, array['owner']::public.workspace_role[]) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  -- requeue re-enters the claimable set: serialise with enqueue/claim/requeue_dead on the workspace lock FIRST (same N-H1 order). outcome_unknown/needs_manual -> queued stays inside the
+  -- counted pending set (held..needs_manual), so the 200/2000 caps cannot be exceeded by this transition.
+  if p_action = 'requeue' then perform pg_advisory_xact_lock(hashtextextended('pq_claim:' || v_ws::text, 0)); end if;
   perform 1 from contentpilot_private.pq_hub_settings s where (s.workspace_id, s.hub_id) = (v_ws, v_hub) for share;
   perform 1 from public.cv_variants x where x.id = v_var for share;
   select * into d from public.pq_deliveries x where x.id = p_delivery_id for update;

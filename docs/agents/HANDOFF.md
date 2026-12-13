@@ -75,3 +75,24 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 - Tests: 99w A5-A5d, C13-C17; concurrency 5c (5 sessions, both start orders, sweep/retention/claim/expire/enqueue, no deadlock, one sweep, one tombstone).
 - Local evidence (PG18; `20_content_management` L-03 assertion fails locally as recorded, suite otherwise run with its failure tolerated): 99u/99v/99w PASS, `cp07_queue.sh` PASS (incl. 5c, forced-failure reap), `cp06_rollback.sh` and `cp07_rollback.sh` PASS. PG17 CI on the exact head is authoritative.
 - NOT done (remaining phase 3): real 200-pending channel enqueue race with distinct valid stories/variants; multi-session fairness across hubs/channels and 500-row shortlist starvation tests; bucket-scope review. Phase 4 not started.
+
+## Phase 3f (this chunk; pending exact-head PG17 CI + independent QC)
+- 500-row shortlist starvation fixed in `pq_claim_deliveries`: the bounded shortlist now excludes rows that cannot be leased at all right now (channel/HUB/platform in-flight ceiling reached, any of the 3 rate buckets missing). Hub-Off rows were already excluded. Rows only delayed by a bucket shortage move `next_attempt_at` (no re-selection). Test 99v R7: 520 older due rows of a channel at its ceiling do not starve a younger row of another channel.
+- `pq_reconcile_delivery(requeue)` now takes the workspace advisory lock FIRST (same order as enqueue/claim/requeue_dead). Cap invariant review of every transition into `queued`: `outcome_unknown`/`needs_manual` -> `queued` stays inside the counted pending set (held..needs_manual) so 200/2000 cannot be exceeded; `dead` -> `queued|needs_manual` (`pq_requeue_dead`) re-enters it and enforces `CP712` under the same lock. E AND (S OR F) and exhausted refusal unchanged; E/F stubs still fail-closed; unresolved sender evidence untouched.
+- Real per-channel cap race: `tests/db/99x_cp07_channel_cap_fixture.sql` (+ include `tests/db/lib/cp07_extra_story.sql`) builds HUB C with one channel and 3 distinct valid stories/variants through the real CP06 pipeline; `cp07_queue.sh` 1c inserts 199 valid pending rows (real FKs, no replica mode) and races two distinct-story enqueues behind the workspace lock => exactly 1 created, 1 `CP712`, channel pending = 200.
+- Bucket scope (verified from schema, not from any provider): `channel` and `bot` keys are `social_channels.id` (credentials are 1:1 with the channel; bot id is never a token), `platform` key is the platform string, all per workspace. The numeric rates (channel 2 burst/1 per 3 s, bot 5/5 s, platform 8/4 s) are provisional [U] conservative defaults, unverified against any provider; no live call, activation gate.
+- NOT done: multi-session fairness test with p_limit=1 across several HUBs/channels (fairness is covered single-session by R5/R6/R7); phase 4 not started.
+
+## Phase 4 acceptance checklist (draft for coordinator QC; no acceptance claimed)
+| Design area | Implemented RPC / object | Tests |
+|---|---|---|
+| Off switch, Owner-only, audited | `set_pq_hub_enabled`, `pq_assert_enabled` | 99u A, concurrency 3a/3b |
+| Enqueue + exact back-pressure | `pq_enqueue_delivery` (advisory lock first) | 99v B, conc 1/1c/2 |
+| Claim/lease/fence/expire/heartbeat | `pq_claim_deliveries`, `pq_expire_leases`, `pq_heartbeat` | 99v C-K, R6/R7, conc 4c-4e/5 |
+| begin_send / finish / classifier | `pq_begin_send` (CP08 DENY stub), `pq_finish_delivery` | 99v N, K, conc 4 |
+| Rate buckets, fairness | in claim, `pq_rate_buckets`, `pq_fair_state` | 99v R1-R7, conc 4c/4e |
+| Cancel, generation envelope | `pq_cancel`, `pq_*_generation` | 99v L/M, conc 4b |
+| Reconcile / DLQ / retention | `pq_reconcile_delivery`, `pq_requeue_dead`, `pq_sweep_needs_manual`, `pq_retention_cleanup` | 99v R/S, 99w, conc 5b/5c |
+| Grants / rollback | exact allowlists, `cp04-07_rollback.sh` | 99u B5, 99v A0, 20_content_management |
+- Gaps: CP08 `pq_send_authorization`/provider E,F are DENY/false stubs (no real send possible); mock benchmark + `CP07_ACCEPTANCE.md` (phase 4) not written; multi-session multi-HUB p_limit=1 fairness test; provider rate numbers unverified.
+- Local evidence (PG18, whole suite with `20_content_management` L-03 failure tolerated as recorded; `CP06_REQUIRE_PG=1`): 99u/99v (R7, R7b)/99w/99x pass, `cp07_queue.sh` incl. 1c channel race and forced-failure reap pass, cp04-07 rollback pass, `Database tests passed`. PG17 CI on the exact head is authoritative.

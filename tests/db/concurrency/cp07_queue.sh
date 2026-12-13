@@ -5,6 +5,7 @@
 #  1. enqueue back-pressure is exact: 2 parallel enqueues with room for one => exactly 1 created, 1 queue_full, hub pending = cap (N-H1 + advisory)
 #  2. 4 parallel enqueues of one logical key => exactly 1 row (C-4)
 #  3. Off wins the race against a claim / a begin_send that already passed the cheap check => nothing leased / nothing sent (C-1, C-8)
+#  1c. per-channel cap: 199 pending + two distinct valid stories race => 1 created, 1 CP712, pending = 200
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
 #  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
 #  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
@@ -136,6 +137,36 @@ H_send "commit;"; H_close; wait
 [ "$(cat $TMP/o_e1.out $TMP/o_e2.out | grep -c 'queue_full')" = 1 ] || fail "exactly one queue_full: $(out e1) $(out e2)"
 [ "$(q -c "select count(*) from public.pq_deliveries where hub_id='$HUB' and state in ('held','queued','leased','sending','outcome_unknown','needs_manual')")" = 2000 ] || fail "hub pending must be exactly the cap (2000)"
 echo "ok - exact back-pressure: 1 created + 1 queue_full, hub pending = 2000 (no overshoot)"
+wipe
+
+echo "-- 1c. per-channel back-pressure: channel holds 199 of 200 pending (valid rows), two DISTINCT valid stories race for the last slot"
+HUBC=$(q -c "select id from public.hubs where workspace_id='$WS' and name='C07 Hub C'")
+CHX=$(q -c "select id from public.social_channels where hub_id='$HUBC'")
+mapfile -t XV < <(q -c "select id from public.cv_variants where hub_id='$HUBC' order by id")
+[ -n "$HUBC" ] && [ -n "$CHX" ] && [ "${#XV[@]}" = 3 ] || fail "99x fixture (hub C, 1 channel, 3 stories) not found"
+q <<SQL
+$(as $OWNER)
+select public.set_pq_hub_enabled('$WS','$HUBC',true) \g /dev/null
+SQL
+# 199 pending rows for the FIRST story at repost epochs 1..199: real FKs and triggers (no replica mode); state stays held (counts as pending)
+q <<SQL
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select '$WS','$HUBC', v.story_id, v.channel_id, 'telegram', v.id, g, 1, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version,
+  encode(sha256(convert_to('$WS|$HUBC|'||v.story_id||'|'||v.channel_id||'|'||g,'UTF8')),'hex')
+  from public.cv_variants v join public.cv_variant_revisions r on (r.variant_id, r.revision) = (v.id, 1)
+  join public.cv_variant_asset_bindings b on (b.variant_id, b.revision) = (v.id, 1) join public.social_channels c on c.id = v.channel_id, generate_series(1,199) g
+  where v.id = '${XV[0]}';
+SQL
+[ "$(q -c "select count(*) from public.pq_deliveries where channel_id='$CHX' and state in ('held','queued','leased','sending','outcome_unknown','needs_manual')")" = 199 ] || fail "channel must hold exactly 199 pending"
+H_open; H_send "begin; $ADV"; H_ready
+bg c1 w ${APP}w_c1 "select public.pq_enqueue_delivery('$WS','$HUBC','${XV[1]}',1)::text;"
+bg c2 w ${APP}w_c2 "select public.pq_enqueue_delivery('$WS','$HUBC','${XV[2]}',1)::text;"
+blocked 2
+H_send "commit;"; H_close; wait
+[ "$(cat $TMP/o_c1.out $TMP/o_c2.out | grep -c '"result": "created"')" = 1 ] || fail "exactly one created: $(out c1) $(out c2)"
+[ "$(cat $TMP/o_c1.out $TMP/o_c2.out | grep -c 'CP712')" = 1 ] || fail "exactly one CP712: $(out c1) $(out c2)"
+[ "$(q -c "select count(*) from public.pq_deliveries where channel_id='$CHX' and state in ('held','queued','leased','sending','outcome_unknown','needs_manual')")" = 200 ] || fail "channel pending must be exactly 200"
+echo "ok - channel cap race (199 + 2 distinct stories): 1 created, 1 CP712, channel pending = 200"
 wipe
 
 echo "-- 2. four parallel enqueues of one logical key"

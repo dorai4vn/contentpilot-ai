@@ -810,6 +810,30 @@ select jsonb_array_length(public.pq_claim_deliveries(:'ws', 1)) as r6n \gset
 reset role;
 select pg_temp.check_mode(:'r6n' = 1 and pg_temp.st(:'r6hi') = 'leased' and pg_temp.st(:'r6lo') = 'queued', 'R6 p_limit=1: the aged row wins although its UUID is the greater one (rank, not id order)');
 
+-- R7 shortlist starvation: 520 OLDER due rows of a channel that is at its in-flight ceiling (1) must not fill the 500-row shortlist and starve a younger row of another channel
+reset role;
+set role authenticated; select pg_temp.as_user(:'owner');
+select count(public.pq_cancel(id, 'r7_setup')) from public.pq_deliveries where workspace_id = :'ws' and state in ('queued', 'leased', 'held') \gset
+reset role;
+select pg_temp.as_user(:'dw');
+select pg_temp.nd(190, 1) as r7lease \gset
+select pg_temp.only(:'r7lease');
+set role authenticated; select jsonb_array_length(public.pq_claim_deliveries(:'ws', 1)) as r7n0 \gset
+reset role;
+select pg_temp.check_mode(:'r7n0' = 1 and pg_temp.st(:'r7lease') = 'leased', 'R7 setup: channel 1 holds its one in-flight lease');
+select pg_temp.nd(10000 + g, 1) from generate_series(1, 520) g;
+select pg_temp.nd(199, 2) as r7y \gset
+update public.pq_deliveries set next_attempt_at = now() - interval '2 minutes' where workspace_id = :'ws' and channel_id = :'ch1' and state = 'queued';
+update public.pq_deliveries set next_attempt_at = now() - interval '1 second' where id = :'r7y';
+set role authenticated; select jsonb_array_length(public.pq_claim_deliveries(:'ws', 1)) as r7n1 \gset
+reset role;
+select pg_temp.check_mode(:'r7n1' = 1 and pg_temp.st(:'r7y') = 'leased' and (select count(*) = 520 from public.pq_deliveries where workspace_id = :'ws' and channel_id = :'ch1' and state = 'queued'),
+  'R7b 520 blocked older rows do not starve the younger channel-2 row (500-row shortlist excludes rows at the in-flight ceiling)');
+select pg_temp.bk('channel', :'ch1', 1000, 1000);
+set role authenticated; select pg_temp.as_user(:'owner');
+select count(public.pq_cancel(id, 'r7_cleanup')) from public.pq_deliveries where workspace_id = :'ws' and state in ('queued', 'leased', 'held') \gset
+reset role;
+
 -- J. Wrap-up --------------------------------------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d join contentpilot_private.pq_leases l on l.delivery_id = d.id
   where d.state in ('sent', 'reconciled_sent', 'dead', 'outcome_unknown') and l.lease_token is not null), 'J1 no settled delivery keeps a live lease token');
