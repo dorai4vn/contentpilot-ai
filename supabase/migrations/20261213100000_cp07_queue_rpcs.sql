@@ -1,0 +1,305 @@
+-- CP07 phase 2: delivery queue RPCs (design docs/architecture/CP07_PUBLISHING_QUEUE_AND_DELIVERY_WORKERS.md §2.1, §3, §3.3, §5.1).
+-- enqueue / claim / heartbeat / expire / begin_send / finish. Dedicated delivery-worker principal only (D-3). No network call, no actual send,
+-- no entrypoint, worker, cron, credential. begin_send asks the CP08 hook (DENY stub => nothing can reach `sending` until CP08 installs it).
+-- Lock order (N-H1), every RPC: pq_hub_settings (SHARE) -> cv_variants (SHARE) -> pq_deliveries (UPDATE) -> pq_leases / attempts / fences.
+-- Rate buckets are phase 3 (their slot sits between variants and deliveries); until then the claim serialises per workspace with an advisory
+-- transaction lock taken FIRST (no other RPC takes it), which keeps the in-flight ceilings exact under concurrency.
+-- Class N (feature_disabled when Off): enqueue, claim, begin_send. Class S (always run): finish, heartbeat, expire.
+-- SQLSTATEs: CP701 feature_disabled, CP703 bad transition (phase 1), CP710 stale_lease, CP711 not eligible (message = reason code),
+--   CP712 queue_full, CP714 send_denied (CP08 hook), CP715 no_handoff (no valid image), 42501 wrong principal, CP404 unknown variant.
+-- Rollback: supabase/rollback/20261213100000_cp07_queue_rpcs_down.sql (before the phase-1 down script).
+begin;
+
+create function contentpilot_private.pq_cfg(p_workspace_id uuid, p_key text, p_default integer) returns integer
+language sql stable security definer set search_path = '' as $$
+  select least(coalesce((select c.value from contentpilot_private.pq_config c where (c.workspace_id, c.key) = (p_workspace_id, p_key)), p_default),
+               contentpilot_private.pq_config_cap(p_key))
+$$;
+
+-- N-H1: why a delivery's revision may no longer be sent (null = still eligible). Reads only; the caller already holds the variant lock.
+create function contentpilot_private.pq_h1_reason(p_workspace_id uuid, p_hub_id uuid, p_variant_id uuid, p_revision integer, p_snapshot_id uuid,
+  p_asset_id uuid, p_spec_key text, p_credential_version integer) returns text
+language plpgsql security definer set search_path = '' as $$
+declare v public.cv_variants; r public.cv_variant_revisions; o public.cv_channel_outcomes; c public.social_channels;
+begin
+  select * into v from public.cv_variants x where (x.workspace_id, x.hub_id, x.id) = (p_workspace_id, p_hub_id, p_variant_id);
+  if not found or v.active_revision is distinct from p_revision then return 'variant_not_active'; end if;
+  select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (p_workspace_id, p_hub_id, p_variant_id, p_revision);
+  if not found or r.snapshot_id <> p_snapshot_id then return 'snapshot_mismatch'; end if;
+  select * into o from public.cv_channel_outcomes x where (x.selection_id, x.channel_id) = (r.selection_id, r.channel_id) order by x.seq desc limit 1;
+  if o.outcome is distinct from 'qc_pass' or (o.variant_id, o.revision) is distinct from (p_variant_id, p_revision) then return 'not_qc_pass'; end if;
+  if not exists (select 1 from public.cv_variant_asset_bindings b where (b.variant_id, b.revision, b.asset_id, b.spec_key) = (p_variant_id, p_revision, p_asset_id, p_spec_key)) then
+    return 'no_valid_image';
+  end if;
+  begin
+    perform contentpilot_private.cp06_assert_binding_rights(p_workspace_id, p_hub_id, p_variant_id, p_revision);
+  exception when others then return 'asset_rights';
+  end;
+  select * into c from public.social_channels x where (x.workspace_id, x.hub_id, x.id) = (p_workspace_id, p_hub_id, v.channel_id);
+  if not found or c.status <> 'active' or not c.enabled or c.credential_status <> 'active' or c.credential_version <> p_credential_version then return 'channel_ineligible'; end if;
+  return null;
+end $$;
+
+-- Caller holds the delivery row lock. A lapsed `leased` goes back to queued (not sent, no attempt counted); a lapsed `sending` becomes
+-- outcome_unknown and stays there (N-ZB: elapsed time never proves "not sent"). The fence moves on so the old token is dead. Returns the new state or null.
+create function contentpilot_private.pq_expire_one(p_delivery_id uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+declare d public.pq_deliveries; l contentpilot_private.pq_leases; v_to text;
+begin
+  select * into d from public.pq_deliveries x where x.id = p_delivery_id;
+  if not found or d.state not in ('leased', 'sending') then return null; end if;
+  select * into l from contentpilot_private.pq_leases x where x.delivery_id = d.id for update;
+  if found and l.lease_expires_at is not null and l.lease_expires_at >= clock_timestamp() then return null; end if;
+  v_to := case d.state when 'leased' then 'queued' else 'outcome_unknown' end;
+  update public.pq_deliveries set state = v_to where id = d.id;
+  update contentpilot_private.pq_leases set lease_token = null, worker_id = null, lease_expires_at = null, fence = fence + 1 where delivery_id = d.id;
+  return v_to;
+end $$;
+
+-- Caller holds the delivery lock; clears the lease and moves the fence on (a stale token can never match again).
+create function contentpilot_private.pq_drop_lease(p_delivery_id uuid) returns void
+language sql security definer set search_path = '' as $$
+  update contentpilot_private.pq_leases set lease_token = null, worker_id = null, lease_expires_at = null, fence = fence + 1 where delivery_id = p_delivery_id
+$$;
+
+-- P: enqueue an active qc_pass variant revision as a held delivery. Idempotent per logical key (epoch 0; repost = CP08).
+create function public.pq_enqueue_delivery(p_workspace_id uuid, p_hub_id uuid, p_variant_id uuid, p_revision integer) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v public.cv_variants; r public.cv_variant_revisions; b public.cv_variant_asset_bindings; c public.social_channels; d public.pq_deliveries; v_reason text; v_id uuid;
+begin
+  if p_workspace_id is null or p_hub_id is null or p_variant_id is null or p_revision is null or p_revision < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
+  if not contentpilot_private.can_run_delivery_worker(p_workspace_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(p_workspace_id, p_hub_id);
+  select * into v from public.cv_variants x where (x.workspace_id, x.hub_id, x.id) = (p_workspace_id, p_hub_id, p_variant_id) for share;
+  if not found then raise exception 'Not found' using errcode = 'CP404'; end if;
+  if exists (select 1 from contentpilot_private.pq_dedup_tombstones t where (t.workspace_id, t.hub_id, t.story_id, t.channel_id, t.repost_epoch) = (p_workspace_id, p_hub_id, v.story_id, v.channel_id, 0)) then
+    return jsonb_build_object('result', 'already_sent');
+  end if;
+  select * into d from public.pq_deliveries x where (x.workspace_id, x.hub_id, x.story_id, x.channel_id, x.repost_epoch) = (p_workspace_id, p_hub_id, v.story_id, v.channel_id, 0);
+  if found then return jsonb_build_object('result', 'existing', 'delivery_id', d.id, 'state', d.state, 'revision', d.revision); end if;
+  select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (p_workspace_id, p_hub_id, p_variant_id, p_revision);
+  if not found then raise exception 'variant_not_active' using errcode = 'CP711'; end if;
+  select * into b from public.cv_variant_asset_bindings x where (x.variant_id, x.revision) = (p_variant_id, p_revision);
+  if not found then raise exception 'no_handoff' using errcode = 'CP715'; end if;
+  select * into c from public.social_channels x where (x.workspace_id, x.hub_id, x.id) = (p_workspace_id, p_hub_id, v.channel_id);
+  if not found then raise exception 'channel_ineligible' using errcode = 'CP711'; end if;
+  v_reason := contentpilot_private.pq_h1_reason(p_workspace_id, p_hub_id, p_variant_id, p_revision, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version);
+  if v_reason is not null then raise exception '%', v_reason using errcode = 'CP711'; end if;
+  -- shortcut: back-pressure counts are not serialised (a burst of parallel enqueues may overshoot by the number of concurrent sessions); tighten with phase 3 buckets if needed.
+  if (select count(*) from public.pq_deliveries x where (x.workspace_id, x.hub_id, x.channel_id) = (p_workspace_id, p_hub_id, v.channel_id)
+        and x.state in ('held', 'queued', 'leased', 'sending', 'outcome_unknown', 'needs_manual')) >= 200
+     or (select count(*) from public.pq_deliveries x where (x.workspace_id, x.hub_id) = (p_workspace_id, p_hub_id)
+        and x.state in ('held', 'queued', 'leased', 'sending', 'outcome_unknown', 'needs_manual')) >= 2000 then
+    raise exception 'queue_full' using errcode = 'CP712';
+  end if;
+  insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, max_attempts, idempotency_key)
+  values (p_workspace_id, p_hub_id, v.story_id, v.channel_id, v.platform, p_variant_id, 0, p_revision, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version,
+    contentpilot_private.pq_cfg(p_workspace_id, 'retry_max_delivery', 5),
+    encode(sha256(convert_to(p_workspace_id::text || '|' || p_hub_id::text || '|' || v.story_id::text || '|' || v.channel_id::text || '|0', 'UTF8')), 'hex'))
+  on conflict (workspace_id, hub_id, story_id, channel_id, repost_epoch) do nothing
+  returning id into v_id;
+  if v_id is null then
+    select * into d from public.pq_deliveries x where (x.workspace_id, x.hub_id, x.story_id, x.channel_id, x.repost_epoch) = (p_workspace_id, p_hub_id, v.story_id, v.channel_id, 0);
+    return jsonb_build_object('result', 'existing', 'delivery_id', d.id, 'state', d.state, 'revision', d.revision);
+  end if;
+  return jsonb_build_object('result', 'created', 'delivery_id', v_id, 'state', 'held', 'revision', p_revision);
+end $$;
+
+-- N: lease up to p_limit queued deliveries. Sweeps lapsed leases of the same candidate set first (S behaviour inside the same lock pass).
+create function public.pq_claim_deliveries(p_workspace_id uuid, p_limit integer) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_limit integer; v_ids uuid[]; v_hubs uuid[]; v_vars uuid[]; d public.pq_deliveries; l contentpilot_private.pq_leases; v_reason text; v_on boolean;
+  v_out jsonb := '[]'::jsonb; v_n integer := 0; v_token uuid; v_fence bigint; v_exp timestamptz; v_lease_s integer;
+begin
+  if p_workspace_id is null or p_limit is null or p_limit < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
+  if not contentpilot_private.can_run_delivery_worker(p_workspace_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  v_limit := least(p_limit, contentpilot_private.pq_cfg(p_workspace_id, 'claim_batch', 6));
+  v_lease_s := contentpilot_private.pq_cfg(p_workspace_id, 'lease_leased_s', 30);
+  if not exists (select 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.enabled) then raise exception 'feature_disabled' using errcode = 'CP701'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('pq_claim:' || p_workspace_id::text, 0));
+  -- (1) candidate hint, no row locks
+  select coalesce(array_agg(x.id), '{}'::uuid[]) into v_ids from (
+    (select d1.id from public.pq_deliveries d1 join contentpilot_private.pq_hub_settings s on (s.workspace_id, s.hub_id) = (d1.workspace_id, d1.hub_id) and s.enabled
+      where d1.workspace_id = p_workspace_id and d1.state = 'queued' and d1.next_attempt_at <= clock_timestamp() and d1.attempt_count < d1.max_attempts
+      order by d1.next_attempt_at, d1.id limit v_limit * 3)
+    union all
+    (select d2.id from public.pq_deliveries d2 join contentpilot_private.pq_leases ls on ls.delivery_id = d2.id
+      where d2.workspace_id = p_workspace_id and d2.state in ('leased', 'sending') and ls.lease_expires_at < clock_timestamp() order by d2.id limit 100)) x;
+  if cardinality(v_ids) = 0 then return v_out; end if;
+  select array_agg(distinct x.hub_id), array_agg(distinct x.variant_id) into v_hubs, v_vars from public.pq_deliveries x where x.id = any (v_ids);
+  -- (2) fixed lock order: settings -> variants -> deliveries(id order, SKIP LOCKED)
+  perform 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.hub_id = any (v_hubs) order by s.hub_id for share;
+  perform 1 from public.cv_variants x where x.id = any (v_vars) order by x.id for share;
+  for d in select x.* from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked loop
+    if d.state in ('leased', 'sending') then
+      perform contentpilot_private.pq_expire_one(d.id);
+      continue;
+    end if;
+    if d.state <> 'queued' or d.next_attempt_at > clock_timestamp() or d.attempt_count >= d.max_attempts or v_n >= v_limit then continue; end if;
+    select s.enabled into v_on from contentpilot_private.pq_hub_settings s where (s.workspace_id, s.hub_id) = (d.workspace_id, d.hub_id);
+    if v_on is distinct from true then continue; end if; -- Off won the race (settings read under the SHARE lock)
+    v_reason := contentpilot_private.pq_h1_reason(d.workspace_id, d.hub_id, d.variant_id, d.revision, d.snapshot_id, d.asset_id, d.spec_key, d.credential_version);
+    if v_reason is not null then
+      update public.pq_deliveries set state = 'held', held_reason = 'h1_stale' where id = d.id;
+      insert into contentpilot_private.pq_leases (delivery_id, fence) values (d.id, 1)
+        on conflict (delivery_id) where delivery_id is not null do update set lease_token = null, worker_id = null, lease_expires_at = null, fence = contentpilot_private.pq_leases.fence + 1;
+      continue;
+    end if;
+    -- in-flight ceilings (leased + sending): per channel 1, per HUB 2, per platform 4; exact because every claim of a workspace is serialised above
+    if (select count(*) from public.pq_deliveries x where x.channel_id = d.channel_id and x.state in ('leased', 'sending')) >= contentpilot_private.pq_cfg(d.workspace_id, 'inflight_channel', 1)
+       or (select count(*) from public.pq_deliveries x where (x.workspace_id, x.hub_id) = (d.workspace_id, d.hub_id) and x.state in ('leased', 'sending')) >= contentpilot_private.pq_cfg(d.workspace_id, 'inflight_hub', 2)
+       or (select count(*) from public.pq_deliveries x where (x.workspace_id, x.platform) = (d.workspace_id, d.platform) and x.state in ('leased', 'sending')) >= contentpilot_private.pq_cfg(d.workspace_id, 'inflight_platform', 4) then
+      continue;
+    end if;
+    v_token := gen_random_uuid();
+    v_exp := clock_timestamp() + make_interval(secs => v_lease_s);
+    insert into contentpilot_private.pq_leases (delivery_id, lease_token, fence, worker_id, lease_expires_at) values (d.id, v_token, 1, (select auth.uid()), v_exp)
+      on conflict (delivery_id) where delivery_id is not null
+      do update set lease_token = excluded.lease_token, worker_id = excluded.worker_id, lease_expires_at = excluded.lease_expires_at, fence = contentpilot_private.pq_leases.fence + 1
+      returning fence into v_fence;
+    update public.pq_deliveries set state = 'leased', held_reason = null where id = d.id;
+    v_n := v_n + 1;
+    v_out := v_out || jsonb_build_object('delivery_id', d.id, 'lease_token', v_token, 'fence', v_fence, 'lease_expires_at', v_exp, 'hub_id', d.hub_id, 'channel_id', d.channel_id, 'platform', d.platform, 'revision', d.revision);
+  end loop;
+  return v_out;
+end $$;
+
+-- S: lapsed leases of one workspace. Runs while Off too (it only settles; it never starts anything).
+create function public.pq_expire_leases(p_workspace_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ids uuid[]; v_hubs uuid[]; v_vars uuid[]; d public.pq_deliveries; v_to text; v_requeued integer := 0; v_unknown integer := 0;
+begin
+  if p_workspace_id is null then raise exception 'Invalid request' using errcode = '22023'; end if;
+  if not contentpilot_private.can_run_delivery_worker(p_workspace_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  select coalesce(array_agg(x.id), '{}'::uuid[]) into v_ids from (
+    select d2.id from public.pq_deliveries d2 join contentpilot_private.pq_leases ls on ls.delivery_id = d2.id
+     where d2.workspace_id = p_workspace_id and d2.state in ('leased', 'sending') and ls.lease_expires_at < clock_timestamp() order by d2.id limit 200) x;
+  if cardinality(v_ids) = 0 then return jsonb_build_object('requeued', 0, 'outcome_unknown', 0); end if;
+  select array_agg(distinct x.hub_id), array_agg(distinct x.variant_id) into v_hubs, v_vars from public.pq_deliveries x where x.id = any (v_ids);
+  perform 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.hub_id = any (v_hubs) order by s.hub_id for share;
+  perform 1 from public.cv_variants x where x.id = any (v_vars) order by x.id for share;
+  for d in select x.* from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked loop
+    v_to := contentpilot_private.pq_expire_one(d.id); -- re-checks the expiry under the lock
+    if v_to = 'queued' then v_requeued := v_requeued + 1; elsif v_to = 'outcome_unknown' then v_unknown := v_unknown + 1; end if;
+  end loop;
+  return jsonb_build_object('requeued', v_requeued, 'outcome_unknown', v_unknown);
+end $$;
+
+-- S: extend a `leased` lease (never `sending`), capped at the hard total lease measured from the claim.
+create function public.pq_heartbeat(p_delivery_id uuid, p_lease_token uuid, p_fence bigint) returns timestamptz
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; d public.pq_deliveries; l contentpilot_private.pq_leases; v_exp timestamptz;
+begin
+  select x.workspace_id into v_ws from public.pq_deliveries x where x.id = p_delivery_id;
+  if v_ws is null or not contentpilot_private.can_run_delivery_worker(v_ws) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  select * into d from public.pq_deliveries x where x.id = p_delivery_id for update;
+  select * into l from contentpilot_private.pq_leases x where x.delivery_id = d.id for update;
+  if d.state <> 'leased' or p_lease_token is null or p_fence is null or l.lease_token is distinct from p_lease_token or l.fence is distinct from p_fence
+     or l.worker_id is distinct from (select auth.uid()) or l.lease_expires_at <= clock_timestamp() then
+    raise exception 'stale_lease' using errcode = 'CP710';
+  end if;
+  v_exp := least(clock_timestamp() + make_interval(secs => contentpilot_private.pq_cfg(d.workspace_id, 'lease_leased_s', 30)),
+                 d.updated_at + make_interval(secs => contentpilot_private.pq_config_cap('lease_leased_s')));
+  update contentpilot_private.pq_leases set lease_expires_at = greatest(lease_expires_at, v_exp) where delivery_id = d.id returning lease_expires_at into v_exp;
+  return v_exp;
+end $$;
+
+-- N: the commit that precedes any external call. leased -> sending only with a live (token, fence), Off observed, H1 re-checked and CP08 ALLOW.
+create function public.pq_begin_send(p_delivery_id uuid, p_lease_token uuid, p_fence bigint) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v_var uuid; d public.pq_deliveries; l contentpilot_private.pq_leases; v_reason text; v_no integer;
+begin
+  select x.workspace_id, x.hub_id, x.variant_id into v_ws, v_hub, v_var from public.pq_deliveries x where x.id = p_delivery_id;
+  if v_ws is null or not contentpilot_private.can_run_delivery_worker(v_ws) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(v_ws, v_hub);
+  perform 1 from public.cv_variants x where x.id = v_var for share;
+  select * into d from public.pq_deliveries x where x.id = p_delivery_id for update;
+  select * into l from contentpilot_private.pq_leases x where x.delivery_id = d.id for update;
+  if d.state <> 'leased' or p_lease_token is null or p_fence is null or l.lease_token is distinct from p_lease_token or l.fence is distinct from p_fence
+     or l.worker_id is distinct from (select auth.uid()) or l.lease_expires_at <= clock_timestamp() then
+    raise exception 'stale_lease' using errcode = 'CP710';
+  end if;
+  v_reason := contentpilot_private.pq_h1_reason(d.workspace_id, d.hub_id, d.variant_id, d.revision, d.snapshot_id, d.asset_id, d.spec_key, d.credential_version);
+  if v_reason is not null then
+    update public.pq_deliveries set state = 'held', held_reason = 'h1_stale' where id = d.id;
+    perform contentpilot_private.pq_drop_lease(d.id);
+    return jsonb_build_object('result', 'held', 'reason', 'h1_stale');
+  end if;
+  if contentpilot_private.pq_send_authorization(d.id) is distinct from 'allow' then raise exception 'send_denied' using errcode = 'CP714'; end if;
+  v_no := d.attempt_count + 1;
+  insert into public.pq_delivery_attempts (workspace_id, hub_id, delivery_id, attempt_no, variant_id, revision) values (d.workspace_id, d.hub_id, d.id, v_no, d.variant_id, d.revision);
+  insert into contentpilot_private.pq_attempt_fences (delivery_id, attempt_no, fence, lease_token_hash)
+    values (d.id, v_no, l.fence, encode(sha256(convert_to(p_lease_token::text, 'UTF8')), 'hex'));
+  update public.pq_deliveries set state = 'sending', attempt_count = v_no where id = d.id;
+  update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() + make_interval(secs => contentpilot_private.pq_cfg(d.workspace_id, 'lease_sending_s', 90)) where delivery_id = d.id;
+  return jsonb_build_object('result', 'sending', 'attempt_no', v_no, 'fence', l.fence);
+end $$;
+
+-- S: settle a send. Live (token + fence + unexpired + sending) => normal settlement. Otherwise a report that matches the stored fence AND the
+-- hash of the lease token of a still-open attempt is a late_report: only a success is believed (=> reconciled_sent, any pending re-send is
+-- cancelled); a late failure changes nothing (it proves nothing about other senders). Anything else => stale_lease, no change.
+-- shortcut: transient_prelive retries after a fixed 30 s (no backoff/jitter/retry-after yet: phase 3).
+create function public.pq_finish_delivery(p_delivery_id uuid, p_lease_token uuid, p_fence bigint, p_outcome text, p_external_id text default null, p_error_code text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v_var uuid; d public.pq_deliveries; l contentpilot_private.pq_leases; f contentpilot_private.pq_attempt_fences; a public.pq_delivery_attempts;
+  v_live boolean; v_code text;
+begin
+  select x.workspace_id, x.hub_id, x.variant_id into v_ws, v_hub, v_var from public.pq_deliveries x where x.id = p_delivery_id;
+  if v_ws is null or not contentpilot_private.can_run_delivery_worker(v_ws) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if p_lease_token is null or p_fence is null or p_outcome is null or p_outcome not in ('sent', 'rejected', 'transient_prelive', 'unknown')
+     or (p_outcome = 'sent') <> (p_external_id is not null and char_length(p_external_id) between 1 and 512)
+     or (p_outcome = 'sent' and p_error_code is not null) or (p_outcome <> 'sent' and p_external_id is not null)
+     or (p_error_code is not null and p_error_code !~ '^[a-z][a-z0-9_]{0,39}$') then
+    raise exception 'Invalid request' using errcode = '22023';
+  end if;
+  perform 1 from contentpilot_private.pq_hub_settings s where (s.workspace_id, s.hub_id) = (v_ws, v_hub) for share;
+  perform 1 from public.cv_variants x where x.id = v_var for share;
+  select * into d from public.pq_deliveries x where x.id = p_delivery_id for update;
+  select * into l from contentpilot_private.pq_leases x where x.delivery_id = d.id for update;
+  v_live := d.state = 'sending' and l.lease_token is not distinct from p_lease_token and l.fence is not distinct from p_fence
+            and l.worker_id is not distinct from (select auth.uid()) and l.lease_expires_at > clock_timestamp();
+  v_code := coalesce(p_error_code, p_outcome);
+  if v_live then
+    if p_outcome = 'sent' then
+      update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = 'sent', external_post_id = p_external_id where (delivery_id, attempt_no) = (d.id, d.attempt_count);
+      update public.pq_deliveries set state = 'sent', external_post_id = p_external_id, completed_at = now(), last_error_code = null where id = d.id;
+    elsif p_outcome = 'rejected' or (p_outcome = 'transient_prelive' and d.attempt_count >= d.max_attempts) then
+      update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = case p_outcome when 'rejected' then 'rejected' else 'transient_prelive' end, error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
+      update public.pq_deliveries set state = 'dead', last_error_code = v_code where id = d.id;
+      insert into public.pq_dead_letters (workspace_id, hub_id, delivery_id, reason_code, final_state)
+        values (d.workspace_id, d.hub_id, d.id, case p_outcome when 'rejected' then v_code else 'attempts_exhausted' end, jsonb_build_object('state', 'dead', 'attempts', d.attempt_count));
+    elsif p_outcome = 'transient_prelive' then
+      update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = 'transient_prelive', error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
+      update public.pq_deliveries set state = 'queued', last_error_code = v_code, next_attempt_at = clock_timestamp() + interval '30 seconds' where id = d.id;
+    else -- unknown: the attempt stays open so a late_report can still settle it
+      update public.pq_delivery_attempts set error_code = v_code where (delivery_id, attempt_no) = (d.id, d.attempt_count);
+      update public.pq_deliveries set state = 'outcome_unknown', last_error_code = v_code where id = d.id;
+    end if;
+    perform contentpilot_private.pq_drop_lease(d.id);
+    return jsonb_build_object('result', 'settled', 'state', (select x.state from public.pq_deliveries x where x.id = d.id));
+  end if;
+  select * into f from contentpilot_private.pq_attempt_fences x
+   where x.delivery_id = d.id and x.fence = p_fence and x.lease_token_hash = encode(sha256(convert_to(p_lease_token::text, 'UTF8')), 'hex');
+  if not found or d.state not in ('queued', 'leased', 'sending', 'outcome_unknown', 'needs_manual', 'dead') then raise exception 'stale_lease' using errcode = 'CP710'; end if;
+  select * into a from public.pq_delivery_attempts x where (x.delivery_id, x.attempt_no) = (f.delivery_id, f.attempt_no) for update;
+  if a.ended_at is not null then raise exception 'stale_lease' using errcode = 'CP710'; end if;
+  if p_outcome <> 'sent' then
+    if d.state = 'sending' then -- lapsed but not yet swept: settle it exactly as the sweeper would
+      perform contentpilot_private.pq_expire_one(d.id);
+    end if;
+    return jsonb_build_object('result', 'late_failure_ignored', 'state', (select x.state from public.pq_deliveries x where x.id = d.id));
+  end if;
+  update public.pq_delivery_attempts set ended_at = clock_timestamp(), outcome = 'late_report', external_post_id = p_external_id where (delivery_id, attempt_no) = (a.delivery_id, a.attempt_no);
+  update public.pq_deliveries set state = 'reconciled_sent', external_post_id = p_external_id, completed_at = now(), last_error_code = null where id = d.id;
+  perform contentpilot_private.pq_drop_lease(d.id);
+  return jsonb_build_object('result', 'late_report', 'state', 'reconciled_sent');
+end $$;
+
+revoke all on function contentpilot_private.pq_cfg(uuid, text, integer), contentpilot_private.pq_expire_one(uuid), contentpilot_private.pq_drop_lease(uuid),
+  contentpilot_private.pq_h1_reason(uuid, uuid, uuid, integer, uuid, uuid, text, integer) from public, anon, authenticated, service_role;
+revoke all on function public.pq_enqueue_delivery(uuid, uuid, uuid, integer), public.pq_claim_deliveries(uuid, integer), public.pq_expire_leases(uuid),
+  public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.pq_enqueue_delivery(uuid, uuid, uuid, integer), public.pq_claim_deliveries(uuid, integer), public.pq_expire_leases(uuid),
+  public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text) to authenticated;
+commit;

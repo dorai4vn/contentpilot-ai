@@ -1,0 +1,424 @@
+\set ON_ERROR_STOP on
+-- CP07 phase 2 (fixture prefix c7a, shared with 99u; runs right after it on its committed data): enqueue / claim / heartbeat / expire / begin_send / finish.
+-- The CP08 hook is a DENY stub; the ALLOW hook below exists only inside this disposable database and is restored at the end. Disposable database only.
+create function pg_temp.check_mode(ok boolean, message text) returns void language plpgsql as $$
+begin
+  if ok is distinct from true then raise exception 'ASSERTION FAILED: %', message; end if;
+  raise notice 'ok - %', message;
+end $$;
+create function pg_temp.denied(stmt text, expected text, message text) returns void language plpgsql as $$
+begin
+  execute stmt;
+  raise exception 'ASSERTION FAILED: % (statement succeeded)', message;
+exception when others then
+  if sqlstate <> expected then raise exception 'ASSERTION FAILED: % (got % %)', message, sqlstate, sqlerrm; end if;
+  raise notice 'ok - %', message;
+end $$;
+create function pg_temp.as_user(u text) returns void language sql as $$ select set_config('request.jwt.claim.sub', u, false) $$;
+create function pg_temp.sha(t text) returns text language sql as $$ select encode(sha256(convert_to(t, 'UTF8')), 'hex') $$;
+
+\set ws 'c7a00000-0000-0000-0000-000000000001'
+\set owner '00000000-0000-0000-0000-0000000c7a01'
+\set mgr '00000000-0000-0000-0000-0000000c7a02'
+\set dw '00000000-0000-0000-0000-0000000c7a11'
+\set gw '00000000-0000-0000-0000-0000000c7a12'
+\set stranger '00000000-0000-0000-0000-0000000c7a14'
+\set nope '00000000-0000-0000-0000-00000000dead'
+reset role;
+select id as hub from public.hubs where workspace_id = :'ws' and name = 'C07 Hub' \gset
+select id as hubb from public.hubs where workspace_id = :'ws' and name = 'C07 Hub B' \gset
+select (array_agg(id order by name))[1] as ch1, (array_agg(id order by name))[2] as ch2 from public.social_channels where hub_id = :'hub' \gset
+select id as var1 from public.cv_variants where channel_id = :'ch1' \gset
+select id as var2 from public.cv_variants where channel_id = :'ch2' \gset
+select story_id as story from public.cv_variants where id = :'var1' \gset
+select snapshot_id as snap1 from public.cv_variant_revisions where variant_id = :'var1' and revision = 1 \gset
+select snapshot_id as snap2 from public.cv_variant_revisions where variant_id = :'var2' and revision = 1 \gset
+select asset_id as asset1 from public.cv_variant_asset_bindings where variant_id = :'var1' and revision = 1 \gset
+select set_config('c07v.ws', :'ws', false), set_config('c07v.hub', :'hub', false), set_config('c07v.story', :'story', false), set_config('c07v.asset', :'asset1', false),
+  set_config('c07v.ch1', :'ch1', false), set_config('c07v.ch2', :'ch2', false), set_config('c07v.var1', :'var1', false), set_config('c07v.var2', :'var2', false),
+  set_config('c07v.snap1', :'snap1', false), set_config('c07v.snap2', :'snap2', false);
+-- a fresh QUEUED delivery (what CP08's release will one day produce) on channel/variant w (1|2) at repost epoch e; the superuser stands in for CP08 here
+create function pg_temp.nd(e integer, w integer) returns uuid language plpgsql as $$
+declare v_id uuid;
+begin
+  insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+  values (current_setting('c07v.ws')::uuid, current_setting('c07v.hub')::uuid, current_setting('c07v.story')::uuid, current_setting('c07v.ch' || w)::uuid, 'telegram',
+    current_setting('c07v.var' || w)::uuid, e, 1, current_setting('c07v.snap' || w)::uuid, current_setting('c07v.asset')::uuid, 'telegram_photo', 1,
+    encode(sha256(convert_to(current_setting('c07v.ws') || '|' || current_setting('c07v.hub') || '|' || current_setting('c07v.story') || '|' || current_setting('c07v.ch' || w) || '|' || e::text, 'UTF8')), 'hex'))
+  returning id into v_id;
+  update public.pq_deliveries set state = 'queued' where id = v_id;
+  return v_id;
+end $$;
+-- only the listed queued deliveries are due now; every other queued one is parked an hour out (deterministic claims)
+create function pg_temp.only(variadic ids uuid[]) returns void language sql as $$
+  update public.pq_deliveries set next_attempt_at = case when id = any (ids) then now() - interval '1 minute' else now() + interval '1 hour' end where state = 'queued' $$;
+create function pg_temp.expire_lease(d uuid) returns void language sql as $$
+  update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() - interval '1 second' where delivery_id = d $$;
+create function pg_temp.st(d uuid) returns text language sql as $$ select state from public.pq_deliveries where id = d $$;
+
+-- H1 fixture through the real CP06 surface: latest outcome qc_pass for both channels + a passing differentiation round, then the manager activates revision 1
+select selection_id as sel from public.cv_variant_revisions where variant_id = :'var1' and revision = 1 \gset
+select contentpilot_private.cv_add_outcome(:'ws', :'hub', :'sel', :'ch1', :'story', 'qc_pass', null, :'var1', 1);
+select contentpilot_private.cv_add_outcome(:'ws', :'hub', :'sel', :'ch2', :'story', 'qc_pass', null, :'var2', 1);
+select contentpilot_private.cv_diff_set_hash(:'sel') as dh \gset
+insert into public.cv_differentiation_rounds (workspace_id, hub_id, selection_id, round, input_set_hash, verdicts_sha256) values (:'ws', :'hub', :'sel', 1, :'dh', pg_temp.sha('c7a-fab'));
+insert into public.cv_differentiation_verdicts (workspace_id, hub_id, selection_id, round, channel_id, story_id, variant_id, revision, result)
+  values (:'ws', :'hub', :'sel', 1, :'ch1', :'story', :'var1', 1, 'pass'), (:'ws', :'hub', :'sel', 1, :'ch2', :'story', :'var2', 1, 'pass');
+select pointer_seq as sq1 from public.cv_variants where id = :'var1' \gset
+select pointer_seq as sq2 from public.cv_variants where id = :'var2' \gset
+set role authenticated; select pg_temp.as_user(:'owner');
+select public.activate_variant_revision(:'ws', :'hub', :'var1', 1, :'sq1'), public.activate_variant_revision(:'ws', :'hub', :'var2', 1, :'sq2');
+reset role;
+select pg_temp.check_mode((select count(*) = 2 from public.cv_variants where id in (:'var1', :'var2') and active_revision = 1), 'fixture: both variants active at revision 1 (qc_pass, bound image)');
+
+-- the phase-1 fixture left d2 (var2 epoch 0, held, one DLQ row, a lease row) behind: remove only that CP07 test row so enqueue can create it for real
+delete from public.pq_dead_letters where workspace_id = :'ws';
+delete from contentpilot_private.pq_leases where delivery_id in (select id from public.pq_deliveries where variant_id = :'var2' and repost_epoch = 0);
+delete from public.pq_deliveries where variant_id = :'var2' and repost_epoch = 0;
+select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries where variant_id = :'var2'), 'fixture: no delivery left for variant 2');
+
+-- A. Principals, grants, Off ------------------------------------------------------------------------------------------------------------------
+select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['pq_begin_send', 'pq_claim_deliveries', 'pq_enqueue_delivery', 'pq_expire_leases', 'pq_finish_delivery', 'pq_heartbeat', 'set_pq_hub_enabled']
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like '%pq\_%' and has_function_privilege('authenticated', p.oid, 'execute')),
+  'A0 exactly the six worker RPCs + the Owner switch are executable by authenticated');
+select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like 'pq\_%' and (not p.prosecdef or 'search_path=""' <> all (p.proconfig) or has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute'))),
+  'A0b every pq RPC is SECURITY DEFINER with a pinned empty search_path, closed to anon/service_role');
+select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace n on n.oid = p.pronamespace, unnest(array['anon', 'authenticated', 'service_role']) r
+  where n.nspname = 'contentpilot_private' and p.proname like 'pq\_%' and has_function_privilege(r, p.oid, 'execute')), 'A0c no API role runs a private pq helper');
+select format('select public.pq_enqueue_delivery(%L,%L,%L,1)', :'ws', :'hub', :'var2') as q_enq,
+       format('select public.pq_claim_deliveries(%L,6)', :'ws') as q_claim,
+       format('select public.pq_expire_leases(%L)', :'ws') as q_exp,
+       format('select public.pq_heartbeat(%L,%L,1)', :'nope', :'nope') as q_hb,
+       format('select public.pq_begin_send(%L,%L,1)', :'nope', :'nope') as q_bs,
+       format('select public.pq_finish_delivery(%L,%L,1,''unknown'')', :'nope', :'nope') as q_fin \gset
+set role authenticated;
+select pg_temp.as_user(:'mgr');
+select pg_temp.denied(:'q_enq', '42501', 'A1 an ordinary HUB manager cannot enqueue');
+select pg_temp.denied(:'q_claim', '42501', 'A2 ... cannot claim');
+select pg_temp.denied(:'q_exp', '42501', 'A3 ... cannot expire');
+select pg_temp.denied(:'q_hb', '42501', 'A4 ... cannot heartbeat (unknown id: same answer, no id probing)');
+select pg_temp.denied(:'q_bs', '42501', 'A5 ... cannot begin_send');
+select pg_temp.denied(:'q_fin', '42501', 'A6 ... cannot finish');
+select pg_temp.as_user(:'gw');
+select pg_temp.denied(:'q_enq', '42501', 'A7 the generation worker has no delivery power (enqueue)');
+select pg_temp.denied(:'q_claim', '42501', 'A8 ... (claim)');
+select pg_temp.denied(:'q_fin', '42501', 'A9 ... (finish)');
+select pg_temp.as_user(:'stranger');
+select pg_temp.denied(:'q_claim', '42501', 'A10 a non-member cannot claim');
+set role anon;
+select pg_temp.denied(:'q_claim', '42501', 'A11 anon cannot execute the worker RPCs');
+reset role;
+-- Off (absent / false): class N refuses even for the right principal
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(:'q_enq', 'CP701', 'A12 Off: enqueue => feature_disabled');
+select pg_temp.denied(:'q_claim', 'CP701', 'A13 Off: claim => feature_disabled');
+reset role;
+set role authenticated; select pg_temp.as_user(:'owner'); select public.set_pq_hub_enabled(:'ws', :'hub', true); reset role;
+
+-- B. Enqueue ------------------------------------------------------------------------------------------------------------------------------------
+-- queue_full: 200 pending on the channel
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select :'ws'::uuid, :'hub'::uuid, :'story'::uuid, :'ch2'::uuid, 'telegram', :'var2'::uuid, e, 1, :'snap2'::uuid, :'asset1'::uuid, 'telegram_photo', 1,
+  pg_temp.sha(:'ws' || '|' || :'hub' || '|' || :'story' || '|' || :'ch2' || '|' || e::text) from generate_series(1, 200) e;
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(:'q_enq', 'CP712', 'B1 200 pending on the channel => queue_full (back-pressure, nothing dropped)');
+reset role;
+delete from public.pq_deliveries where variant_id = :'var2' and repost_epoch between 1 and 200;
+-- not eligible: each case in a rolled-back transaction (H1 is re-read from the real CP06 rows)
+begin; reset role; update public.cv_variants set active_revision = null, pointer_seq = pointer_seq + 1 where id = :'var2';
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(:'q_enq', 'CP711', 'B2 variant without an active revision refused');
+rollback;
+begin; reset role;
+insert into public.cv_channel_outcomes (workspace_id, hub_id, selection_id, channel_id, story_id, seq, outcome)
+  select workspace_id, hub_id, selection_id, channel_id, story_id, max(seq) + 1, 'qc_fail' from public.cv_channel_outcomes where channel_id = :'ch2' group by workspace_id, hub_id, selection_id, channel_id, story_id;
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(:'q_enq', 'CP711', 'B3 latest outcome is not qc_pass => refused');
+rollback;
+begin; reset role; update public.social_channels set enabled = false where id = :'ch2';
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(:'q_enq', 'CP711', 'B4 disabled channel refused');
+rollback;
+begin; reset role; update public.social_channels set credential_status = 'revoked' where id = :'ch2';
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(:'q_enq', 'CP711', 'B5 channel without an active credential refused');
+rollback;
+begin; reset role; alter table public.cv_variant_asset_bindings disable trigger user; delete from public.cv_variant_asset_bindings where variant_id = :'var2';
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(:'q_enq', 'CP715', 'B6 no valid image => no_handoff');
+rollback;
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_enqueue_delivery(%L,%L,%L,7)', :'ws', :'hub', :'var2'), 'CP711', 'B7 unknown revision refused');
+select pg_temp.denied(format('select public.pq_enqueue_delivery(%L,%L,%L,1)', :'ws', :'hub', :'nope'), 'CP404', 'B8 unknown variant: not found');
+select pg_temp.denied(format('select public.pq_enqueue_delivery(%L,%L,%L,0)', :'ws', :'hub', :'var2'), '22023', 'B9 revision must be >= 1');
+select pg_temp.check_mode((public.pq_enqueue_delivery(:'ws', :'hub', :'var1', 1) ->> 'result') = 'already_sent', 'B10 a sent logical key (tombstone) is never created again');
+select (public.pq_enqueue_delivery(:'ws', :'hub', :'var2', 1))::text as e1 \gset
+select pg_temp.check_mode((:'e1'::jsonb ->> 'result') = 'created' and (:'e1'::jsonb ->> 'state') = 'held' and (:'e1'::jsonb ->> 'revision') = '1', 'B11 enqueue creates one held delivery');
+select (public.pq_enqueue_delivery(:'ws', :'hub', :'var2', 1))::text as e2 \gset
+select pg_temp.check_mode((:'e2'::jsonb ->> 'result') = 'existing' and (:'e2'::jsonb ->> 'delivery_id') = (:'e1'::jsonb ->> 'delivery_id'), 'B12 same call again => the same row (idempotent)');
+reset role;
+select pg_temp.check_mode((select count(*) = 1 and bool_and(state = 'held' and idempotency_key = pg_temp.sha(:'ws' || '|' || :'hub' || '|' || :'story' || '|' || :'ch2' || '|0')) from public.pq_deliveries where variant_id = :'var2' and repost_epoch = 0),
+  'B13 exactly one row, held, stable idempotency key');
+-- cross-HUB: HUB B (switched on) does not own the variant
+set role authenticated; select pg_temp.as_user(:'owner'); select public.set_pq_hub_enabled(:'ws', :'hubb', true);
+select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_enqueue_delivery(%L,%L,%L,1)', :'ws', :'hubb', :'var2'), 'CP404', 'B14 a variant of another HUB cannot be enqueued through HUB B');
+select pg_temp.as_user(:'owner'); select public.set_pq_hub_enabled(:'ws', :'hubb', false);
+reset role;
+
+-- C. Claim: lease, fence, in-flight ceilings -----------------------------------------------------------------------------------------------------
+select pg_temp.nd(11, 1) as x1, pg_temp.nd(12, 1) as x2, pg_temp.nd(11, 2) as x3 \gset
+select pg_temp.only(:'x1', :'x2', :'x3');
+insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'inflight_hub', 1);
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_claim_deliveries(:'ws', 6)::text as cl1 \gset
+select pg_temp.check_mode(jsonb_array_length(:'cl1'::jsonb) = 1, 'C1 per-HUB ceiling lowered to 1 by configuration: one claim only');
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'C2 ceiling reached: nothing more is leased (no waiting, no error)');
+reset role;
+update contentpilot_private.pq_config set value = 2 where key = 'inflight_hub';
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_claim_deliveries(:'ws', 6)::text as cl2 \gset
+select pg_temp.check_mode(jsonb_array_length(:'cl2'::jsonb) = 1, 'C3 ceiling raised to 2: exactly one more');
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'C4 hub ceiling 2 / channel ceiling 1: no third claim');
+reset role;
+select (:'cl1'::jsonb -> 0 ->> 'delivery_id') as a, (:'cl1'::jsonb -> 0 ->> 'lease_token') as ta, (:'cl1'::jsonb -> 0 ->> 'fence') as fa,
+       (:'cl2'::jsonb -> 0 ->> 'delivery_id') as b, (:'cl2'::jsonb -> 0 ->> 'lease_token') as tb, (:'cl2'::jsonb -> 0 ->> 'fence') as fb \gset
+select pg_temp.check_mode((:'cl1'::jsonb -> 0 ->> 'channel_id') <> (:'cl2'::jsonb -> 0 ->> 'channel_id'), 'C5 the two leased deliveries sit on different channels (per-channel ceiling 1)');
+select pg_temp.check_mode((select count(*) = 2 and bool_and(state = 'leased') from public.pq_deliveries where id in (:'a', :'b')) and :'fa' = '1' and :'fb' = '1', 'C6 leased, fence 1');
+select pg_temp.check_mode((select count(*) = 2 and bool_and(worker_id = :'dw' and lease_expires_at > clock_timestamp() and lease_token is not null) from contentpilot_private.pq_leases where delivery_id in (:'a', :'b')),
+  'C7 lease rows: owned by the worker principal, unexpired');
+select pg_temp.check_mode((select attempt_count = 0 from public.pq_deliveries where id = :'a'), 'C8 leasing does not count an attempt');
+delete from contentpilot_private.pq_config where key = 'inflight_hub';
+-- heartbeat
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.check_mode(public.pq_heartbeat(:'a', :'ta', :'fa'::bigint) > clock_timestamp(), 'C9 heartbeat with the live token + fence extends the lease');
+select pg_temp.denied(format('select public.pq_heartbeat(%L,%L,%s)', :'a', :'nope', :'fa'), 'CP710', 'C10 heartbeat: wrong token => stale_lease');
+select pg_temp.denied(format('select public.pq_heartbeat(%L,%L,%s)', :'a', :'ta', 99), 'CP710', 'C11 heartbeat: right token, wrong fence => stale_lease');
+-- begin_send is refused by the CP08 DENY stub (N-6): nothing can reach `sending` before CP08 exists
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'a', :'ta', :'fa'), 'CP714', 'C12 CP08 not installed (DENY stub): begin_send refused, fail-closed');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'a') = 'leased' and (select attempt_count = 0 from public.pq_deliveries where id = :'a')
+  and not exists (select 1 from public.pq_delivery_attempts where delivery_id = :'a'), 'C13 the refusal left no attempt and no state change');
+-- disposable-DB test double for the CP08 hook (restored at the end of this file)
+create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text language sql stable security definer set search_path = '' as $$ select 'allow'::text $$;
+
+-- D. begin_send / finish: P-2, N-5 ----------------------------------------------------------------------------------------------------------------
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'a', :'nope', :'fa'), 'CP710', 'D1 begin_send: wrong token => stale_lease');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'a', :'ta', 99), 'CP710', 'D2 begin_send: right token, old/wrong fence => stale_lease');
+select public.pq_begin_send(:'a', :'ta', :'fa'::bigint)::text as bs \gset
+select pg_temp.check_mode((:'bs'::jsonb ->> 'result') = 'sending' and (:'bs'::jsonb ->> 'attempt_no') = '1', 'D3 begin_send with the hook ALLOW => sending, attempt 1');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'a', :'ta', :'fa'), 'CP710', 'D4 begin_send twice (state is already sending) => stale_lease');
+reset role;
+select pg_temp.check_mode((select state = 'sending' and attempt_count = 1 and external_post_id is null from public.pq_deliveries where id = :'a'), 'D5 sending, one attempt, no external id');
+select pg_temp.check_mode((select outcome = 'unknown' and ended_at is null and revision = 1 from public.pq_delivery_attempts where delivery_id = :'a' and attempt_no = 1), 'D6 the attempt is written (open, unknown) BEFORE any external call');
+select pg_temp.check_mode((select f.fence = 1 and f.lease_token_hash = pg_temp.sha(:'ta') from contentpilot_private.pq_attempt_fences f where f.delivery_id = :'a' and f.attempt_no = 1), 'D7 attempt fence stored with the HASH of the lease token only');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'',''p1'')', :'a', :'nope', :'fa'), 'CP710', 'D8 finish: wrong token => stale_lease');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'',''p1'')', :'a', :'ta', 99), 'CP710', 'D9 finish: right token, wrong fence => stale_lease');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'')', :'a', :'ta', :'fa'), '22023', 'D10 sent needs an external id');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''rejected'',''p1'')', :'a', :'ta', :'fa'), '22023', 'D11 a failure carries no external id');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''bogus'')', :'a', :'ta', :'fa'), '22023', 'D12 unknown outcome refused');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''rejected'',''Bad Code'')', :'a', :'ta', :'fa'), '22023', 'D13 the error code is an internal code only');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'a') = 'sending', 'D14 refused finishes changed nothing');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_finish_delivery(:'a', :'ta', :'fa'::bigint, 'sent', 'post-a')::text as fin \gset
+reset role;
+select pg_temp.check_mode((:'fin'::jsonb ->> 'result') = 'settled' and (:'fin'::jsonb ->> 'state') = 'sent', 'D15 finish sent => sent');
+select pg_temp.check_mode((select state = 'sent' and external_post_id = 'post-a' and completed_at is not null and attempt_count = 1 from public.pq_deliveries where id = :'a'), 'D16 sent: external id + completed_at, still one attempt');
+select pg_temp.check_mode((select outcome = 'sent' and ended_at is not null and external_post_id = 'post-a' from public.pq_delivery_attempts where delivery_id = :'a' and attempt_no = 1), 'D17 attempt settled as sent');
+select pg_temp.check_mode((select lease_token is null and worker_id is null and fence = 2 from contentpilot_private.pq_leases where delivery_id = :'a'), 'D18 lease cleared, fence moved on (old token is dead)');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'',''post-a'')', :'a', :'ta', :'fa'), 'CP710', 'D19 replayed finish on a sent delivery => stale_lease (terminal, no second settlement)');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'',''post-zz'')', :'a', :'ta', :'fa'), 'CP710', 'D20 a zombie cannot overwrite the external id');
+reset role;
+
+-- E. Lease expiry and unknown outcomes: P-5, N-1, P-6, N-17, N-12 ----------------------------------------------------------------------------
+select pg_temp.expire_lease(:'b');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'b', :'tb', :'fb'), 'CP710', 'E1 a lapsed lease cannot begin_send (zombie)');
+select pg_temp.denied(format('select public.pq_heartbeat(%L,%L,%s)', :'b', :'tb', :'fb'), 'CP710', 'E2 a lapsed lease cannot be revived by heartbeat');
+select pg_temp.check_mode((public.pq_expire_leases(:'ws') ->> 'requeued') = '1', 'E3 expire: the lapsed `leased` goes back to queued');
+reset role;
+select pg_temp.check_mode((select state = 'queued' and attempt_count = 0 from public.pq_deliveries where id = :'b') and (select fence = 2 and lease_token is null from contentpilot_private.pq_leases where delivery_id = :'b'),
+  'E4 requeued without counting an attempt; fence moved on');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'b', :'tb', :'fb'), 'CP710', 'E5 the old token is useless once requeued');
+reset role;
+select pg_temp.only(:'b');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_claim_deliveries(:'ws', 6)::text as cl3 \gset
+reset role;
+select (:'cl3'::jsonb -> 0 ->> 'delivery_id') as b2, (:'cl3'::jsonb -> 0 ->> 'lease_token') as tb2, (:'cl3'::jsonb -> 0 ->> 'fence') as fb2 \gset
+select pg_temp.check_mode(:'b2' = :'b' and :'fb2' = '3' and :'tb2' <> :'tb', 'E6 another claim leases it again with a higher fence and a new token (P-5)');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'b', :'tb', :'fb2'), 'CP710', 'E7 old token + new fence refused');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'b', :'tb2', :'fb'), 'CP710', 'E8 new token + old fence refused');
+select public.pq_begin_send(:'b', :'tb2', :'fb2'::bigint);
+reset role;
+-- a lapsed `sending` is outcome_unknown and stays there (N-ZB / N-1)
+select pg_temp.expire_lease(:'b');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.check_mode((public.pq_expire_leases(:'ws') ->> 'outcome_unknown') = '1', 'E9 expire: a lapsed `sending` => outcome_unknown');
+reset role;
+update public.pq_deliveries set next_attempt_at = now() - interval '2 days' where id = :'b'; -- "24h later": elapsed time must change nothing
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_expire_leases(:'ws'); select public.pq_expire_leases(:'ws');
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'E10 claim never picks an outcome_unknown delivery up again');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'b') = 'outcome_unknown' and (select attempt_count = 1 from public.pq_deliveries where id = :'b')
+  and (select count(*) = 1 from public.pq_delivery_attempts where delivery_id = :'b') and (select ended_at is null from public.pq_delivery_attempts where delivery_id = :'b'),
+  'E11 still outcome_unknown, one attempt only (no resend, no auto-requeue by time)');
+-- late_report with the right token succeeds (the zombie did send)
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'',''post-b'')', :'b', :'tb', :'fb2'), 'CP710', 'E12 late report with the OLD lease token (fence right) => stale_lease');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'',''post-b'')', :'b', :'tb2', 1), 'CP710', 'E13 late report with the right token but a fence that matches no attempt => stale_lease');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'b') = 'outcome_unknown', 'E14 bad late reports changed nothing');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_finish_delivery(:'b', :'tb2', :'fb2'::bigint, 'sent', 'post-b')::text as lr \gset
+reset role;
+select pg_temp.check_mode((:'lr'::jsonb ->> 'result') = 'late_report' and pg_temp.st(:'b') = 'reconciled_sent', 'E15 late success on outcome_unknown => reconciled_sent (P-6)');
+select pg_temp.check_mode((select external_post_id = 'post-b' and completed_at is not null from public.pq_deliveries where id = :'b')
+  and (select outcome = 'late_report' and external_post_id = 'post-b' and ended_at is not null from public.pq_delivery_attempts where delivery_id = :'b' and attempt_no = 1), 'E16 external id and attempt recorded as late_report');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_finish_delivery(%L,%L,%s,''sent'',''post-b2'')', :'b', :'tb2', :'fb2'), 'CP710', 'E17 a second late report is refused (terminal)');
+reset role;
+
+-- F. Late failure is not evidence; late success cancels a pending re-send (N-17, N-12) -----------------------------------------------------------
+select pg_temp.nd(21, 1) as c \gset
+select pg_temp.only(:'c');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_claim_deliveries(:'ws', 6)::text as cl4 \gset
+reset role;
+select (:'cl4'::jsonb -> 0 ->> 'lease_token') as tc, (:'cl4'::jsonb -> 0 ->> 'fence') as fc \gset
+select pg_temp.check_mode((:'cl4'::jsonb -> 0 ->> 'delivery_id') = :'c', 'F0 claimed');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_begin_send(:'c', :'tc', :'fc'::bigint);
+reset role;
+select pg_temp.expire_lease(:'c');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_expire_leases(:'ws');
+select pg_temp.check_mode((public.pq_finish_delivery(:'c', :'tc', :'fc'::bigint, 'transient_prelive') ->> 'result') = 'late_failure_ignored', 'F1 a late FAILURE report is ignored');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'c') = 'outcome_unknown' and (select ended_at is null from public.pq_delivery_attempts where delivery_id = :'c'), 'F2 it is no evidence of "not sent": still outcome_unknown, attempt still open');
+-- stand-in for a future reconcile that put it back in the queue and another worker re-leased it
+update public.pq_deliveries set state = 'queued', next_attempt_at = now() - interval '1 minute' where id = :'c';
+select pg_temp.only(:'c');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_claim_deliveries(:'ws', 6)::text as cl5 \gset
+reset role;
+select (:'cl5'::jsonb -> 0 ->> 'lease_token') as tc2, (:'cl5'::jsonb -> 0 ->> 'fence') as fc2 \gset
+select pg_temp.check_mode(:'tc2' <> :'tc' and :'fc2'::bigint > :'fc'::bigint, 'F3 re-leased with a newer fence');
+set role authenticated; select pg_temp.as_user(:'dw');
+select public.pq_finish_delivery(:'c', :'tc', :'fc'::bigint, 'sent', 'post-c')::text as lr2 \gset
+reset role;
+select pg_temp.check_mode((:'lr2'::jsonb ->> 'result') = 'late_report' and pg_temp.st(:'c') = 'reconciled_sent', 'F4 the late success from the first sender settles the delivery and cancels the pending re-send');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'c', :'tc2', :'fc2'), 'CP710', 'F5 the worker that held the new lease gets stale_lease (no second send)');
+reset role;
+
+-- G. finish outcomes: rejected / transient / unknown / exhaustion -------------------------------------------------------------------------------
+-- drive(d): claim exactly d and begin_send it (SECURITY DEFINER test helper so it can also park the other queued rows); returns "token fence"
+create function pg_temp.drive(d uuid) returns text security definer language plpgsql as $$
+declare cl jsonb; t text; f text;
+begin
+  perform pg_temp.only(d);
+  cl := public.pq_claim_deliveries(current_setting('c07v.ws')::uuid, 6);
+  if (cl -> 0 ->> 'delivery_id')::uuid is distinct from d then raise exception 'drive: not claimed (%)', cl; end if;
+  t := cl -> 0 ->> 'lease_token'; f := cl -> 0 ->> 'fence';
+  perform public.pq_begin_send(d, t::uuid, f::bigint);
+  return t || ' ' || f;
+end $$;
+create function pg_temp.settle(d uuid, tok text, fnc text, outcome text, ext text default null, code text default null) returns jsonb security definer language sql as $$
+  select public.pq_finish_delivery(d, tok::uuid, fnc::bigint, outcome, ext, code) $$;
+select pg_temp.as_user(:'dw');
+-- G1 rejected (credential_invalid): dead + DLQ row, never retried
+select pg_temp.nd(31, 2) as g1 \gset
+select pg_temp.drive(:'g1') as r1 \gset
+select split_part(:'r1', ' ', 1) as t1, split_part(:'r1', ' ', 2) as f1 \gset
+select pg_temp.check_mode((pg_temp.settle(:'g1', :'t1', :'f1', 'rejected', null, 'credential_invalid') ->> 'state') = 'dead', 'G1 rejected => dead (credential_invalid, no retry)');
+select pg_temp.check_mode((select state = 'dead' and last_error_code = 'credential_invalid' and completed_at is null from public.pq_deliveries where id = :'g1')
+  and (select outcome = 'rejected' and error_code = 'credential_invalid' and ended_at is not null from public.pq_delivery_attempts where delivery_id = :'g1')
+  and (select count(*) = 1 and bool_and(reason_code = 'credential_invalid' and not (final_state ?| array['lease_token', 'fence', 'worker_id'])) from public.pq_dead_letters where delivery_id = :'g1'), 'G2 dead row + attempt + one DLQ row without lease material');
+select pg_temp.only(:'g1');
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'G3 a dead delivery is never claimed again');
+-- G4 unknown outcome (timeout after writing the request): outcome_unknown, attempt left open
+select pg_temp.nd(32, 1) as g2 \gset
+select pg_temp.drive(:'g2') as r2 \gset
+select split_part(:'r2', ' ', 1) as t2, split_part(:'r2', ' ', 2) as f2 \gset
+select pg_temp.check_mode((pg_temp.settle(:'g2', :'t2', :'f2', 'unknown', null, 'http_timeout') ->> 'state') = 'outcome_unknown', 'G4 unknown => outcome_unknown (never queued)');
+select pg_temp.check_mode((select ended_at is null and outcome = 'unknown' and error_code = 'http_timeout' from public.pq_delivery_attempts where delivery_id = :'g2'), 'G5 attempt stays open for a possible late_report');
+-- G6 pre-live transient failure: back to queued later, attempt settled and counted
+select pg_temp.nd(33, 1) as g3 \gset
+select pg_temp.drive(:'g3') as r3 \gset
+select split_part(:'r3', ' ', 1) as t3, split_part(:'r3', ' ', 2) as f3 \gset
+select pg_temp.check_mode((pg_temp.settle(:'g3', :'t3', :'f3', 'transient_prelive', null, 'connect_failed') ->> 'state') = 'queued', 'G6 connect failure => queued');
+select pg_temp.check_mode((select attempt_count = 1 and next_attempt_at > now() and last_error_code = 'connect_failed' from public.pq_deliveries where id = :'g3')
+  and (select outcome = 'transient_prelive' and ended_at is not null from public.pq_delivery_attempts where delivery_id = :'g3'), 'G7 retry scheduled in the future, attempt counted and settled');
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'G8 not claimable before next_attempt_at');
+-- G9 exhaustion: the last allowed attempt failing before the wire => dead + DLQ
+select pg_temp.nd(34, 2) as g4 \gset
+update public.pq_deliveries set max_attempts = 1 where id = :'g4';
+select pg_temp.drive(:'g4') as r4 \gset
+select split_part(:'r4', ' ', 1) as t4, split_part(:'r4', ' ', 2) as f4 \gset
+select pg_temp.check_mode((pg_temp.settle(:'g4', :'t4', :'f4', 'transient_prelive', null, 'connect_failed') ->> 'state') = 'dead', 'G9 max_attempts reached => dead');
+select pg_temp.check_mode((select reason_code = 'attempts_exhausted' from public.pq_dead_letters where delivery_id = :'g4'), 'G10 ... with a DLQ row attempts_exhausted');
+
+-- H. Off: class N stops, class S keeps settling ---------------------------------------------------------------------------------------------------
+select pg_temp.nd(41, 1) as h1d, pg_temp.nd(42, 2) as h2d \gset
+select pg_temp.only(:'h1d', :'h2d');
+select public.pq_claim_deliveries(:'ws', 6)::text as clh \gset
+select (:'clh'::jsonb -> 0 ->> 'delivery_id') as ha, (:'clh'::jsonb -> 0 ->> 'lease_token') as hta, (:'clh'::jsonb -> 0 ->> 'fence') as hfa,
+       (:'clh'::jsonb -> 1 ->> 'delivery_id') as hb, (:'clh'::jsonb -> 1 ->> 'lease_token') as htb, (:'clh'::jsonb -> 1 ->> 'fence') as hfb \gset
+select pg_temp.check_mode(jsonb_array_length(:'clh'::jsonb) = 2, 'H0 two leased (default ceilings: channel 1, HUB 2)');
+select public.pq_begin_send(:'hb', :'htb', :'hfb'::bigint);
+set role authenticated; select pg_temp.as_user(:'owner'); select public.set_pq_hub_enabled(:'ws', :'hub', false); select pg_temp.as_user(:'dw');
+select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'ha', :'hta', :'hfa'), 'CP701', 'H1 Off: begin_send refused (no new external call after Off)');
+select pg_temp.denied(:'q_claim', 'CP701', 'H2 Off: claim refused');
+select pg_temp.denied(:'q_enq', 'CP701', 'H3 Off: enqueue refused');
+select pg_temp.check_mode(public.pq_heartbeat(:'ha', :'hta', :'hfa'::bigint) > clock_timestamp(), 'H4 Off: heartbeat (class S) still works');
+select pg_temp.check_mode((public.pq_finish_delivery(:'hb', :'htb', :'hfb'::bigint, 'sent', 'post-hb') ->> 'state') = 'sent', 'H5 Off: finish (class S) still settles the call that already left');
+reset role;
+select pg_temp.expire_lease(:'ha');
+set role authenticated; select pg_temp.as_user(:'dw');
+select pg_temp.check_mode((public.pq_expire_leases(:'ws') ->> 'requeued') = '1', 'H6 Off: expire (class S) still sweeps');
+select pg_temp.as_user(:'owner'); select public.set_pq_hub_enabled(:'ws', :'hub', true); select pg_temp.as_user(:'dw');
+reset role;
+
+-- I. H1 is re-read at claim and at begin_send (CP06 changes the active revision / channel) -----------------------------------------------------
+select pg_temp.nd(51, 1) as i1 \gset
+select pg_temp.only(:'i1');
+begin;
+update public.cv_variants set active_revision = null, pointer_seq = pointer_seq + 1 where id = :'var1';
+select public.pq_claim_deliveries(:'ws', 6)::text as cli \gset
+select pg_temp.check_mode(jsonb_array_length(:'cli'::jsonb) = 0 and pg_temp.st(:'i1') = 'held' and (select held_reason = 'h1_stale' from public.pq_deliveries where id = :'i1'), 'I1 claim: the revision is no longer active => held (h1_stale), not leased');
+select pg_temp.check_mode((select fence = 1 and lease_token is null from contentpilot_private.pq_leases where delivery_id = :'i1'), 'I2 fence moved on, no lease');
+rollback;
+select pg_temp.only(:'i1');
+begin;
+update public.social_channels set credential_version = 2 where id = :'ch1';
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0 and pg_temp.st(:'i1') = 'held', 'I2b claim: credential_version drifted since enqueue => held, not leased');
+rollback;
+select pg_temp.only(:'i1');
+select public.pq_claim_deliveries(:'ws', 6)::text as cli2 \gset
+select (:'cli2'::jsonb -> 0 ->> 'lease_token') as ti, (:'cli2'::jsonb -> 0 ->> 'fence') as fi \gset
+begin;
+update public.social_channels set enabled = false where id = :'ch1';
+select pg_temp.check_mode((public.pq_begin_send(:'i1', :'ti', :'fi'::bigint) ->> 'result') = 'held', 'I3 begin_send: channel disabled meanwhile => held (h1_stale), nothing sent');
+select pg_temp.check_mode(pg_temp.st(:'i1') = 'held' and not exists (select 1 from public.pq_delivery_attempts where delivery_id = :'i1'), 'I4 no attempt written');
+rollback;
+select pg_temp.expire_lease(:'i1');
+select public.pq_expire_leases(:'ws');
+
+-- J. Wrap-up --------------------------------------------------------------------------------------------------------------------------------------
+select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d join contentpilot_private.pq_leases l on l.delivery_id = d.id
+  where d.state in ('sent', 'reconciled_sent', 'dead', 'outcome_unknown') and l.lease_token is not null), 'J1 no settled delivery keeps a live lease token');
+select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d where d.attempt_count <> (select count(*) from public.pq_delivery_attempts a where a.delivery_id = d.id) and d.workspace_id = :'ws' and d.id in (:'a', :'b', :'c', :'g1', :'g2', :'g3', :'g4')),
+  'J2 attempt_count equals the written attempts (one per begin_send)');
+reset role;
+create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text language sql stable security definer set search_path = '' as $$ select 'deny:cp08_not_installed'::text $$;
+select pg_temp.check_mode(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed', 'J3 CP08 hook restored to the DENY stub');
+\echo CP07 phase 2 RPC tests passed

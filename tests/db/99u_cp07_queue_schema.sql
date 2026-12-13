@@ -152,8 +152,8 @@ select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace 
   where n.nspname = 'public' and p.proname like '%pq\_%' and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute')
     or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0))),
   'B4 public pq RPCs: no PUBLIC/anon/service_role execute');
-select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['set_pq_hub_enabled'] from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where n.nspname = 'public' and p.proname like '%pq\_%' and has_function_privilege('authenticated', p.oid, 'execute')), 'B5 authenticated may execute exactly set_pq_hub_enabled');
+select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['pq_begin_send', 'pq_claim_deliveries', 'pq_enqueue_delivery', 'pq_expire_leases', 'pq_finish_delivery', 'pq_heartbeat', 'set_pq_hub_enabled'] from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname like '%pq\_%' and has_function_privilege('authenticated', p.oid, 'execute')), 'B5 authenticated may execute exactly the CP07 RPC set (phase 2: six worker RPCs + set_pq_hub_enabled)');
 select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname in ('public', 'contentpilot_private') and p.proname like '%pq\_%' and pg_get_functiondef(p.oid) ~* 'service_role'), 'B6 no pq function body mentions service_role');
 
