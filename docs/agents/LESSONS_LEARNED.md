@@ -18,3 +18,4 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 
 ## L-04 — fixture ID namespace must be unique across the whole `tests/db` suite
 - Suites share one DB and fixed IDs (`c0X…` workspace, `…0cXX0N` users, `cXX-n@example.test` emails). CP07 reused `c07` already used by `99k` → duplicate `auth.users_pkey` in CI. Before adding a suite: `grep` the new prefix across `tests/db`; used so far: c05–c0f, c30, c31, cd4, ce4, cf4, c7a (CP07). Never mask with ON CONFLICT.
+- L-CP07-2: a cap counted without a shared lock overshoots; serialize the *counting* RPCs (enqueue + claim) on one workspace advisory lock taken FIRST, and prove it with a holder session + contenders observed BLOCKED in `pg_stat_activity` (no sleeps). In psql, `\g file` swallows the rest of the line — never join psql meta-commands with `tr`.
