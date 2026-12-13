@@ -23,7 +23,7 @@ function run(response: { text: string | null; refusal?: boolean }, inp: unknown 
   return { calls, done: runGenerationResult({ rpc, workspaceId: WS, hubId: HUB, batchId: BATCH, claimToken: TOK, usage, response }) };
 }
 const result = (calls: { name: string; args: Record<string, unknown> }[]) => calls.find((c) => c.name === "record_generation_result")!.args;
-type Item = { output_id: string; kind?: string; qc?: { outcome: string; results: { rule_id: string; result: string }[] } };
+type Item = { output_id: string; kind?: string; qc?: { outcome: string; results: { rule_id: string; result: string; reason_code?: string }[] } };
 
 describe("runGenerationResult", () => {
   it("valid output: real parser + QC pass, settles with the claim token and usage; reads only via the scoped RPC", async () => {
@@ -139,5 +139,23 @@ describe("runGenerationResult", () => {
       await expect(r.done).rejects.toThrow(/pinned_fact_invalid_settled$/);
       expect((result(r.calls).p_result as { kind: string }).kind).toBe("batch_rejected");
     }
+  });
+
+  it("lead: a post that links a pinned fact only on a rhetoric segment (no news expressed) fails with lead_claim_missing; expressing a pinned fact passes", async () => {
+    const rhetoric = { output_id: "o1", segments: [{ field: "body", text: "Cuối tuần này sẽ rất hấp dẫn!", break_after: false, intent: "rhetoric", claim_ids: [id("result")] }], hashtags: [], emoji_used: false };
+    const { calls, done } = run(env(rhetoric, out("o2", GOOD, [id("result")])));
+    await done;
+    const items = (result(calls).p_result as { items: (Item & { qc?: { results: { rule_id: string; result: string; reason_code?: string }[] } })[] }).items;
+    expect(items[0].qc?.outcome).toBe("qc_fail");
+    expect(items[0].qc?.results.some((r) => r.rule_id === "facts" && r.reason_code === "lead_claim_missing")).toBe(true);
+    expect(items[1].qc?.outcome).toBe("qc_text_pass");
+  });
+
+  it("sensitive topic (isolated list on the output text): any emoji is a blocking emoji failure with the system_rule reason, whatever the profile says", async () => {
+    const { calls, done } = run(env(out("o1", "FC Alpha thắng Beta United 2-1 sau khi cầu thủ qua đời 😢.", [id("result")])));
+    await done;
+    const it = (result(calls).p_result as { items: (Item & { qc?: { results: { rule_id: string; reason_code?: string }[] } })[] }).items[0];
+    expect(it.qc?.outcome).toBe("qc_fail");
+    expect(it.qc?.results.some((r) => r.rule_id === "emoji" && r.reason_code === "system_rule:sensitive_topic_no_emoji")).toBe(true);
   });
 });

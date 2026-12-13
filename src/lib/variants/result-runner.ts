@@ -10,14 +10,14 @@ import { engineItem, type Rpc } from "./engine-rpc";
 import { snapshotProfile } from "./profile";
 import { claimInRegistry, pickRegistry, RegistryError, type Registry } from "./registry";
 import { runQc } from "./qc";
+import { isSensitiveStory } from "./sensitive";
 
 /**
  * CP06 step 2G: isolated generation-result runner. Reads the claimed batch's pinned scope (output map, selection-pinned facts, CP05 snapshot layers)
  * ONLY through the engine RPC get_generation_inputs, parses the injected (offline) model response with the real batch parser, runs the real unified QC,
  * and settles through record_generation_result with the caller's claim token and usage. No model/network call, no caller-supplied profile/facts, no
  * manufactured QC verdict. QC is lexical/structural, not semantic truth (D-13); the DB re-validates shape, pinned links and rule coverage.
- * Entities/outlets come from the pinned trusted registry (unresolved/ambiguous => batch_rejected, usage still settled). Known gaps (tracked): no sensitive-topic classifier (false), lead claim not
- * stored (null), TS<->SQL canonical claim hash parity not enforced here, image binding/qc_pass gating is the DB's, retries/differentiation are other steps.
+ * Entities/outlets come from the pinned trusted registry (unresolved/ambiguous => batch_rejected, usage still settled). Sensitive-topic (isolated lexical list over pinned claims + output) forces 0 emoji; lead = any pinned non-conflicting fact must be expressed in headline/first body. Known gaps (tracked): TS<->SQL canonical claim hash parity not enforced here, image binding/qc_pass gating is the DB's, retries/differentiation are other steps.
  */
 const uuid = z.string().uuid();
 const inputsSchema = z.object({
@@ -50,13 +50,13 @@ function contextOf(inputs: GenerationInputs, registry: Registry): CheckContext {
     facts.set(f.fact_id, { factId: f.fact_id, claimSha256: f.claim_sha256, claim: f.claim as unknown as Claim });
     if (f.conflict) conflicts.add(f.fact_id);
   }
-  return { entities: registry.entities, facts, conflicts, outlets: registry.outlets, leadFactId: null };
+  return { entities: registry.entities, facts, conflicts, outlets: registry.outlets, leadFactId: null, leadFactIds: inputs.facts.filter((f) => !f.conflict).map((f) => f.fact_id) };
 }
 
 /** Pinned CP05 layers -> frozen profile snapshot. hasImage=true: stricter caption limit; qc_pass needs an image anyway. Throws when the layers do not resolve. */
-export function profileFromLayers(layers: { scope: Layer["scope"]; profile_id: string; revision: number; rules_hash: string; rules: unknown }[], platform: Platform) {
+export function profileFromLayers(layers: { scope: Layer["scope"]; profile_id: string; revision: number; rules_hash: string; rules: unknown }[], platform: Platform, sensitive = false) {
   const ls: Layer[] = layers.map((l) => ({ scope: l.scope, profileId: l.profile_id, revision: l.revision, rulesHash: l.rules_hash, rules: rulesOf(l.rules) }));
-  return snapshotProfile(resolveEffectiveProfile(ls, { platform, hasImage: true, sensitiveTopic: false }));
+  return snapshotProfile(resolveEffectiveProfile(ls, { platform, hasImage: true, sensitiveTopic: sensitive }));
 }
 
 /**
@@ -99,10 +99,11 @@ export async function runGenerationResult(a: { rpc: Rpc; workspaceId: string; hu
       if (r.kind === "item_invalid") { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }
       const snap = inputs.profiles.find((p) => p.snapshot_id === out.snapshot_id && p.platform === inputs.platform);
       if (!snap) { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; } // unpinned profile: fail closed
+      const sensitive = isSensitiveStory(inputs.facts.map((f) => f.claim as unknown as Claim), r.rendered);
       let profile;
-      try { profile = profileFromLayers(snap.layers, inputs.platform as Platform); }
+      try { profile = profileFromLayers(snap.layers, inputs.platform as Platform, sensitive); }
       catch { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }
-      const qc = runQc(r.item, r.rendered, profile, check, { hasImage: true, sensitive: false });
+      const qc = runQc(r.item, r.rendered, profile, check, { hasImage: true, sensitive });
       if (qc.outcome === "skipped") { items.push({ output_id: out.output_id, kind: "item_invalid" }); continue; }
       items.push(engineItem(out.output_id, r.item, qc, a.meta));
     }

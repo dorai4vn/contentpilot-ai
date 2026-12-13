@@ -18,6 +18,8 @@ export type CheckContext = {
   /** Source outlet names of the pinned revisions (valid attribution parties). */
   outlets: readonly string[];
   leadFactId: string | null;
+  /** Alternative lead set: the post must express at least one of these (used by the runner: any pinned non-conflicting fact). */
+  leadFactIds?: readonly string[];
 };
 export type Violation = { seq: number; code: string; claimId?: string };
 
@@ -296,20 +298,23 @@ export function checkPost(segments: readonly Segment[], ctx: CheckContext): Viol
     else if ((HEDGE.test(folded) || NOT_YET_OFFICIAL.test(folded)) && !hasQuestion(s.text)) s.claim_ids.forEach((c) => hedgedIds.add(c));
     if (s.break_after) { hedgedIds = new Set(); attributedIds = new Set(); }
   });
-  if (ctx.leadFactId) {
+  const leads = ctx.leadFactIds ?? (ctx.leadFactId ? [ctx.leadFactId] : []);
+  if (leads.length) {
     const firstBody = segments.find((s) => s.field === "body");
     const lead = [...segments.filter((s) => s.field === "headline"), ...(firstBody ? [firstBody] : [])];
     // the lead claim must be carried by a segment that is actually factual (not an id parked on rhetoric)
     const expressed = lead.some((s) => {
-      if (!s.claim_ids.includes(ctx.leadFactId!)) return false;
       const raw = norm(s.text), f = fold(raw);
       if (s.intent === "rhetoric" || !isFactualBearing(raw, f, mentions(f, ctx.entities))) return false;
-      // the lead claim must be expressed by what the segment says (its subject/object named, or its value present), not just carry the id
-      const c = ctx.facts.get(ctx.leadFactId!)?.claim;
-      if (!c) return false;
-      const named = mentions(f, ctx.entities).some((m) => m.id === c.subject || m.id === c.object);
-      const valued = c.value !== undefined && parseLiterals(f).some((l) => l.value === Number(c.value));
-      return named || valued;
+      return leads.some((id) => {
+        if (!s.claim_ids.includes(id)) return false;
+        // the lead claim must be expressed by what the segment says (its subject/object named, or its value present), not just carry the id
+        const c = ctx.facts.get(id)?.claim;
+        if (!c) return false;
+        const named = mentions(f, ctx.entities).some((m) => m.id === c.subject || m.id === c.object);
+        const valued = c.value !== undefined && parseLiterals(f).some((l) => l.value === Number(c.value));
+        return named || valued;
+      });
     });
     if (!expressed) out.push({ seq: 0, code: "lead_claim_missing" });
   }
