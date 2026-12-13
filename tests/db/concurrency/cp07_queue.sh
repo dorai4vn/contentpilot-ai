@@ -13,7 +13,11 @@ set -euo pipefail
 WS=c7a00000-0000-0000-0000-000000000001
 OWNER=00000000-0000-0000-0000-0000000c7a01
 DW=00000000-0000-0000-0000-0000000c7a11
-F=/tmp/c7a_holder.fifo
+# Run-scoped names (parallel/aborted runs never collide): unique run id => own temp dir (mode 700), own application_name prefix, own fifo.
+RUN=${CP07_RUN_ID:-$$_$(date +%s)}
+TMP=/tmp/c7a_$RUN; APP=c7a${RUN//[^0-9a-z]/}
+rm -rf "$TMP"; mkdir -m 700 "$TMP"
+F=$TMP/holder.fifo
 q() { psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
 fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
 as() { printf '%s\n' "set role authenticated;" "select set_config('request.jwt.claim.sub','$1',false) \\g /dev/null"; }
@@ -59,8 +63,18 @@ $(as $OWNER)
 select public.set_pq_hub_enabled('$WS','$HUB',$1) \g /dev/null
 SQL
 }
-cleanup() { exec 9>&- 2>/dev/null || true; set_hook 'deny:cp08_not_installed' || true; }
+# Reaps everything this run started, on success AND on any failure/interrupt: holder fd + process, background jobs, our own pg sessions (by run-scoped
+# application_name only, never another run's), temp dir; the DENY hook is restored last.
+cleanup() {
+  exec 9>&- 2>/dev/null || true
+  [ -n "${HPID:-}" ] && kill "$HPID" 2>/dev/null || true
+  for j in $(jobs -p); do kill "$j" 2>/dev/null || true; done
+  q -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()" >/dev/null 2>&1 || true
+  rm -rf "$TMP"
+  set_hook 'deny:cp08_not_installed' || true
+}
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 # a QUEUED delivery on channel/variant $2 (1|2) at repost epoch $1 (what CP08's release will produce; the superuser stands in)
 nd() {
   local id ch var snap; id=$(uuid)
@@ -74,24 +88,35 @@ SQL
   echo "$id"
 }
 park() { q -c "update public.pq_deliveries set next_attempt_at = case when id='$1' then now()-interval '1 minute' else now()+interval '1 hour' end where state='queued'"; }
-claim1() { w c7aw_c "select (j->0->>'lease_token')||' '||(j->0->>'fence') from (select public.pq_claim_deliveries('$WS',6) j) s;"; }
+claim1() { w ${APP}w_c "select (j->0->>'lease_token')||' '||(j->0->>'fence') from (select public.pq_claim_deliveries('$WS',6) j) s;"; }
 expire_lease() { q -c "update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() - interval '1 second' where delivery_id='$1'"; }
 st() { q -c "select state from public.pq_deliveries where id='$1'"; }
 
 # holder: one psql reading a fifo, so a transaction (and its locks) stays open until we send commit/rollback
-H_open() { rm -f "$F"; mkfifo "$F"; PGAPPNAME=c7ah psql "$TEST_DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null <"$F" & HPID=$!; exec 9>"$F"; }
+H_open() { rm -f "$F"; mkfifo "$F"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null <"$F" & HPID=$!; exec 9>"$F"; }
 H_send() { printf '%s\n' "$1" >&9; }
-H_ready() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name='c7ah' and state='idle in transaction'")" -ge 1 ] && return 0; sleep 0.2; done; fail "holder never took its lock"; }
+H_ready() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name='${APP}h' and state='idle in transaction'")" -ge 1 ] && return 0; sleep 0.2; done; fail "holder never took its lock"; }
 H_close() { exec 9>&-; wait "$HPID"; }
-blocked() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name like 'c7aw\_%' and wait_event_type='Lock'")" -ge "$1" ] && return 0; sleep 0.2; done; fail "expected $1 blocked contender(s)"; }
-bg() { local n=$1; shift; ( set +e; "$@" >"/tmp/c7a_$n.out" 2>&1; echo $? >"/tmp/c7a_$n.rc" ) & }
-out() { cat "/tmp/c7a_$1.out"; }
-rc() { cat "/tmp/c7a_$1.rc"; }
+blocked() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}w\_%' and wait_event_type='Lock'")" -ge "$1" ] && return 0; sleep 0.2; done; fail "expected $1 blocked contender(s)"; }
+bg() { local n=$1; shift; ( set +e; "$@" >"$TMP/o_$n.out" 2>&1; echo $? >"$TMP/o_$n.rc" ) & }
+out() { cat "$TMP/o_$1.out"; }
+rc() { cat "$TMP/o_$1.rc"; }
 ADV="select pg_advisory_xact_lock(hashtextextended('pq_claim:$WS',0));"
+
+bk() { q -c "update contentpilot_private.pq_rate_buckets set capacity=greatest(capacity,$3), tokens=$3, refill_per_sec=$4, updated_at=clock_timestamp() where workspace_id='$WS' and scope_kind='$1' and scope_key='$2'"; }
+tok() { q -c "select trim_scale(tokens) from contentpilot_private.pq_rate_buckets where workspace_id='$WS' and scope_kind='$1' and scope_key='$2'"; }
+generous() { for k in "channel $CH1" "bot $CH1" "channel $CH2" "bot $CH2" "platform telegram"; do bk $k 1000 1000; done; }
 
 set_hook allow
 wipe
+generous # earlier suites may leave drained buckets; every step below starts from generous ones
 owner_on true
+
+if [ "${CP07_FORCE_FAIL:-}" = 1 ]; then # self-test child: fail while a holder and a blocked session exist; the parent checks nothing leaks
+  nd 0 1 >/dev/null; H_open; H_send "begin; $ADV"; H_ready
+  bg ff w ${APP}w_ff "select public.pq_claim_deliveries('$WS',6)::text;"; blocked 1
+  fail "forced failure with a holder and a blocked session alive"
+fi
 
 echo "-- 1. exact back-pressure: hub holds 1999 of 2000, two enqueues race for the last slot"
 q <<SQL
@@ -101,21 +126,21 @@ select '$WS','$HUB', g.s, g.c, 'telegram','$VAR1',0,1,'$SNAP1','$ASSET','telegra
   from (select gen_random_uuid() s, gen_random_uuid() c from generate_series(1,1999)) g;
 SQL
 H_open; H_send "begin; $ADV"; H_ready
-bg e1 w c7aw_e1 "select public.pq_enqueue_delivery('$WS','$HUB','$VAR1',1)::text;"
-bg e2 w c7aw_e2 "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"
+bg e1 w ${APP}w_e1 "select public.pq_enqueue_delivery('$WS','$HUB','$VAR1',1)::text;"
+bg e2 w ${APP}w_e2 "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"
 blocked 2   # both wait for the per-workspace lock the holder owns: neither has counted yet
 H_send "commit;"; H_close; wait
 [ "$( (rc e1; rc e2) | grep -c '^0$')" = 1 ] || fail "exactly one enqueue must fail: rc=$(rc e1)$(rc e2) / $(out e1) / $(out e2)"
-[ "$(cat /tmp/c7a_e1.out /tmp/c7a_e2.out | grep -c '"result": "created"')" = 1 ] || fail "exactly one created: $(out e1) $(out e2)"
-[ "$(cat /tmp/c7a_e1.out /tmp/c7a_e2.out | grep -c 'queue_full')" = 1 ] || fail "exactly one queue_full: $(out e1) $(out e2)"
+[ "$(cat $TMP/o_e1.out $TMP/o_e2.out | grep -c '"result": "created"')" = 1 ] || fail "exactly one created: $(out e1) $(out e2)"
+[ "$(cat $TMP/o_e1.out $TMP/o_e2.out | grep -c 'queue_full')" = 1 ] || fail "exactly one queue_full: $(out e1) $(out e2)"
 [ "$(q -c "select count(*) from public.pq_deliveries where hub_id='$HUB' and state in ('held','queued','leased','sending','outcome_unknown','needs_manual')")" = 2000 ] || fail "hub pending must be exactly the cap (2000)"
 echo "ok - exact back-pressure: 1 created + 1 queue_full, hub pending = 2000 (no overshoot)"
 wipe
 
 echo "-- 2. four parallel enqueues of one logical key"
-for i in 1 2 3 4; do bg k$i w c7aw_k$i "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"; done; wait
+for i in 1 2 3 4; do bg k$i w ${APP}w_k$i "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"; done; wait
 for i in 1 2 3 4; do [ "$(rc k$i)" = 0 ] || fail "enqueue session $i failed: $(out k$i)"; done
-[ "$(cat /tmp/c7a_k?.out | grep -c '"result": "created"')" = 1 ] && [ "$(cat /tmp/c7a_k?.out | grep -c '"result": "existing"')" = 3 ] || fail "expected 1 created + 3 existing"
+[ "$(cat $TMP/o_k?.out | grep -c '"result": "created"')" = 1 ] && [ "$(cat $TMP/o_k?.out | grep -c '"result": "existing"')" = 3 ] || fail "expected 1 created + 3 existing"
 [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR2' and repost_epoch=0")" = 1 ] || fail "exactly one row per logical key"
 echo "ok - one logical key => exactly one delivery (1 created, 3 existing)"
 wipe
@@ -123,7 +148,7 @@ wipe
 echo "-- 3a. Off commits between the claim's cheap check and its settings lock => nothing leased"
 D=$(nd 0 1); park "$D"
 H_open; H_send "begin; set local role authenticated; select set_config('request.jwt.claim.sub','$OWNER',true); select public.set_pq_hub_enabled('$WS','$HUB',false);"; H_ready
-bg oc w c7aw_oc "select public.pq_claim_deliveries('$WS',6)::text;"
+bg oc w ${APP}w_oc "select public.pq_claim_deliveries('$WS',6)::text;"
 blocked 1
 H_send "commit;"; H_close; wait
 [ "$(rc oc)" = 0 ] && [ "$(out oc)" = "[]" ] || fail "claim racing Off must return nothing: rc=$(rc oc) $(out oc)"
@@ -134,10 +159,10 @@ owner_on true
 echo "-- 3b. Off commits while begin_send waits => feature_disabled, delivery stays leased, no attempt"
 read -r T F1 <<<"$(claim1)"; [ -n "$T" ] || fail "claim returned nothing"
 H_open; H_send "begin; set local role authenticated; select set_config('request.jwt.claim.sub','$OWNER',true); select public.set_pq_hub_enabled('$WS','$HUB',false);"; H_ready
-bg ob w c7aw_ob "select public.pq_begin_send('$D','$T',$F1)::text;"
+bg ob w ${APP}w_ob "select public.pq_begin_send('$D','$T',$F1)::text;"
 blocked 1
 H_send "commit;"; H_close; wait
-[ "$(rc ob)" != 0 ] && grep -q "CP701" /tmp/c7a_ob.out || fail "begin_send racing Off must be feature_disabled: $(out ob)"
+[ "$(rc ob)" != 0 ] && grep -q "CP701" $TMP/o_ob.out || fail "begin_send racing Off must be feature_disabled: $(out ob)"
 [ "$(st "$D")" = leased ] && [ "$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'")" = 0 ] || fail "no attempt, still leased"
 echo "ok - Off beat begin_send: CP701, no attempt written"
 owner_on true
@@ -145,19 +170,19 @@ wipe
 
 echo "-- 4. live finish vs late (stale fence) finish on the same delivery"
 D=$(nd 0 1); park "$D"
-read -r T1 F1 <<<"$(claim1)"; w c7aw_b1 "select public.pq_begin_send('$D','$T1',$F1)::text;" >/dev/null
-expire_lease "$D"; w c7aw_x1 "select public.pq_expire_leases('$WS')::text;" >/dev/null
+read -r T1 F1 <<<"$(claim1)"; w ${APP}w_b1 "select public.pq_begin_send('$D','$T1',$F1)::text;" >/dev/null
+expire_lease "$D"; w ${APP}w_x1 "select public.pq_expire_leases('$WS')::text;" >/dev/null
 [ "$(st "$D")" = outcome_unknown ] || fail "lapsed sending must be outcome_unknown, got $(st "$D")"
 q -c "update public.pq_deliveries set state='queued', next_attempt_at=now()-interval '1 minute' where id='$D'"; park "$D"
-read -r T2 F2 <<<"$(claim1)"; w c7aw_b2 "select public.pq_begin_send('$D','$T2',$F2)::text;" >/dev/null
+read -r T2 F2 <<<"$(claim1)"; w ${APP}w_b2 "select public.pq_begin_send('$D','$T2',$F2)::text;" >/dev/null
 [ "$(st "$D")" = sending ] && [ "$F2" -gt "$F1" ] || fail "second attempt must be sending with a newer fence"
 H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
-bg live w c7aw_live "select public.pq_finish_delivery('$D','$T2',$F2,'sent','post-live')::text;"
-bg late w c7aw_late "select public.pq_finish_delivery('$D','$T1',$F1,'sent','post-late')::text;"
+bg live w ${APP}w_live "select public.pq_finish_delivery('$D','$T2',$F2,'sent','post-live')::text;"
+bg late w ${APP}w_late "select public.pq_finish_delivery('$D','$T1',$F1,'sent','post-late')::text;"
 blocked 2
 H_send "rollback;"; H_close; wait
-OK=$(cat /tmp/c7a_live.out /tmp/c7a_late.out | grep -c '"result": "\(settled\|late_report\)"' || true)
-STALE=$(cat /tmp/c7a_live.out /tmp/c7a_late.out | grep -c 'stale_lease' || true)
+OK=$(cat $TMP/o_live.out $TMP/o_late.out | grep -c '"result": "\(settled\|late_report\)"' || true)
+STALE=$(cat $TMP/o_live.out $TMP/o_late.out | grep -c 'stale_lease' || true)
 [ "$OK" = 1 ] && [ "$STALE" = 1 ] || fail "exactly one settlement and one stale_lease: live=$(out live) late=$(out late)"
 S=$(st "$D"); EXT=$(q -c "select external_post_id from public.pq_deliveries where id='$D'")
 { [ "$S" = sent ] && [ "$EXT" = post-live ]; } || { [ "$S" = reconciled_sent ] && [ "$EXT" = post-late ]; } || fail "terminal state must match the winner: $S $EXT"
@@ -171,22 +196,64 @@ for r in 1 2 3 4 5 6; do
   read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "round $r: claim returned nothing"
   H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
   if [ $((r % 2)) = 0 ]; then
-    bg cx wo c7aw_cx "select public.pq_cancel('$D','race')::text;"; blocked 1
-    bg bs w c7aw_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 2
+    bg cx wo ${APP}w_cx "select public.pq_cancel('$D','race')::text;"; blocked 1
+    bg bs w ${APP}w_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 2
   else
-    bg bs w c7aw_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 1
-    bg cx wo c7aw_cx "select public.pq_cancel('$D','race')::text;"; blocked 2
+    bg bs w ${APP}w_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 1
+    bg cx wo ${APP}w_cx "select public.pq_cancel('$D','race')::text;"; blocked 2
   fi
   H_send "rollback;"; H_close; wait
   S=$(st "$D"); N=$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'")
   if [ "$S" = cancelled ]; then
-    [ "$N" = 0 ] && grep -q '"result": "cancelled"' /tmp/c7a_cx.out && grep -q CP710 /tmp/c7a_bs.out || fail "round $r: cancel won but begin_send was not stale / an attempt exists: $(out cx) $(out bs)"
+    [ "$N" = 0 ] && grep -q '"result": "cancelled"' $TMP/o_cx.out && grep -q CP710 $TMP/o_bs.out || fail "round $r: cancel won but begin_send was not stale / an attempt exists: $(out cx) $(out bs)"
   elif [ "$S" = sending ]; then
-    [ "$N" = 1 ] && grep -q '"result": "too_late"' /tmp/c7a_cx.out && grep -q '"result": "sending"' /tmp/c7a_bs.out || fail "round $r: begin_send won but cancel was not too_late: $(out cx) $(out bs)"
+    [ "$N" = 1 ] && grep -q '"result": "too_late"' $TMP/o_cx.out && grep -q '"result": "sending"' $TMP/o_bs.out || fail "round $r: begin_send won but cancel was not too_late: $(out cx) $(out bs)"
   else fail "round $r: neither a clean cancel nor a clean begin_send ($S)"; fi
   echo "ok - round $r: exactly one winner ($S, attempts=$N)"
   wipe
 done
+wipe
+
+echo "-- 4c. rate bucket and channel cap under two racing claims (N-RL, C-6): platform bucket holds ONE token, two sessions claim two different channels"
+generous; bk platform telegram 1 0
+D1=$(nd 0 1); D2=$(nd 0 2)
+q -c "update public.pq_deliveries set next_attempt_at = now()-interval '1 minute' where id in ('$D1','$D2')"
+H_open; H_send "begin; $ADV"; H_ready
+bg r1 w ${APP}w_r1 "select jsonb_array_length(public.pq_claim_deliveries('$WS',6))::text;"
+bg r2 w ${APP}w_r2 "select jsonb_array_length(public.pq_claim_deliveries('$WS',6))::text;"
+blocked 2
+H_send "commit;"; H_close; wait
+[ "$(rc r1)$(rc r2)" = 00 ] || fail "claims failed: $(out r1) $(out r2)"
+[ "$(( $(out r1) + $(out r2) ))" = 1 ] || fail "exactly ONE lease for ONE platform token (no overdraw): $(out r1) $(out r2)"
+[ "$(tok platform telegram)" = 0 ] || fail "platform bucket must be exactly drained, got $(tok platform telegram)"
+[ "$(q -c "select count(*) from public.pq_deliveries where id in ('$D1','$D2') and state='leased'")" = 1 ] || fail "one leased row"
+[ "$(q -c "select count(*) from public.pq_deliveries where id in ('$D1','$D2') and state='queued' and attempt_count=0 and next_attempt_at > now()+interval '3000 seconds'")" = 1 ] || fail "the other row is delayed with NO attempt consumed"
+echo "ok - 2 racing claims, 1 platform token: 1 lease, bucket 0, loser delayed without an attempt"
+wipe
+
+echo "-- 4d. channel in-flight cap (1): two rows of the SAME channel, two racing claims => exactly one lease"
+generous
+D1=$(nd 0 1); D2=$(nd 1 1)
+q -c "update public.pq_deliveries set next_attempt_at = now()-interval '1 minute' where id in ('$D1','$D2')"
+H_open; H_send "begin; $ADV"; H_ready
+bg c1 w ${APP}w_c1 "select jsonb_array_length(public.pq_claim_deliveries('$WS',6))::text;"
+bg c2 w ${APP}w_c2 "select jsonb_array_length(public.pq_claim_deliveries('$WS',6))::text;"
+blocked 2
+H_send "commit;"; H_close; wait
+[ "$(( $(out c1) + $(out c2) ))" = 1 ] || fail "channel cap 1 exceeded: $(out c1) $(out c2)"
+[ "$(q -c "select count(*) from public.pq_deliveries where channel_id='$CH1' and state in ('leased','sending')")" = 1 ] || fail "one in flight on the channel"
+echo "ok - channel cap holds under racing claims"
+wipe
+
+echo "-- 4e. a claim that rolls back debits nothing (no double debit) and a retry then debits exactly once"
+generous; bk channel $CH1 2 0; bk bot $CH1 2 0; bk platform telegram 2 0
+D1=$(nd 0 1); park "$D1"
+w ${APP}w_rb "begin; select public.pq_claim_deliveries('$WS',6); rollback;" >/dev/null
+[ "$(st "$D1")" = queued ] && [ "$(tok channel $CH1)" = 2 ] && [ "$(tok bot $CH1)" = 2 ] && [ "$(tok platform telegram)" = 2 ] || fail "rolled-back claim must leave state and every bucket untouched"
+w ${APP}w_rb2 "select public.pq_claim_deliveries('$WS',6)::text;" >/dev/null
+[ "$(st "$D1")" = leased ] && [ "$(tok channel $CH1)" = 1 ] && [ "$(tok bot $CH1)" = 1 ] && [ "$(tok platform telegram)" = 1 ] || fail "committed claim debits exactly one token per bucket"
+echo "ok - rollback leaves buckets at 2; the committed claim debits exactly 1 each"
+generous
 wipe
 
 echo "-- 5. hammer: claim / expire / enqueue / heartbeat from 5 sessions, no deadlock"
@@ -197,10 +264,19 @@ gen() { for i in $(seq 25); do
   echo "select public.pq_enqueue_delivery('$WS','$HUB','$VAR1',1) \\g /dev/null"
   echo "do \$\$ begin perform public.pq_heartbeat('$D', gen_random_uuid(), 1); exception when sqlstate 'CP710' then null; end \$\$;"
 done; }
-for i in 1 2 3 4 5; do bg h$i w c7aw_h$i "$(gen)"; done; wait
+for i in 1 2 3 4 5; do bg h$i w ${APP}w_h$i "$(gen)"; done; wait
 for i in 1 2 3 4 5; do [ "$(rc h$i)" = 0 ] || fail "hammer session $i failed (deadlock?): $(out h$i)"; done
-grep -qi deadlock /tmp/c7a_h?.out && fail "deadlock reported"
+grep -qi deadlock $TMP/o_h?.out && fail "deadlock reported"
 echo "ok - 5 sessions x 100 statements: no deadlock, no error"
 wipe
+owner_on true
+echo "-- 6. harness hygiene: a forced mid-race failure leaves no session, fifo or temp dir behind"
+CHILD=selftest$$
+if CP07_FORCE_FAIL=1 CP07_RUN_ID=$CHILD bash "$0" >"$TMP/child.out" 2>&1; then fail "forced-failure child must exit non-zero"; fi
+grep -q "forced failure" "$TMP/child.out" || fail "child failed for another reason: $(tail -3 "$TMP/child.out")"
+sleep 1
+[ "$(q -c "select count(*) from pg_stat_activity where application_name like 'c7a${CHILD}%'")" = 0 ] || fail "child left pg sessions behind"
+[ ! -e "/tmp/c7a_$CHILD" ] || fail "child left its temp dir behind"
+echo "ok - forced failure reaped: 0 sessions, no temp dir"
 owner_on true
 echo "CP07 concurrency tests passed"

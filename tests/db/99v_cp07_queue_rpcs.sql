@@ -49,6 +49,10 @@ begin
   update public.pq_deliveries set state = 'queued' where id = v_id;
   return v_id;
 end $$;
+-- N-RL: the claim is fail-closed without buckets. Direct-insert fixtures (nd) bypass enqueue, so give both channels / the platform generous buckets here (R-section tightens them).
+insert into contentpilot_private.pq_rate_buckets (workspace_id, scope_kind, scope_key, tokens, capacity, refill_per_sec)
+select :'ws', k.kind, k.key, 1000, 1000, 1000 from (values ('channel', :'ch1'), ('bot', :'ch1'), ('channel', :'ch2'), ('bot', :'ch2'), ('platform', 'telegram')) k (kind, key)
+on conflict (workspace_id, scope_kind, scope_key) do update set tokens = 1000, capacity = 1000, refill_per_sec = 1000, updated_at = now();
 -- only the listed queued deliveries are due now; every other queued one is parked an hour out (deterministic claims)
 create function pg_temp.only(variadic ids uuid[]) returns void language sql as $$
   update public.pq_deliveries set next_attempt_at = case when id = any (ids) then now() - interval '1 minute' else now() + interval '1 hour' end where state = 'queued' $$;
@@ -723,6 +727,72 @@ select pg_temp.check_mode((select count(*) = 1 from contentpilot_private.pq_audi
 create or replace function contentpilot_private.pq_provider_absence_evidence(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select false $$;
 create or replace function contentpilot_private.pq_provider_idempotency_enforced(p_delivery_id uuid) returns boolean language sql stable security definer set search_path = '' as $$ select false $$;
 select pg_temp.check_mode(not contentpilot_private.pq_provider_absence_evidence(gen_random_uuid()) and not contentpilot_private.pq_provider_idempotency_enforced(gen_random_uuid()), 'S6 provider evidence stubs restored to fail-closed');
+
+-- R. Rate buckets (N-RL) and fair scheduling (D-10) ------------------------------------------------------------------------------------------------
+reset role;
+create function pg_temp.bk(k text, key text, tok numeric, refill numeric) returns void language sql as $$
+  update contentpilot_private.pq_rate_buckets set capacity = greatest(capacity, tok), tokens = tok, refill_per_sec = refill, updated_at = clock_timestamp()
+  where workspace_id = current_setting('c07v.ws')::uuid and scope_kind = k and scope_key = key $$;
+create function pg_temp.tok(k text, key text) returns numeric language sql as $$
+  select tokens from contentpilot_private.pq_rate_buckets where workspace_id = current_setting('c07v.ws')::uuid and scope_kind = k and scope_key = key $$;
+-- start from nothing in flight / queued (cancel is the product path; the owner stands in)
+set role authenticated; select pg_temp.as_user(:'owner');
+select count(public.pq_cancel(id, 'r_setup')) from public.pq_deliveries where workspace_id = :'ws' and state in ('queued', 'leased', 'held') \gset
+reset role;
+select pg_temp.as_user(:'dw');
+-- R1 shortage: channel bucket below 1 token => nothing leased, no attempt consumed, no debit anywhere, delayed by the bucket's refill time
+select pg_temp.bk('channel', :'ch1', 0.5, 0); select pg_temp.bk('bot', :'ch1', 5, 0); select pg_temp.bk('platform', 'telegram', 5, 0);
+select pg_temp.nd(170, 1) as r1 \gset
+select pg_temp.only(:'r1');
+set role authenticated;
+select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'R1 channel bucket short => nothing leased');
+reset role;
+select pg_temp.check_mode(pg_temp.st(:'r1') = 'queued' and (select attempt_count = 0 and next_attempt_at > now() + interval '3500 seconds' from public.pq_deliveries where id = :'r1'),
+  'R1b shortage delays the row (refill 0 => the 1 h hard cap) and consumes no attempt');
+select pg_temp.check_mode(pg_temp.tok('channel', :'ch1') = 0.5 and pg_temp.tok('bot', :'ch1') = 5 and pg_temp.tok('platform', 'telegram') = 5, 'R1c a refused row debits NO bucket');
+select pg_temp.bk('channel', :'ch1', 0, 0.001);
+update public.pq_deliveries set next_attempt_at = now() - interval '1 minute' where id = :'r1';
+set role authenticated; select public.pq_claim_deliveries(:'ws', 6); reset role;
+select pg_temp.check_mode((select next_attempt_at between now() + interval '800 seconds' and now() + interval '1100 seconds' from public.pq_deliveries where id = :'r1'), 'R1d delay = time until a whole token exists (1/0.001 s)');
+-- R2 exact debit of one token per bucket for a row that really gets leased
+select pg_temp.bk('channel', :'ch1', 5, 0);
+update public.pq_deliveries set next_attempt_at = now() - interval '1 minute' where id = :'r1';
+set role authenticated;
+select jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) as r2n \gset
+reset role;
+select pg_temp.check_mode(:'r2n' = 1 and pg_temp.st(:'r1') = 'leased' and pg_temp.tok('channel', :'ch1') = 4 and pg_temp.tok('bot', :'ch1') = 4 and pg_temp.tok('platform', 'telegram') = 4,
+  'R2 leasing debits exactly 1 token from channel, bot and platform');
+-- R3 a row refused by ANOTHER bucket (channel 2 dry) debits none, not even the platform bucket the lease above already touched
+select pg_temp.bk('channel', :'ch2', 0, 0); select pg_temp.bk('bot', :'ch2', 5, 0);
+select pg_temp.nd(171, 2) as r3 \gset
+select pg_temp.only(:'r3');
+select pg_temp.tok('platform', 'telegram') as plat_before \gset
+set role authenticated; select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'R3 channel-2 bucket dry => nothing leased'); reset role;
+select pg_temp.check_mode(pg_temp.tok('platform', 'telegram') = :'plat_before'::numeric and pg_temp.tok('bot', :'ch2') = 5, 'R3b the dry row left the platform and bot buckets untouched (debit only for leased rows)');
+-- R4 missing bucket => fail-closed
+select pg_temp.bk('channel', :'ch2', 5, 0);
+delete from contentpilot_private.pq_rate_buckets where workspace_id = :'ws' and scope_kind = 'bot' and scope_key = :'ch2';
+update public.pq_deliveries set next_attempt_at = now() - interval '1 minute' where id = :'r3';
+set role authenticated; select pg_temp.check_mode(jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'R4 a missing bot bucket refuses the claim (fail-closed)'); reset role;
+select pg_temp.check_mode(pg_temp.st(:'r3') = 'queued' and pg_temp.tok('channel', :'ch2') = 5 and (select attempt_count = 0 from public.pq_deliveries where id = :'r3'), 'R4b nothing debited, no attempt consumed');
+-- enqueue provisions the three default buckets and never resets an existing one
+select pg_temp.bk('channel', :'ch2', 1, 0);
+-- R5 fairness: round-robin over channels. 6 old rows on ch1, 1 newer on ch2; ch1 already has one lease (ceiling 1) so only ch2 can lease
+select pg_temp.bk('channel', :'ch2', 5, 0);
+insert into contentpilot_private.pq_rate_buckets (workspace_id, scope_kind, scope_key, tokens, capacity, refill_per_sec) values (:'ws', 'bot', :'ch2', 5, 5, 0) on conflict do nothing;
+select pg_temp.nd(e, 1) from generate_series(172, 177) e;
+update public.pq_deliveries set next_attempt_at = now() - interval '30 seconds' where workspace_id = :'ws' and channel_id = :'ch1' and state = 'queued';
+update public.pq_deliveries set next_attempt_at = now() - interval '1 second' where id = :'r3';
+set role authenticated;
+-- RPC result first: one statement would see the pre-call snapshot
+select jsonb_array_length(public.pq_claim_deliveries(:'ws', 2)) as r5n \gset
+reset role; -- the worker cannot read pq_* tables (RLS): the assertion reads as the superuser
+select pg_temp.check_mode(:'r5n' >= 1 and pg_temp.st(:'r3') = 'leased',
+  'R5 round-robin: 6 older rows of channel 1 do not starve the single row of channel 2 (candidate limit is 3x the batch)');
+reset role;
+select pg_temp.check_mode((select served_count >= 2 and last_served_at is not null from contentpilot_private.pq_fair_state where workspace_id = :'ws' and hub_id = :'hub'), 'R5b fair state records the serving of the HUB');
+select pg_temp.bk('channel', :'ch1', 1000, 1000); select pg_temp.bk('bot', :'ch1', 1000, 1000); select pg_temp.bk('channel', :'ch2', 1000, 1000); select pg_temp.bk('bot', :'ch2', 1000, 1000); select pg_temp.bk('platform', 'telegram', 1000, 1000);
+reset role;
 
 -- J. Wrap-up --------------------------------------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d join contentpilot_private.pq_leases l on l.delivery_id = d.id

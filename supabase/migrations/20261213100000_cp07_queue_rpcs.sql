@@ -19,6 +19,16 @@ language sql stable security definer set search_path = '' as $$
                contentpilot_private.pq_config_cap(p_key))
 $$;
 
+-- N-RL: conservative DEFAULT buckets, never raised by config. Every number is unverified against official platform limits ([U], activation gate §10).
+-- channel 1 msg/3 s burst 2; bot 5 msg/s; platform total (4/s) below the bots' sum. A bot is one channel_credentials row, which is keyed by channel_id
+-- (1:1), so its internal id is the channel id (never a token value). Insert-only: an existing (possibly drained or tuned) bucket is never reset.
+create function contentpilot_private.pq_bucket_provision(p_workspace_id uuid, p_channel_id uuid, p_platform text) returns void
+language sql security definer set search_path = '' as $$
+  insert into contentpilot_private.pq_rate_buckets (workspace_id, scope_kind, scope_key, tokens, capacity, refill_per_sec) values
+    (p_workspace_id, 'channel', p_channel_id::text, 2, 2, 1.0 / 3), (p_workspace_id, 'bot', p_channel_id::text, 5, 5, 5), (p_workspace_id, 'platform', p_platform, 8, 8, 4)
+  on conflict (workspace_id, scope_kind, scope_key) do nothing
+$$;
+
 -- N-H1: why a delivery's revision may no longer be sent (null = still eligible). Reads only; the caller already holds the variant lock.
 create function contentpilot_private.pq_h1_reason(p_workspace_id uuid, p_hub_id uuid, p_variant_id uuid, p_revision integer, p_snapshot_id uuid,
   p_asset_id uuid, p_spec_key text, p_credential_version integer) returns text
@@ -97,6 +107,7 @@ begin
         and x.state in ('held', 'queued', 'leased', 'sending', 'outcome_unknown', 'needs_manual')) >= 2000 then
     raise exception 'queue_full' using errcode = 'CP712';
   end if;
+  perform contentpilot_private.pq_bucket_provision(p_workspace_id, v.channel_id, v.platform); -- N-H1 order: buckets before deliveries
   insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, max_attempts, idempotency_key)
   values (p_workspace_id, p_hub_id, v.story_id, v.channel_id, v.platform, p_variant_id, 0, p_revision, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version,
     contentpilot_private.pq_cfg(p_workspace_id, 'retry_max_delivery', 5),
@@ -115,6 +126,7 @@ create function public.pq_claim_deliveries(p_workspace_id uuid, p_limit integer)
 language plpgsql security definer set search_path = '' as $$
 declare v_limit integer; v_ids uuid[]; v_hubs uuid[]; v_vars uuid[]; d public.pq_deliveries; l contentpilot_private.pq_leases; v_reason text; v_on boolean;
   v_out jsonb := '[]'::jsonb; v_n integer := 0; v_token uuid; v_fence bigint; v_exp timestamptz; v_lease_s integer;
+  v_tok numeric[]; v_missing boolean; v_wait numeric;
 begin
   if p_workspace_id is null or p_limit is null or p_limit < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
   if not contentpilot_private.can_run_delivery_worker(p_workspace_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
@@ -124,17 +136,23 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('pq_claim:' || p_workspace_id::text, 0));
   -- (1) candidate hint, no row locks
   select coalesce(array_agg(x.id), '{}'::uuid[]) into v_ids from (
-    (select d1.id from public.pq_deliveries d1 join contentpilot_private.pq_hub_settings s on (s.workspace_id, s.hub_id) = (d1.workspace_id, d1.hub_id) and s.enabled
-      where d1.workspace_id = p_workspace_id and d1.state = 'queued' and d1.next_attempt_at <= clock_timestamp() and d1.attempt_count < d1.max_attempts
-      order by d1.next_attempt_at, d1.id limit v_limit * 3)
+    -- fair order: aged (>10 min) first, then round-robin over (HUB, channel) by rank, then the least recently served HUB, then oldest. The 500 oldest due rows bound the cost.
+    (select d1.id from (select d0.id, d0.hub_id, d0.next_attempt_at, row_number() over (partition by d0.hub_id, d0.channel_id order by d0.next_attempt_at, d0.id) rn
+        from (select x.id, x.hub_id, x.channel_id, x.next_attempt_at from public.pq_deliveries x join contentpilot_private.pq_hub_settings s on (s.workspace_id, s.hub_id) = (x.workspace_id, x.hub_id) and s.enabled
+          where x.workspace_id = p_workspace_id and x.state = 'queued' and x.next_attempt_at <= clock_timestamp() and x.attempt_count < x.max_attempts order by x.next_attempt_at, x.id limit 500) d0) d1
+      left join contentpilot_private.pq_fair_state f on (f.workspace_id, f.hub_id) = (p_workspace_id, d1.hub_id)
+      order by (d1.next_attempt_at < clock_timestamp() - interval '10 minutes') desc, d1.rn, f.last_served_at nulls first, d1.next_attempt_at, d1.id limit v_limit * 3)
     union all
     (select d2.id from public.pq_deliveries d2 join contentpilot_private.pq_leases ls on ls.delivery_id = d2.id
       where d2.workspace_id = p_workspace_id and d2.state in ('leased', 'sending') and ls.lease_expires_at < clock_timestamp() order by d2.id limit 100)) x;
   if cardinality(v_ids) = 0 then return v_out; end if;
   select array_agg(distinct x.hub_id), array_agg(distinct x.variant_id) into v_hubs, v_vars from public.pq_deliveries x where x.id = any (v_ids);
-  -- (2) fixed lock order: settings -> variants -> deliveries(id order, SKIP LOCKED)
+  -- (2) fixed lock order: settings -> variants -> rate buckets ((kind,key) order) -> deliveries(id order, SKIP LOCKED)
   perform 1 from contentpilot_private.pq_hub_settings s where s.workspace_id = p_workspace_id and s.hub_id = any (v_hubs) order by s.hub_id for share;
   perform 1 from public.cv_variants x where x.id = any (v_vars) order by x.id for share;
+  perform 1 from contentpilot_private.pq_rate_buckets b where b.workspace_id = p_workspace_id and exists (
+    select 1 from public.pq_deliveries x where x.id = any (v_ids) and ((b.scope_kind in ('channel', 'bot') and b.scope_key = x.channel_id::text) or (b.scope_kind = 'platform' and b.scope_key = x.platform)))
+    order by b.scope_kind, b.scope_key for update;
   for d in select x.* from public.pq_deliveries x where x.id = any (v_ids) and x.workspace_id = p_workspace_id order by x.id for update skip locked loop
     if d.state in ('leased', 'sending') then
       perform contentpilot_private.pq_expire_one(d.id);
@@ -156,6 +174,25 @@ begin
        or (select count(*) from public.pq_deliveries x where (x.workspace_id, x.platform) = (d.workspace_id, d.platform) and x.state in ('leased', 'sending')) >= contentpilot_private.pq_cfg(d.workspace_id, 'inflight_platform', 4) then
       continue;
     end if;
+    -- N-RL: refill, then debit 1 token from channel/bot/platform ONLY for a row that is about to be leased. A missing bucket refuses (fail-closed, no attempt consumed);
+    -- a shortage moves next_attempt_at to when every bucket has a token and consumes no attempt. Any later error rolls the whole tx (debit included) back.
+    select array_agg(least(b.capacity, b.tokens + b.refill_per_sec * extract(epoch from clock_timestamp() - b.updated_at)) order by k.o), bool_or(b.scope_key is null)
+      into v_tok, v_missing
+      from (values (1, 'channel', d.channel_id::text), (2, 'bot', d.channel_id::text), (3, 'platform', d.platform)) k (o, kind, key)
+      left join contentpilot_private.pq_rate_buckets b on (b.workspace_id, b.scope_kind, b.scope_key) = (d.workspace_id, k.kind, k.key);
+    if v_missing or cardinality(v_tok) <> 3 then continue; end if;
+    if least(v_tok[1], v_tok[2], v_tok[3]) < 1 then
+      select max(case when t.tok >= 1 then 0 when b.refill_per_sec > 0 then (1 - t.tok) / b.refill_per_sec else 3600 end) into v_wait
+        from (values (1, 'channel', d.channel_id::text, v_tok[1]), (2, 'bot', d.channel_id::text, v_tok[2]), (3, 'platform', d.platform, v_tok[3])) t (o, kind, key, tok)
+        join contentpilot_private.pq_rate_buckets b on (b.workspace_id, b.scope_kind, b.scope_key) = (d.workspace_id, t.kind, t.key);
+      update public.pq_deliveries set next_attempt_at = clock_timestamp() + make_interval(secs => least(ceil(v_wait), 3600)) where id = d.id;
+      continue;
+    end if;
+    update contentpilot_private.pq_rate_buckets b set tokens = t.tok - 1, updated_at = clock_timestamp()
+      from (values ('channel', d.channel_id::text, v_tok[1]), ('bot', d.channel_id::text, v_tok[2]), ('platform', d.platform, v_tok[3])) t (kind, key, tok)
+      where (b.workspace_id, b.scope_kind, b.scope_key) = (d.workspace_id, t.kind, t.key);
+    insert into contentpilot_private.pq_fair_state (workspace_id, hub_id, last_served_at, served_count) values (d.workspace_id, d.hub_id, clock_timestamp(), 1)
+      on conflict (workspace_id, hub_id) do update set last_served_at = excluded.last_served_at, served_count = contentpilot_private.pq_fair_state.served_count + 1;
     v_token := gen_random_uuid();
     v_exp := clock_timestamp() + make_interval(secs => v_lease_s);
     insert into contentpilot_private.pq_leases (delivery_id, lease_token, fence, worker_id, lease_expires_at) values (d.id, v_token, 1, (select auth.uid()), v_exp)
@@ -538,7 +575,7 @@ revoke all on function public.pq_reconcile_delivery(uuid, text, text) from publi
 grant execute on function public.pq_reconcile_delivery(uuid, text, text) to authenticated;
 
 revoke all on function contentpilot_private.pq_cfg(uuid, text, integer), contentpilot_private.pq_expire_one(uuid), contentpilot_private.pq_drop_lease(uuid),
-  contentpilot_private.pq_h1_reason(uuid, uuid, uuid, integer, uuid, uuid, text, integer) from public, anon, authenticated, service_role;
+  contentpilot_private.pq_h1_reason(uuid, uuid, uuid, integer, uuid, uuid, text, integer), contentpilot_private.pq_bucket_provision(uuid, uuid, text) from public, anon, authenticated, service_role;
 revoke all on function public.pq_enqueue_delivery(uuid, uuid, uuid, integer), public.pq_claim_deliveries(uuid, integer), public.pq_expire_leases(uuid),
   public.pq_heartbeat(uuid, uuid, bigint), public.pq_begin_send(uuid, uuid, bigint), public.pq_finish_delivery(uuid, uuid, bigint, text, text, text, integer)
   from public, anon, authenticated, service_role;

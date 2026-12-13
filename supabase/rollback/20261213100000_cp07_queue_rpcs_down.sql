@@ -19,6 +19,7 @@ drop function if exists public.pq_enqueue_delivery(uuid, uuid, uuid, integer);
 drop function if exists contentpilot_private.pq_drop_lease(uuid);
 drop function if exists contentpilot_private.pq_expire_one(uuid);
 drop function if exists contentpilot_private.pq_h1_reason(uuid, uuid, uuid, integer, uuid, uuid, text, integer);
+drop function if exists contentpilot_private.pq_bucket_provision(uuid, uuid, text);
 drop function if exists contentpilot_private.pq_cfg(uuid, text, integer);
 alter table contentpilot_private.pq_attempt_fences drop column if exists worker_id;
 commit;
