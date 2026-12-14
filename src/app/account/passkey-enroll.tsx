@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { PASSKEY_MESSAGES, isPasskeySupported, passkeyErrorMessage } from "@/lib/auth/passkey";
+import { runPasskeyEnroll } from "@/lib/auth/passkey";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 /** Enrolls a passkey for the ALREADY signed-in user (registerPasskey needs the session). */
@@ -14,17 +14,11 @@ export function PasskeyEnroll() {
   async function onClick() {
     setError(undefined);
     setDone(false);
-    if (!isPasskeySupported()) return setError(PASSKEY_MESSAGES.unsupported);
     setPending(true);
-    try {
-      const { error: err } = await createBrowserSupabase().auth.registerPasskey();
-      if (err) setError(passkeyErrorMessage(err));
-      else setDone(true);
-    } catch (e) {
-      setError(passkeyErrorMessage(e));
-    } finally {
-      setPending(false);
-    }
+    const result = await runPasskeyEnroll(createBrowserSupabase().auth);
+    setPending(false);
+    if (result.ok) setDone(true);
+    else setError(result.message);
   }
 
   return (
