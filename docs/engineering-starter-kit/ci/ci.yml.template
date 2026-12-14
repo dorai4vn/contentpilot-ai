@@ -27,4 +27,4 @@ jobs:
   # Optional adapter: database migration + RLS/policy tests on a DISPOSABLE service container, never a real project.
   # database:
   #   runs-on: ubuntu-latest
-  #   services: { postgres: { image: postgres:<ADAPTER_VERSION>, env: { POSTGRES_PASSWORD: <ci-only-throwaway> } } }
+  #   services: { postgres: { image: postgres:<ADAPTER_DB_VERSION>, env: { POSTGRES_PASSWORD: <ADAPTER_CI_ONLY_DB_PASSWORD> } } }

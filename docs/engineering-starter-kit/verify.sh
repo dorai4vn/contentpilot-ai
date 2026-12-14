@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Scratch-repo dry run: copies the kit into a throwaway dir and checks pins, guards, dedup, secret-freeness.
+# Starter-kit verification.
+#   bash docs/engineering-starter-kit/verify.sh           offline: hygiene + behavioral tests (tests/behavior.py)
+#   bash docs/engineering-starter-kit/verify.sh --fresh   also a real install/init/verify in a scratch repo + scratch HOME
+#                                                         (needs network: PyPI, github.com; no uv/specify from the runner image is used)
+# Needs: bash, python3 + PyYAML, jq, node, git. Never touches the calling repo.
 set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -7,41 +11,37 @@ git init -q "$T/scratch"; cp -r "$KIT" "$T/scratch/kit"; cd "$T/scratch/kit"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 
-# 1. pins
-grep -q '^SPECKIT_VERSION="1.5.0"' spec-kit/speckit-bootstrap.sh.template || fail speckit version
-grep -q '^SPECKIT_COMMIT="5e688358d1b016b4ea9ff0c06d463e0a526bdecf"' spec-kit/speckit-bootstrap.sh.template || fail speckit commit
-grep -q '^UV_VERSION="0.13.15"' spec-kit/speckit-bootstrap.sh.template || fail uv version
-bash -n spec-kit/speckit-bootstrap.sh.template || fail bootstrap syntax
-ok "spec-kit/uv pins + syntax"
-# every `uses:` is a 40-hex SHA
+# 1. hygiene: pins, inert, secret-free, sanitized
+bash -n spec-kit/speckit-bootstrap.sh.template && bash -n plugins/github-prepare.sh.template && bash -n verify.sh || fail "shell syntax"
 bad=$(grep -hE '^\s*-?\s*uses:' */*.yml.template | grep -vE '@[0-9a-f]{40}( |$)' || true); [ -z "$bad" ] || fail "unpinned action: $bad"
-ok "actions SHA-pinned"
-# every plugin marketplace ref is 40-hex
-node -e 'const s=JSON.parse(require("fs").readFileSync("./plugins/settings.json.template","utf8"));for(const[k,v]of Object.entries(s.extraKnownMarketplaces)){if(!/^[0-9a-f]{40}$/.test(v.source.ref)){console.error("unpinned "+k);process.exit(1)}}' || fail plugin pin
-ok "plugin marketplaces commit-pinned"
-
-# 2. fail-closed owner guard + dedup + least privilege (claude.yml)
-W=claude-cloud/claude.yml.template
-for p in "github.repository ==" "github.event.sender.login ==" "github.event.comment.user.login ==" "author_association == 'OWNER'" "startsWith(github.event.comment.body, '@claude ')"; do
-  grep -qF "$p" $W || fail "owner guard missing: $p"; done
-grep -q 'cancel-in-progress: false' $W || fail concurrency
-grep -q '"rocket"' $W && grep -q 'proceed=false' $W || fail dedup
-grep -q 'persist-credentials: false' $W || fail checkout creds
-grep -q "claude_code_oauth_token: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" $W || fail oauth
-grep -qE 'ANTHROPIC_API_KEY|api_key' $W && fail "paid API key referenced" || true
-grep -qE 'Bash\(\*\)|--dangerously|gh pr merge|--auto|vercel|supabase db push' $W && fail "broad/merge/deploy permission" || true
-grep -qE '^on:' $W && ! grep -qE 'pull_request_target|workflow_dispatch' $W || fail trigger
-ok "owner guard, dedup, OAuth-only, no broad perms/merge/deploy"
-# the `if:` must gate every run: steps use proceed output
-[ "$(grep -c "steps.dispatch.outputs.proceed == 'true'" $W)" -ge 6 ] || fail "steps not gated on dispatch"
-ok "post-claim steps gated"
-
-# 3. templates are inert (no .github dir, only .template yaml) and secret-free
-find . -name '*.yml' -o -name '*.yaml' | grep -q . && fail "active yaml present" || true
-grep -rEn --exclude=verify.sh '(ghp_|github_pat_|sk-[A-Za-z0-9]{10,}|sk-ant-|eyJ[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN)' . && fail "secret-like string" || true
-grep -rEn 'contentpilot|mandarin|dorai4vn' . | grep -v 'verify.sh\|README.md' && fail "project identifier leaked" || true
+ok "syntax + actions SHA-pinned"
+[ -z "$(find . \( -name '*.yml' -o -name '*.yaml' \) -print -quit)" ] || fail "active yaml present"
+if grep -rEn --exclude=verify.sh --exclude=behavior.py '(ghp_|github_pat_|sk-[A-Za-z0-9]{10,}|sk-ant-|eyJ[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN)' .; then fail "secret-like string"; fi
+if grep -rEn 'contentpilot|mandarin|dorai4vn' . | grep -v 'verify.sh\|README.md'; then fail "project identifier leaked"; fi
 ok "inert + secret-free + sanitized"
-# 4. adapter placeholders remain (not silently defaulted)
-grep -q '<OWNER>' $W && grep -q '<ADAPTER' $W || fail placeholders
-ok "placeholders present; adoption must replace them"
+
+# 2. behavioral tests (rendered YAML/JSON parsed; guard, validate, claim and bootstrap actually executed against mocks)
+python3 -c 'import yaml' 2>/dev/null || fail "python3 PyYAML missing"
+command -v jq >/dev/null || fail "jq missing"
+python3 -I tests/behavior.py || fail "behavioral tests"
+ok "behavioral tests"
+
+# 3. optional real fresh install/init/verify (scratch repo, scratch HOME, runner-image uv/specify removed from PATH)
+if [ "${1:-}" = "--fresh" ]; then
+  F="$T/fresh"; mkdir -p "$F/home" "$F/repo/scripts" "$F/repo/.claude/cloud" "$F/tmp"; cd "$F/repo"; git init -q .
+  cp "$KIT/spec-kit/speckit-bootstrap.sh.template" scripts/speckit-bootstrap.sh
+  cp "$KIT/plugins/settings.json.template" .claude/settings.json
+  cp "$KIT/plugins/github-prepare.sh.template" .claude/cloud/github-prepare.sh
+  CLEAN_PATH="$(echo "$PATH" | tr ':' '\n' | grep -v '/\.local/bin$' | paste -sd: -)"
+  run() { echo "\$ $*"; set +e; HOME="$F/home" PATH="$CLEAN_PATH" "$@"; local rc=$?; set -e; echo "exit=$rc"; return $rc; }
+  ! HOME="$F/home" PATH="$CLEAN_PATH" command -v uv >/dev/null && ! HOME="$F/home" PATH="$CLEAN_PATH" command -v specify >/dev/null || fail "uv/specify still on clean PATH"
+  run bash scripts/speckit-bootstrap.sh verify && fail "verify must fail on an empty repo before install" || ok "verify fails closed on empty repo (expected)"
+  run bash scripts/speckit-bootstrap.sh install || fail "install"
+  run bash scripts/speckit-bootstrap.sh init || fail "init"
+  run bash scripts/speckit-bootstrap.sh verify || fail "verify"
+  run bash scripts/speckit-bootstrap.sh all || fail "idempotent all"
+  run env RUNNER_TEMP="$F/tmp" GITHUB_OUTPUT="$F/out" bash .claude/cloud/github-prepare.sh || fail "plugin prepare"
+  [ "$(grep -c "^$F/tmp/cc-plugins/" "$F/out")" = 5 ] && grep -q '^humanizer@humanizer$' "$F/out" || fail "plugin outputs"
+  ok "fresh scratch install/init/verify + plugin preparation"
+fi
 echo "ALL CHECKS PASSED"

@@ -1,26 +1,63 @@
 #!/usr/bin/env bash
 # Reproducible Spec Kit install for ephemeral runners / cloud sessions (never production servers).
-#   bash scripts/speckit-bootstrap.sh          install pinned CLI + verify
-#   bash scripts/speckit-bootstrap.sh --check  verify only (exit 1 if missing/wrong version/assets absent)
-# Upgrade/rollback: change SPECKIT_VERSION below (and re-run `specify init --here --force --integration claude`).
+# Copy to scripts/speckit-bootstrap.sh. Explicit modes (no default, so nothing runs by accident):
+#   install   enforce EXACT uv + pinned specify-cli (even if another version is preinstalled); no repo files needed
+#   init      scaffold Spec Kit into an EMPTY repo (specify init --here --integration claude); needs install first
+#   verify    read-only: exact uv, exact specify, constitution + all nine speckit-* skills present (exit 1 otherwise)
+#   all       install, then init only if assets are missing, then verify (empty-repo onboarding)
+#   --check   alias of verify (backward compatible)
+# Upgrade/rollback: change the three pins below (reviewed PR) and re-run `init` with --force by hand.
 set -euo pipefail
 
 SPECKIT_VERSION="1.5.0" # tag v1.5.0 = commit 5e688358d1b016b4ea9ff0c06d463e0a526bdecf (reviewed 2026-12-13; re-review before bumping)
 SPECKIT_COMMIT="5e688358d1b016b4ea9ff0c06d463e0a526bdecf"
 UV_VERSION="0.13.15"
+SKILLS="analyze checklist clarify constitution converge implement plan specify tasks"
 export PATH="$HOME/.local/bin:$PATH"
 
-check() {
-  command -v specify >/dev/null || { echo "specify not installed" >&2; return 1; }
-  specify version 2>&1 | grep -q "$SPECKIT_VERSION" || { echo "specify version != $SPECKIT_VERSION" >&2; return 1; }
-  [ -f .specify/memory/constitution.md ] && [ -f .claude/skills/speckit-specify/SKILL.md ] ||
-    { echo "Spec Kit assets missing (run from repo root)" >&2; return 1; }
-  echo "OK: specify $SPECKIT_VERSION + Claude skills present"
+err() { echo "FAIL: $*" >&2; return 1; }
+
+uv_ok() { [ "$(uv --version 2>/dev/null | awk '{print $2}')" = "$UV_VERSION" ]; }
+specify_ok() { command -v specify >/dev/null 2>&1 && specify version 2>&1 | grep -Eq "CLI Version[[:space:]]+$SPECKIT_VERSION([[:space:]]|│|$)"; }
+
+install() {
+  if ! uv_ok; then
+    python3 -m pip install --user "uv==$UV_VERSION" ||
+      python3 -m pip install --user --break-system-packages "uv==$UV_VERSION" ||
+      pipx install --force "uv==$UV_VERSION" || true
+    hash -r
+  fi
+  uv_ok || err "uv != $UV_VERSION (found: $(uv --version 2>&1 || echo none))"
+  # Pin to the immutable commit, not the movable tag; --force replaces any other preinstalled version.
+  uv tool install specify-cli --force --from "git+https://github.com/github/spec-kit.git@$SPECKIT_COMMIT"
+  hash -r
+  specify_ok || err "specify != $SPECKIT_VERSION"
+  echo "OK: uv $UV_VERSION + specify $SPECKIT_VERSION installed"
 }
 
-if [ "${1:-}" != "--check" ]; then
-  command -v uv >/dev/null || python3 -m pip install --user "uv==$UV_VERSION" 2>/dev/null || pipx install "uv==$UV_VERSION"
-  # Pin to the immutable commit, not the movable tag.
-  uv tool install specify-cli --force --from "git+https://github.com/github/spec-kit.git@$SPECKIT_COMMIT"
-fi
-check
+init() {
+  specify_ok || err "specify $SPECKIT_VERSION not installed (run install first)"
+  # --ignore-agent-tools: init otherwise aborts when the `claude` CLI is not on PATH (found in the fresh-runner test).
+  specify init --here --force --integration claude --ignore-agent-tools
+}
+
+verify() {
+  uv_ok || err "uv != $UV_VERSION"
+  specify_ok || err "specify != $SPECKIT_VERSION"
+  [ -f .specify/memory/constitution.md ] || err "missing .specify/memory/constitution.md (run init from repo root)"
+  for s in $SKILLS; do
+    [ -f ".claude/skills/speckit-$s/SKILL.md" ] || err "missing skill speckit-$s"
+  done
+  echo "OK: uv $UV_VERSION, specify $SPECKIT_VERSION, constitution + 9 skills present"
+}
+
+case "${1:-}" in
+  install) install ;;
+  init) init ;;
+  verify | --check) verify ;;
+  all)
+    install
+    { [ -f .specify/memory/constitution.md ] && [ -f .claude/skills/speckit-specify/SKILL.md ]; } || init
+    verify ;;
+  *) echo "usage: $0 install|init|verify|all" >&2; exit 2 ;;
+esac

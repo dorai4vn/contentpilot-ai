@@ -3,6 +3,9 @@ name: Claude Code
 # Subscription OAuth only; install the Claude GitHub App for this repository.
 # INERT TEMPLATE (.template): copy to .github/workflows/claude.yml only via owner-reviewed PR.
 # The default branch must contain this workflow before issue comments trigger it.
+# Placeholders: <OWNER> <REPO> <CLAUDE_BOT_USER_ID> <ADAPTER_*>; all must be replaced (see ../README.md).
+# <ADAPTER_ALLOWED_TOOLS>: comma list of project check commands only, e.g. Bash(npm run check),Bash(git status*),Bash(git diff*),Bash(git log*)
+# <ADAPTER_SYSTEM_PROMPT>: project scope + shared rules from ../README.md#shared-agent-rules
 on:
   issue_comment:
     types: [created]
@@ -97,8 +100,7 @@ jobs:
           cache: <ADAPTER_PM>
       - if: steps.dispatch.outputs.proceed == 'true'
         run: <ADAPTER_INSTALL_CMD>
-      # Commit-pinned plugins . Node 24 already satisfies
-      # context-mode, so no router is installed here. See docs/CLAUDE_CLOUD_PLUGINS.md.
+      # Commit-pinned plugins; script comes from plugins/github-prepare.sh.template (copy to .claude/cloud/).
       - name: Prepare Claude plugins
         if: steps.dispatch.outputs.proceed == 'true'
         id: plugins
@@ -106,7 +108,8 @@ jobs:
       - name: Prepare Spec Kit (pinned)
         if: steps.dispatch.outputs.proceed == 'true'
         run: |
-          bash scripts/speckit-bootstrap.sh
+          bash scripts/speckit-bootstrap.sh install
+          bash scripts/speckit-bootstrap.sh verify
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run Claude Code
         if: steps.dispatch.outputs.proceed == 'true'
@@ -124,5 +127,5 @@ jobs:
           plugins: ${{ steps.plugins.outputs.plugins }}
           claude_args: |
             --max-turns 60
-            --allowedTools "<ADAPTER: project check commands only, e.g. Bash(<pm> run check),Bash(git status*),Bash(git diff*),Bash(git log*)>"
-            --append-system-prompt "<ADAPTER: project scope + shared rules, see ../README.md#shared-agent-rules>"
+            --allowedTools "<ADAPTER_ALLOWED_TOOLS>"
+            --append-system-prompt "<ADAPTER_SYSTEM_PROMPT>"
