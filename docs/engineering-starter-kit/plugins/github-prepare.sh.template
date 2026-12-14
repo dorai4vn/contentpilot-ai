@@ -1,0 +1,34 @@
+#!/bin/bash
+# Copy to .claude/cloud/github-prepare.sh. Used only by claude.yml (GitHub Actions).
+# Fetches each plugin marketplace declared in .claude/settings.json at its pinned 40-hex commit into
+# $RUNNER_TEMP/cc-plugins and emits the `marketplaces` / `plugins` step outputs for anthropics/claude-code-action.
+# Fails closed on any unpinned/unknown marketplace or a fetched HEAD that differs from the pin.
+# Adapter (not included): if the job's default Node is older than context-mode requires, install a newer Node
+# in the workflow (setup-node) or add your own Node router; this script never touches the project's Node.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+DEST="${RUNNER_TEMP:?}/cc-plugins"
+mkdir -p "$DEST"
+entries=$(node -e '
+  const s=require(process.argv[1]); const m=s.extraKnownMarketplaces||{}; const p=s.enabledPlugins||{};
+  for (const [k,v] of Object.entries(p)) { if (v!==true) continue;
+    const src=(m[k.split("@")[1]]||{}).source||{};
+    if (src.source==="github" && /^[0-9a-f]{40}$/.test(src.ref||"")) console.log(src.repo+" "+src.ref+" "+k);
+    else { console.error("unpinned or unknown marketplace for "+k); process.exit(1); } }
+' "$REPO/.claude/settings.json")
+markets=""; plugins=""
+while read -r repo sha plugin; do
+  [ -n "$repo" ] || continue
+  dir="$DEST/${repo#*/}"
+  if [ ! -d "$dir/.git" ]; then
+    git init -q "$dir"
+    git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha"
+    git -C "$dir" checkout -q FETCH_HEAD
+  fi
+  [ "$(git -C "$dir" rev-parse HEAD)" = "$sha" ] || { echo "pin mismatch for $repo" >&2; exit 1; }
+  echo "[cc-plugins] $plugin <- $repo@$sha"
+  markets+="$dir"$'\n'; plugins+="$plugin"$'\n'
+done <<<"$entries"
+{ echo "marketplaces<<CC_EOF"; printf '%s' "$markets"; echo "CC_EOF"
+  echo "plugins<<CC_EOF"; printf '%s' "$plugins"; echo "CC_EOF"; } >> "${GITHUB_OUTPUT:?}"
