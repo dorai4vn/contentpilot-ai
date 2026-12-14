@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 
 import { safeRedirectPath } from "@/lib/auth/routes";
 
-import { signIn } from "../actions";
+import { sendMagicLink, signIn } from "../actions";
 import { AuthForm } from "../auth-form";
+import { MagicLinkForm } from "../magic-link-form";
 
 export const metadata: Metadata = { title: "Đăng nhập" };
 
@@ -22,6 +23,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       <h1 className="mb-1 text-xl font-semibold tracking-tight text-slate-900">Đăng nhập</h1>
       <p className="mb-6 text-sm text-slate-600">Dùng email và mật khẩu của bạn.</p>
       <AuthForm mode="login" action={signIn} next={next} notice={notice} />
+      <MagicLinkForm action={sendMagicLink} next={next === "/dashboard" ? undefined : next} />
     </>
   );
 }
