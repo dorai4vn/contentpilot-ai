@@ -1,0 +1,128 @@
+name: Claude Code
+
+# Subscription OAuth only; install the Claude GitHub App for this repository.
+# INERT TEMPLATE (.template): copy to .github/workflows/claude.yml only via owner-reviewed PR.
+# The default branch must contain this workflow before issue comments trigger it.
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  claude:
+    if: |
+      github.repository == '<OWNER>/<REPO>' &&
+      github.event.sender.login == '<OWNER>' &&
+      github.event.comment.user.login == '<OWNER>' &&
+      (github.event.issue.user.login == '<OWNER>' ||
+       (github.event.issue.pull_request && github.event.issue.user.login == 'claude[bot]' &&
+        github.event.issue.user.id == <CLAUDE_BOT_USER_ID>)) &&
+      github.event.comment.author_association == 'OWNER' &&
+      startsWith(github.event.comment.body, '@claude ')
+    concurrency:
+      group: claude-<REPO>
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      # issue_comment does not carry PR head/base metadata. Resolve it before checkout.
+      - name: Validate continuation target
+        if: github.event.issue.pull_request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          EXPECTED_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          gh api "repos/$EXPECTED_REPO/pulls/$PR_NUMBER" | jq -e --arg repo "$EXPECTED_REPO" '
+            .state == "open" and
+            .head.repo.full_name == $repo and
+            .base.repo.full_name == $repo and
+            .base.ref == "main" and
+            .head.ref != "main" and
+            (.user.login == "<OWNER>" or
+              (.user.login == "claude[bot]" and .user.id == <CLAUDE_BOT_USER_ID> and
+               (.head.ref | startswith("claude/"))))
+          ' > /dev/null
+      # Claim each owner command once under the repository-wide job lock.
+      # The Actions bot rocket reaction is a durable dispatch receipt, not a success result.
+      - name: Claim dispatch once
+        id: dispatch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          [[ "$COMMENT_ID" =~ ^[0-9]+$ && "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]
+          # Same command on the same thread, or a rerun of an already claimed event,
+          # is a duplicate. A different owner command is not silently discarded.
+          candidates="$(gh api --paginate "repos/$REPO/issues/$ISSUE_NUMBER/comments?per_page=100" |
+            jq -s -r --slurpfile event "$GITHUB_EVENT_PATH" '
+              .[][] | select(.user.login == "<OWNER>" and .author_association == "OWNER" and
+                (.id == $event[0].comment.id or .body == $event[0].comment.body)) | .id')"
+          for candidate in "$COMMENT_ID" $candidates; do
+            [[ "$candidate" =~ ^[0-9]+$ ]]
+            claimed="$(gh api --paginate "repos/$REPO/issues/comments/$candidate/reactions?per_page=100" |
+              jq -s -r 'any(.[][]; .content == "rocket" and .user.login == "github-actions[bot]" and .user.id == 41898282)')"
+            if [[ "$claimed" == "true" ]]; then
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Duplicate dispatch receipt exists; no Claude execution. For an intentional retry, send a new command with a distinct retry reason."
+              exit 0
+            fi
+          done
+          gh api --method POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=rocket |
+            jq -e '.content == "rocket" and .user.login == "github-actions[bot]" and .user.id == 41898282' > /dev/null
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+      - name: Checkout trusted base
+        if: steps.dispatch.outputs.proceed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          ref: main
+      - if: steps.dispatch.outputs.proceed == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: <ADAPTER_RUNTIME_VERSION>
+          cache: <ADAPTER_PM>
+      - if: steps.dispatch.outputs.proceed == 'true'
+        run: <ADAPTER_INSTALL_CMD>
+      # Commit-pinned plugins . Node 24 already satisfies
+      # context-mode, so no router is installed here. See docs/CLAUDE_CLOUD_PLUGINS.md.
+      - name: Prepare Claude plugins
+        if: steps.dispatch.outputs.proceed == 'true'
+        id: plugins
+        run: bash .claude/cloud/github-prepare.sh
+      - name: Prepare Spec Kit (pinned)
+        if: steps.dispatch.outputs.proceed == 'true'
+        run: |
+          bash scripts/speckit-bootstrap.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run Claude Code
+        if: steps.dispatch.outputs.proceed == 'true'
+        id: claude
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          base_branch: main
+          allow_fork_prs: 'false'
+          restrict_untrusted_prs: 'true'
+          include_comments_by_actor: <OWNER>
+          show_full_output: 'false'
+          display_report: 'false'
+          plugin_marketplaces: ${{ steps.plugins.outputs.marketplaces }}
+          plugins: ${{ steps.plugins.outputs.plugins }}
+          claude_args: |
+            --max-turns 60
+            --allowedTools "<ADAPTER: project check commands only, e.g. Bash(<pm> run check),Bash(git status*),Bash(git diff*),Bash(git log*)>"
+            --append-system-prompt "<ADAPTER: project scope + shared rules, see ../README.md#shared-agent-rules>"
