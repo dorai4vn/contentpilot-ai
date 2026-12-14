@@ -45,10 +45,17 @@ describe("sendMagicLink", () => {
     log.mockRestore();
   });
 
-  it("surfaces rate limits only", async () => {
-    mocks.signInWithOtp.mockResolvedValue({ error: { code: "over_email_send_rate_limit" } });
+  it("surfaces only the account-independent per-IP rate limit", async () => {
+    mocks.signInWithOtp.mockResolvedValue({ error: { code: "over_request_rate_limit" } });
     const r = await sendMagicLink({}, form({ email: "an@example.test" }));
     expect(r.error).toMatch(/quá nhiều/);
+  });
+
+  it("email-send limit stays generic (it only fires for known accounts, so it would enumerate)", async () => {
+    mocks.signInWithOtp.mockResolvedValue({ error: { code: "over_email_send_rate_limit" } });
+    const r = await sendMagicLink({}, form({ email: "an@example.test" }));
+    expect(r.error).toBeUndefined();
+    expect(r.message).toMatch(/Nếu email này/);
   });
 
   it("invalid email is a field error and nothing is sent", async () => {

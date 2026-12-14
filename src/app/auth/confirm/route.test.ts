@@ -8,7 +8,11 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 vi.mock("@/lib/profiles/profiles", () => ({ ensureProfileFromSignup: mocks.ensure }));
 
+import { resolveWorkspaceEntry, workspaceHomePath } from "@/lib/workspaces/entry";
+
 import { GET } from "./route";
+
+const WS = "11111111-1111-4111-8111-111111111111";
 
 const get = (qs: string) => GET(new NextRequest(`http://localhost:3000/auth/confirm?${qs}`));
 const loc = (r: Response) => new URL(r.headers.get("location")!).pathname + new URL(r.headers.get("location")!).search;
@@ -28,6 +32,29 @@ describe("/auth/confirm for magic links", () => {
     mocks.verify.mockResolvedValue({ error: null });
     expect(loc(await get("token_hash=h&type=magiclink&next=/dashboard"))).toBe("/dashboard");
     expect(mocks.verify).toHaveBeenCalledWith({ token_hash: "h", type: "magiclink" });
+  });
+
+  it("every redirect is no-store, and tokens are never logged", async () => {
+    const spies = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+    mocks.exchange.mockResolvedValue({ error: null });
+    mocks.verify.mockResolvedValue({ error: { code: "otp_expired" } });
+    const ok = await get("code=SECRETCODE&next=/dashboard");
+    const bad = await get("token_hash=SECRETHASH&type=magiclink");
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    expect(bad.headers.get("cache-control")).toBe("no-store");
+    expect(JSON.stringify(spies.map((s) => s.mock.calls))).not.toMatch(/SECRET/);
+    spies.forEach((s) => s.mockRestore());
+  });
+
+  it("callback session -> /dashboard -> admin with one workspace enters it; no membership never reaches a workspace", async () => {
+    mocks.exchange.mockResolvedValue({ error: null });
+    expect(loc(await get("code=abc"))).toBe("/dashboard");
+    const base = { remembered: undefined, enabled: true };
+    const admin = resolveWorkspaceEntry({ ...base, workspaces: [{ id: WS }] });
+    expect(admin).toEqual({ kind: "enter", workspaceId: WS, reason: "single" });
+    expect(workspaceHomePath(WS)).toBe(`/w/${WS}`);
+    // unauthorized: empty membership list (RLS) -> create/help screen, even with a forged remembered workspace cookie
+    expect(resolveWorkspaceEntry({ ...base, workspaces: [], remembered: WS }).kind).toBe("create");
   });
 
   it("expired / invalid / replayed link goes to the login error", async () => {

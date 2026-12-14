@@ -65,8 +65,9 @@ export async function sendMagicLink(_prev: FormState, formData: FormData): Promi
     options: { shouldCreateUser: false, emailRedirectTo: `${origin}/auth/confirm?next=${encodeURIComponent(next)}` },
   });
 
-  // Only rate limits are surfaced (they do not reveal whether the account exists).
-  if (error?.code === "over_email_send_rate_limit" || error?.code === "over_request_rate_limit") {
+  // Only the per-IP request limit is surfaced: it is independent of the account. over_email_send_rate_limit is NOT,
+  // because it fires only when an email would really be sent (known account), so showing it would enumerate emails.
+  if (error?.code === "over_request_rate_limit") {
     return { error: "Bạn đã yêu cầu quá nhiều lần. Vui lòng đợi vài phút rồi thử lại.", values: { email } };
   }
   if (error) logSafeError("magic_link", { event: "request_failed" });
