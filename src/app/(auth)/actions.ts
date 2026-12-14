@@ -8,7 +8,7 @@ import { getSiteOrigin } from "@/lib/site-url";
 import { logSafeError } from "@/lib/logging/safe-log";
 import { saveSignupDisplayName } from "@/lib/profiles/profiles";
 import { createClient } from "@/lib/supabase/server";
-import { fieldErrorsFrom, parseCredentials, type FormState } from "@/lib/validation/auth";
+import { emailSchema, fieldErrorsFrom, parseCredentials, type FormState } from "@/lib/validation/auth";
 import { optionalDisplayNameSchema } from "@/lib/validation/profile";
 
 const NOT_CONFIGURED = "Chức năng đăng nhập chưa được cấu hình trên bản triển khai này.";
@@ -42,6 +42,40 @@ export async function signIn(_prev: FormState, formData: FormData): Promise<Form
   }
 
   redirect(safeRedirectPath(formData.get("next")));
+}
+
+/**
+ * Passwordless sign-in. `shouldCreateUser: false` means it never registers anyone, and the
+ * response is identical for known and unknown emails (no account enumeration).
+ */
+export async function sendMagicLink(_prev: FormState, formData: FormData): Promise<FormState> {
+  const email = String(formData.get("email") ?? "");
+  const parsed = emailSchema.safeParse(email);
+  if (!parsed.success) {
+    return { fieldErrors: { email: parsed.error.issues[0]?.message ?? "Email không hợp lệ." }, values: { email } };
+  }
+
+  const supabase = await getClientOrNull();
+  if (!supabase) return { error: NOT_CONFIGURED, values: { email } };
+
+  const next = safeRedirectPath(formData.get("next"));
+  const origin = await getSiteOrigin();
+  const { error } = await supabase.auth.signInWithOtp({
+    email: parsed.data,
+    options: { shouldCreateUser: false, emailRedirectTo: `${origin}/auth/confirm?next=${encodeURIComponent(next)}` },
+  });
+
+  // Only the per-IP request limit is surfaced: it is independent of the account. over_email_send_rate_limit is NOT,
+  // because it fires only when an email would really be sent (known account), so showing it would enumerate emails.
+  if (error?.code === "over_request_rate_limit") {
+    return { error: "Bạn đã yêu cầu quá nhiều lần. Vui lòng đợi vài phút rồi thử lại.", values: { email } };
+  }
+  if (error) logSafeError("magic_link", { event: "request_failed" });
+
+  return {
+    message: "Nếu email này có tài khoản, chúng tôi đã gửi liên kết đăng nhập. Hãy mở hộp thư của bạn.",
+    values: { email },
+  };
 }
 
 export async function signUp(_prev: FormState, formData: FormData): Promise<FormState> {

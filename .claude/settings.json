@@ -35,6 +35,20 @@
         "repo": "blader/humanizer",
         "ref": "a32f24407364c74c812b43c15926d638bee1e072"
       }
+    },
+    "taste-skill": {
+      "source": {
+        "source": "github",
+        "repo": "Leonxlnx/taste-skill",
+        "ref": "952435f63acece7d2fcb4b4d3c1786c1c43603e0"
+      }
+    },
+    "karpathy-skills": {
+      "source": {
+        "source": "github",
+        "repo": "multica-ai/andrej-karpathy-skills",
+        "ref": "2c606141936f1eeef17fa3043a72095b4765b9c2"
+      }
     }
   },
   "enabledPlugins": {
@@ -42,7 +56,9 @@
     "ponytail@ponytail": true,
     "unslop@heydamir": true,
     "egm@egm": true,
-    "humanizer@humanizer": true
+    "humanizer@humanizer": true,
+    "taste-skill@taste-skill": true,
+    "andrej-karpathy-skills@karpathy-skills": true
   },
   "env": {
     "PONYTAIL_SUBAGENT_MATCHER": "^(?!egm)"

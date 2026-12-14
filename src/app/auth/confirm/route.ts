@@ -11,6 +11,13 @@ const OTP_TYPES: readonly EmailOtpType[] = ["signup", "invite", "magiclink", "re
  * Landing route for Supabase auth emails (sign-up confirmation).
  * Supports both the PKCE `?code=` redirect and the `?token_hash=&type=` template.
  */
+/** Redirects that carry a fresh session must never be cached (browser, CDN or proxy). */
+function redirectNoStore(url: URL) {
+  const res = NextResponse.redirect(url);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
   const next = safeRedirectPath(searchParams.get("next"));
@@ -25,18 +32,18 @@ export async function GET(request: NextRequest) {
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (!error) {
         await ensureProfileFromSignup(supabase);
-        return NextResponse.redirect(new URL(next, origin));
+        return redirectNoStore(new URL(next, origin));
       }
     } else if (tokenHash && type && OTP_TYPES.includes(type)) {
       const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
       if (!error) {
         await ensureProfileFromSignup(supabase);
-        return NextResponse.redirect(new URL(next, origin));
+        return redirectNoStore(new URL(next, origin));
       }
     }
   } catch {
     // fall through to the error redirect
   }
 
-  return NextResponse.redirect(new URL("/login?error=confirm_failed", origin));
+  return redirectNoStore(new URL("/login?error=confirm_failed", origin));
 }
