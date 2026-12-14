@@ -76,6 +76,11 @@ GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAU
 - EGM artifact directory: docs/egm
 - Never change this repo's Node version to make a plugin work. A plugin check passes only with real output.
 
+## Spec Kit
+
+GitHub Spec Kit (pinned 1.5.0, Claude skills `/speckit-*`) for new features: `docs/SPEC_KIT.md`. CLAUDE.md stays authoritative;
+bootstrap on a runner with `bash scripts/speckit-bootstrap.sh`.
+
 ## Cross-session memory (agents)
 
 Read `docs/agents/HANDOFF.md` first (rolling state, next action, permissions), then only the relevant sections of

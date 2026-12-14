@@ -30,3 +30,6 @@ CP06 stays **OFF** (#118). No merge, deploy or activation without owner GO.
 
 ## Next action and permissions
 - Allowed in design PR: docs only. Forbidden: merge, auto-merge, push to main, Production, workflow/security/Vercel/Supabase changes, live RSS, social posts.
+
+## Spec Kit (issue #125, infra PR)
+- Spec Kit 1.5.0 pinned (commit 5e68835…), Claude skills + `.specify/` committed; see `docs/SPEC_KIT.md`, `scripts/speckit-bootstrap.sh`. Gate checked: main b14675c CI run 49112879224 2/2 PASS. Plugins: ponytail only. No workflow edits.

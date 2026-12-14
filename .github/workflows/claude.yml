@@ -102,6 +102,11 @@ jobs:
         if: steps.dispatch.outputs.proceed == 'true'
         id: plugins
         run: bash .claude/cloud/github-prepare.sh
+      - name: Prepare Spec Kit (pinned)
+        if: steps.dispatch.outputs.proceed == 'true'
+        run: |
+          bash scripts/speckit-bootstrap.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run Claude Code
         if: steps.dispatch.outputs.proceed == 'true'
         id: claude
