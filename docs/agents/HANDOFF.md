@@ -100,3 +100,7 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 | Grants / rollback | exact allowlists, `cp04-07_rollback.sh` | 99u B5, 99v A0, 20_content_management |
 - Gaps: CP08 `pq_send_authorization`/provider E,F are DENY/false stubs (no real send possible); mock benchmark + `CP07_ACCEPTANCE.md` (phase 4) not written; multi-session multi-HUB p_limit=1 fairness test; provider rate numbers unverified.
 - Local evidence (PG18, whole suite with `20_content_management` L-03 failure tolerated as recorded; `CP06_REQUIRE_PG=1`): 99u/99v (R7, R7b)/99w/99x pass, `cp07_queue.sh` incl. 1c channel race and forced-failure reap pass, cp04-07 rollback pass, `Database tests passed`. PG17 CI on the exact head is authoritative.
+
+## Spec Kit (issue #125, infra PR)
+- Spec Kit 1.5.0 pinned (commit 5e68835…), Claude skills + `.specify/` committed; see `docs/SPEC_KIT.md`, `scripts/speckit-bootstrap.sh`. Gate checked: main b14675c CI run 49112879224 2/2 PASS. Plugins: ponytail only. No workflow edits.
+- Integration update: Spec Kit PR #126 merged into main `e5b90538604c27983384e3a1d3e9c70376f19532`; main CI 49217946868 PASS 2/2. CP07 branch incorporates that baseline; exact integrated-head CI and independent acceptance QC remain required. CP06/CP07 OFF; no production or PR merge authorized.
