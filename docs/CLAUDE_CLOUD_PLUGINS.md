@@ -1,6 +1,6 @@
 # Claude Code plugins (cloud sessions + GitHub `@claude`)
 
-Five plugins, cloud only — nothing to install on a Mac. All are commit-pinned in `.claude/settings.json`, the
+Seven plugins, cloud only — nothing to install on a Mac. All are commit-pinned in `.claude/settings.json`, the
 single source for both cloud sessions and the GitHub workflow.
 
 | Plugin | Marketplace (repo) | Pinned commit |
@@ -11,6 +11,17 @@ single source for both cloud sessions and the GitHub workflow.
 | `egm@egm` (Elephant-Goldfish) | `google/elephant-goldfish-model` (v0.2.0) | `fc9f3631c7708287358426948a11fe517d14e866` |
 | `humanizer@humanizer` | `blader/humanizer` (v4.0.0, MIT; native plugin needs Claude Code >= 2.1.142) | `a32f24407364c74c812b43c15926d638bee1e072` |
 | `taste-skill@taste-skill` | `Leonxlnx/taste-skill` (v2.5.1, MIT; skill `taste-skill:design-taste-frontend`; needs Node 22+ and Chrome/Chromium for its checker) | `952435f63acece7d2fcb4b4d3c1786c1c43603e0` |
+| `andrej-karpathy-skills@karpathy-skills` | `multica-ai/andrej-karpathy-skills` (v1.0.0, MIT; skill `karpathy-guidelines`) | `2c606141936f1eeef17fa3043a72095b4765b9c2` |
+
+**karpathy-skills** (reviewed at the pin): one markdown skill (`skills/karpathy-guidelines/SKILL.md`: think before
+coding, simplicity, surgical changes, goal-driven execution). No hooks, scripts, MCP servers or executable code; the
+other files are docs. It is advisory and never overrides CLAUDE.md/AGENTS.md. It was already installed at Cloud
+user scope; this project-scope copy makes it reproducible in cloud sessions and GitHub `@claude` runs. While both
+exist, Claude Code loads one copy (project scope wins, as with context-mode below). To remove the redundant user
+install, only after a project-scope smoke test passes (load `karpathy-guidelines` with the Skill tool and quote its
+first heading, VERIFIED or BLOCKED): run `/plugin uninstall andrej-karpathy-skills@karpathy-skills --scope user`
+(or disable it in `/plugin`). That also removes it for the owner's other repositories that rely on the user copy, so
+do it only if they should lose it or carry their own project-scope pin.
 
 context-mode is also enabled on the claude.ai account. When the project-scope copy is installed, Claude Code
 loads only that copy (one `plugin:context-mode:context-mode` MCP server; `ctx_doctor` D5b double-fire PASS), so it
@@ -77,7 +88,7 @@ before this edit reported "Restored saved setup" and had no context-mode).
 #!/bin/bash
 # Claude Code plugins: Node router for context-mode + pinned project plugins (docs/CLAUDE_CLOUD_PLUGINS.md)
 # Plugin pins (keep in sync with .claude/settings.json; editing this line rebuilds the cached setup):
-# context-mode 593777a | ponytail ebd8654 | unslop 8091f22 | egm fc9f363 | humanizer a32f244 | taste-skill 952435f
+# context-mode 593777a | ponytail ebd8654 | unslop 8091f22 | egm fc9f363 | humanizer a32f244 | taste-skill 952435f | karpathy-skills 2c60614
 for r in mandarin-ai contentpilot-ai; do
   if [ -f "$r/.claude/cloud/setup.sh" ]; then bash "$r/.claude/cloud/setup.sh" install; fi
 done
@@ -109,9 +120,9 @@ Do not call the plugin loaded before that test.
 Same for taste-skill: ask Claude to load `taste-skill:design-taste-frontend` with the Skill tool and quote its first
 heading; label it VERIFIED or BLOCKED. Config-only checks do not prove activation.
 
-Pass when the job log shows, in "Prepare Claude plugins", five lines `[cc-plugins] <plugin> <- <repo>@<sha>` (and
+Pass when the job log shows, in "Prepare Claude plugins", seven lines `[cc-plugins] <plugin> <- <repo>@<sha>` (and
 for Mandarin AI `[cc-node-router] router on PATH: project node 22.x, context-mode node 24.x`), the action logs
-`Successfully installed plugin:` five times, and Claude's comment reports D2 PASS, D6 PASS and all six items
+`Successfully installed plugin:` seven times, and Claude's comment reports D2 PASS, D6 PASS and all six items
 VERIFIED.
 
 ## Security review
@@ -140,7 +151,7 @@ bash .claude/cloud/setup.sh status     # router + Node per project (cloud)
 bash .claude/cloud/setup.sh plugins    # (re)install pinned project plugins (cloud)
 ```
 
-Then in Claude: `ctx_doctor` (D2 node and D5b double-fire must be PASS) and `/plugin` shows the six plugins.
+Then in Claude: `ctx_doctor` (D2 node and D5b double-fire must be PASS) and `/plugin` shows the seven plugins.
 
 ## Updating a plugin
 
