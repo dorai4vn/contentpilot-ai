@@ -5,6 +5,7 @@ import { safeRedirectPath } from "@/lib/auth/routes";
 import { sendMagicLink, signIn } from "../actions";
 import { AuthForm } from "../auth-form";
 import { MagicLinkForm } from "../magic-link-form";
+import { PasskeySignIn } from "../passkey-sign-in";
 
 export const metadata: Metadata = { title: "Đăng nhập" };
 
@@ -24,6 +25,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       <p className="mb-6 text-sm text-slate-600">Dùng email và mật khẩu của bạn.</p>
       <AuthForm mode="login" action={signIn} next={next} notice={notice} />
       <MagicLinkForm action={sendMagicLink} next={next === "/dashboard" ? undefined : next} />
+      <PasskeySignIn next={next} />
     </>
   );
 }

@@ -5,6 +5,7 @@ import { Breadcrumbs, Card, Notice } from "@/app/w/_components/ui";
 import { requireUser } from "@/lib/auth/dal";
 import { getMyProfile } from "@/lib/profiles/profiles";
 
+import { PasskeyEnroll } from "./passkey-enroll";
 import { ProfileForm } from "./profile-form";
 
 export const metadata: Metadata = { title: "Tài khoản" };
@@ -39,6 +40,14 @@ export default async function AccountPage() {
           {/* Not keyed by updatedAt: the form must survive the refresh after a save, or
               its success message would disappear (the input already shows the new name). */}
           <ProfileForm displayName={profile?.displayName ?? null} />
+        </Card>
+        <Card className="max-w-xl">
+          <h2 className="mb-1 font-semibold">Khóa bảo mật (YubiKey)</h2>
+          <p className="mb-4 text-sm text-slate-600 dark:text-slate-400">
+            Đăng ký khóa bảo mật/passkey cho tài khoản này để đăng nhập không cần mật khẩu. Mật khẩu và liên kết email
+            vẫn dùng được.
+          </p>
+          <PasskeyEnroll />
         </Card>
       </main>
     </div>
