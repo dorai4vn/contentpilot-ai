@@ -8,6 +8,8 @@ export const credentialsSchema = z.object({
     .max(72, { message: "Mật khẩu tối đa 72 ký tự." }),
 });
 
+export const emailSchema = credentialsSchema.shape.email;
+
 export type Credentials = z.infer<typeof credentialsSchema>;
 
 export const workspaceNameSchema = z
