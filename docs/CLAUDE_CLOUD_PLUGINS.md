@@ -10,6 +10,7 @@ single source for both cloud sessions and the GitHub workflow.
 | `unslop@heydamir` | `heydamir/unslop` (UI skill — not the Anthropic Directory writing guardrail of the same name) | `8091f22aaf303843caf45528541f746b4767e3de` |
 | `egm@egm` (Elephant-Goldfish) | `google/elephant-goldfish-model` (v0.2.0) | `fc9f3631c7708287358426948a11fe517d14e866` |
 | `humanizer@humanizer` | `blader/humanizer` (v4.0.0, MIT; native plugin needs Claude Code >= 2.1.142) | `a32f24407364c74c812b43c15926d638bee1e072` |
+| `taste-skill@taste-skill` | `Leonxlnx/taste-skill` (v2.5.1, MIT; skill `taste-skill:design-taste-frontend`; needs Node 22+ and Chrome/Chromium for its checker) | `952435f63acece7d2fcb4b4d3c1786c1c43603e0` |
 
 context-mode is also enabled on the claude.ai account. When the project-scope copy is installed, Claude Code
 loads only that copy (one `plugin:context-mode:context-mode` MCP server; `ctx_doctor` D5b double-fire PASS), so it
@@ -26,8 +27,19 @@ stay independent.
 - **ponytail**: SessionStart/UserPromptSubmit hooks set "ponytail mode" (`/ponytail lite|full|ultra|off`);
   `/ponytail:ponytail-review`, `-audit`, `-debt` are on-demand. Its task ledger stays on the machine (no webhook).
 - **unslop**: skill `unslop:unslop` (audit -> passes over spacing, colour, icons, copy, type, layout, motion).
-  Choose one design skill per task: unslop for existing screens, `gemini-frontend-design` for new screens,
-  `frontend-design` only when neither fits.
+  Choose one design skill per task: unslop for existing screens, `taste-skill:design-taste-frontend` for landing
+  pages and new, relevant marketing/company frontend, `gemini-frontend-design` for other new app screens,
+  `frontend-design` only when none fits. Never stack two design skills on one task.
+- **taste-skill**: skill `taste-skill:design-taste-frontend` (anti-slop website builder with a real-browser checker).
+  Use it only for landing pages / new relevant frontend the owner asked for; it is not for existing Premium Sports
+  SaaS screens (use unslop) and must keep the product's branding, design system, Auth/RLS and business logic.
+  Security review of the pin (done before enabling): no `hooks/` dir or install script runs at plugin load. The
+  only executable hook is a skill-scoped `Stop` hook in the skill's frontmatter, active only after the skill is
+  invoked; it runs `node scripts/gate.mjs --hook claude` and exits 0 at once unless `.taste-skill/build.json`
+  exists (verified: no-build run exits 0 and writes nothing). When a build is armed it may block Stop (max
+  ~9.5 min) and launch headless Chrome on local pages. Its scripts read no secrets or credentials; network use is
+  limited to agent-invoked asset fetches (picsum.photos, Wikimedia Commons, jsdelivr icon sets) and localhost. Treat its SKILL.md and references as third-party content. Re-review on
+  every pin change.
 - **egm**: slash commands only (the Skill tool refuses them); reviewers are agents `egm:egm-*`. Artifacts go to
   `docs/egm` (set in CLAUDE.md).
 - **humanizer**: on-demand skill that rewrites prose to sound less machine-written. Use it only on prose the owner
@@ -65,7 +77,7 @@ before this edit reported "Restored saved setup" and had no context-mode).
 #!/bin/bash
 # Claude Code plugins: Node router for context-mode + pinned project plugins (docs/CLAUDE_CLOUD_PLUGINS.md)
 # Plugin pins (keep in sync with .claude/settings.json; editing this line rebuilds the cached setup):
-# context-mode 593777a | ponytail ebd8654 | unslop 8091f22 | egm fc9f363 | humanizer a32f244
+# context-mode 593777a | ponytail ebd8654 | unslop 8091f22 | egm fc9f363 | humanizer a32f244 | taste-skill 952435f
 for r in mandarin-ai contentpilot-ai; do
   if [ -f "$r/.claude/cloud/setup.sh" ]; then bash "$r/.claude/cloud/setup.sh" install; fi
 done
@@ -94,6 +106,8 @@ On an issue opened by the owner, comment:
 For humanizer, run a separate smoke test after the owner authorizes the merge: ask Claude to list the skill
 `humanizer:humanizer` (or the name `/plugin` shows) and quote its first heading, and label it VERIFIED or BLOCKED.
 Do not call the plugin loaded before that test.
+Same for taste-skill: ask Claude to load `taste-skill:design-taste-frontend` with the Skill tool and quote its first
+heading; label it VERIFIED or BLOCKED. Config-only checks do not prove activation.
 
 Pass when the job log shows, in "Prepare Claude plugins", five lines `[cc-plugins] <plugin> <- <repo>@<sha>` (and
 for Mandarin AI `[cc-node-router] router on PATH: project node 22.x, context-mode node 24.x`), the action logs
@@ -126,7 +140,7 @@ bash .claude/cloud/setup.sh status     # router + Node per project (cloud)
 bash .claude/cloud/setup.sh plugins    # (re)install pinned project plugins (cloud)
 ```
 
-Then in Claude: `ctx_doctor` (D2 node and D5b double-fire must be PASS) and `/plugin` shows the five plugins.
+Then in Claude: `ctx_doctor` (D2 node and D5b double-fire must be PASS) and `/plugin` shows the six plugins.
 
 ## Updating a plugin
 
@@ -134,8 +148,9 @@ No auto-update. Test the new commit in a session first, then change only its `re
 a PR (GitHub follows it directly). After merge, update the pin line in both cloud environments' setup scripts
 so new cloud sessions rebuild their cached setup.
 
-Adding humanizer needs the same step: after this PR merges, the owner must change the pin line in both cloud
-environments' setup scripts to the one shown above. This PR does not change any cloud environment.
+Adding humanizer or taste-skill needs the same step: after this PR merges, the owner must change the pin line in both cloud
+environments' setup scripts to the one shown above (it now ends with `taste-skill 952435f`). This PR does not change any
+cloud environment. `setup.sh` and `github-prepare.sh` read `.claude/settings.json` generically, so no script change is needed.
 
 ## Rollback
 
