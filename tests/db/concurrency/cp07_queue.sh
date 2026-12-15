@@ -14,6 +14,8 @@
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 #  5d. C-7: worker backend killed at each stage (leased, inside begin_send, after begin_send, inside finish, late report) => consistent state, outcome_unknown, 0 re-send
 #  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
+#  3c. C-2: begin_send vs Off, 200 rounds, both orders
+#  4l. hot-channel replenishment (real clock): cold channel within K=7, then strict round-robin
 #  4k. C.2b cp2: per-channel clock, 521 eligible channels in ONE HUB: cold channel served at claim 1, hot channels in clock order
 #  4f. fairness: 3 racing claims, p_limit=1, 2 tokens, 2 HUBs/3 channels, adversarial uuid => aged + oldest win, smallest uuid delayed
 #  (4c-4e: bucket/cap races, see the step titles below)
@@ -24,6 +26,8 @@ set -euo pipefail
 WS=c7a00000-0000-0000-0000-000000000001
 OWNER=00000000-0000-0000-0000-0000000c7a01
 DW=00000000-0000-0000-0000-0000000c7a11
+# C-2/C-3/C-5 race rounds (design AC: >= 200). Override only to shorten a local debugging run; CI uses the default.
+RACE_ROUNDS=${CP07_RACE_ROUNDS:-200}
 # Run-scoped names (parallel/aborted runs never collide): unique run id => own temp dir (mode 700), own application_name prefix, own fifo.
 RUN=${CP07_RUN_ID:-$$_$(date +%s)}
 TMP=/tmp/c7a_$RUN; APP=c7a${RUN//[^0-9a-z]/}
@@ -209,6 +213,28 @@ H_send "commit;"; H_close; wait
 [ "$(st "$D")" = leased ] && [ "$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'")" = 0 ] || fail "no attempt, still leased"
 echo "ok - Off beat begin_send: CP701, no attempt written"
 owner_on true
+
+echo "-- 3c. C-2: begin_send vs Off, $RACE_ROUNDS rounds, both reachable orders. Even: Off holds the settings row, begin_send waits => CP701. Odd: begin_send holds settings FOR SHARE and waits on the delivery row, Off waits for the settings row => begin_send completes (sending), Off lands after (a sending job is never revoked, the unknown is settled by the lease path)"
+for r in $(seq $RACE_ROUNDS); do
+  D=$(nd $((6000 + r)) 1); park "$D"
+  read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "C-2 round $r: claim returned nothing"
+  if [ $((r % 2)) = 0 ]; then
+    H_open; H_send "begin; set local role authenticated; select set_config('request.jwt.claim.sub','$OWNER',true); select public.set_pq_hub_enabled('$WS','$HUB',false);"; H_ready
+    bg ob w ${APP}w_ob "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 1
+    H_send "commit;"; H_close; wait
+    [ "$(rc ob)" != 0 ] && grep -q CP701 $TMP/o_ob.out && [ "$(st "$D")" = leased ] && [ "$(att "$D")" = 0 ] || fail "C-2 round $r (Off first): begin_send must be CP701, leased, 0 attempts: $(out ob) $(st "$D")"
+  else
+    H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
+    bg ob w ${APP}w_ob "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 1
+    bg off wo ${APP}w_off "select public.set_pq_hub_enabled('$WS','$HUB',false)::text;"; blocked 2
+    H_send "rollback;"; H_close; wait
+    [ "$(rc ob)" = 0 ] && grep -q '"result": "sending"' $TMP/o_ob.out && [ "$(rc off)" = 0 ] && [ "$(st "$D")" = sending ] && [ "$(att "$D")" = 1 ] || fail "C-2 round $r (begin_send first): sending, 1 attempt, Off applied afterwards: $(out ob) $(out off) $(st "$D")"
+  fi
+  [ "$(q -c "select enabled from contentpilot_private.pq_hub_settings where workspace_id='$WS' and hub_id='$HUB'")" = f ] || fail "C-2 round $r: Off must be in force"
+  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=$((6000 + r))")" = 1 ] || fail "C-2 round $r: a second job exists"
+  owner_on true; wipe
+done
+echo "ok - C-2: $RACE_ROUNDS rounds of begin_send vs Off in both orders: Off first => CP701 / no attempt; begin_send first => exactly one attempt, never a send after Off was visible"
 wipe
 
 echo "-- 4. live finish vs late (stale fence) finish on the same delivery"
@@ -275,10 +301,10 @@ end \$\$;
 SQL
 }
 generous; owner_on true # the CP08 hook is already `allow` here (set at the top, as in 4b)
-for r in 1 2 3 4 5 6; do
-  D=$(nd $((700 + r)) 1); park "$D"
+for r in $(seq $RACE_ROUNDS); do
+  D=$(nd $((5000 + r)) 1); park "$D"
   read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "round $r: claim returned nothing"
-  rev_to $((50 + r))
+  rev_to $((1000 + r))
   H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
   if [ $((r % 2)) = 0 ]; then
     bg sp w ${APP}w_sp "select public.pq_supersede_revision('$VAR1')::text;"; blocked 1
@@ -292,9 +318,9 @@ for r in 1 2 3 4 5 6; do
   S=$(st "$D"); N=$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'"); REV=$(q -c "select revision from public.pq_deliveries where id='$D'")
   # the pointer already moved, so begin_send can never reach `sending`: whichever of the two gets the row lock first, the old revision is not sent
   # (begin_send first => its own H1 re-check holds it h1_stale, supersede then finds it held on the old revision and moves it; supersede first => begin_send is stale_lease)
-  [ "$S" = held ] && [ "$N" = 0 ] && [ "$REV" = $((50 + r)) ] || fail "round $r: old revision must not be sendable: state=$S attempts=$N revision=$REV: $(out sp) $(out bs)"
+  [ "$S" = held ] && [ "$N" = 0 ] && [ "$REV" = $((1000 + r)) ] || fail "round $r: old revision must not be sendable: state=$S attempts=$N revision=$REV: $(out sp) $(out bs)"
   grep -q '"result": "superseded"' $TMP/o_sp.out && { grep -q CP710 $TMP/o_bs.out || grep -q h1_stale $TMP/o_bs.out; } || fail "round $r: unexpected outcomes: $(out sp) $(out bs)"
-  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=$((700 + r))")" = 1 ] || fail "round $r: a second job exists"
+  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=$((5000 + r))")" = 1 ] || fail "round $r: a second job exists"
   echo "ok - round $r: exactly one winner ($S, attempts=$N, revision=$REV)"
   rev_to 1; wipe
 done
@@ -391,9 +417,9 @@ fin_sql() { echo "select public.pq_finish_delivery('$D','$T',$F,$1)::text;"; }
 waitrc() { for _ in $(seq 150); do [ -f "$TMP/o_$1.rc" ] && return 0; sleep 0.1; done; fail "C-5: $1 never finished"; }
 ext() { q -c "select coalesce(external_post_id,'-') from public.pq_deliveries where id='$1'"; }
 aout() { q -c "select coalesce(outcome,'-')||'/'||(ended_at is not null)::text from public.pq_delivery_attempts where delivery_id='$1' and attempt_no=1"; }
-for r in 1 2 3; do
+for r in $(seq $RACE_ROUNDS); do
   # A: the lease lapses WHILE finish waits for the row lock; the sweep skips the locked row; finish then finds a lapsed lease => late_report, success recorded exactly once
-  to_sending $((1000 + r * 10 + 1)); lease_in "$D" '2 seconds'
+  to_sending $((1000 + r * 10 + 1)); lease_in "$D" '500 milliseconds'
   H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
   bg fn w ${APP}w_fn "$(fin_sql "'sent','c5-a$r'")"; blocked 1
   lapsed "$D"; rm -f "$TMP/o_ex.rc"; bg ex w ${APP}w_ex "select public.pq_expire_leases('$WS')::text;"; waitrc ex
@@ -710,6 +736,45 @@ SQL
 AFTER=$(q -c "select md5(string_agg(channel_id::text || last_served_at::text, ',' order by channel_id)) from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'")
 [ "$BEFORE" = "$AFTER" ] || fail "4k: a rolled-back claim advanced a channel clock"
 echo "ok - 4k: rolled-back claim leaves every channel clock unchanged"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'; delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
+wipe; generous
+
+echo "-- 4l. repeated hot-channel replenishment (REAL clock, nothing preseeded): HUB G has 6 hot channels whose served row is replaced by a NEW (older, 8 min, not aged) row after every claim, and 1 cold channel with ONE younger row. p_limit=1, 60 claims. Derived bound (design 3 round-robin by last_served_at; assumption: no channel is aged, rows older than the aging threshold are absent; 7 eligible channels): every channel is served once in the first 7 claims (K=7, cold included), afterwards every window of 6 consecutive claims serves each hot channel exactly once"
+HUBG=$(mkhub "C07 Hub G" c7a-hub-g 7 3000 6700000000)
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'; delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
+COLDG=$(q -c "select id from public.social_channels where hub_id='$HUBG' order by name desc limit 1")
+qrows $HUBG '8 minutes' "v.channel_id <> '$COLDG'"; qrows $HUBG '1 minute' "v.channel_id = '$COLDG'"
+[ "$(q -c "select count(*) from public.pq_deliveries where hub_id='$HUBG' and state='queued'")" = 7 ] && [ "$(q -c "select count(distinct channel_id) from public.pq_deliveries where hub_id='$HUBG' and state='queued'")" = 7 ] || fail "4l fixture: 7 channels, one queued row each"
+SEQ=""
+for n in $(seq 60); do
+  R=$(w ${APP}w_p7d "select (j->0->>'delivery_id')||' '||(j->0->>'channel_id') from (select public.pq_claim_deliveries('$WS',1) j) s;")
+  set -- $R; [ -n "${1:-}" ] || fail "4l claim $n returned no lease"
+  SEQ="$SEQ${SEQ:+ }$2"
+  q <<SQL
+$(as $OWNER)
+select public.pq_cancel('$1','p7d') \g /dev/null
+SQL
+  if [ "$2" != "$COLDG" ]; then
+    q <<SQL
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select '$WS','$HUBG', v.story_id, v.channel_id, 'telegram', v.id, $n, 1, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version,
+  encode(sha256(convert_to('$WS|$HUBG|'||v.story_id||'|'||v.channel_id||'|$n','UTF8')),'hex')
+  from public.cv_variants v join public.cv_variant_revisions r on (r.variant_id, r.revision) = (v.id, 1)
+  join public.cv_variant_asset_bindings b on (b.variant_id, b.revision) = (v.id, 1) join public.social_channels c on c.id = v.channel_id
+  where v.channel_id = '$2';
+update public.pq_deliveries set state='queued', next_attempt_at = now() - interval '8 minutes' where hub_id='$HUBG' and state='held' and channel_id='$2';
+SQL
+  fi
+done
+set -- $SEQ
+FIRST7=$(printf '%s\n' "$@" | head -7 | sort -u | wc -l)
+[ "$FIRST7" = 7 ] || fail "4l: the first 7 claims must serve all 7 channels once (K=7), got $FIRST7 distinct: $SEQ"
+[ "$(printf '%s\n' "$@" | grep -c "$COLDG")" = 1 ] || fail "4l: the cold channel has one row and must be served exactly once"
+for i in $(seq 8 60); do
+  W=$(printf '%s\n' "$@" | sed -n "$((i - 5)),${i}p" | sort -u | wc -l)
+  [ "$W" = 6 ] || fail "4l: window of 6 claims ending at $i does not serve 6 distinct hot channels (starvation / hot channel served twice): $SEQ"
+done
+echo "ok - 4l: 60 claims with continuous replenishment of 6 older hot channels: cold channel served within the first 7 claims (real clock, nothing preseeded), then strict round-robin (every 6-claim window = 6 distinct channels)"
 q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'; delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
 wipe; generous
 

@@ -158,3 +158,9 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 - Added migration `20261213130000_cp07_channel_fair_state.sql` (private `pq_channel_fair_state`, RLS, no grants; claim body replaced via CREATE OR REPLACE) + down `supabase/rollback/20261213130000_cp07_channel_fair_state_down.sql` (restores the 20261213100000 claim body verbatim, drops the table). Listed as CP07-owned in cp04/05/06/07 rollback scripts. Static N-11 test now scans all `_cp07_*` migrations.
 - Tests: 99u I7b/I7c; conc 4k (521 channels, one HUB). Local PG18 filtered run (99*.sql + cp07_queue.sh + cp07_rollback.sh) result: see ACCEPTANCE/PR comment; exact-head PG17 CI is the authority.
 - Still open: C-2/C-3/C-5 >=200 rounds, N-8 server-log canary scan, conditional static origin/main check (needs fetch-depth in ci.yml = workflow edit, not done), benchmark §7, final acceptance. No merge; CP06/07 OFF.
+
+## C.2b checkpoint 3a (this chunk; pending exact-head PG17 CI + coordinator QC)
+- Base: head 4378446 (hotfix: 4k rollback claim as worker identity; CI 49541198822 2/2 PASS per coordinator). Branch behind main 0; only CP07 PR is #124.
+- `tests/db/concurrency/cp07_queue.sh`: `RACE_ROUNDS=${CP07_RACE_ROUNDS:-200}`; 4s (C-3) and 4u (C-5) loop it (4s uses fresh revision 1000+r / epoch 5000+r so the later `rev_to 60`/epoch 799 fixtures cannot collide); NEW 3c (C-2 begin_send vs Off, both orders); NEW 4l hot-channel replenishment (real clock). No runtime/migration/grant change; no assertion weakened (4u lapse wait 2 s -> 500 ms only shortens the run; the lapse is still awaited on the DB clock).
+- NOT run locally (no filtered PG18 run in this session): evidence = exact-head CI only. Risk: CI wall time grows (est. several minutes per 200-round step). If a step times out, lower nothing; split instead.
+- Remaining: C-3b 200 rounds, N-8 canary log scan, static origin/main check, benchmark, AC review, final acceptance (coordinator QC).
