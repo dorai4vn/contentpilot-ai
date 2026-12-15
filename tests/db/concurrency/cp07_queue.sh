@@ -535,6 +535,38 @@ S=$(st "$D")
 echo "ok - C-7 stage 5 (late report after kill): reconciled_sent, still 1 attempt"
 [ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()")" = 0 ] || fail "C-7 left sessions behind"
 wipe
+echo "-- 5e. C-8: 200 rounds, 6 sessions, every EXISTING lock-taking RPC at once (set_pq_hub_enabled, claim, begin_send, finish, cancel, expire, enqueue, heartbeat); 0 deadlock + invariants"
+# NOT claimed: design C-8 also names pq_supersede_revision, which does not exist (N-3/C-3 OPEN). This step covers the other RPCs only.
+generous; set_hook allow; owner_on true
+q <<SQL
+set session_replication_role = replica; -- 240 distinct-epoch queued rows over 2 channels (bulk fixture; the claim/cancel/finish paths under test run for real)
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select '$WS','$HUB','$STORY', case when g%2=0 then '$CH1'::uuid else '$CH2'::uuid end,'telegram', case when g%2=0 then '$VAR1'::uuid else '$VAR2'::uuid end, g+100, 1,
+  case when g%2=0 then '$SNAP1'::uuid else '$SNAP2'::uuid end,'$ASSET','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|'||(case when g%2=0 then '$CH1' else '$CH2' end)||'|'||(g+100),'UTF8')),'hex')
+  from generate_series(1,240) g;
+set session_replication_role = default; -- the held->queued transition runs its real trigger
+update public.pq_deliveries set state='queued', next_attempt_at=now()-interval '1 minute' where workspace_id='$WS' and repost_epoch>=101;
+SQL
+RCATCH="exception when others then if sqlstate in ('40P01') then raise; end if; end;"
+worker_round() { echo "do \$\$ declare r jsonb; begin for r in select * from jsonb_array_elements(public.pq_claim_deliveries('$WS',2)) loop begin perform public.pq_begin_send((r->>'delivery_id')::uuid,(r->>'lease_token')::uuid,(r->>'fence')::bigint); perform public.pq_finish_delivery((r->>'delivery_id')::uuid,(r->>'lease_token')::uuid,(r->>'fence')::bigint,'sent','c8-'||gen_random_uuid()); $RCATCH end loop; end \$\$;"; }
+gen_worker() { for i in $(seq 200); do worker_round; echo "do \$\$ begin perform public.pq_expire_leases('$WS'); $RCATCH \$\$;"; done; }
+gen_cancel() { for i in $(seq 200); do echo "do \$\$ declare x uuid; begin select id into x from public.pq_deliveries where workspace_id='$WS' and state in ('queued','leased') and random() < 0.2 order by random() limit 1; if x is not null then perform public.pq_cancel(x,'c8'); end if; $RCATCH \$\$;"; done; }
+gen_toggle() { for i in $(seq 200); do echo "do \$\$ begin perform public.set_pq_hub_enabled('$WS','$HUB', ($i % 2 = 0)); $RCATCH \$\$;"; done; echo "select public.set_pq_hub_enabled('$WS','$HUB',true) \\g /dev/null"; }
+gen_misc() { for i in $(seq 200); do echo "do \$\$ begin perform public.pq_enqueue_delivery('$WS','$HUB','$VAR1',1); perform public.pq_heartbeat(gen_random_uuid(), gen_random_uuid(), 1); $RCATCH \$\$;"; done; }
+for i in 1 2 3; do bg c8w$i w ${APP}w_c8w$i "$(gen_worker)"; done
+bg c8c wo ${APP}w_c8c "$(gen_cancel)"
+bg c8t wo ${APP}w_c8t "$(gen_toggle)"
+bg c8m w ${APP}w_c8m "$(gen_misc)"
+wait
+for n in c8w1 c8w2 c8w3 c8c c8t c8m; do [ "$(rc $n)" = 0 ] || fail "C-8 session $n failed (deadlock?): $(out $n | head -5)"; done
+grep -qi deadlock $TMP/o_c8*.out && fail "C-8: deadlock reported"
+[ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and repost_epoch>=101")" = 240 ] || fail "C-8: 240 fixture rows must still exist"
+[ "$(q -c "select count(*) from public.pq_delivery_attempts a join public.pq_deliveries d on d.id=a.delivery_id where d.workspace_id='$WS' and a.external_post_id is not null")" = "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state in ('sent','reconciled_sent')")" ] || fail "C-8: external ids must equal settled sends"
+[ "$(q -c "select count(*) from public.pq_deliveries d where workspace_id='$WS' and state='cancelled' and exists (select 1 from public.pq_delivery_attempts a where a.delivery_id=d.id and a.external_post_id is not null)")" = 0 ] || fail "C-8: a cancelled delivery carries an external id"
+[ "$(q -c "select count(*) from (select delivery_id from public.pq_delivery_attempts where external_post_id is not null group by 1 having count(*)>1) x")" = 0 ] || fail "C-8: a delivery was sent twice"
+[ "$(q -c "select count(*) from (select channel_id from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending') group by 1 having count(*)>1) x")" = 0 ] || fail "C-8: channel in-flight ceiling exceeded"
+echo "ok - C-8 (partial): 200 rounds x 6 sessions, $(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state in ('sent','reconciled_sent')") sent / $(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state='cancelled'") cancelled, 0 deadlock, 0 double send"
+wipe
 echo "-- 7. mock-only benchmark (phase 4): 120 synthetic deliveries, 2 channels, CP08 hook = test allow, no network. Asserts correctness; the rate is informational only"
 generous; set_hook allow
 q <<SQL

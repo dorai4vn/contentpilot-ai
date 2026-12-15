@@ -116,3 +116,8 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 - New conc steps: 4g (P-7, K=2, first HUB C lease at claim 2, all 10 served within 20 claims) and 4h (C-9 + C-1 with 16 simultaneous sessions; platform ceiling 4 cannot bind on 3 fixture channels so 2 is set via `pq_config`).
 - Still OPEN: N-3/C-3 missing supersede RPC, C-7, C-8 (>=200 rounds), full benchmark. No final acceptance.
 - Lesson: a fairness bound needs a test with a real older-and-bigger competitor; per-row guards (R7 blocked rows) did not cover a shortlist filled with eligible rows.
+
+## Batch C (this chunk; pending exact-head PG17 CI + coordinator QC)
+- Batch B evidence recorded by coordinator: CI 49492061382 2/2, PG17.12 4g/4h executed, C-1 16 workers/60 jobs exactly once, CP04-07 rollback PASS (head 899c646).
+- Added `tests/db/concurrency/cp07_queue.sh` 5d (C-7, 5 kill stages) and 5e (C-8, 200 rounds x 6 sessions, all existing RPCs except the missing `pq_supersede_revision`). No migration/grant change. Local PG18 (filtered run, `20_content_management` L-03 failure tolerated): `CP07 concurrency tests passed`.
+- C-8 is NOT MET: `pq_supersede_revision` (N-3/C-3) is not implemented; needs an Owner/coordinator decision before it can be added (new public RPC => allowlist + down + tests). C-1/C-9 PARTIAL (platform cap 4); >500 shortlist limitation assessed in CP07_ACCEPTANCE (OPEN). Benchmark scenarios/metrics/report, C-3, C-3b, C-5 edge, N-3 remain OPEN.
