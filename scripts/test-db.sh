@@ -41,7 +41,8 @@ if [[ -z "${TEST_DATABASE_URL:-}" ]]; then
   # UTF-8 like Supabase (the default here would be SQL_ASCII, where char_length counts
   # bytes and multibyte letters look like control bytes to the regex engine).
   "${RUN_AS[@]}" "$PG_BIN/initdb" -D "$TMP_CLUSTER/data" -U postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null
-  "${RUN_AS[@]}" "$PG_BIN/pg_ctl" -D "$TMP_CLUSTER/data" -o "-p $PORT -k $TMP_CLUSTER -c listen_addresses=''" -w start >/dev/null
+  "${RUN_AS[@]}" "$PG_BIN/pg_ctl" -D "$TMP_CLUSTER/data" -l "$TMP_CLUSTER/pg.log" -o "-p $PORT -k $TMP_CLUSTER -c listen_addresses=''" -w start >/dev/null
+  export CP07_PG_LOG="$TMP_CLUSTER/pg.log" # server log for the CP07 N-8 log scan (cp07_queue.sh)
   TEST_DATABASE_URL="postgresql://postgres@/postgres?host=$TMP_CLUSTER&port=$PORT"
 fi
 

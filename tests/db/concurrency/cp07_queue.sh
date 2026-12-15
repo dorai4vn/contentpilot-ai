@@ -9,7 +9,7 @@
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
 #  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
 #  4s. supersede vs begin_send raced 6x both orders: exactly one wins; sending is never touched (C-3, N-3)
-#  4t. C-3b: the real activate_variant_revision RPC vs begin_send (6 rounds) and vs claim+begin_send (4 rounds): the old revision is never sent after the pointer moved
+#  4t. C-3b: the real activate_variant_revision RPC vs begin_send (RACE_ROUNDS=200 rounds) and vs claim+begin_send (200 rounds): the old revision is never sent after the pointer moved
 #  4u. C-5: expire vs finish at the lease edge (lapse while waiting, live lease, sweep first + late success, sweep first + late failure), 3 rounds each
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 #  5d. C-7: worker backend killed at each stage (leased, inside begin_send, after begin_send, inside finish, late report) => consistent state, outcome_unknown, 0 re-send
@@ -362,10 +362,10 @@ SQL
 ptr() { q -c "select pointer_seq from public.cv_variants where id='$VAR1'"; }
 act_sql() { echo "select public.activate_variant_revision('$WS','$HUB','$VAR1',$1,$2)::text;"; }
 generous
-# Part A: begin_send vs activate, both queue orders (odd: begin_send holds the variant FOR SHARE and waits on the delivery row, activate waits for the variant
+# Part A (RACE_ROUNDS rounds; fresh revision 2001.. and epoch 7001.. per round): begin_send vs activate, both queue orders (odd: begin_send holds the variant FOR SHARE and waits on the delivery row, activate waits for the variant
 # FOR UPDATE; even: both wait on a variant row lock, activate first). Required: both complete (no deadlock/error), the pointer CAS succeeds, the old revision is never sent.
-for r in 1 2 3 4 5 6; do
-  N=$((80 + r)); D=$(nd $((900 + r)) 1); park "$D"
+for r in $(seq $RACE_ROUNDS); do
+  N=$((2000 + r)); D=$(nd $((7000 + r)) 1); park "$D"
   read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "C-3b round $r: claim returned nothing"
   cand $N; SEQ=$(ptr)
   H_open
@@ -385,13 +385,13 @@ for r in 1 2 3 4 5 6; do
   # The candidate's qc_pass outcome (required by activate_variant_revision) already makes revision 1 stale for H1 (latest outcome is for another revision), and the
   # pointer then moves: whichever contender queues first, the old revision must never reach `sending`.
   [ "$S" = held ] && [ "$REASON" = h1_stale ] && [ "$A" = 0 ] && [ "$(rc bs)" = 0 ] || fail "C-3b round $r: old revision must be held(h1_stale) with 0 attempts, got $S/$REASON/$A: $(out bs)"
-  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=$((900 + r))")" = 1 ] || fail "C-3b round $r: a second job exists"
+  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=$((7000 + r))")" = 1 ] || fail "C-3b round $r: a second job exists"
   echo "ok - C-3b round $r (activate vs begin_send): $S, attempts=$A, held_reason=$REASON, pointer=$N"
   rev_to 1; wipe
 done
 # Part B: claim vs activate, then begin_send with whatever the claim returned: the old revision is NEVER sent once the pointer moved (final state is always held(h1_stale), 0 attempts)
-for c in 1 2 3 4; do
-  N=$((90 + c)); D=$(nd $((910 + c)) 1); park "$D"; cand $N; SEQ=$(ptr)
+for c in $(seq $RACE_ROUNDS); do
+  N=$((3000 + c)); D=$(nd $((9000 + c)) 1); park "$D"; cand $N; SEQ=$(ptr)
   H_open; H_send "begin; select 1 from public.cv_variants where id='$VAR1' for update;"; H_ready
   if [ $((c % 2)) = 1 ]; then
     bg av wo ${APP}w_av "$(act_sql $N $SEQ)"; blocked 1
@@ -967,6 +967,35 @@ T1=$(date +%s%N)
 echo "ok - mock benchmark: 120 deliveries claimed/begun/settled in $(( (T1 - T0) / 1000000 )) ms (informational, no provider call)"
 set_hook 'deny:cp08_not_installed'
 wipe
+
+echo "-- 5f. N-8 server-log scan: the disposable PostgreSQL server log (stderr; ERROR + DETAIL + STATEMENT of every failing call of the whole run) holds no synthetic credential envelope and no synthetic variant body"
+# Log source: CP07_PG_LOG (file; scripts/test-db.sh sets it for its own throwaway cluster) or, on CI, the postgres service container (docker logs). No readable log = FAIL (never a silent skip).
+logsrc() {
+  if [ -n "${CP07_PG_LOG:-}" ] && [ -r "$CP07_PG_LOG" ]; then cat "$CP07_PG_LOG"; return 0; fi
+  local c; c=$(docker ps -q --filter publish=5432 2>/dev/null | head -1)
+  [ -n "$c" ] && docker logs "$c" 2>&1
+  return 0
+}
+logsrc >"$TMP/server.log" 2>/dev/null
+[ -s "$TMP/server.log" ] || fail "N-8: no readable PostgreSQL server log (set CP07_PG_LOG or run with a docker service container): the scan must not be skipped"
+# Positive control (isolated): a failing statement carrying a unique, non-secret marker lands in the server log as STATEMENT and the scanner must see it.
+CTL="cp07logctl$(uuid | tr -d -)"
+q -c "select '$CTL'::text, 1/0" >/dev/null 2>&1 || true
+for _ in $(seq 50); do logsrc >"$TMP/server.log" 2>/dev/null; [ "$(grep -cF "$CTL" "$TMP/server.log")" -ge 1 ] && break; sleep 0.2; done
+[ "$(grep -cF "$CTL" "$TMP/server.log")" -ge 1 ] || fail "N-8 positive control: the scanner did not find a planted marker in the server log (log capture is not working)"
+UNPLANTED="cp07logctl$(uuid | tr -d -)"
+[ "$(grep -cF "$UNPLANTED" "$TMP/server.log")" = 0 ] || fail "N-8 negative control: an unplanted marker was reported"
+# The log is not vacuous: it contains the real error traffic of this suite (CP701/Not allowed/stale-fence style failures of pq_* calls)
+[ "$(grep -c "ERROR:.*" "$TMP/server.log")" -ge 10 ] && [ "$(grep -c "pq_" "$TMP/server.log")" -ge 10 ] || fail "N-8: server log has too little pq_* error traffic to be a meaningful scan"
+# Canaries (never printed): this workspace's synthetic credential envelopes and variant bodies, single line, >= 15 chars. Written 0600 inside the private temp dir (removed by the EXIT trap).
+( umask 077; q -c "select ciphertext from public.channel_credentials where workspace_id='$WS' and ciphertext is not null and char_length(ciphertext) >= 15 and position(E'\n' in ciphertext) = 0" >"$TMP/canary_cred.txt"
+  q -c "select rendered_text from public.cv_variant_revisions where workspace_id='$WS' and char_length(rendered_text) >= 15 and position(E'\n' in rendered_text) = 0" >"$TMP/canary_body.txt" )
+# the fixtures share ONE synthetic envelope across all channels (many rows, 1 distinct value): >= 1 distinct envelope and >= 2 distinct bodies
+[ "$(sort -u "$TMP/canary_cred.txt" | grep -c .)" -ge 1 ] && [ "$(sort -u "$TMP/canary_body.txt" | grep -c .)" -ge 2 ] || fail "N-8: need >= 1 synthetic credential envelope and >= 2 distinct bodies as canaries"
+[ "$(grep -cFf "$TMP/canary_cred.txt" "$TMP/server.log")" = 0 ] || fail "N-8: a synthetic credential envelope appears in the PostgreSQL server log"
+[ "$(grep -cFf "$TMP/canary_body.txt" "$TMP/server.log")" = 0 ] || fail "N-8: a synthetic variant body appears in the PostgreSQL server log"
+echo "ok - N-8 server log: $(wc -l <"$TMP/server.log") log lines scanned (>= 10 pq_* errors), $(sort -u "$TMP/canary_cred.txt" | grep -c .) credential + $(sort -u "$TMP/canary_body.txt" | grep -c .) body canaries absent, positive control found, negative control clean"
+rm -f "$TMP/canary_cred.txt" "$TMP/canary_body.txt" "$TMP/server.log"
 
 echo "-- 6. harness hygiene: a forced mid-race failure leaves no session, fifo or temp dir behind"
 CHILD=selftest$$

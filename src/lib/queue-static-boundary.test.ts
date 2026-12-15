@@ -34,20 +34,19 @@ describe("CP07 N-11 static boundary", () => {
     for (const f of fn12) expect(readFileSync(f, "utf8")).not.toMatch(/\bpq_/);
   });
 
-  it("package.json and FN12 are untouched relative to origin/main when a base ref is available", () => {
-    let diff: string;
-    try {
-      diff = execFileSync("git", ["diff", "--name-only", "origin/main...HEAD", "--", "package.json", "package-lock.json", "src/"], {
-        cwd: ROOT,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-    } catch {
-      return; // no base ref in this checkout (shallow clone): the PR-level diff is the evidence; this assertion only runs where it can
+  it("package.json and FN12 are untouched relative to origin/main", () => {
+    const git = (args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 180_000 });
+    const hasBase = () => { try { git(["merge-base", "origin/main", "HEAD"]); return true; } catch { return false; } };
+    if (!hasBase() && process.env.GITHUB_ACTIONS === "true") {
+      // CI checkout is a depth-1 clone without origin/main (no workflow edit allowed here): deepen it from our own origin so the check is real, never vacuous.
+      try { git(["fetch", "--no-tags", "--unshallow", "origin", "+refs/heads/main:refs/remotes/origin/main"]); } catch { /* fall through: fail closed below */ }
+      if (!hasBase()) throw new Error("CI could not obtain origin/main: the static boundary check must not be skipped");
     }
+    if (!hasBase()) return; // outside CI (no base ref in this checkout): the PR-level diff is the evidence
+    const diff = git(["diff", "--name-only", "origin/main...HEAD", "--", "package.json", "package-lock.json", "src/"]);
     const changed = diff.split("\n").filter((f) => f && f !== "src/lib/queue-static-boundary.test.ts");
     expect(changed).toEqual([]);
-  });
+  }, 200_000);
 });
 
 // ---- static lock order -----------------------------------------------------------------------------------------------------
