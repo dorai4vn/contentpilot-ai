@@ -248,7 +248,7 @@ Mỗi bước không entrypoint/cron/worker thật; mỗi bước một checkpoi
 
 - #118 (CP06 activation) còn OPEN: D-8, D-13, quyền tái dùng nguồn, Humanizer bound, đánh giá người, TLS peer, PG partial call-cap.
 - E/F provider evidence; giới hạn rate chính thức của từng nền tảng; hosting/runtime worker; provisioning principal worker giao/sinh và đường đọc credential riêng; benchmark hạ tầng thật.
-- Quyết định Owner: OD-1..OD-4, DR-5 (sửa `pq_begin_send` để lưu lý do), O-1 (kiểm trước `fetch` + `pq_abort_before_call`).
+- Quyết định Owner: OD-1..OD-4, DR-5 (sửa `pq_begin_send` để lưu lý do), O-1 (kiểm trước `fetch` + `pq_abort_before_call`). Phụ lục UX §19 được Owner duyệt hướng UX nhưng **không** giải quyết các quyết định này.
 - Activation riêng: bật CP06 → bật CP07 → `send_enabled` CP08 → từng HUB/kênh; mỗi bước cần Owner GO; merge ≠ deploy ≠ activation.
 
 ## 18. Sổ đăng ký rủi ro
@@ -262,6 +262,87 @@ Mỗi bước không entrypoint/cron/worker thật; mỗi bước một checkpoi
 | Cấu hình Auto persistent vượt ý định thời hạn | OD-1 mặc định chặt |
 | Nhầm lẫn nhãn "unmerged" cũ trong HANDOFF | §1.1 sửa mục hiện hành |
 
-## 19. Xác minh tài liệu này
+## 19. Phụ lục UX/IA — Channel Management, Content Profile, Channel Automation (Owner đã chốt hướng UX; chỉ thiết kế)
 
-Chỉ docs. Đã đọc: HANDOFF, PRODUCT_ROADMAP/REQUIREMENTS, SYSTEM_ARCHITECTURE §8, CP06/CP07 design + acceptance, migrations CP04.1/CP07/FN08, `adapter.ts`, và xác minh `gh` (#124 merged, CI 49633763286, #118/#119/#123). Chưa chạy `npm run check`/DB test cục bộ (chỉ đổi markdown; CI PR là bằng chứng). Không gọi mạng ngoài GitHub API chỉ-đọc; không secret.
+**Phạm vi phê duyệt:** Owner duyệt *hướng UX/IA* này. Việc đó **không** phải duyệt OD-1..OD-4, DR-5, O-1 (vẫn **[D] chưa quyết**, xem §2/§17), **không** phải duyệt implement, merge, activation hay bật gửi thật. CP06/CP07 Off; E/F = DENY; CP08 real send = DENY. Không quyền mới, không nới trần quota/mode. Mọi UI dưới đây là **[A] đề xuất**, chưa có code.
+
+### 19.1 Hiện trạng điều hướng/route/quyền [V] (đọc từ source)
+
+| Mục | Sự thật | Nguồn |
+|---|---|---|
+| Sidebar | Nhóm `Social Automation`: Newsroom (`/w/:ws/news`), Auto Post (`/w/:ws/automation`, chỉ khi `automationAvailable`), Bài chờ duyệt (`/w/:ws/approvals`, kèm số chờ duyệt thật). Nhóm `Control Center`: "Quản lý kênh" (`/w/:ws/hubs/:hub/channels`) và "Thiết lập nội dung" (`/w/:ws/hubs/:hub/profiles`), mỗi HUB được phép một mục, thêm hint tên HUB khi >1 HUB; testId `nav-channels-<hub>`, `nav-profiles-<hub>`. | `src/app/w/_components/workspace-nav.tsx` |
+| Quyền Control Center | `channelHubs` quyết định ở server bằng `hub_access_role` (Owner = mọi HUB; Admin/Member chỉ HUB được cấp). Không quyền ⇒ **không có mục** (không "sắp có"); trang trả 404. `canManage/canEdit = role==='manager'`; viewer chỉ đọc. | `workspace-nav.tsx`; `hubs/[hubId]/channels/page.tsx`, `.../profiles/page.tsx` |
+| Auto Post hiện có | `/w/:ws/automation`: chọn mode Off/Semi/Auto, `daily_quota` 1..120, scoring, route giao, `emergencyStop`; `canManage` = owner/admin ở cấp workspace; đọc danh sách kênh chỉ khi `owner`. | `automation/page.tsx`, `automation/actions.ts` |
+| Nhãn bị test khoá | `workspace-nav.test.tsx` kiểm nhãn "Quản lý kênh", "Thiết lập nội dung" và thứ tự nhóm; `rollback.test.tsx` kiểm đường lui `CONTROL_CENTER_ENTRY=off`. | các file test này |
+| Kế thừa | HUB → Platform → Brand → Channel (CP04/CP05) đã có; không đổi. | CP04/CP05 |
+
+### 19.2 IA đề xuất [A]
+
+**Control Center** (giữ vị trí, quyền, route; chỉ đổi *nhãn + mô tả* hiển thị):
+
+| Nhãn mới | Mô tả (nguyên văn Owner) | Route | Ghi chú |
+|---|---|---|---|
+| **Channel Management** (cũ: Quản lý kênh) | Quản lý, kết nối và phân nhóm các kênh theo brand, nền tảng mạng xã hội. | giữ `/hubs/:hub/channels` | chỉ đổi nhãn/tiêu đề/mô tả; testId giữ nguyên |
+| **Content Profile** (cũ: Thiết lập nội dung) | Cài đặt nội dung theo từng profile, tùy biến văn phong, giọng điệu, độ dài, emoji, hashtag, CTA... | giữ `/hubs/:hub/profiles` | chỉ đổi nhãn/tiêu đề/mô tả; chức năng/quyền CP05 giữ nguyên |
+
+Không đổi route ⇒ không redirect, không gãy bookmark/link. Test nav/trang chỉ cập nhật chuỗi nhãn (không làm yếu assertion về quyền/thứ tự).
+
+**Social Automation** — 4 mục **cùng cấp**, thứ tự: Newsroom / **Channel Automation** (mới) / Auto Post / Bài chờ duyệt. Route đề xuất cho mục mới: `/w/:ws/channel-automation` [A] (cấp workspace như `/automation`, lọc HUB bằng `?hub=`); tên route là đề xuất, QC có thể đổi trước implement. Mục chỉ hiện cho người có ít nhất một HUB được phép (cùng nguồn `hub_access_role`), không có "sắp có".
+
+### 19.3 Ranh giới sở hữu (một nguồn dữ liệu, không CRUD trùng)
+
+| Khu vực | Sở hữu duy nhất | Không được làm |
+|---|---|---|
+| **Channel Management** | vòng đời kênh (tạo/archive/enable), kết nối, credential, nhóm kênh | — |
+| **Channel Automation** | *cấu hình theo kênh*: tham gia automation, mode cấu hình (Off/Semi/Auto), lịch/tần suất, quota theo kênh — **chỉ trong khuôn khổ hợp đồng mode/quota đã duyệt** (§4, §8; OD-1, OD-4 còn mở) | tạo/sửa/xoá kênh, đổi credential, đổi nhóm, tự đặt trần mới |
+| **Auto Post** | điều phối tổng thể, hàng đợi/trạng thái, **Emergency Stop HUB** (§9), mode/quota project hiện có | sửa cấu hình từng kênh; quản lý kênh |
+| **Bài chờ duyệt** | duyệt Semi theo `(variant_revision, destination)` (§5.2) | — |
+
+Channel Automation **tham chiếu cùng `social_channels.id`** (không bảng kênh thứ hai, không sao chép tên/nền tảng/trạng thái). Nơi lưu cấu hình theo kênh là quyết định schema của phase implement (**chưa thiết kế DDL ở đây**). Channel Automation hiển thị tên/nền tảng/nhóm/health **chỉ đọc** + link "Mở trong Channel Management"; Channel Management hiển thị tóm tắt automation **chỉ đọc** + link sang Channel Automation; Auto Post hiển thị tóm tắt chỉ đọc + link tới Channel Automation.
+
+### 19.4 Phân biệt bắt buộc: cấu hình ≠ mode hiệu lực ≠ stop cấp trên
+
+Mỗi dòng kênh hiển thị **ba lớp tách rời, không gộp thành một nhãn**:
+
+1. **Cấu hình theo kênh** (chỉnh được): tham gia?, mode cấu hình, lịch, quota.
+2. **Mode hiệu lực** (chỉ đọc, tính bằng hàm hiện có/hợp đồng §4): kết quả sau khi áp mode project/HUB, cửa sổ Auto (OD-1), quota min (OD-4). Có thể **thấp hơn** cấu hình (vd. cấu hình Auto nhưng hiệu lực Off).
+3. **Chặn do cấp trên** (chỉ đọc): Emergency Stop HUB/nhóm/kênh (§9), HUB/nhóm archived, kênh disabled/credential không hợp lệ (H1). Hiển thị *lý do* thật; không đọc được ⇒ "Không xác định", **không** đoán.
+
+Cấu hình **không** ghi đè stop, mode project, trần 8 giờ hay quota; UI không có điều khiển nâng trần/vượt cấp. Lưu cấu hình không tạo quyền mới: quyền ghi theo quyền hiện có (HUB `manager`; bật Auto vẫn Owner theo §10), **không thêm role/permission**. Copy UI không được nói "đang chạy Auto" khi chỉ là cấu hình.
+
+### 19.5 Trạng thái UX (desktop + mobile; Light/Dark/System; Premium Sports SaaS, Design System V1.0)
+
+- **Loading** (skeleton, không số giả); **Empty** ("Chưa có kênh" + link Channel Management, không CTA tạo kênh ở Channel Automation); **Error** (thông báo chung, không lộ lỗi DB, giữ bộ lọc); **Forbidden/404** (không quyền ⇒ không mục menu, trang 404 như hiện nay); **Read-only** (viewer thấy cấu hình + hiệu lực, không điều khiển); **Stopped** (banner stop cấp trên + lý do + ai/khi nào nếu đọc được); **Conflict** (theo `version`: báo tải lại, không ghi đè); **Blocked-by-parent** (cấu hình vẫn sửa được nhưng chip "Bị chặn bởi …").
+- **Không counter giả:** chỉ hiện số đến từ truy vấn thật (vd. số bài chờ duyệt hiện có); chưa đọc được ⇒ "—". Cấm mock KPI/tiến độ.
+- Mobile: bảng → danh sách thẻ; hành động hàng loạt trong sheet; vùng chạm ≥44px; focus/aria như drawer hiện có.
+
+### 19.6 Phân trang, lọc, hàng loạt
+
+- **Phân trang** `?page=` với hằng số kích thước cố định (≤100/trang, kiểu `PROFILE_PAGE_SIZE`), thứ tự ổn định (`name, id`); tổng số chỉ khi có truy vấn count thật. Lọc: HUB, nhóm, nền tảng, trạng thái cấu hình, "bị chặn bởi cấp trên"; tìm tên đã sanitize.
+- **Bulk:** chọn nhiều kênh **trong trang hiện tại** (không "chọn tất cả mọi trang"); thao tác: bật/tắt tham gia, đặt mode cấu hình, lịch/tần suất, quota. Mọi thao tác qua **một RPC có kiểm quyền từng kênh**, tối đa N kênh/lượt (N ≤ kích thước trang), idempotent, có audit; kênh không đủ quyền bị loại và báo rõ. Chọn "tất cả-hoặc-không" hay báo từng kênh là chi tiết chốt ở implement. Không bulk vượt trần; không bulk tạo/xoá kênh, credential, nhóm (thuộc Channel Management).
+
+### 19.7 Tiêu chí nghiệm thu UX (đề xuất; chưa có test nào được viết)
+
+| ID | Yêu cầu | Loại |
+|---|---|---|
+| UX-01 | Nhãn/mô tả Channel Management & Content Profile đúng nguyên văn Owner; route/testId cũ giữ nguyên | unit/render |
+| UX-02 | Quyền mục Control Center không đổi (Owner / Admin-granted / Member-viewer / no-grant ⇒ không mục + 404) | unit + e2e |
+| UX-03 | Social Automation có 4 mục cùng cấp đúng thứ tự; legacy (`CONTROL_CENTER_ENTRY=off`) giữ nhãn/nhóm cũ | unit (rollback.test) |
+| UX-04 | Không CRUD kênh/credential/nhóm trong Channel Automation; không route ghi trùng Channel Management | review + test route |
+| UX-05 | Channel Automation dùng cùng `social_channels.id`; không bảng/cột sao chép tên/nền tảng/trạng thái | DB schema test |
+| UX-06 | Ba lớp hiển thị tách; cấu hình Auto + stop ⇒ hiệu lực "Bị chặn", không nhãn "đang chạy" | render |
+| UX-07 | Lưu cấu hình không vượt trần mode/quota/8h/stop (server từ chối; UI không đưa lựa chọn) | DB + unit |
+| UX-08 | Viewer chỉ đọc; thiếu quyền ghi ⇒ RPC từ chối; không role/permission mới | DB/RLS |
+| UX-09 | Phân trang ổn định; bulk giới hạn N, kiểm quyền từng kênh, audit, không vượt trang | unit + DB |
+| UX-10 | Trạng thái loading/empty/error/forbidden/stopped/conflict + Light/Dark/System + mobile | render + e2e smoke |
+| UX-11 | Không số giả: counter đến từ truy vấn; thiếu dữ liệu ⇒ "—" | render |
+| UX-12 | Regression: CP04, CP05 (kế thừa HUB→Platform→Brand→Channel), Content Studio cũ, Auto Post FN08–FN12, approvals, test CP06/CP07 không đổi | CI đầy đủ |
+| UX-13 | `send_enabled`/CP06/CP07 vẫn Off; không đường gửi thật mới | catalog/DB test |
+
+### 19.8 Ngoài phạm vi phụ lục
+
+Không đụng module không liên quan; không workflow/config/Vercel/Supabase; không migration/schema/runtime trong PR này; không gọi mạng/live/RSS/social; không secret. Quyết định còn mở không đổi: OD-1, OD-2, OD-3, OD-4, DR-5, O-1.
+
+## 20. Xác minh tài liệu này
+
+Chỉ docs. Phụ lục §19 (UX/IA): đã đọc `workspace-nav.tsx`, `workspace-nav.test.tsx`, `automation/page.tsx`, `hubs/[hubId]/channels|profiles/page.tsx` để ghi route/quyền hiện có. Đã đọc: HANDOFF, PRODUCT_ROADMAP/REQUIREMENTS, SYSTEM_ARCHITECTURE §8, CP06/CP07 design + acceptance, migrations CP04.1/CP07/FN08, `adapter.ts`, và xác minh `gh` (#124 merged, CI 49633763286, #118/#119/#123). Chưa chạy `npm run check`/DB test cục bộ (chỉ đổi markdown; CI PR là bằng chứng). Không gọi mạng ngoài GitHub API chỉ-đọc; không secret.
