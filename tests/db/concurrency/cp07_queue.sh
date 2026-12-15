@@ -703,6 +703,7 @@ echo "ok - 4k: 521 eligible channels in one HUB: cold channel served at claim 1,
 # rollback of a claim leaves the clock untouched: a claim whose transaction aborts must not advance any channel clock
 BEFORE=$(q -c "select md5(string_agg(channel_id::text || last_served_at::text, ',' order by channel_id)) from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'")
 q <<SQL
+$(as $DW)
 begin; select public.pq_claim_deliveries('$WS',1) \g /dev/null
 rollback;
 SQL
