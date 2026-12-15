@@ -2,35 +2,88 @@
 
 Status: **draft for independent coordinator QC. No acceptance is claimed.** CP06 and CP07 stay OFF (no hub is enabled in any real
 environment); no merge, deploy, activation, live provider call, credential or service-role use. CP08 (`pq_send_authorization`) and
-provider evidence E/F are fail-closed stubs, so no real send is possible.
+provider evidence E/F are fail-closed DENY stubs, so no real send is possible.
 
-Evidence rule: "CI" below means the PG17.12 job with `CP06_REQUIRE_PG=1` on the exact PR head. Local PG runs are not available in the
-cloud session that wrote this file; read the exact-head CI log, not this table, as proof.
+Evidence rule: "CI" means the PG17.12 job with `CP06_REQUIRE_PG=1` on the exact PR head. Local PG is not available in the cloud
+session that edits this file; read the exact-head CI log, not this table, as proof. This table maps design
+`docs/architecture/CP07_PUBLISHING_QUEUE_AND_DELIVERY_WORKERS.md` §8 IDs to tests; it records no pass/fail.
 
-## Design area -> implementation -> test
+Legend: **COVERED** = a named test asserts it; **PARTIAL** = part asserted, gap stated; **OPEN** = no automated test yet;
+**DEFERRED** = intentionally outside this PR (design §10 activation gates / CP08).
 
-| Area | Object | Test (file / section) |
+Test names: `99u`/`99v`/`99w` = `tests/db/99{u,v,w}_cp07_*.sql` (section letter + number is the assertion label);
+`conc N` = `tests/db/concurrency/cp07_queue.sh` step N; `rb` = `tests/db/rollback/cp0{4,5,6,7}_rollback.sh`.
+
+## Positive (P)
+| AC | Status | Evidence |
 |---|---|---|
-| Off switch, Owner-only, audited, class N gate | `set_pq_hub_enabled`, `pq_assert_enabled` (CP701) | 99u A; concurrency 3a/3b |
-| Schema, RLS, D-3 principals, immutability | tables `pq_*`, guards, `can_run_*_worker` | 99u A-I |
-| Enqueue, exact back-pressure 200/channel 2000/hub | `pq_enqueue_delivery` (workspace advisory lock first) | 99v B; concurrency 1, 1c (199+2 distinct stories), 2 |
-| Claim, lease, fence, heartbeat, expiry | `pq_claim_deliveries`, `pq_heartbeat`, `pq_expire_leases` | 99v C-K; concurrency 4, 4d, 5 |
-| Rate buckets (channel/bot/platform), no overdraw, no double debit | inside claim | 99v R1-R4; concurrency 4c, 4e |
-| Fair scheduling, aging, shortlist starvation | inside claim, `pq_fair_state` | 99v R5-R7b; concurrency 4f (3 sessions, p_limit=1, adversarial uuid) |
-| begin_send / finish / classifier / jitter / DLQ | `pq_begin_send` (CP08 DENY stub), `pq_finish_delivery` | 99v K, N; concurrency 3b, 4, 4b |
-| Cancel vs begin_send (N-16) | `pq_cancel` | 99v L; concurrency 4b (6 rounds, both orders) |
-| Generation envelope (separate principal, CP06 owns settlement) | `pq_*_generation` | 99v M |
-| Reconcile `E AND (S OR F)`, fail-closed | `pq_reconcile_delivery`, stubs `pq_provider_*` | 99v R, S |
-| needs_manual 24h (from `unknown_since`), DLQ requeue, retention/tombstones | `pq_sweep_needs_manual`, `pq_requeue_dead`, `pq_retention_cleanup` | 99w; concurrency 5b, 5c |
-| Unresolved sender evidence preserved | audit `pq_unresolved_sender`, open attempts kept | 99v S |
-| Harness hygiene (unique names, reap, forced failure) | `cp07_queue.sh` trap + step 6 | concurrency 6 |
-| Mock-only benchmark | `cp07_queue.sh` step 7 (120 deliveries, no network) | concurrency 7 (rate informational) |
-| Exact grants, rollback ownership | allowlists; `cp04-07_rollback.sh` | 20_content_management, 99u B5, 99v A0, rollbacks |
+| P-1 enqueue -> 1 `held`, idempotent | COVERED | 99v B11, B12, B13; conc 2 (4 parallel enqueues) |
+| P-2 allow hook -> queued/leased/sending/sent, fence up, 1 attempt, `external_post_id` only on sent | COVERED | 99v D; 99u E (external_post_id guard) |
+| P-3 generation and delivery independent, separate pools | PARTIAL | 99v M (separate principal/envelope); no explicit "delivery claim unaffected while generation queue is full" assertion |
+| P-4 429 retry (flag), jitter bounds, >=1000 samples, retry-after, exhaustion -> dead + DLQ | COVERED (this batch, unrun until CI) | 99v N3 (flag off => unknown), N4/N5 (retry-after), **P4a-P4g (1000 samples x attempt 1 and 4, bounds + spread)**, G9 (exhaustion -> dead + DLQ), N6/N7 |
+| P-5 expired `leased` -> `queued`, no attempt, other worker claims | COVERED | 99v E |
+| P-6 late success on `outcome_unknown` -> `reconciled_sent`, 0 extra calls | COVERED | 99v E15, F4 |
+| P-7 fairness 1000-job HUB vs 10-job HUB, small HUB served within K claims | PARTIAL | 99v R5, R6, R7 (520 older rows), conc 4f (3 sessions, p_limit=1); the literal 1000 vs 10 with a recorded K is **OPEN** |
+| P-8 empty bucket -> delayed, no attempt, 0 over-bucket calls | COVERED | 99v R1-R4; conc 4c, 4e |
 
-## Known gaps / not claimed
+## Negative (N)
+| AC | Status | Evidence |
+|---|---|---|
+| N-1 `sending` lease expiry -> `outcome_unknown`, no requeue, even after +24h | PARTIAL | 99v E (expiry -> unknown, no requeue); 99w A5/A5b-d (24h from `unknown_since` -> `needs_manual`, still no requeue); "mock counts 0 sends" is structural (no send path exists), no explicit mock counter |
+| N-2 reconcile needs `E AND (S OR F)`; each combination; member refused | COVERED | 99v R (fail closed), E/F combination block (stubs replaced in disposable DB), S1-S6 |
+| N-3 revision change after sending refused (`pq_supersede_revision`), unique epoch key | **OPEN** | `pq_supersede_revision` does not exist in the migrations; only the unique `(ws,hub,story,channel,epoch)` key is asserted (99u E) |
+| N-4 enqueue refusals one by one | COVERED | 99v B2-B9, B14 (inactive variant, non-qc_pass, disabled channel, no active credential, no valid image, unknown revision, other-HUB variant); I2 stale `credential_version` at claim |
+| N-5 stale token/fence | COVERED | 99v D, K; conc 4 |
+| N-6 CP08 stub denies `begin_send` | COVERED | 99v D (deny), J3 (stub restored); 99u B |
+| N-7 Off -> `feature_disabled`, class S still settles | COVERED | 99u A; 99v H; conc 3a, 3b |
+| N-8 grants, RLS, no credential/body strings | PARTIAL | 99u A-C, F (RLS, viewer), 99v A0/A (grants), DLQ `final_state` has no lease material (G2); no dedicated string-scan of credentials/body across attempts/DLQ/log |
+| N-9 401 -> dead, 4xx no retry, one channel does not change another | PARTIAL | 99v G1, N8 (dead + DLQ, no retry); cross-channel isolation chaos (AC10) **OPEN** |
+| N-10 queue full, hard-cap parameters | COVERED | 99v B1; 99u D (config hard caps); conc 1, 1c |
+| N-11 static boundary (no imports, FN12 untouched, `package.json` unchanged) | PARTIAL | enforced by `npm run check` / review of the diff (no `src/` or `package.json` change in this PR); no dedicated static test **OPEN** |
+| N-12 zombie / requeue-then-late-success | COVERED | 99v E, F, S (both settlement orders); conc 4 |
+| N-13 principal boundary, column grants | COVERED | 99u C1-C14 (principals, `pq_leases`, `pq_delivery_workers`, tombstones); 99v A, M0a/M0b |
+| N-14 FK restrict, composite FK, supersede keeps old revision | PARTIAL | 99u E, G, H, I (composite FKs, mismatched scope refused); revision RESTRICT on `cv_variant_revisions` delete not asserted by name |
+| N-15 retention then enqueue -> `already_sent`; nobody deletes tombstones | COVERED | 99v B10; 99w C (C7, C11); 99u I2-I4; conc 5b |
+| N-16 cancel vs begin_send both orders | COVERED | 99v L; conc 4b (6 rounds, both orders) |
+| N-17 classifier (TLS/reset/timeout -> unknown, connect-fail retry, 429 flag), wrong token -> `stale_lease` | COVERED | 99v N1-N8, K, E |
+| N-18 generation `running` expiry -> `outcome_unknown`; DLQ XOR; retention order | PARTIAL | 99v M (generation lifecycle, CP06 owns settlement); 99u H (DLQ XOR + composite FK); retention ordering via 99w C |
+
+## Concurrency (C) — design asks N parallel sessions, >=200 rounds per case
+| AC | Status | Evidence / gap |
+|---|---|---|
+| C-1 2..16 workers claim, 0 duplicate | PARTIAL | conc 4d (2 sessions), 4f (3), 5 (5 sessions hammer); 16 workers x >=200 rounds **OPEN** |
+| C-2 `begin_send` vs Off | COVERED (few rounds) | conc 3a, 3b; not 200 rounds |
+| C-3 supersede vs begin_send | **OPEN** | `pq_supersede_revision` not implemented |
+| C-3b CP06 activate vs begin_send/claim | PARTIAL | 99v I (sequential H1 re-read, `held(h1_stale)`); no concurrent race |
+| C-4 parallel enqueue same key -> 1 row | COVERED | conc 2 |
+| C-5 expire vs finish at lease edge | PARTIAL | conc 4 (live finish vs stale finish), 99v E; edge-of-lease race with deterministic outcome **OPEN** as a named multi-session test |
+| C-6 bucket under load, no overdraw | COVERED | conc 4c, 4e, 5 |
+| C-7 kill worker at each stage | **OPEN** | conc harness has `pg_terminate_backend` only for reaping; kills at leased / after begin_send / before finish not tested |
+| C-8 lock order, >=200 rounds, 0 deadlock | PARTIAL | conc 5 and 5c (5 sessions, both orders, several RPCs); fewer than 200 rounds and not every RPC named (set_pq_hub_enabled, cancel, begin_send in the same loop) |
+| C-9 in-flight ceilings under 16 workers | PARTIAL | 99v C, conc 4d (cap 1, 2 sessions); 16 workers **OPEN** |
+| C-10 retention vs enqueue | COVERED | conc 5b (4 rounds, alternating start order) |
+
+## Rollback (R)
+| AC | Status | Evidence |
+|---|---|---|
+| R-1 down removes `pq_*`, CP04/05/06 + FN12 stay green, reapply green | COVERED | `cp07_rollback.sh`, `cp04/05/06_rollback.sh` (CI) |
+| R-2 CP07 down before CP06; CP06 down blocked while rows exist | COVERED | `cp07_rollback.sh` |
+| R-3 data loss documented, disposable only | COVERED (docs) | down scripts header + HANDOFF |
+| R-4 FN12 legacy unchanged | PARTIAL | legacy allowlist assertion in `20_content_management.sql` and the existing `tests/db/9x`/`worker-*.test.ts` run in `npm run check` / CI; no FN12 file touched |
+
+## Design §7 mock benchmark
+| Item | Status |
+|---|---|
+| Mock-only run, no network | PARTIAL: conc step 7 (120 deliveries, 2 channels, CP08 hook = test allow), asserts invariants, rate informational |
+| Scenarios 1/10/90 channels, 1-8 workers, 429/5xx/timeout/crash mix | **OPEN** |
+| Metrics: p50/p95/p99 claim latency, Jain fairness, recovery time after kill, table sizes | **OPEN** |
+| Report under `docs/benchmarks/cp07/` | **OPEN** (directory does not exist) |
+| Pass = invariants, not throughput; no throughput SLO | by design |
+
+## Known gaps / not claimed (DEFERRED)
 - CP08 send authorization, real provider adapters, provider rate numbers (channel 2 burst/1 per 3 s, bot 5/5 s, platform 8/4 s are
-  provisional [U]) and E/F verification do not exist: reconcile `requeue` is always refused today.
-- `connect_failed` is a worker observation (trust boundary = the dedicated worker principal); it cannot be verified by the DB.
-- Shortlist bound of 500 rows: leasable rows beyond the 500 oldest *leasable* ones wait until older ones are served.
-- Benchmark figures are informational (disposable CI Postgres, single session, mock deliveries); no throughput SLO is asserted.
-- Independent coordinator QC and owner GO are still required before any merge; activation is a separate decision.
+  provisional [U]) and E/F verification do not exist: reconcile `requeue` is always refused today. Activation gates (design §10, #118)
+  are not addressed here.
+- `connect_failed` is a worker observation (trust boundary = the dedicated worker principal); the DB cannot verify it.
+- Shortlist bound of 500 rows: rows are only shortlisted if currently leasable (99v R7); delayed-by-bucket rows still wait their turn.
+- Independent coordinator QC and Owner GO are still required before any merge; activation is a separate decision.

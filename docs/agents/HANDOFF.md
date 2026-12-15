@@ -85,7 +85,7 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 
 ## Phase 3g / 4 draft (this chunk; pending exact-head PG17 CI + independent QC)
 - `cp07_queue.sh` 4f: 3 racing claims, p_limit=1, platform bucket 2 tokens, rows X (aged, HUB C), Y (older, ch1), Z (newest, ch2, adversarially the SMALLEST uuid) => X,Y leased, Z delayed with no attempt, both HUBs in `pq_fair_state`. Step 7: mock-only benchmark (120 deliveries claim/begin_send/finish, CP08 hook = test allow, no network; asserts 120 sent + 120 attempts, prints ms only). `docs/CP07_ACCEPTANCE.md` = draft checklist (no acceptance claimed).
-- Evidence: NO Postgres in this cloud session; only `bash -n` on the script was run. 4f and step 7 are UNRUN until exact-head CI; if CI fails read it first (likely suspects: `returning id` capture in 4f, DO-block quoting in step 7). Runtime SQL unchanged (no migration/allowlist change).
+- Evidence (reconciled): the 4f/step 7 note "UNRUN" is superseded. Owner-reported coordinator verification of main-integrated head 90819ab: CI 49302555872 both jobs PASS, PG17.12 `CP06_REQUIRE_PG=1`, step 4f, 120-delivery mock benchmark (1652 ms, informational), CP07 concurrency and CP04-07 rollback PASS. Not re-read by this session. Header of `cp07_queue.sh` now lists steps in file order (4f, 5, 5b/5c, 7, 6).
 
 ## Phase 4 acceptance checklist (draft for coordinator QC; no acceptance claimed)
 | Design area | Implemented RPC / object | Tests |
@@ -98,9 +98,14 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 | Cancel, generation envelope | `pq_cancel`, `pq_*_generation` | 99v L/M, conc 4b |
 | Reconcile / DLQ / retention | `pq_reconcile_delivery`, `pq_requeue_dead`, `pq_sweep_needs_manual`, `pq_retention_cleanup` | 99v R/S, 99w, conc 5b/5c |
 | Grants / rollback | exact allowlists, `cp04-07_rollback.sh` | 99u B5, 99v A0, 20_content_management |
-- Gaps: CP08 `pq_send_authorization`/provider E,F are DENY/false stubs (no real send possible); mock benchmark + `CP07_ACCEPTANCE.md` (phase 4) not written; multi-session multi-HUB p_limit=1 fairness test; provider rate numbers unverified.
+- Gaps: CP08 `pq_send_authorization`/provider E,F are DENY/false stubs (no real send possible); `CP07_ACCEPTANCE.md` now maps every design §8 AC (see its OPEN list); multi-HUB p_limit=1 fairness is covered by conc 4f; provider rate numbers unverified.
 - Local evidence (PG18, whole suite with `20_content_management` L-03 failure tolerated as recorded; `CP06_REQUIRE_PG=1`): 99u/99v (R7, R7b)/99w/99x pass, `cp07_queue.sh` incl. 1c channel race and forced-failure reap pass, cp04-07 rollback pass, `Database tests passed`. PG17 CI on the exact head is authoritative.
 
 ## Spec Kit (issue #125, infra PR)
 - Spec Kit 1.5.0 pinned (commit 5e68835…), Claude skills + `.specify/` committed; see `docs/SPEC_KIT.md`, `scripts/speckit-bootstrap.sh`. Gate checked: main b14675c CI run 49112879224 2/2 PASS. Plugins: ponytail only. No workflow edits.
 - Integration update: Spec Kit PR #126 merged into main `e5b90538604c27983384e3a1d3e9c70376f19532`; main CI 49217946868 PASS 2/2. CP07 branch incorporates that baseline; exact integrated-head CI and independent acceptance QC remain required. CP06/CP07 OFF; no production or PR merge authorized.
+
+## Acceptance recovery batch A (this chunk; pending exact-head PG17 CI)
+- `docs/CP07_ACCEPTANCE.md` rewritten: every §8 AC (P/N/C/R) -> COVERED/PARTIAL/OPEN with named tests. OPEN: N-3/C-3 (`pq_supersede_revision` does not exist), C-7, N-9 cross-channel chaos, N-11 static test, benchmark scenarios/metrics/`docs/benchmarks/cp07/`. PARTIAL: P-3, P-7 (1000 vs 10), C-1/C-9 (16 workers), C-5 edge, C-8 (>=200 rounds).
+- P-4: `99v` P4a-P4g, 1000 samples per attempt number (1 and 4) through real claim/begin_send/finish(connect_failed); bounds exact via clock reads around the call. UNRUN locally (no PG server in this session); exact-head CI is the evidence.
+- Remaining batches: P-7, C-1/C-9, C-7, C-8, benchmark report. No runtime SQL, grant or migration change.

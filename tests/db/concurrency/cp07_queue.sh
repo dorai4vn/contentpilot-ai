@@ -8,10 +8,12 @@
 #  1c. per-channel cap: 199 pending + two distinct valid stories race => 1 created, 1 CP712, pending = 200
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
 #  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
+#  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 #  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
 #  4f. fairness: 3 racing claims, p_limit=1, 2 tokens, 2 HUBs/3 channels, adversarial uuid => aged + oldest win, smallest uuid delayed
+#  (4c-4e: bucket/cap races, see the step titles below)
 #  7. mock-only benchmark: 120 deliveries through claim/begin_send/finish (no network), correctness asserted
-#  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
+#  6. harness hygiene: forced mid-race failure leaves no session, fifo or temp dir (runs last)
 set -euo pipefail
 : "${TEST_DATABASE_URL:?}"
 WS=c7a00000-0000-0000-0000-000000000001
