@@ -467,6 +467,92 @@ select id from got;"
 echo "ok - C-1: 16 workers, 60 jobs over 3 channels/2 HUBs: each claimed exactly once, total = jobs, no deadlock"
 wipe; generous
 
+# ---- B.1 fixtures: extra HUBs with real CP06-pipeline stories (lib/cp07_hub.sql + lib/cp07_one_channel.sql; no FK/trigger bypass) ----
+LIB="$(cd "$(dirname "$0")/.." && pwd)/lib"
+# $1 name, $2 slug, $3 channels, $4 first unique story number, $5 telegram target base => prints the hub id; HUB enabled for the queue, every channel has full rate buckets
+mkhub() {
+  local h c n=$4
+  h=$(q -v hname="$1" -v hslug="$2" -v cnt="$3" -v tgbase="$5" -f "$LIB/cp07_hub.sql" | tail -1); [ -n "$h" ] || fail "mkhub $1: no hub id"
+  for c in $(q -c "select id from public.social_channels where hub_id='$h' order by name"); do
+    q -v hubc="$h" -v chx="$c" -v n="$n" -f "$LIB/cp07_one_channel.sql" >/dev/null || fail "mkhub $1: story $n failed"
+    n=$((n + 1))
+  done
+  q <<SQL
+$(as $OWNER)
+select public.set_pq_hub_enabled('$WS','$h',true) \g /dev/null
+SQL
+  q -c "insert into contentpilot_private.pq_rate_buckets (workspace_id, scope_kind, scope_key, tokens, capacity, refill_per_sec) select '$WS', k.k, c.id::text, 1000, 1000, 1000 from public.social_channels c, (values ('channel'),('bot')) k (k) where c.hub_id='$h' on conflict (workspace_id, scope_kind, scope_key) do update set tokens=1000, capacity=1000, refill_per_sec=1000, updated_at=clock_timestamp()"
+  echo "$h"
+}
+# a QUEUED, due row for every variant of hub $1 (optionally restricted by SQL condition $3 on v), $2 old; 1 ms apart so the order is strict. Real FKs/triggers, rows inserted held then queued as CP08's release will.
+qrows() {
+  q <<SQL
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select '$WS','$1', v.story_id, v.channel_id, 'telegram', v.id, 0, 1, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version,
+  encode(sha256(convert_to('$WS|$1|'||v.story_id||'|'||v.channel_id||'|0','UTF8')),'hex')
+  from public.cv_variants v join public.cv_variant_revisions r on (r.variant_id, r.revision) = (v.id, 1)
+  join public.cv_variant_asset_bindings b on (b.variant_id, b.revision) = (v.id, 1) join public.social_channels c on c.id = v.channel_id
+  where v.hub_id = '$1' and (${3:-true});
+update public.pq_deliveries d set state='queued', next_attempt_at = now() - interval '$2' - o.rn * interval '1 millisecond'
+  from (select id, row_number() over (order by id) rn from public.pq_deliveries where hub_id='$1' and state='held') o where d.id = o.id;
+SQL
+}
+
+echo "-- 4i. C-1/C-9 DEFAULT platform ceiling 4: 5 eligible channels over 3 HUBs (HUB 2, HUB D 2, HUB C 1), 16 simultaneous workers => exactly 4 distinct leases; the 5th is blocked by the PLATFORM ceiling only; then capacity recovers"
+HUBD=$(mkhub "C07 Hub D" c7a-hub-d 2 11 6500000000)
+[ "$(q -c "select count(*) from contentpilot_private.pq_config where workspace_id='$WS' and key like 'inflight_%'")" = 0 ] || fail "4i must run on the DEFAULT ceilings (no inflight_* override)"
+bk channel $CHX 1000 1000; bk bot $CHX 1000 1000
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+qrows $HUB '5 minutes' "v.id in ('$VAR1','$VAR2')"; qrows $HUBD '5 minutes'; qrows $HUBC '1 minute' "v.id = '${XV[0]}'"
+[ "$(q -c "select count(distinct channel_id) from public.pq_deliveries where workspace_id='$WS' and state='queued' and next_attempt_at <= now()")" = 5 ] || fail "4i fixture: 5 eligible channels"
+[ "$(q -c "select count(distinct hub_id) from public.pq_deliveries where workspace_id='$WS' and state='queued'")" = 3 ] || fail "4i fixture: 3 HUBs"
+race16 "$CLAIM6"
+N=$(wc -l < $TMP/k_ids.txt)
+LATE=$(q -c "select id from public.pq_deliveries where channel_id='$CHX'")
+[ "$N" = 4 ] && [ "$(uniq -d $TMP/k_ids.txt | wc -l)" = 0 ] || fail "C-9: default platform ceiling 4 => exactly 4 distinct leases, got $N"
+[ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state='leased'")" = 4 ] && [ "$(q -c "select count(distinct channel_id) from public.pq_deliveries where workspace_id='$WS' and state='leased'")" = 4 ] || fail "C-9: 4 leased rows on 4 distinct channels"
+[ "$(st "$LATE")" = queued ] || fail "C-9: the 5th (youngest) row must stay queued, got $(st "$LATE")"
+# the platform ceiling is the ONLY limit that blocks the 5th: its channel and HUB have nothing in flight, its buckets are full, it is due, no attempt consumed, no delay
+[ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending') and (channel_id='$CHX' or hub_id='$HUBC')")" = 0 ] || fail "C-9: 5th's channel/HUB must have nothing in flight"
+[ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending') and platform='telegram'")" = 4 ] || fail "C-9: platform in flight must be exactly 4"
+[ "$(q -c "select count(*) from public.pq_deliveries where id='$LATE' and attempt_count=0 and next_attempt_at <= now()")" = 1 ] || fail "C-9: 5th must be undelayed with no attempt consumed (not a rate shortage)"
+[ "$(tok channel $CHX | cut -d. -f1)" -ge 1 ] && [ "$(tok bot $CHX | cut -d. -f1)" -ge 1 ] && [ "$(tok platform telegram | cut -d. -f1)" -ge 1 ] || fail "C-9: 5th's buckets must have tokens"
+[ "$(q -c "select coalesce(max(c),0) from (select count(*) c from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending') group by hub_id) s")" -le 2 ] || fail "C-9: HUB ceiling exceeded"
+echo "ok - C-9: 16 workers, default platform ceiling: exactly 4 distinct leases (HUB<=2, channel<=1), the 5th blocked by the platform ceiling alone"
+# capacity recovery: settle one lease, the next claim leases exactly the 5th
+L=$(head -1 $TMP/k_ids.txt)
+q <<SQL
+$(as $OWNER)
+select public.pq_cancel('$L','c4i') \g /dev/null
+SQL
+R=$(w ${APP}w_rec "select e->>'delivery_id' from jsonb_array_elements(public.pq_claim_deliveries('$WS',6)) e;")
+[ "$R" = "$LATE" ] || fail "C-9 recovery: freed capacity must lease exactly the 5th row, got '$R'"
+[ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending')")" = 4 ] || fail "C-9 recovery: platform back at exactly 4"
+echo "ok - C-9: capacity recovery: one lease settled => the blocked 5th is leased, in flight back at exactly 4"
+wipe; generous
+
+echo "-- 4j. P-7 with >500 ELIGIBLE CHANNELS: HUB E holds 520 channels, one due row each, ALL older than HUB C's 3 rows; p_limit=1, each lease settled before the next; K = 2"
+HUBE=$(mkhub "C07 Hub E" c7a-hub-e 520 100 6400000000)
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+qrows $HUBE '9 minutes'; qrows $HUBC '1 minute'
+[ "$(q -c "select count(distinct channel_id) from public.pq_deliveries where workspace_id='$WS' and state='queued' and next_attempt_at <= now()")" = 521 ] || fail "4j fixture: 520 + 1 eligible channels (>500)"
+[ "$(q -c "select count(*) from public.pq_deliveries where hub_id='$HUBC' and state='queued'")" = 3 ] || fail "4j fixture: 3 HUB C rows"
+K_FIRST=0; SERVED_C=0; SERVED_E=0
+for n in $(seq 12); do
+  R=$(w ${APP}w_p7b "select (j->0->>'delivery_id')||' '||(j->0->>'hub_id') from (select public.pq_claim_deliveries('$WS',1) j) s;")
+  set -- $R; [ -n "${1:-}" ] || fail "P-7 (520 channels) claim $n returned no lease"
+  if [ "$2" = "$HUBC" ]; then SERVED_C=$((SERVED_C + 1)); [ "$K_FIRST" = 0 ] && K_FIRST=$n; else SERVED_E=$((SERVED_E + 1)); fi
+  q <<SQL
+$(as $OWNER)
+select public.pq_cancel('$1','p7b') \g /dev/null
+SQL
+done
+[ "$K_FIRST" -ge 1 ] && [ "$K_FIRST" -le 2 ] || fail "P-7 (520 channels): the small HUB C was first served at claim $K_FIRST (K=2; 0 = starved behind the 500-row shortlist)"
+[ "$SERVED_C" = 3 ] && [ "$SERVED_E" = 9 ] || fail "P-7 (520 channels): HUB C 3 rows + HUB E 9 rows expected in 12 claims, got C=$SERVED_C E=$SERVED_E"
+echo "ok - P-7: 520 older eligible channels (HUB E) vs 1 channel (HUB C), p_limit=1: HUB C first served at claim $K_FIRST (K=2), all 3 rows within 12 claims, HUB E not starved ($SERVED_E served)"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+wipe; generous
+
 echo "-- 5. hammer: claim / expire / enqueue / heartbeat from 5 sessions, no deadlock"
 nd 0 1 >/dev/null; D=$(nd 0 2)
 gen() { for i in $(seq 25); do

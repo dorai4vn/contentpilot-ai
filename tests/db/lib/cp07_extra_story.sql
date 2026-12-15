@@ -1,15 +1,15 @@
 -- CP07 fixture include (not auto-run; \ir from 99x). Builds ONE more fully valid story + active variant on channel :chx of hub :hubc through the real CP06 surface
 -- (same steps as 99u/99v, distinct seeds per :n). Needs from the includer: :ws :owner :mgr :hubc :chx :n :pv :ph and the pg_temp helpers item/png/jpg/sha/as_user.
 reset role;
-select format('c0000000-0000-0000-0000-0000000c7b0%s', :n) as xtok, format('f_%s', lpad(:n::text, 16, '4')) as xfact,
-  format('key-c07-xstory-%s', :n) as xkey, format('Gamma thang Delta %s-0', :n) as xtitle, format('https://example.test/x%s', :n) as xurl, format('req-key-c07x%s', :n) as xreq \gset
+select format('c0000000-0000-0000-0000-00000c7b%s', lpad(:n::text, 4, '0')) as xtok, format('f_%s', lpad(:n::text, 16, '4')) as xfact,
+  format('key-c07-xstory-%s', :n) as xkey, format('Gamma thang Delta %s-0', lpad(:n::text, 4, '0')) as xtitle, format('https://example.test/x%s', :n) as xurl, format('req-key-c07x%s', :n) as xreq \gset
 set role contentpilot_cp06_engine;
 select cp06_test.create_canonical_story(:'ws', :'hubc', :'xkey', 'event-v4', true, null, :'xurl', :'xtitle', 'Tin ngan.', pg_temp.sha('xw' || :n)) as xstory \gset
 select cp06_test.pin_rights(:'ws', :'hubc', :'xstory', 1);
 select cp06_test.add_story_facts(:'ws', :'hubc', :'xstory', jsonb_build_array(
   jsonb_build_object('fact_id', :'xfact', 'claim_sha256', pg_temp.sha('xc' || :n),
     'claim', jsonb_build_object('subject', 'Gamma', 'predicate', 'match_result', 'object', 'Delta', 'value', :n || '-0', 'unit', 'goals', 'polarity', 'affirmed', 'modality', 'stated'),
-    'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 21, 'span_sha256', pg_temp.sha(:'xtitle'))))));
+    'evidence', jsonb_build_array(jsonb_build_object('source_revision', 1, 'field', 'title', 'start', 0, 'end', 24, 'span_sha256', pg_temp.sha(:'xtitle'))))));
 reset role;
 set role authenticated; select pg_temp.as_user(:'mgr');
 select public.create_variant_selection(:'ws', :'hubc', :'xstory', array[:'chx']::uuid[], :'pv', :'ph', 'qc-1', :'xreq') as xsel \gset

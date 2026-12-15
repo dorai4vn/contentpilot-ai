@@ -136,16 +136,16 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('pq_claim:' || p_workspace_id::text, 0));
   -- (1) candidate hint, no row locks
   select coalesce(array_agg(x.id order by x.g, x.ord), '{}'::uuid[]) into v_ids from (
-    -- fair order: aged (>10 min) first, then round-robin over (HUB, channel) by rank, then the least recently served HUB, then oldest. The shortlist keeps at most 3x the batch OLDEST due rows PER CHANNEL (a 1000-row channel must not fill it and starve a small HUB, P-7), then the 500 oldest of those.
+    -- fair order: aged (>10 min) first, then round-robin over (HUB, channel) by rank, then the least recently served HUB, then oldest. The shortlist keeps at most 3x the batch OLDEST due rows PER CHANNEL (a 1000-row channel must not fill it and starve a small HUB, P-7), then at most 500 of those taken in per-HUB age rank (every HUB's oldest rows first, so >500 eligible channels of one HUB cannot push a small HUB out of the shortlist, P-7).
     (select d1.id, 0 g, row_number() over (order by (d1.next_attempt_at < clock_timestamp() - interval '10 minutes') desc, d1.rn, f.last_served_at nulls first, d1.next_attempt_at, d1.id) ord from (select d0.id, d0.hub_id, d0.next_attempt_at, row_number() over (partition by d0.hub_id, d0.channel_id order by d0.next_attempt_at, d0.id) rn
-        from (select z.id, z.hub_id, z.channel_id, z.next_attempt_at from (select x.id, x.hub_id, x.channel_id, x.next_attempt_at, row_number() over (partition by x.channel_id order by x.next_attempt_at, x.id) cr from public.pq_deliveries x join contentpilot_private.pq_hub_settings s on (s.workspace_id, s.hub_id) = (x.workspace_id, x.hub_id) and s.enabled
+        from (select z.id, z.hub_id, z.channel_id, z.next_attempt_at from (select y.id, y.hub_id, y.channel_id, y.next_attempt_at, row_number() over (partition by y.hub_id order by y.next_attempt_at, y.id) hr from (select x.id, x.hub_id, x.channel_id, x.next_attempt_at, row_number() over (partition by x.channel_id order by x.next_attempt_at, x.id) cr from public.pq_deliveries x join contentpilot_private.pq_hub_settings s on (s.workspace_id, s.hub_id) = (x.workspace_id, x.hub_id) and s.enabled
           where x.workspace_id = p_workspace_id and x.state = 'queued' and x.next_attempt_at <= clock_timestamp() and x.attempt_count < x.max_attempts
             -- starvation guard: rows that cannot be leased right now (in-flight ceiling reached, rate bucket missing) must not occupy the bounded shortlist
             and (select count(*) from public.pq_deliveries y where y.channel_id = x.channel_id and y.state in ('leased', 'sending')) < contentpilot_private.pq_cfg(p_workspace_id, 'inflight_channel', 1)
             and (select count(*) from public.pq_deliveries y where (y.workspace_id, y.hub_id) = (x.workspace_id, x.hub_id) and y.state in ('leased', 'sending')) < contentpilot_private.pq_cfg(p_workspace_id, 'inflight_hub', 2)
             and (select count(*) from public.pq_deliveries y where (y.workspace_id, y.platform) = (x.workspace_id, x.platform) and y.state in ('leased', 'sending')) < contentpilot_private.pq_cfg(p_workspace_id, 'inflight_platform', 4)
             and (select count(*) from contentpilot_private.pq_rate_buckets b where b.workspace_id = x.workspace_id and ((b.scope_kind in ('channel', 'bot') and b.scope_key = x.channel_id::text) or (b.scope_kind = 'platform' and b.scope_key = x.platform))) = 3
-            ) z where z.cr <= v_limit * 3 order by z.next_attempt_at, z.id limit 500) d0) d1
+            ) y where y.cr <= v_limit * 3) z order by z.hr, z.next_attempt_at, z.id limit 500) d0) d1
       left join contentpilot_private.pq_fair_state f on (f.workspace_id, f.hub_id) = (p_workspace_id, d1.hub_id)
       order by (d1.next_attempt_at < clock_timestamp() - interval '10 minutes') desc, d1.rn, f.last_served_at nulls first, d1.next_attempt_at, d1.id limit v_limit * 3)
     union all

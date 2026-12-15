@@ -36,3 +36,6 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 
 - CP07 bounded shortlists must filter on "leasable now", not only on "due": rows blocked by a ceiling or a missing bucket stay due and, being oldest, fill a `limit 500` shortlist forever (starvation). Filter them in the shortlist query and test with >500 blocked older rows.
 - A distinct-story cap race needs real fixtures: build extra stories through the CP06 RPCs via a `\ir` include (tests/db/lib), not `session_replication_role=replica`; only the 199 filler rows are direct inserts and they keep real FKs.
+
+## CP07 B.1: bound every fairness dimension, test above the bound
+- A bounded shortlist (500) capped per channel still starved a small HUB when one HUB had >500 eligible CHANNELS (found only by a 520-channel fixture; 1000 rows on one channel did not show it). Cap/rank per HUB too; reproduce first (K_FIRST=0), then fix. Fixtures: use the real CP06 pipeline per channel (~85 ms each), never a bypass.
