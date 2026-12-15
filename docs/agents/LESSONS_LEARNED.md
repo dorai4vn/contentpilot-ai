@@ -39,3 +39,8 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 
 ## CP07 B.1: bound every fairness dimension, test above the bound
 - A bounded shortlist (500) capped per channel still starved a small HUB when one HUB had >500 eligible CHANNELS (found only by a 520-channel fixture; 1000 rows on one channel did not show it). Cap/rank per HUB too; reproduce first (K_FIRST=0), then fix. Fixtures: use the real CP06 pipeline per channel (~85 ms each), never a bypass.
+
+## CP07 C.2a: a race test must be able to lose; check what the precondition already implies
+- A first C-3b assertion ("begin_send queued first must win and send") was falsified locally: activating a candidate requires its `qc_pass` outcome, which already fails the old revision's H1 check before the pointer moves. Read the RPC's preconditions before asserting an interleaving is reachable; assert the invariant (old revision never sent, no deadlock, CAS ok), and document the unreachable window.
+- Shell harness: never reuse a one-letter variable for two jobs (`F` was both the holder fifo and the fence from `read -r T F`). Bash functions must be defined before use. A fixture that disables a trigger must re-enable it in the same file.
+- Full local PG18 run is possible: copy `scripts/test-db.sh` to /tmp and run a sed-patched copy of `20_content_management.sql` (line 395 23503->23001); skipping that file breaks later suites that rely on its data.

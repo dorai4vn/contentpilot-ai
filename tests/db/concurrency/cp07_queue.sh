@@ -9,6 +9,8 @@
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
 #  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
 #  4s. supersede vs begin_send raced 6x both orders: exactly one wins; sending is never touched (C-3, N-3)
+#  4t. C-3b: the real activate_variant_revision RPC vs begin_send (6 rounds) and vs claim+begin_send (4 rounds): the old revision is never sent after the pointer moved
+#  4u. C-5: expire vs finish at the lease edge (lapse while waiting, live lease, sweep first + late success, sweep first + late failure), 3 rounds each
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 #  5d. C-7: worker backend killed at each stage (leased, inside begin_send, after begin_send, inside finish, late report) => consistent state, outcome_unknown, 0 re-send
 #  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
@@ -25,7 +27,7 @@ DW=00000000-0000-0000-0000-0000000c7a11
 RUN=${CP07_RUN_ID:-$$_$(date +%s)}
 TMP=/tmp/c7a_$RUN; APP=c7a${RUN//[^0-9a-z]/}
 rm -rf "$TMP"; mkdir -m 700 "$TMP"
-F=$TMP/holder.fifo
+HF=$TMP/holder.fifo
 q() { psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
 fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
 as() { printf '%s\n' "set role authenticated;" "select set_config('request.jwt.claim.sub','$1',false) \\g /dev/null"; }
@@ -99,9 +101,10 @@ park() { q -c "update public.pq_deliveries set next_attempt_at = case when id='$
 claim1() { w ${APP}w_c "select (j->0->>'lease_token')||' '||(j->0->>'fence') from (select public.pq_claim_deliveries('$WS',6) j) s;"; }
 expire_lease() { q -c "update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() - interval '1 second' where delivery_id='$1'"; }
 st() { q -c "select state from public.pq_deliveries where id='$1'"; }
+att() { q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$1'"; }
 
 # holder: one psql reading a fifo, so a transaction (and its locks) stays open until we send commit/rollback
-H_open() { rm -f "$F"; mkfifo "$F"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null <"$F" & HPID=$!; exec 9>"$F"; }
+H_open() { rm -f "$HF"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null <"$HF" & HPID=$!; exec 9>"$HF"; }
 H_send() { printf '%s\n' "$1" >&9; }
 H_ready() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name='${APP}h' and state='idle in transaction'")" -ge 1 ] && return 0; sleep 0.2; done; fail "holder never took its lock"; }
 H_close() { exec 9>&-; wait "$HPID"; }
@@ -302,6 +305,122 @@ grep -q '"result": "refused"' $TMP/o_sp1.out || fail "sending-first: supersede m
 [ "$(st "$D")" = sending ] && [ "$(q -c "select revision from public.pq_deliveries where id='$D'")" = 1 ] && [ "$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'")" = 1 ] || fail "sending-first: the sending job must be untouched"
 echo "ok - begin_send first: sending job refused by supersede, revision/state/attempt untouched"
 rev_to 1; wipe
+wipe
+
+echo "-- 4t. C-3b: the REAL CP06 RPC activate_variant_revision (manager, authenticated) races pq_begin_send / pq_claim_deliveries (no direct pointer update)"
+[ "$(q -c "select enabled from contentpilot_private.cp06_hub_settings where workspace_id='$WS' and hub_id='$HUB'")" = t ] || fail "C-3b needs CP06 enabled for the disposable hub (fixture of 99v)"
+# candidate revision $1 of VAR1: a valid clone of revision 1 (text, image binding, qc_pass outcome, passing differentiation round for the CURRENT input set);
+# the pointer is NOT moved here: only activate_variant_revision (called by the contenders below) may move it
+cand() { q <<SQL
+do \$\$ declare r public.cv_variant_revisions; t text := 'c3b race text $1'; h text; rd integer;
+begin
+  select * into r from public.cv_variant_revisions where variant_id='$VAR1' and revision=1;
+  insert into public.cv_variant_revisions (workspace_id, hub_id, variant_id, revision, story_id, channel_id, selection_id, snapshot_id, kind, rendered_text, segments, content_sha256, qc_code_version)
+    values (r.workspace_id, r.hub_id, r.variant_id, $1, r.story_id, r.channel_id, r.selection_id, r.snapshot_id, 'human_edit', t, '[]'::jsonb, encode(sha256(convert_to(t,'UTF8')),'hex'), r.qc_code_version);
+  insert into public.cv_variant_asset_bindings (workspace_id, hub_id, variant_id, revision, selection_id, story_id, asset_id, spec_key)
+    select b.workspace_id, b.hub_id, b.variant_id, $1, b.selection_id, b.story_id, b.asset_id, b.spec_key from public.cv_variant_asset_bindings b where b.variant_id=r.variant_id and b.revision=1;
+  perform contentpilot_private.cv_add_outcome(r.workspace_id, r.hub_id, r.selection_id, r.channel_id, r.story_id, 'qc_pass', null, r.variant_id, $1);
+  h := contentpilot_private.cv_diff_set_hash(r.selection_id);
+  select coalesce(max(round),0)+1 into rd from public.cv_differentiation_rounds where selection_id=r.selection_id;
+  insert into public.cv_differentiation_rounds (workspace_id, hub_id, selection_id, round, input_set_hash, verdicts_sha256)
+    values (r.workspace_id, r.hub_id, r.selection_id, rd, h, encode(sha256(convert_to('c3b-$1','UTF8')),'hex'));
+  insert into public.cv_differentiation_verdicts (workspace_id, hub_id, selection_id, round, channel_id, story_id, variant_id, revision, result)
+    values (r.workspace_id, r.hub_id, r.selection_id, rd, r.channel_id, r.story_id, r.variant_id, $1, 'pass');
+end \$\$;
+SQL
+}
+ptr() { q -c "select pointer_seq from public.cv_variants where id='$VAR1'"; }
+act_sql() { echo "select public.activate_variant_revision('$WS','$HUB','$VAR1',$1,$2)::text;"; }
+generous
+# Part A: begin_send vs activate, both queue orders (odd: begin_send holds the variant FOR SHARE and waits on the delivery row, activate waits for the variant
+# FOR UPDATE; even: both wait on a variant row lock, activate first). Required: both complete (no deadlock/error), the pointer CAS succeeds, the old revision is never sent.
+for r in 1 2 3 4 5 6; do
+  N=$((80 + r)); D=$(nd $((900 + r)) 1); park "$D"
+  read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "C-3b round $r: claim returned nothing"
+  cand $N; SEQ=$(ptr)
+  H_open
+  if [ $((r % 2)) = 1 ]; then
+    H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
+    bg bs w ${APP}w_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 1
+    bg av wo ${APP}w_av "$(act_sql $N $SEQ)"; blocked 2
+  else
+    H_send "begin; select 1 from public.cv_variants where id='$VAR1' for update;"; H_ready
+    bg av wo ${APP}w_av "$(act_sql $N $SEQ)"; blocked 1
+    bg bs w ${APP}w_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 2
+  fi
+  H_send "rollback;"; H_close; wait
+  [ "$(rc av)" = 0 ] || fail "C-3b round $r: activate_variant_revision failed: $(out av)"
+  [ "$(q -c "select active_revision from public.cv_variants where id='$VAR1'")" = $N ] || fail "C-3b round $r: pointer must be on $N"
+  S=$(st "$D"); A=$(att "$D"); REASON=$(q -c "select coalesce(held_reason,'') from public.pq_deliveries where id='$D'")
+  # The candidate's qc_pass outcome (required by activate_variant_revision) already makes revision 1 stale for H1 (latest outcome is for another revision), and the
+  # pointer then moves: whichever contender queues first, the old revision must never reach `sending`.
+  [ "$S" = held ] && [ "$REASON" = h1_stale ] && [ "$A" = 0 ] && [ "$(rc bs)" = 0 ] || fail "C-3b round $r: old revision must be held(h1_stale) with 0 attempts, got $S/$REASON/$A: $(out bs)"
+  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=$((900 + r))")" = 1 ] || fail "C-3b round $r: a second job exists"
+  echo "ok - C-3b round $r (activate vs begin_send): $S, attempts=$A, held_reason=$REASON, pointer=$N"
+  rev_to 1; wipe
+done
+# Part B: claim vs activate, then begin_send with whatever the claim returned: the old revision is NEVER sent once the pointer moved (final state is always held(h1_stale), 0 attempts)
+for c in 1 2 3 4; do
+  N=$((90 + c)); D=$(nd $((910 + c)) 1); park "$D"; cand $N; SEQ=$(ptr)
+  H_open; H_send "begin; select 1 from public.cv_variants where id='$VAR1' for update;"; H_ready
+  if [ $((c % 2)) = 1 ]; then
+    bg av wo ${APP}w_av "$(act_sql $N $SEQ)"; blocked 1
+    bg cl w ${APP}w_cl "select (j->0->>'lease_token')||' '||(j->0->>'fence') from (select public.pq_claim_deliveries('$WS',6) j) s;"; blocked 2
+  else
+    bg cl w ${APP}w_cl "select (j->0->>'lease_token')||' '||(j->0->>'fence') from (select public.pq_claim_deliveries('$WS',6) j) s;"; blocked 1
+    bg av wo ${APP}w_av "$(act_sql $N $SEQ)"; blocked 2
+  fi
+  H_send "rollback;"; H_close; wait
+  [ "$(rc av)" = 0 ] && [ "$(rc cl)" = 0 ] || fail "C-3b claim round $c: av=$(out av) cl=$(out cl)"
+  read -r T F <<<"$(out cl)"
+  if [ -n "$T" ]; then w ${APP}w_bs "select public.pq_begin_send('$D','$T',$F)::text;" >$TMP/o_bs2.out 2>&1 || true; fi # a leased row reaches begin_send with the pre-move token
+  S=$(st "$D"); A=$(att "$D"); REASON=$(q -c "select coalesce(held_reason,'') from public.pq_deliveries where id='$D'")
+  [ "$S" = held ] && [ "$REASON" = h1_stale ] && [ "$A" = 0 ] || fail "C-3b claim round $c: old revision must not be sendable after the pointer moved: $S/$REASON/$A"
+  echo "ok - C-3b round $c (activate vs claim, leased=$([ -n "$T" ] && echo yes || echo no)): held(h1_stale), 0 attempts"
+  rev_to 1; wipe
+done
+wipe
+
+echo "-- 4u. C-5: expire vs finish at the lease edge. Clock semantics (RPC source): finish is live iff lease_expires_at > clock_timestamp(); a sweep expires iff lease_expires_at < clock_timestamp(); an exact tie does neither (benign)"
+to_sending() { D=$(nd $1 1); park "$D"; read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "C-5: claim returned nothing"; w ${APP}w_bs "select public.pq_begin_send('$D','$T',$F)::text;" >/dev/null || fail "C-5: begin_send failed"; }
+lease_in() { q -c "update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() + interval '$2' where delivery_id='$1'"; }
+lapsed() { for _ in $(seq 100); do [ "$(q -c "select (lease_expires_at < clock_timestamp())::int from contentpilot_private.pq_leases where delivery_id='$1'")" = 1 ] && return 0; sleep 0.1; done; fail "C-5: lease never lapsed"; }
+fin_sql() { echo "select public.pq_finish_delivery('$D','$T',$F,$1)::text;"; }
+waitrc() { for _ in $(seq 150); do [ -f "$TMP/o_$1.rc" ] && return 0; sleep 0.1; done; fail "C-5: $1 never finished"; }
+ext() { q -c "select coalesce(external_post_id,'-') from public.pq_deliveries where id='$1'"; }
+aout() { q -c "select coalesce(outcome,'-')||'/'||(ended_at is not null)::text from public.pq_delivery_attempts where delivery_id='$1' and attempt_no=1"; }
+for r in 1 2 3; do
+  # A: the lease lapses WHILE finish waits for the row lock; the sweep skips the locked row; finish then finds a lapsed lease => late_report, success recorded exactly once
+  to_sending $((1000 + r * 10 + 1)); lease_in "$D" '2 seconds'
+  H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
+  bg fn w ${APP}w_fn "$(fin_sql "'sent','c5-a$r'")"; blocked 1
+  lapsed "$D"; rm -f "$TMP/o_ex.rc"; bg ex w ${APP}w_ex "select public.pq_expire_leases('$WS')::text;"; waitrc ex
+  grep -q '"requeued": 0' $TMP/o_ex.out && grep -q '"outcome_unknown": 0' $TMP/o_ex.out || fail "C-5 A$r: the sweep must skip the locked row: $(out ex)"
+  H_send "rollback;"; H_close; wait
+  grep -q '"result": "late_report"' $TMP/o_fn.out && [ "$(st "$D")" = reconciled_sent ] && [ "$(ext "$D")" = "c5-a$r" ] && [ "$(aout "$D")" = "late_report/true" ] && [ "$(att "$D")" = 1 ] || fail "C-5 A$r: expected one late_report settlement: $(out fn) $(st "$D") $(aout "$D")"
+  w ${APP}w_ex "select public.pq_expire_leases('$WS')::text;" | grep -q '"outcome_unknown": 0' && [ "$(st "$D")" = reconciled_sent ] || fail "C-5 A$r: a later sweep must not touch a settled delivery"
+  # B: lease live => finish wins (sent); a sweep racing it expires nothing
+  to_sending $((1000 + r * 10 + 2)); lease_in "$D" '60 seconds'
+  H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
+  bg fn w ${APP}w_fn "$(fin_sql "'sent','c5-b$r'")"; blocked 1
+  rm -f "$TMP/o_ex.rc"; bg ex w ${APP}w_ex "select public.pq_expire_leases('$WS')::text;"; waitrc ex
+  grep -q '"outcome_unknown": 0' $TMP/o_ex.out || fail "C-5 B$r: a live lease must not be expired: $(out ex)"
+  H_send "rollback;"; H_close; wait
+  grep -q '"result": "settled"' $TMP/o_fn.out && [ "$(st "$D")" = sent ] && [ "$(ext "$D")" = "c5-b$r" ] && [ "$(aout "$D")" = "sent/true" ] || fail "C-5 B$r: finish on a live lease must settle sent: $(out fn) $(st "$D")"
+  # C: the sweep wins (outcome_unknown, fence+1); the old token's success is then a late_report once; a second report cannot overwrite it
+  to_sending $((1000 + r * 10 + 3)); expire_lease "$D"
+  w ${APP}w_ex "select public.pq_expire_leases('$WS')::text;" | grep -q '"outcome_unknown": 1' && [ "$(st "$D")" = outcome_unknown ] || fail "C-5 C$r: the sweep must move the sending row to outcome_unknown"
+  [ "$(aout "$D")" = "-/false" ] || [ "$(aout "$D")" = "unknown/false" ] || [ "$(q -c "select ended_at is null from public.pq_delivery_attempts where delivery_id='$D' and attempt_no=1")" = t ] || fail "C-5 C$r: the attempt must stay open"
+  w ${APP}w_fn "$(fin_sql "'sent','c5-c$r'")" | grep -q '"result": "late_report"' && [ "$(st "$D")" = reconciled_sent ] && [ "$(ext "$D")" = "c5-c$r" ] || fail "C-5 C$r: late success must settle once"
+  X=$(w ${APP}w_fn "$(fin_sql "'sent','c5-other$r'")" 2>&1 || true); echo "$X" | grep -q CP710 && [ "$(ext "$D")" = "c5-c$r" ] || fail "C-5 C$r: a second report must be stale_lease and not overwrite: $X"
+  # D: the sweep wins, then a late FAILURE report proves nothing: no write, outcome_unknown and the open attempt are kept
+  to_sending $((1000 + r * 10 + 4)); expire_lease "$D"
+  w ${APP}w_ex "select public.pq_expire_leases('$WS')::text;" >/dev/null
+  w ${APP}w_fn "$(fin_sql "'rejected', null, 'late_nope'")" | grep -q '"result": "late_failure_ignored"' && [ "$(st "$D")" = outcome_unknown ] \
+    && [ "$(q -c "select ended_at is null from public.pq_delivery_attempts where delivery_id='$D' and attempt_no=1")" = t ] || fail "C-5 D$r: a late failure must be ignored and keep the unknown evidence"
+  echo "ok - C-5 round $r: A lapse-while-waiting=>late_report, B live=>sent, C sweep first=>unknown then one late_report, D late failure ignored"
+  wipe
+done
 wipe
 
 echo "-- 4c. rate bucket and channel cap under two racing claims (N-RL, C-6): platform bucket holds ONE token, two sessions claim two different channels"

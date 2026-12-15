@@ -17,6 +17,7 @@ select public.store_channel_credential(:'ws', :'hubc', id, 1, 'k1abcd', pg_temp.
 reset role;
 alter table public.social_channels disable trigger social_channels_enabled_guard;
 update public.social_channels set enabled = true where hub_id = :'hubc';
+alter table public.social_channels enable trigger social_channels_enabled_guard; -- restored at once: enabling stays a dynamic-route concern for every later suite
 select id as chx from public.social_channels where hub_id = :'hubc' \gset
 set role authenticated; select pg_temp.as_user(:'owner'); select public.set_cp06_hub_enabled(:'ws', :'hubc', true); reset role;
 insert into contentpilot_private.cp06_generation_config values (:'ws', :'hubc', 90);
