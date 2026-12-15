@@ -9,6 +9,7 @@
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
 #  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
+#  5d. C-7: worker backend killed at each stage (leased, inside begin_send, after begin_send, inside finish, late report) => consistent state, outcome_unknown, 0 re-send
 #  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
 #  4f. fairness: 3 racing claims, p_limit=1, 2 tokens, 2 HUBs/3 channels, adversarial uuid => aged + oldest win, smallest uuid delayed
 #  (4c-4e: bucket/cap races, see the step titles below)
@@ -479,6 +480,60 @@ grep -qi deadlock $TMP/o_l?.out && fail "deadlock reported"
 [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR2' and repost_epoch=0")" = 0 ] || fail "old sent row must be cleaned"
 [ "$(q -c "select count(*) from contentpilot_private.pq_audit_log where action='pq_sweep_needs_manual' and detail->>'delivery_id' = (select id::text from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=9)")" = 1 ] || fail "sweep must audit exactly once"
 echo "ok - 5 sessions x 100 lifecycle statements in both orders: no deadlock; one sweep, one tombstone"
+wipe
+echo "-- 5d. C-7: a worker backend is killed (pg_terminate_backend) at EVERY stage; state must be consistent, sending => outcome_unknown, 0 re-sends"
+# A "worker" is one real session that stays inside its statement (pg_sleep) so the kill lands mid-transaction. Mock only: there is no send path, so
+# "external effect" = a delivery_attempt that is `sending`/has an external id; a stage that never committed begin_send must leave 0 of them.
+kill_worker() { # $1 app name; waits until the session sleeps, kills exactly that backend, waits for it to vanish
+  for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name='$1' and wait_event='PgSleep'")" = 1 ] && break; sleep 0.2; done
+  [ "$(q -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name='$1' and wait_event='PgSleep'")" = 1 ] || fail "worker $1 was not in its stage"
+  for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name='$1'")" = 0 ] && return 0; sleep 0.2; done; fail "killed worker $1 still connected"
+}
+att() { q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$1'"; }
+# stage A: killed right after the claim committed (state leased, no attempt) => lease expiry requeues, another worker claims with a newer fence
+D=$(nd 0 1); park "$D"
+read -r T1 F1 <<<"$(claim1)"
+bg wa w ${APP}w_ka "select pg_sleep(120);"; kill_worker ${APP}w_ka; wait
+[ "$(st "$D")" = leased ] && [ "$(att "$D")" = 0 ] || fail "stage A: a killed leased worker must leave leased/0 attempts, got $(st "$D")/$(att "$D")"
+expire_lease "$D"; w ${APP}w_xa "select public.pq_expire_leases('$WS')::text;" >/dev/null
+[ "$(st "$D")" = queued ] && [ "$(att "$D")" = 0 ] || fail "stage A: expiry must requeue without an attempt, got $(st "$D")/$(att "$D")"
+park "$D"; read -r T2 F2 <<<"$(claim1)"
+[ -n "$T2" ] && [ "$F2" -gt "$F1" ] || fail "stage A: a second worker must claim with a newer fence ($F1 -> $F2)"
+echo "ok - C-7 stage 1 (leased): worker killed, lease expiry requeued with 0 attempts, re-claimed with fence $F1 -> $F2"
+wipe
+# stage B: killed INSIDE begin_send's transaction (before its commit) => rolled back: still leased, 0 attempts, 0 external effect
+D=$(nd 0 1); park "$D"; read -r T1 F1 <<<"$(claim1)"
+bg wb w ${APP}w_kb "begin; select public.pq_begin_send('$D','$T1',$F1)::text; select pg_sleep(120);"; kill_worker ${APP}w_kb; wait
+[ "$(st "$D")" = leased ] && [ "$(att "$D")" = 0 ] || fail "stage B: uncommitted begin_send must roll back, got $(st "$D")/$(att "$D")"
+expire_lease "$D"; w ${APP}w_xb "select public.pq_expire_leases('$WS')::text;" >/dev/null
+[ "$(st "$D")" = queued ] && [ "$(att "$D")" = 0 ] || fail "stage B: expiry must requeue, got $(st "$D")/$(att "$D")"
+echo "ok - C-7 stage 2 (inside begin_send, uncommitted): rolled back, leased/0 attempts, requeued safely"
+wipe
+# stage C: begin_send COMMITTED, worker killed while "calling the provider" => sending; expiry => outcome_unknown; NEVER requeued, NEVER claimable
+D=$(nd 0 1); park "$D"; read -r T1 F1 <<<"$(claim1)"
+w ${APP}w_bs "select public.pq_begin_send('$D','$T1',$F1)::text;" >/dev/null
+bg wc w ${APP}w_kc "select pg_sleep(120);"; kill_worker ${APP}w_kc; wait
+[ "$(st "$D")" = sending ] && [ "$(att "$D")" = 1 ] || fail "stage C: committed begin_send must leave sending/1 attempt, got $(st "$D")/$(att "$D")"
+expire_lease "$D"; w ${APP}w_xc "select public.pq_expire_leases('$WS')::text;" >/dev/null
+[ "$(st "$D")" = outcome_unknown ] || fail "stage C: a lapsed sending lease must be outcome_unknown, got $(st "$D")"
+park "$D"; [ "$(w ${APP}w_rc "select jsonb_array_length(public.pq_claim_deliveries('$WS',6));")" = 0 ] || fail "stage C: an outcome_unknown delivery must not be claimable (blind resend)"
+[ "$(st "$D")" = outcome_unknown ] && [ "$(att "$D")" = 1 ] || fail "stage C: no second attempt may exist, got $(st "$D")/$(att "$D")"
+echo "ok - C-7 stage 3 (after begin_send): outcome_unknown, not claimable, exactly 1 attempt (0 duplicate external effect)"
+# stage D: killed INSIDE finish's transaction (before commit) on a live sending lease => rolled back: still sending; expiry => outcome_unknown
+wipe
+D=$(nd 0 1); park "$D"; read -r T1 F1 <<<"$(claim1)"
+w ${APP}w_bs2 "select public.pq_begin_send('$D','$T1',$F1)::text;" >/dev/null
+bg wd w ${APP}w_kd "begin; select public.pq_finish_delivery('$D','$T1',$F1,'sent','post-killed')::text; select pg_sleep(120);"; kill_worker ${APP}w_kd; wait
+[ "$(st "$D")" = sending ] && [ "$(q -c "select external_post_id is null from public.pq_deliveries where id='$D'")" = t ] || fail "stage D: an uncommitted finish must roll back to sending with no external id"
+expire_lease "$D"; w ${APP}w_xd "select public.pq_expire_leases('$WS')::text;" >/dev/null
+[ "$(st "$D")" = outcome_unknown ] && [ "$(att "$D")" = 1 ] || fail "stage D: expiry must give outcome_unknown / 1 attempt, got $(st "$D")/$(att "$D")"
+echo "ok - C-7 stage 4 (before finish commit): rolled back, then outcome_unknown, 1 attempt"
+# stage E: a revived worker's late success on the outcome_unknown row settles exactly once (reconciled_sent), no new attempt
+w ${APP}w_le "select public.pq_finish_delivery('$D','$T1',$F1,'sent','post-late-c7')::text;" >/dev/null || true
+S=$(st "$D")
+{ [ "$S" = reconciled_sent ] && [ "$(att "$D")" = 1 ]; } || fail "stage E: late success after a kill must reconcile exactly once with 1 attempt, got $S/$(att "$D")"
+echo "ok - C-7 stage 5 (late report after kill): reconciled_sent, still 1 attempt"
+[ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()")" = 0 ] || fail "C-7 left sessions behind"
 wipe
 echo "-- 7. mock-only benchmark (phase 4): 120 synthetic deliveries, 2 channels, CP08 hook = test allow, no network. Asserts correctness; the rate is informational only"
 generous; set_hook allow
