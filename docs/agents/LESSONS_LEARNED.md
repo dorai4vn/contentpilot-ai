@@ -11,3 +11,45 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 
 ## L-02 — CP06 PG tests must not silently skip
 - Verified: CI sets `CP06_REQUIRE_PG=1` with `postgres:17`. Source: `.github/workflows/ci.yml`. Status: closed (documented in RUNBOOK).
+
+## L-03 — local PG18 vs CI PG17 differences (verified)
+- PL/pgSQL: a `CASE ... WHEN ... THEN` inside `IF <expr> THEN` ends the expression at the first `THEN` (syntax error at end of input); compute it into a variable first (hit in `pq_config_guard`).
+- `ON DELETE RESTRICT` violation is SQLSTATE 23503 on PG17 (CI) but 23001 on PG18: `tests/db/20_content_management.sql` fails locally on PG18 even on `main`. CP07 delete-restrict assertions accept both. Status: documented; CI PG17 is authoritative.
+
+## L-04 — fixture ID namespace must be unique across the whole `tests/db` suite
+- Suites share one DB and fixed IDs (`c0X…` workspace, `…0cXX0N` users, `cXX-n@example.test` emails). CP07 reused `c07` already used by `99k` → duplicate `auth.users_pkey` in CI. Before adding a suite: `grep` the new prefix across `tests/db`; used so far: c05–c0f, c30, c31, cd4, ce4, cf4, c7a (CP07). Never mask with ON CONFLICT.
+- L-CP07-2: a cap counted without a shared lock overshoots; serialize the *counting* RPCs (enqueue + claim) on one workspace advisory lock taken FIRST, and prove it with a holder session + contenders observed BLOCKED in `pg_stat_activity` (no sleeps). In psql, `\g file` swallows the rest of the line — never join psql meta-commands with `tr`.
+- CP07: CP06 batch lifecycle lives in `cv_batch_state` (planned->reserved->sent->settled, guarded), NOT `cv_generation_batches.status` (always planned). Read the former for any settlement-derived decision. RLS hides `pq_*` tables from non-members: use `security definer` pg_temp helpers for assertions made under `set role authenticated`.
+- Test fixture selectors must be scoped to the fixture's own ids (`workspace_id`/`hub_id`/`selection_id`), never a global `order by created_at limit 1`: the full suite holds other fixtures' rows, and a filtered local run masks it (CI 49148825209: 99v M2 got CP404 for a foreign batch). Assert count = 1 and the expected status on the selected row; test foreign scope separately.
+- CP07 tests: inside ONE `select pg_temp.check_mode(...)` the subqueries use the statement snapshot, so a write done by an RPC in the same statement is invisible to them (false failure). `\gset` the RPC result first, assert in the next statement. Also restore the session principal (`as_user`) after a section that switches it.
+- L-CP07-fence: a fence/lease bump stops the *queue*, not an external sender. Never close another attempt row on a late/live success or manager statement; keep it open and audit `pq_unresolved_sender`. Retry-after is a provider promise: do not clamp it below its value with an internal cap.
+- L-CP07-filter: a filtered local suite lacks other fixtures (foreign-scope batch); asserts that need them fail with `\gset no rows`, which is a local-only artefact: verify in the full CI suite, never weaken the committed test.
+- L-CP07-rate: debit buckets only for the row that is actually leased, after every other check, inside the same tx (rollback = no double debit); a shortage must move `next_attempt_at` without touching `attempt_count`. Fail closed on a missing bucket; provisioning is insert-only so it never refills a drained bucket. Direct-insert fixtures bypass enqueue and need their own buckets.
+- L-CP07-harness: shell concurrency harness = run-scoped tmp dir + application_name prefix + EXIT/INT/TERM trap that reaps only its own sessions; prove it with a forced-failure child run.
+
+- CP07 claim fairness: `for update skip locked` with `order by id` discards any earlier fair ranking. Lock in id order first (deadlock-free), then process only the locked rows in the ranked order (`unnest(ids) with ordinality`). Test with the aged row holding the greater UUID and `p_limit=1`.
+
+- **CP07 multi-match edit (db7288d):** a "replace this loop" edit matched two identical lines (`pq_claim_deliveries` and `pq_expire_leases`); the second had no `v_locked` declaration, so the migration failed to compile in CI (49157259464). Before replacing a line, grep its occurrence count, edit by unique context, and `git diff` the whole file after. Fair-ranked locking belongs only in claim; the sweeper keeps the plain id-ordered `FOR UPDATE SKIP LOCKED`.
+- **CP07 lifecycle (8ae5e50):** the sweep/cleanup take the workspace advisory lock first because they hold `cv_variants` locks across many rows (S in sweep, X in cleanup); without it two multi-row holders could deadlock on variant order. A local PG18 run of the full CP07 stack needs 99v's foreign-batch selector (`workspace_id <> :ws`), which only exists in the full suite: use a /tmp copy, never edit the test.
+
+- **CP07 deadlines/retention:** never anchor a business deadline on `updated_at` (every guarded update restamps it); stamp an immutable entry column in the guard. Put eligibility in the bounded shortlist, not in a post-lock `continue`, or old ineligible rows fill the limit and starve cleanup. Filtered local PG18 runs need the full suite order (99v depends on earlier fixtures); tolerate only the known L-03 failure.
+
+- CP07 bounded shortlists must filter on "leasable now", not only on "due": rows blocked by a ceiling or a missing bucket stay due and, being oldest, fill a `limit 500` shortlist forever (starvation). Filter them in the shortlist query and test with >500 blocked older rows.
+- A distinct-story cap race needs real fixtures: build extra stories through the CP06 RPCs via a `\ir` include (tests/db/lib), not `session_replication_role=replica`; only the 199 filler rows are direct inserts and they keep real FKs.
+
+## CP07 B.1: bound every fairness dimension, test above the bound
+- A bounded shortlist (500) capped per channel still starved a small HUB when one HUB had >500 eligible CHANNELS (found only by a 520-channel fixture; 1000 rows on one channel did not show it). Cap/rank per HUB too; reproduce first (K_FIRST=0), then fix. Fixtures: use the real CP06 pipeline per channel (~85 ms each), never a bypass.
+
+## CP07 C.2a: a race test must be able to lose; check what the precondition already implies
+- A first C-3b assertion ("begin_send queued first must win and send") was falsified locally: activating a candidate requires its `qc_pass` outcome, which already fails the old revision's H1 check before the pointer moves. Read the RPC's preconditions before asserting an interleaving is reachable; assert the invariant (old revision never sent, no deadlock, CAS ok), and document the unreachable window.
+- Shell harness: never reuse a one-letter variable for two jobs (`F` was both the holder fifo and the fence from `read -r T F`). Bash functions must be defined before use. A fixture that disables a trigger must re-enable it in the same file.
+- Full local PG18 run is possible: copy `scripts/test-db.sh` to /tmp and run a sed-patched copy of `20_content_management.sql` (line 395 23503->23001); skipping that file breaks later suites that rely on its data.
+
+## L-CP07-C2B: a fixture left by an earlier file can silently occupy a cap
+- 99y built a `sending` delivery by direct valid edges without a lease. In-flight caps count it, no sweeper can settle it, so a later file's claim returned `[]`. When a new file starts claiming on a shared channel, assert first that nothing is in flight and fix the stale row along its own valid edge (never by deleting evidence). Reproduce on a template copy of the built database (`create database t1 template ...`) instead of rebuilding the whole suite for each try.
+- `ON DELETE RESTRICT` raises `restrict_violation` (23001), `NO ACTION` raises `foreign_key_violation` (23503): catch both when probing FKs.
+- A skipped or early-returning test (`skipIf`, `catch { return }`) is not evidence: state in the acceptance doc where it is vacuous (the `origin/main` diff check under a depth-1 checkout).
+
+## L-CP07-C2B-3A: a step that leaves a `leased` row occupies the default in-flight channel cap (1) for every later step
+- CI 49543207792: 3c C-2 round 1 `claim returned nothing`. Root cause (proved from source, not assumed): 3b ends with its delivery `leased` on CH1; `inflight_channel` default = 1 (pq_claim_deliveries), so the next claim returned `[]`. Fix: `wipe` after 3b. No runtime/assertion change.
+- C-8 flipped VAR1 to revision 51, which only existed by accident (old 4s used 50+r). With 4s on 1000+r it vanished (FK `cv_variants_active_fkey`). Tests must create the revision they depend on (`rev_to 51; rev_to 1`).

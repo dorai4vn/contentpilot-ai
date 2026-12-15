@@ -41,7 +41,8 @@ if [[ -z "${TEST_DATABASE_URL:-}" ]]; then
   # UTF-8 like Supabase (the default here would be SQL_ASCII, where char_length counts
   # bytes and multibyte letters look like control bytes to the regex engine).
   "${RUN_AS[@]}" "$PG_BIN/initdb" -D "$TMP_CLUSTER/data" -U postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null
-  "${RUN_AS[@]}" "$PG_BIN/pg_ctl" -D "$TMP_CLUSTER/data" -o "-p $PORT -k $TMP_CLUSTER -c listen_addresses=''" -w start >/dev/null
+  "${RUN_AS[@]}" "$PG_BIN/pg_ctl" -D "$TMP_CLUSTER/data" -l "$TMP_CLUSTER/pg.log" -o "-p $PORT -k $TMP_CLUSTER -c listen_addresses=''" -w start >/dev/null
+  export CP07_PG_LOG="$TMP_CLUSTER/pg.log" # server log for the CP07 N-8 log scan (cp07_queue.sh)
   TEST_DATABASE_URL="postgresql://postgres@/postgres?host=$TMP_CLUSTER&port=$PORT"
 fi
 
@@ -75,6 +76,10 @@ for f in "$TESTS"/concurrency/*.sh; do
   echo "==> Running concurrency test $(basename "$f")"
   TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
 done
+
+# CP07 design section 7 mock benchmark (invariants asserted, throughput only printed): after the CP07 concurrency suite, before the destructive rollback tests.
+echo "==> Running CP07 mock benchmark"
+TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$TESTS/benchmark/cp07_bench.sh"
 
 # Destructive rollback regression: runs LAST and only inside its own scratch database (see the script header).
 for f in "$TESTS"/rollback/*.sh; do
