@@ -49,3 +49,7 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 - 99y built a `sending` delivery by direct valid edges without a lease. In-flight caps count it, no sweeper can settle it, so a later file's claim returned `[]`. When a new file starts claiming on a shared channel, assert first that nothing is in flight and fix the stale row along its own valid edge (never by deleting evidence). Reproduce on a template copy of the built database (`create database t1 template ...`) instead of rebuilding the whole suite for each try.
 - `ON DELETE RESTRICT` raises `restrict_violation` (23001), `NO ACTION` raises `foreign_key_violation` (23503): catch both when probing FKs.
 - A skipped or early-returning test (`skipIf`, `catch { return }`) is not evidence: state in the acceptance doc where it is vacuous (the `origin/main` diff check under a depth-1 checkout).
+
+## L-CP07-C2B-3A: a step that leaves a `leased` row occupies the default in-flight channel cap (1) for every later step
+- CI 49543207792: 3c C-2 round 1 `claim returned nothing`. Root cause (proved from source, not assumed): 3b ends with its delivery `leased` on CH1; `inflight_channel` default = 1 (pq_claim_deliveries), so the next claim returned `[]`. Fix: `wipe` after 3b. No runtime/assertion change.
+- C-8 flipped VAR1 to revision 51, which only existed by accident (old 4s used 50+r). With 4s on 1000+r it vanished (FK `cv_variants_active_fkey`). Tests must create the revision they depend on (`rev_to 51; rev_to 1`).

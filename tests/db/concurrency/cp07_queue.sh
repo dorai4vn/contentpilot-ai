@@ -213,6 +213,8 @@ H_send "commit;"; H_close; wait
 [ "$(st "$D")" = leased ] && [ "$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'")" = 0 ] || fail "no attempt, still leased"
 echo "ok - Off beat begin_send: CP701, no attempt written"
 owner_on true
+# 3b leaves its delivery 'leased' on CH1; with the default in-flight channel cap of 1 that lease alone makes every 3c claim return [] (root cause of CI 49543207792)
+wipe
 
 echo "-- 3c. C-2: begin_send vs Off, $RACE_ROUNDS rounds, both reachable orders. Even: Off holds the settings row, begin_send waits => CP701. Odd: begin_send holds settings FOR SHARE and waits on the delivery row, Off waits for the settings row => begin_send completes (sending), Off lands after (a sending job is never revoked, the unknown is settled by the lease path)"
 for r in $(seq $RACE_ROUNDS); do
@@ -902,6 +904,7 @@ wipe
 echo "-- 5e. C-8: 200 rounds, 7 sessions, every lock-taking RPC at once (pq_supersede_revision, set_pq_hub_enabled, claim, begin_send, finish, cancel, expire, enqueue, heartbeat); 0 deadlock + invariants"
 # supersede is included: one session flips VAR1's active pointer between revision 1 and 51 (superuser stands in for CP06 activate) while the misc session calls pq_supersede_revision.
 generous; set_hook allow; owner_on true
+rev_to 51; rev_to 1 # the flipper below needs a real revision 51 (4s now uses 1000+r, so nothing leaves it behind any more); end on revision 1
 q <<SQL
 set session_replication_role = replica; -- 240 distinct-epoch queued rows over 2 channels (bulk fixture; the claim/cancel/finish paths under test run for real)
 insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
