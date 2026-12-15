@@ -14,6 +14,7 @@
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 #  5d. C-7: worker backend killed at each stage (leased, inside begin_send, after begin_send, inside finish, late report) => consistent state, outcome_unknown, 0 re-send
 #  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
+#  4k. C.2b cp2: per-channel clock, 521 eligible channels in ONE HUB: cold channel served at claim 1, hot channels in clock order
 #  4f. fairness: 3 racing claims, p_limit=1, 2 tokens, 2 HUBs/3 channels, adversarial uuid => aged + oldest win, smallest uuid delayed
 #  (4c-4e: bucket/cap races, see the step titles below)
 #  7. mock-only benchmark: 120 deliveries through claim/begin_send/finish (no network), correctness asserted
@@ -60,6 +61,7 @@ wipe() { q <<SQL
 set session_replication_role = replica;
 -- the CP07 tombstone fixture of 99u (ws c7a only; immutable for every role, bypassed only by this superuser session) would answer already_sent
 delete from contentpilot_private.pq_dedup_tombstones where workspace_id='$WS';
+delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'; -- no test inherits another test's per-channel service history
 delete from public.pq_dead_letters where workspace_id='$WS';
 delete from contentpilot_private.pq_attempt_fences where delivery_id in (select id from public.pq_deliveries where workspace_id='$WS');
 delete from public.pq_delivery_attempts where workspace_id='$WS';
@@ -487,7 +489,7 @@ SQL
 done
 [ "$(q -c "select '$Z'::uuid < least('$X'::uuid,'$Y'::uuid)")" = t ] || fail "could not build the adversarial uuid order"
 q -c "update public.pq_deliveries set next_attempt_at = case id when '$X' then now()-interval '20 minutes' when '$Y' then now()-interval '2 minutes' else now()-interval '1 minute' end where id in ('$X','$Y','$Z')"
-q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"; q -c "delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
 bk platform telegram 2 0
 H_open; H_send "begin; $ADV"; H_ready
 for i in 1 2 3; do bg f$i w ${APP}w_f$i "select jsonb_array_length(public.pq_claim_deliveries('$WS',1))::text;"; done
@@ -505,7 +507,7 @@ wipe
 
 echo "-- 4g. P-7 fairness: HUB A holds 1000 due rows (all OLDER), HUB C holds 10 younger rows; p_limit=1 claims, each lease settled before the next; K = 2 claims"
 for k in "channel $CHX" "bot $CHX"; do bk $k 1000 1000; done
-q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"; q -c "delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
 # real FKs/triggers; rows are inserted held, then queued (what CP08's release will do). A: variant $VAR1 epochs 1..1000, 9 min old (not aged) minus g ms; C: variant ${XV[0]} epochs 1..10, 1 min old
 for spec in "$HUB $VAR1 1000 9 minutes" "$HUBC ${XV[0]} 10 1 minute"; do set -- $spec
   q <<SQL
@@ -621,7 +623,7 @@ echo "-- 4i. C-1/C-9 DEFAULT platform ceiling 4: 5 eligible channels over 3 HUBs
 HUBD=$(mkhub "C07 Hub D" c7a-hub-d 2 11 6500000000)
 [ "$(q -c "select count(*) from contentpilot_private.pq_config where workspace_id='$WS' and key like 'inflight_%'")" = 0 ] || fail "4i must run on the DEFAULT ceilings (no inflight_* override)"
 bk channel $CHX 1000 1000; bk bot $CHX 1000 1000
-q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"; q -c "delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
 qrows $HUB '5 minutes' "v.id in ('$VAR1','$VAR2')"; qrows $HUBD '5 minutes'; qrows $HUBC '1 minute' "v.id = '${XV[0]}'"
 [ "$(q -c "select count(distinct channel_id) from public.pq_deliveries where workspace_id='$WS' and state='queued' and next_attempt_at <= now()")" = 5 ] || fail "4i fixture: 5 eligible channels"
 [ "$(q -c "select count(distinct hub_id) from public.pq_deliveries where workspace_id='$WS' and state='queued'")" = 3 ] || fail "4i fixture: 3 HUBs"
@@ -652,7 +654,7 @@ wipe; generous
 
 echo "-- 4j. P-7 with >500 ELIGIBLE CHANNELS: HUB E holds 520 channels, one due row each, ALL older than HUB C's 3 rows; p_limit=1, each lease settled before the next; K = 2"
 HUBE=$(mkhub "C07 Hub E" c7a-hub-e 520 100 6400000000)
-q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"; q -c "delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
 qrows $HUBE '9 minutes'; qrows $HUBC '1 minute'
 [ "$(q -c "select count(distinct channel_id) from public.pq_deliveries where workspace_id='$WS' and state='queued' and next_attempt_at <= now()")" = 521 ] || fail "4j fixture: 520 + 1 eligible channels (>500)"
 [ "$(q -c "select count(*) from public.pq_deliveries where hub_id='$HUBC' and state='queued'")" = 3 ] || fail "4j fixture: 3 HUB C rows"
@@ -669,7 +671,45 @@ done
 [ "$K_FIRST" -ge 1 ] && [ "$K_FIRST" -le 2 ] || fail "P-7 (520 channels): the small HUB C was first served at claim $K_FIRST (K=2; 0 = starved behind the 500-row shortlist)"
 [ "$SERVED_C" = 3 ] && [ "$SERVED_E" = 9 ] || fail "P-7 (520 channels): HUB C 3 rows + HUB E 9 rows expected in 12 claims, got C=$SERVED_C E=$SERVED_E"
 echo "ok - P-7: 520 older eligible channels (HUB E) vs 1 channel (HUB C), p_limit=1: HUB C first served at claim $K_FIRST (K=2), all 3 rows within 12 claims, HUB E not starved ($SERVED_E served)"
-q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"; q -c "delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
+wipe; generous
+
+echo "-- 4k. C.2b cp2: per-CHANNEL fairness inside ONE HUB: HUB F holds 521 eligible channels (>500), one due row each. The COLD channel (never served, YOUNGEST row = rank 521 by age, i.e. behind the 500-row cut of the old age-only shortlist) must be leased at claim 1; the 520 hot channels are then served in clock order, NOT age order (clocks are seeded adversarially: the OLDEST row was served most recently)"
+HUBF=$(mkhub "C07 Hub F" c7a-hub-f 521 700 6600000000)
+qrows $HUBF '9 minutes'
+q <<SQL
+insert into contentpilot_private.pq_channel_fair_state (workspace_id, hub_id, channel_id, last_served_at)
+select '$WS', '$HUBF', t.channel_id, now() - interval '2 hours' + t.o * interval '1 second'
+  from (select channel_id, row_number() over (order by next_attempt_at desc, id) o from public.pq_deliveries where hub_id='$HUBF' and state='queued') t where t.o > 1;
+SQL
+COLD=$(q -c "select channel_id from public.pq_deliveries where hub_id='$HUBF' and state='queued' order by next_attempt_at desc, id limit 1")
+[ "$(q -c "select count(distinct channel_id) from public.pq_deliveries where hub_id='$HUBF' and state='queued' and next_attempt_at <= now()")" = 521 ] || fail "4k fixture: 521 eligible channels in ONE HUB"
+[ "$(q -c "select count(*) from contentpilot_private.pq_channel_fair_state where workspace_id='$WS' and channel_id='$COLD'")" = 0 ] || fail "4k fixture: the cold channel has no clock"
+EXPECT=$(q -c "select string_agg(channel_id::text, ' ' order by o) from (select channel_id, row_number() over (order by next_attempt_at desc, id) o from public.pq_deliveries where hub_id='$HUBF' and state='queued') t where o between 2 and 7")
+GOT=""
+for n in $(seq 7); do
+  R=$(w ${APP}w_p7c "select (j->0->>'delivery_id')||' '||(j->0->>'channel_id') from (select public.pq_claim_deliveries('$WS',1) j) s;")
+  set -- $R; [ -n "${1:-}" ] || fail "4k claim $n returned no lease"
+  [ "$n" = 1 ] && [ "$2" != "$COLD" ] && fail "4k: the cold channel was not leased at claim 1 (starved behind 520 older hot channels): got $2"
+  [ "$n" -gt 1 ] && GOT="$GOT${GOT:+ }$2"
+  q <<SQL
+$(as $OWNER)
+select public.pq_cancel('$1','p7c') \g /dev/null
+SQL
+done
+[ "$GOT" = "$EXPECT" ] || fail "4k: hot channels must follow the clock (least recently served first), not age. expected [$EXPECT] got [$GOT]"
+[ "$(q -c "select count(*) from contentpilot_private.pq_channel_fair_state where workspace_id='$WS' and last_served_at > now() - interval '1 minute'")" = 7 ] || fail "4k: the clock is written exactly for the 7 leased channels"
+echo "ok - 4k: 521 eligible channels in one HUB: cold channel served at claim 1, then 6 hot channels in clock order (adversarial vs age), clock written only for leased rows"
+# rollback of a claim leaves the clock untouched: a claim whose transaction aborts must not advance any channel clock
+BEFORE=$(q -c "select md5(string_agg(channel_id::text || last_served_at::text, ',' order by channel_id)) from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'")
+q <<SQL
+begin; select public.pq_claim_deliveries('$WS',1) \g /dev/null
+rollback;
+SQL
+AFTER=$(q -c "select md5(string_agg(channel_id::text || last_served_at::text, ',' order by channel_id)) from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'")
+[ "$BEFORE" = "$AFTER" ] || fail "4k: a rolled-back claim advanced a channel clock"
+echo "ok - 4k: rolled-back claim leaves every channel clock unchanged"
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'; delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
 wipe; generous
 
 echo "-- 5. hammer: claim / expire / enqueue / heartbeat from 5 sessions, no deadlock"

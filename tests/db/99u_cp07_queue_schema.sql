@@ -345,5 +345,9 @@ select pg_temp.denied(format($q$insert into contentpilot_private.pq_rate_buckets
 select pg_temp.denied(format($q$insert into contentpilot_private.pq_rate_buckets values (%L, 'galaxy', 'x', 1, 2, 1)$q$, :'ws'), '23514', 'I6 scope kind is platform/bot/channel');
 insert into contentpilot_private.pq_fair_state (workspace_id, hub_id) values (:'ws', :'hub');
 select pg_temp.denied(format($q$insert into contentpilot_private.pq_fair_state (workspace_id, hub_id) values (%L, '00000000-0000-0000-0000-00000000dead')$q$, :'ws'), '23503', 'I7 fair state needs a real HUB');
+insert into contentpilot_private.pq_channel_fair_state (workspace_id, hub_id, channel_id) select :'ws', hub_id, id from public.social_channels where hub_id = :'hub' limit 1;
+select pg_temp.denied(format($q$insert into contentpilot_private.pq_channel_fair_state (workspace_id, hub_id, channel_id) values (%L, %L, '00000000-0000-0000-0000-00000000dead')$q$, :'ws', :'hub'), '23503', 'I7b channel clock needs a real channel of that HUB');
+select pg_temp.check_mode((select relrowsecurity from pg_class where oid = 'contentpilot_private.pq_channel_fair_state'::regclass) and not has_table_privilege('authenticated', 'contentpilot_private.pq_channel_fair_state', 'select') and not has_table_privilege('anon', 'contentpilot_private.pq_channel_fair_state', 'select'), 'I7c channel clock: RLS on, no grants');
+delete from contentpilot_private.pq_channel_fair_state where workspace_id = :'ws';
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d where d.state in ('sent', 'reconciled_sent') and d.external_post_id is null), 'I8 sent rows always carry the external id');
 \echo CP07 phase 1 schema tests passed

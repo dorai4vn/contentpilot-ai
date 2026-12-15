@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = process.cwd();
 const MIG = join(ROOT, "supabase/migrations");
-const CP07 = readdirSync(MIG).filter((f) => /_cp07_queue_.*\.sql$/.test(f)).sort();
+const CP07 = readdirSync(MIG).filter((f) => /_cp07_.*\.sql$/.test(f)).sort();
 
 function walk(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>

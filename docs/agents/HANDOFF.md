@@ -153,3 +153,8 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 - Fairness schema discrepancy: proposal only (per-channel `pq_channel_fair_state`, minimal migration + down + lock rank + tests) in ACCEPTANCE "Known gaps"; awaits coordinator GO; nothing implemented.
 - Local evidence: PG18 only; whole suite through 99y built once, 99z run on a copy of that database (all assertions ok), then `cp07_queue.sh` on top (see PR comment for the actual result). PG17 exact-head CI is the authority and is NOT yet known.
 - Still OPEN: C-2/C-3/C-5 at >= 200 rounds, per-channel fairness clock decision, benchmark (§7, `docs/benchmarks/cp07/`), provisional activation gates, independent QC, final acceptance.
+
+## C.2b checkpoint 2 (per-channel fairness clock)
+- Added migration `20261213130000_cp07_channel_fair_state.sql` (private `pq_channel_fair_state`, RLS, no grants; claim body replaced via CREATE OR REPLACE) + down `supabase/rollback/20261213130000_cp07_channel_fair_state_down.sql` (restores the 20261213100000 claim body verbatim, drops the table). Listed as CP07-owned in cp04/05/06/07 rollback scripts. Static N-11 test now scans all `_cp07_*` migrations.
+- Tests: 99u I7b/I7c; conc 4k (521 channels, one HUB). Local PG18 filtered run (99*.sql + cp07_queue.sh + cp07_rollback.sh) result: see ACCEPTANCE/PR comment; exact-head PG17 CI is the authority.
+- Still open: C-2/C-3/C-5 >=200 rounds, N-8 server-log canary scan, conditional static origin/main check (needs fetch-depth in ci.yml = workflow edit, not done), benchmark §7, final acceptance. No merge; CP06/07 OFF.
