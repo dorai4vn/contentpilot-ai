@@ -77,6 +77,10 @@ for f in "$TESTS"/concurrency/*.sh; do
   TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
 done
 
+# CP07 design section 7 mock benchmark (invariants asserted, throughput only printed): after the CP07 concurrency suite, before the destructive rollback tests.
+echo "==> Running CP07 mock benchmark"
+TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$TESTS/benchmark/cp07_bench.sh"
+
 # Destructive rollback regression: runs LAST and only inside its own scratch database (see the script header).
 for f in "$TESTS"/rollback/*.sh; do
   echo "==> Running rollback regression $(basename "$f")"

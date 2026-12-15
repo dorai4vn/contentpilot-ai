@@ -1,0 +1,12 @@
+{
+  "postgres": "PostgreSQL 18.7 (Ubuntu 18.7-1.pgdg26.04+5) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, 64-bit",
+  "cpus": 4,
+  "mem_total": "16366632 kB",
+  "kernel": "Linux 7.0.0-1020-azure",
+  "bash": "5.3.9(1)-release",
+  "max_connections": "100",
+  "shared_buffers": "128MB",
+  "run_at_utc": "2026-12-15T17:56:52Z",
+  "git_head": "b028b8fde9ef191f922a2e67609ac263546e7b53",
+  "jobs_per_run": 100
+}
