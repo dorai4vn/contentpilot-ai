@@ -420,6 +420,37 @@ select pg_temp.settle2(:'n8', :'tn8', :'fn8', 'credential_invalid', null)->>'sta
 select pg_temp.check_mode(:'st_n8' = 'dead'
   and (select reason_code = 'credential_invalid' from public.pq_dead_letters where delivery_id = :'n8'), 'N8 credential_invalid => dead + DLQ credential_invalid');
 
+-- P-4 jitter distribution: 1000 samples per attempt number, each a real claim -> begin_send -> finish(connect_failed). Delay = next_attempt_at - clock; bounded between the
+-- clock read before and after the call, so the check is exact (no sleep, no tolerance). Each sampled row is cancelled at once (valid edge) so it never competes later.
+create temp table p4 (batch integer, lo_gap float8, hi_gap float8);
+create function pg_temp.p4_run(batch integer, base integer, w integer, prior integer, k integer) returns void language plpgsql as $$
+declare d uuid; r text; t0 timestamptz; t1 timestamptz; nat timestamptz; res jsonb;
+begin
+  for i in 1..k loop
+    d := pg_temp.nd(base + i, w);
+    if prior > 0 then update public.pq_deliveries set attempt_count = prior where id = d; end if;
+    r := pg_temp.drive(d);
+    t0 := clock_timestamp();
+    res := pg_temp.settle2(d, split_part(r, ' ', 1), split_part(r, ' ', 2), 'connect_failed', null);
+    t1 := clock_timestamp();
+    select next_attempt_at into nat from public.pq_deliveries where id = d;
+    if res ->> 'state' <> 'queued' then raise exception 'p4: sample % not requeued (%)', i, res; end if;
+    insert into p4 values (batch, extract(epoch from nat - t1), extract(epoch from nat - t0)); -- true delay lies in [lo_gap, hi_gap]
+    update public.pq_deliveries set state = 'cancelled', completed_at = now() where id = d;
+  end loop;
+end $$;
+select pg_temp.p4_run(1, 10000, 2, 0, 1000);
+select pg_temp.p4_run(4, 20000, 2, 3, 1000);
+select pg_temp.check_mode((select count(*) = 1000 from p4 where batch = 1) and (select count(*) = 1000 from p4 where batch = 4), 'P4a 1000 samples per attempt number');
+-- attempt 1: ceiling min(900, 30 * 2^0) = 30; attempt 4: min(900, 30 * 2^3) = 240; floor 5 for both
+select pg_temp.check_mode((select min(hi_gap) >= 5 and max(lo_gap) <= 30 from p4 where batch = 1), 'P4b attempt 1: every delay within [5, 30] s');
+select pg_temp.check_mode((select min(hi_gap) >= 5 and max(lo_gap) <= 240 from p4 where batch = 4), 'P4c attempt 4: every delay within [5, 240] s');
+-- it is jittered, not a constant or a clamp: spread over the whole window (5 equal bins each get >= 100 of ~200 expected; chance of failure is astronomically small)
+select pg_temp.check_mode((select count(*) = 5 and min(c) >= 100 from (select count(*) c from p4 where batch = 1 group by greatest(0, least(4, floor(((lo_gap + hi_gap) / 2 - 5) / 5)))) b), 'P4d attempt 1: delays spread over the window (full jitter)');
+select pg_temp.check_mode((select count(*) = 5 and min(c) >= 100 from (select count(*) c from p4 where batch = 4 group by greatest(0, least(4, floor(((lo_gap + hi_gap) / 2 - 5) / 47)))) b), 'P4e attempt 4: delays spread over the window (full jitter)');
+select pg_temp.check_mode((select count(distinct round(lo_gap::numeric, 3)) >= 900 from p4 where batch = 1), 'P4f delays are not a few fixed values');
+select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries where workspace_id = :'ws' and repost_epoch >= 10000 and state <> 'cancelled'), 'P4g no sample row is left active');
+
 -- R. reconcile: fail closed ---------------------------------------------------------------------------------------------------------------------
 -- g2 (G4) is outcome_unknown with its attempt still open
 set role authenticated; select pg_temp.as_user(:'stranger');
