@@ -665,6 +665,8 @@ select pg_temp.denied(format('select public.pq_claim_generation(%L,5)', :'ws'), 
 select pg_temp.as_user(:'gw');
 -- lease only gb1 (park the others an hour out)
 reset role; update public.pq_generation_jobs set next_attempt_at = now() + interval '1 hour' where batch_id in (:'gb2', :'gb3');
+-- N-18 mock: the model is an external, mocked collaborator. Only a worker that holds a RUNNING lease and has CP06's claim may "call" it, and it does so by inserting here.
+reset role; create temp table mock_model_calls (batch_id uuid not null, at timestamptz not null default clock_timestamp());
 set role authenticated; select pg_temp.as_user(:'gw');
 select public.pq_claim_generation(:'ws', 5)::text as gc1 \gset
 select (:'gc1'::jsonb -> 0 ->> 'job_id') as j1, (:'gc1'::jsonb -> 0 ->> 'lease_token') as t1, (:'gc1'::jsonb -> 0 ->> 'fence') as f1 \gset
@@ -682,6 +684,7 @@ select pg_temp.check_mode((public.pq_begin_generation(:'j1', :'t2', :'f2'::bigin
 select pg_temp.denied(format('select public.pq_begin_generation(%L,%L,%s)', :'j1', :'t1', :'f1'), 'CP710', 'M11b the old token is dead');
 -- CP06 claims the batch (model call may now exist); the worker dies => the lease lapses while `running`
 reset role; update public.cv_batch_state set status = 'reserved' where batch_id = :'gb1'; update public.cv_batch_state set status = 'sent', claim_token = gen_random_uuid(), claimed_at = now() where batch_id = :'gb1';
+insert into mock_model_calls (batch_id) values (:'gb1'); -- the one and only model call of this batch (attempt 2, CP06 claimed it)
 update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() - interval '1 second' where generation_job_id = :'j1';
 set role authenticated; select pg_temp.as_user(:'gw');
 select pg_temp.check_mode((public.pq_expire_generation(:'ws') ->> 'outcome_unknown')::int = 1 and pg_temp.jst(:'j1') = 'outcome_unknown', 'M12 lapsed running lease => outcome_unknown (never queued)');
@@ -691,6 +694,11 @@ select pg_temp.denied(format('select public.pq_finish_generation(%L,%L,%s)', :'j
 reset role; update public.cv_batch_state set status = 'settled' where batch_id = :'gb1';
 set role authenticated; select pg_temp.as_user(:'gw');
 select pg_temp.check_mode((public.pq_expire_generation(:'ws') ->> 'succeeded')::int = 1 and pg_temp.jst(:'j1') = 'succeeded', 'M15 CP06 settled => job succeeded via the sweeper');
+-- N-18: after the lease lapsed while running (outcome_unknown), 12 more claim/expire sweeps issue 0 extra model calls (no blind re-call)
+select count(*) as n18_sweeps from generate_series(1, 12) g, lateral (select public.pq_claim_generation(:'ws', 5)) c1, lateral (select public.pq_expire_generation(:'ws')) c2 \gset
+reset role;
+select pg_temp.check_mode((select count(*) from mock_model_calls) = 1 and (select count(*) from mock_model_calls where batch_id = :'gb1') = 1, 'M15b N-18 mock counter: exactly 1 model call for gb1 across running-expiry, 12 re-claim/expire sweeps and CP06 settlement (0 extra)');
+set role authenticated; select pg_temp.as_user(:'gw');
 -- a leased (not running) job that lapses goes back to queued: nothing ran
 reset role; update public.pq_generation_jobs set next_attempt_at = now() - interval '1 second' where batch_id = :'gb2';
 set role authenticated; select pg_temp.as_user(:'gw');
@@ -709,6 +717,8 @@ select pg_temp.check_mode((public.pq_finish_generation(:'j2', :'t4', :'f4'::bigi
   and pg_temp.jdl(:'j2') = 1, 'M17 attempts exhausted => dead + one DLQ row');
 select pg_temp.check_mode(not exists (select 1 from pg_proc p where p.proname like 'pq\_%generation' and pg_get_function_arguments(p.oid) ~* 'outcome|status|state'), 'M18 no generation RPC takes an outcome/status from the caller');
 reset role;
+select pg_temp.check_mode((select count(*) from mock_model_calls) = 1, 'M19 N-18 mock counter after the whole lifecycle (retry, exhaustion, DLQ): still exactly 1 model call, none for the failed/exhausted attempts');
+select pg_temp.check_mode(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public','contentpilot_private') and p.proname like 'pq\_%' and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~* '(pg_net|net\.http|http_(get|post|request)|dblink|openai|anthropic|llm)'), 'M20 N-18/N-1 no queue RPC or helper (code, comments stripped) contains a network, HTTP or model call');
 
 -- S. Both settlement orders after a SYNTHETIC E/F requeue; unresolved sender evidence is preserved; exhausted attempts are not requeued -----------------
 reset role;

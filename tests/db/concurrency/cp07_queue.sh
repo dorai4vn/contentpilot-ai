@@ -780,6 +780,91 @@ echo "ok - 4l: 60 claims with continuous replenishment of 6 older hot channels: 
 q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'; delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS'"
 wipe; generous
 
+echo "-- 5g. C.2b cp4: C-1/C-9, C-4, C-6, C-10 at $RACE_ROUNDS real rounds each (design §8: every C case >= 200 rounds). One round = one fresh fixture, one forced interleaving, one asserted outcome (assertions are NOT counted as rounds)"
+race_n() { # $1 workers (C-1: 2..16), $2 sql each runs; all are seen BLOCKED on the claim advisory lock before the holder releases
+  rm -f "$TMP"/o_k*.out "$TMP"/o_k*.rc
+  H_open; H_send "begin; $ADV"; H_ready
+  for i in $(seq "$1"); do bg k$i w ${APP}w_k$i "$2"; done
+  blocked "$1"
+  H_send "commit;"; H_close; wait
+  for i in $(seq "$1"); do [ "$(rc k$i)" = 0 ] || fail "worker $i of $1 failed: $(out k$i)"; done
+  grep -qi deadlock "$TMP"/o_k*.out && fail "deadlock reported"
+  cat "$TMP"/o_k*.out | grep -E '^[0-9a-f]{8}-' | sort > "$TMP/k_ids.txt" || true
+}
+# ---- C-1 / C-9: 2..16 workers (rotating), DEFAULT ceilings, 5 channels / 3 HUBs, 5 due jobs: always exactly 4 distinct leases, never a duplicate, ceilings never exceeded
+T0=$SECONDS
+wipe; generous; bk channel $CHX 1000 1000; bk bot $CHX 1000 1000
+[ "$(q -c "select count(*) from contentpilot_private.pq_config where workspace_id='$WS' and key like 'inflight_%'")" = 0 ] || fail "5g must run on the DEFAULT ceilings"
+for r in $(seq $RACE_ROUNDS); do
+  wipe; q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+  qrows $HUB '5 minutes' "v.id in ('$VAR1','$VAR2')"; qrows $HUBD '5 minutes'; qrows $HUBC '1 minute' "v.id = '${XV[0]}'"
+  NW=$((2 + r % 15))
+  race_n $NW "$CLAIM6"
+  [ "$(wc -l < "$TMP/k_ids.txt")" = 4 ] && [ "$(uniq -d "$TMP/k_ids.txt" | wc -l)" = 0 ] || fail "C-1/C-9 round $r ($NW workers): exactly 4 distinct leases expected, got $(wc -l < "$TMP/k_ids.txt") ($(uniq -d "$TMP/k_ids.txt" | wc -l) duplicates)"
+  [ "$(q -c "select count(*)||'/'||count(distinct channel_id)||'/'||(select max(c) from (select count(*) c from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending') group by hub_id) s) from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending')")" = 4/4/2 ] \
+    || fail "C-1/C-9 round $r: 4 in flight on 4 distinct channels, max 2 per HUB (pigeonhole: 4 over 3 HUBs forces 2)"
+done
+echo "ok - C-1/C-9: $RACE_ROUNDS rounds, 2..16 workers (round r uses 2+r%15), default platform ceiling 4, 5 channels/3 HUBs: every round exactly 4 distinct leases, 0 duplicate, channel<=1, HUB<=2 ($((SECONDS - T0))s)"
+wipe; generous
+# ---- C-4: 4 parallel enqueues of ONE logical key, every round a fresh key => exactly 1 created + 3 existing, exactly 1 row
+T0=$SECONDS
+for r in $(seq $RACE_ROUNDS); do
+  wipe
+  rm -f "$TMP"/o_k*.out "$TMP"/o_k*.rc
+  H_open; H_send "begin; $ADV"; H_ready
+  for i in 1 2 3 4; do bg k$i w ${APP}w_k$i "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"; done
+  blocked 4; H_send "commit;"; H_close; wait
+  for i in 1 2 3 4; do [ "$(rc k$i)" = 0 ] || fail "C-4 round $r: enqueue $i failed: $(out k$i)"; done
+  [ "$(cat "$TMP"/o_k?.out | grep -c '"result": "created"')" = 1 ] && [ "$(cat "$TMP"/o_k?.out | grep -c '"result": "existing"')" = 3 ] || fail "C-4 round $r: expected 1 created + 3 existing"
+  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR2' and repost_epoch=0")" = 1 ] || fail "C-4 round $r: exactly one row per logical key"
+done
+echo "ok - C-4: $RACE_ROUNDS rounds of 4 parallel enqueues of one logical key: always 1 created + 3 existing, exactly 1 row ($((SECONDS - T0))s)"
+wipe
+# ---- C-6: platform bucket holds ONE token (no refill); 2..4 claims race for two due rows on different channels => exactly 1 lease, bucket exactly drained (count by lease = mock send count), loser delayed without an attempt
+T0=$SECONDS
+for r in $(seq $RACE_ROUNDS); do
+  wipe; generous; bk platform telegram 1 0
+  D1=$(nd 0 1); D2=$(nd 0 2)
+  q -c "update public.pq_deliveries set next_attempt_at = now() - interval '1 minute' where id in ('$D1','$D2')"
+  NC=$((2 + r % 3))
+  rm -f "$TMP"/o_k*.out "$TMP"/o_k*.rc
+  H_open; H_send "begin; $ADV"; H_ready
+  for i in $(seq $NC); do bg k$i w ${APP}w_k$i "select jsonb_array_length(public.pq_claim_deliveries('$WS',6))::text;"; done
+  blocked $NC; H_send "commit;"; H_close; wait
+  T=0; for i in $(seq $NC); do [ "$(rc k$i)" = 0 ] || fail "C-6 round $r: claim $i failed: $(out k$i)"; T=$((T + $(out k$i))); done
+  [ "$T" = 1 ] || fail "C-6 round $r: exactly ONE lease for ONE platform token (no overdraw), got $T"
+  [ "$(tok platform telegram)" = 0 ] || fail "C-6 round $r: bucket must be exactly drained, got $(tok platform telegram)"
+  [ "$(q -c "select count(*) filter (where state='leased')||'/'||count(*) filter (where state='queued' and attempt_count=0 and next_attempt_at > now()+interval '3000 seconds') from public.pq_deliveries where id in ('$D1','$D2')")" = 1/1 ] || fail "C-6 round $r: 1 leased + 1 delayed with no attempt consumed"
+done
+echo "ok - C-6: $RACE_ROUNDS rounds, 2..4 racing claims on a 1-token platform bucket: always exactly 1 lease, bucket 0, loser delayed with no attempt ($((SECONDS - T0))s)"
+wipe; generous
+# ---- C-10: retention cleanup vs enqueue of the same logical key, both start orders (the first contender is seen blocked before the second starts)
+T0=$SECONDS
+for r in $(seq $RACE_ROUNDS); do
+  wipe
+  q <<SQL
+set session_replication_role = replica;
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key, state, completed_at, external_post_id)
+values ('$WS','$HUB','$STORY','$CH2','telegram','$VAR2',0,1,'$SNAP2','$ASSET','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH2|0','UTF8')),'hex'),'sent', now()-interval '91 days','ext-c10');
+SQL
+  rm -f "$TMP"/o_cl.* "$TMP"/o_en.*
+  H_open; H_send "begin; $ADV"; H_ready
+  if [ $((r % 2)) = 0 ]; then
+    bg cl w ${APP}w_cl "select public.pq_retention_cleanup('$WS')::text;"; blocked 1
+    bg en w ${APP}w_en "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"
+  else
+    bg en w ${APP}w_en "select public.pq_enqueue_delivery('$WS','$HUB','$VAR2',1)::text;"; blocked 1
+    bg cl w ${APP}w_cl "select public.pq_retention_cleanup('$WS')::text;"
+  fi
+  blocked 2; H_send "commit;"; H_close; wait
+  [ "$(rc cl)" = 0 ] && [ "$(rc en)" = 0 ] || fail "C-10 round $r: cleanup/enqueue failed: $(out cl) / $(out en)"
+  grep -q '"deleted": 1' "$TMP/o_cl.out" || fail "C-10 round $r: cleanup must delete the sent row: $(out cl)"
+  grep -Eq '"result": "(already_sent|existing)"' "$TMP/o_en.out" || fail "C-10 round $r: enqueue must answer already_sent or the old row, never create: $(out en)"
+  [ "$(q -c "select (select count(*) from public.pq_deliveries where variant_id='$VAR2' and repost_epoch=0)||'/'||(select count(*) from contentpilot_private.pq_dedup_tombstones where workspace_id='$WS' and channel_id='$CH2' and repost_epoch=0)")" = 0/1 ] || fail "C-10 round $r: no row for a sent key and exactly one tombstone"
+done
+echo "ok - C-10: $RACE_ROUNDS rounds of retention cleanup vs enqueue of one sent key, both start orders: always already_sent/old row, never a new row, tombstone always written ($((SECONDS - T0))s)"
+wipe; generous; owner_on true
+
 echo "-- 5. hammer: claim / expire / enqueue / heartbeat from 5 sessions, no deadlock"
 nd 0 1 >/dev/null; D=$(nd 0 2)
 gen() { for i in $(seq 25); do
@@ -900,6 +985,48 @@ S=$(st "$D")
 { [ "$S" = reconciled_sent ] && [ "$(att "$D")" = 1 ]; } || fail "stage E: late success after a kill must reconcile exactly once with 1 attempt, got $S/$(att "$D")"
 echo "ok - C-7 stage 5 (late report after kill): reconciled_sent, still 1 attempt"
 [ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()")" = 0 ] || fail "C-7 left sessions behind"
+wipe
+echo "-- 5h. C-7 at $RACE_ROUNDS rounds: every round kills one REAL worker backend; the stage rotates (round r => stage 1+r%5), so each of the 5 stages is hit $((RACE_ROUNDS / 5)) times at the default 200 (a round = one kill, never an assertion)"
+T0=$SECONDS
+for r in $(seq $RACE_ROUNDS); do
+  wipe; D=$(nd 0 1); park "$D"; read -r T1 F1 <<<"$(claim1)"; [ -n "$T1" ] || fail "C-7 round $r: claim returned nothing"
+  case $((r % 5)) in
+    1) # leased, killed after the committed claim => expiry requeues with 0 attempts, a new claim gets a newer fence
+      bg wa w ${APP}w_ka "select pg_sleep(120);"; kill_worker ${APP}w_ka; wait
+      [ "$(st "$D")/$(att "$D")" = leased/0 ] || fail "C-7 r$r stage 1: got $(st "$D")/$(att "$D")"
+      expire_lease "$D"; w ${APP}w_xa "select public.pq_expire_leases('$WS')::text;" >/dev/null
+      [ "$(st "$D")/$(att "$D")" = queued/0 ] || fail "C-7 r$r stage 1: expiry must requeue, got $(st "$D")/$(att "$D")"
+      park "$D"; read -r T2 F2 <<<"$(claim1)"; [ -n "$T2" ] && [ "$F2" -gt "$F1" ] || fail "C-7 r$r stage 1: newer fence expected ($F1 -> ${F2:-none})" ;;
+    2) # killed INSIDE begin_send before its commit => rolled back
+      bg wb w ${APP}w_kb "begin; select public.pq_begin_send('$D','$T1',$F1)::text; select pg_sleep(120);"; kill_worker ${APP}w_kb; wait
+      [ "$(st "$D")/$(att "$D")" = leased/0 ] || fail "C-7 r$r stage 2: uncommitted begin_send must roll back, got $(st "$D")/$(att "$D")"
+      expire_lease "$D"; w ${APP}w_xb "select public.pq_expire_leases('$WS')::text;" >/dev/null
+      [ "$(st "$D")/$(att "$D")" = queued/0 ] || fail "C-7 r$r stage 2: expiry must requeue, got $(st "$D")/$(att "$D")" ;;
+    3) # begin_send committed, killed while "calling the provider" => outcome_unknown, never claimable, 1 attempt
+      w ${APP}w_bs "select public.pq_begin_send('$D','$T1',$F1)::text;" >/dev/null
+      bg wc w ${APP}w_kc "select pg_sleep(120);"; kill_worker ${APP}w_kc; wait
+      [ "$(st "$D")/$(att "$D")" = sending/1 ] || fail "C-7 r$r stage 3: got $(st "$D")/$(att "$D")"
+      expire_lease "$D"; w ${APP}w_xc "select public.pq_expire_leases('$WS')::text;" >/dev/null
+      park "$D"; [ "$(w ${APP}w_rc "select jsonb_array_length(public.pq_claim_deliveries('$WS',6));")" = 0 ] || fail "C-7 r$r stage 3: an outcome_unknown delivery was claimable (blind resend)"
+      [ "$(st "$D")/$(att "$D")" = outcome_unknown/1 ] || fail "C-7 r$r stage 3: got $(st "$D")/$(att "$D")" ;;
+    4) # killed INSIDE finish before its commit => back to sending with no external id, then outcome_unknown
+      w ${APP}w_bs2 "select public.pq_begin_send('$D','$T1',$F1)::text;" >/dev/null
+      bg wd w ${APP}w_kd "begin; select public.pq_finish_delivery('$D','$T1',$F1,'sent','post-killed')::text; select pg_sleep(120);"; kill_worker ${APP}w_kd; wait
+      [ "$(q -c "select state||'/'||(external_post_id is null) from public.pq_deliveries where id='$D'")" = sending/true ] || fail "C-7 r$r stage 4: uncommitted finish must roll back to sending, no external id"
+      expire_lease "$D"; w ${APP}w_xd "select public.pq_expire_leases('$WS')::text;" >/dev/null
+      [ "$(st "$D")/$(att "$D")" = outcome_unknown/1 ] || fail "C-7 r$r stage 4: got $(st "$D")/$(att "$D")" ;;
+    0) # late report from the revived worker after the kill => reconciled_sent exactly once, still 1 attempt
+      w ${APP}w_bs3 "select public.pq_begin_send('$D','$T1',$F1)::text;" >/dev/null
+      bg we w ${APP}w_ke "select pg_sleep(120);"; kill_worker ${APP}w_ke; wait
+      expire_lease "$D"; w ${APP}w_xe "select public.pq_expire_leases('$WS')::text;" >/dev/null
+      [ "$(st "$D")" = outcome_unknown ] || fail "C-7 r$r stage 5: expected outcome_unknown before the late report, got $(st "$D")"
+      w ${APP}w_le "select public.pq_finish_delivery('$D','$T1',$F1,'sent','post-late-c7')::text;" >/dev/null || true
+      [ "$(st "$D")/$(att "$D")" = reconciled_sent/1 ] || fail "C-7 r$r stage 5: late success must reconcile once with 1 attempt, got $(st "$D")/$(att "$D")" ;;
+  esac
+  [ "$(q -c "select count(*) from public.pq_delivery_attempts a join public.pq_deliveries d on d.id = a.delivery_id where d.workspace_id='$WS' and a.external_post_id is not null")" -le 1 ] || fail "C-7 round $r: more than one external id (duplicate effect)"
+done
+[ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()")" = 0 ] || fail "C-7 left sessions behind"
+echo "ok - C-7: $RACE_ROUNDS rounds, one real backend kill per round rotating over 5 stages (~$((RACE_ROUNDS / 5)) each): consistent state, sending => outcome_unknown never claimable, <=1 attempt and <=1 external id per delivery ($((SECONDS - T0))s)"
 wipe
 echo "-- 5e. C-8: 200 rounds, 7 sessions, every lock-taking RPC at once (pq_supersede_revision, set_pq_hub_enabled, claim, begin_send, finish, cancel, expire, enqueue, heartbeat); 0 deadlock + invariants"
 # supersede is included: one session flips VAR1's active pointer between revision 1 and 51 (superuser stands in for CP06 activate) while the misc session calls pq_supersede_revision.
