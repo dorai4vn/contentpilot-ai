@@ -51,7 +51,7 @@ Test names: `99u`/`99v`/`99w` = `tests/db/99{u,v,w}_cp07_*.sql` (section letter 
 ## Concurrency (C) — design asks N parallel sessions, >=200 rounds per case
 | AC | Status | Evidence / gap |
 |---|---|---|
-| C-1 2..16 workers claim, 0 duplicate | PARTIAL | conc 4d (2 sessions), 4f (3), 5 (5 sessions hammer); 16 workers x >=200 rounds **OPEN** |
+| C-1 2..16 workers claim, 0 duplicate | PARTIAL (16 workers MET locally; exact-head CI pending) | conc 4h: 16 sessions released at once from one holder; (a) one claim each, (b) 60 jobs over 3 channels/2 HUBs claimed+cancelled exactly once, 0 duplicate, total = jobs, no deadlock; also 4d, 4f, 5. The >=200 rounds sweep is C-8 (**OPEN**) |
 | C-2 `begin_send` vs Off | COVERED (few rounds) | conc 3a, 3b; not 200 rounds |
 | C-3 supersede vs begin_send | **OPEN** | `pq_supersede_revision` not implemented |
 | C-3b CP06 activate vs begin_send/claim | PARTIAL | 99v I (sequential H1 re-read, `held(h1_stale)`); no concurrent race |
@@ -60,7 +60,7 @@ Test names: `99u`/`99v`/`99w` = `tests/db/99{u,v,w}_cp07_*.sql` (section letter 
 | C-6 bucket under load, no overdraw | COVERED | conc 4c, 4e, 5 |
 | C-7 kill worker at each stage | **OPEN** | conc harness has `pg_terminate_backend` only for reaping; kills at leased / after begin_send / before finish not tested |
 | C-8 lock order, >=200 rounds, 0 deadlock | PARTIAL | conc 5 and 5c (5 sessions, both orders, several RPCs); fewer than 200 rounds and not every RPC named (set_pq_hub_enabled, cancel, begin_send in the same loop) |
-| C-9 in-flight ceilings under 16 workers | PARTIAL | 99v C, conc 4d (cap 1, 2 sessions); 16 workers **OPEN** |
+| C-9 in-flight ceilings under 16 workers | PARTIAL (MET locally for channel 1 / HUB 2 / configured platform 2; CI pending) | conc 4h: 16 simultaneous workers, 3 channels: exactly 3 leases (channel<=1, HUB<=2); with `inflight_platform`=2 exactly 2. The default platform ceiling 4 cannot bind with only 3 fixture channels, so it is exercised through the lowered workspace config, not the default |
 | C-10 retention vs enqueue | COVERED | conc 5b (4 rounds, alternating start order) |
 
 ## Rollback (R)

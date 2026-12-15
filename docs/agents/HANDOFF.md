@@ -109,3 +109,10 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 - `docs/CP07_ACCEPTANCE.md` rewritten: every §8 AC (P/N/C/R) -> COVERED/PARTIAL/OPEN with named tests. OPEN: N-3/C-3 (`pq_supersede_revision` does not exist), C-7, N-9 cross-channel chaos, N-11 static test, benchmark scenarios/metrics/`docs/benchmarks/cp07/`. PARTIAL: P-3, P-7 (1000 vs 10), C-1/C-9 (16 workers), C-5 edge, C-8 (>=200 rounds).
 - P-4: `99v` P4a-P4g, 1000 samples per attempt number (1 and 4) through real claim/begin_send/finish(connect_failed); bounds exact via clock reads around the call. UNRUN locally (no PG server in this session); exact-head CI is the evidence.
 - Remaining batches: P-7, C-1/C-9, C-7, C-8, benchmark report. No runtime SQL, grant or migration change.
+
+## Batch B (P-7, C-1/C-9) — pending exact-head PG17 CI + independent QC
+- Base head 8810b69 (CI 49472056114 2/2). Local PG17 docker (`postgres:17`, whole `npm run test:db` + `CP06_REQUIRE_PG=1`) PASS; PG18 local fails legacy `20_content_management.sql:395` (23001 vs 23503), unrelated.
+- **Defect found by P-7 (conc 4g) and fixed** in `20261213100000_cp07_queue_rpcs.sql` `pq_claim_deliveries`: the 500-row shortlist was the global oldest, so 1000 older HUB A rows starved 10 HUB C rows (0 served in 20 claims). Fix: shortlist keeps at most 3x batch oldest rows per channel, then 500 oldest. Residual: >500 channels each with due rows could still exceed the shortlist (not fixed, out of scope).
+- New conc steps: 4g (P-7, K=2, first HUB C lease at claim 2, all 10 served within 20 claims) and 4h (C-9 + C-1 with 16 simultaneous sessions; platform ceiling 4 cannot bind on 3 fixture channels so 2 is set via `pq_config`).
+- Still OPEN: N-3/C-3 missing supersede RPC, C-7, C-8 (>=200 rounds), full benchmark. No final acceptance.
+- Lesson: a fairness bound needs a test with a real older-and-bigger competitor; per-row guards (R7 blocked rows) did not cover a shortlist filled with eligible rows.

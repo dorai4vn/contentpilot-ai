@@ -362,6 +362,57 @@ echo "ok - P-7: 1000 older HUB A rows vs 10 HUB C rows, p_limit=1: HUB C first s
 wipe
 generous
 
+echo "-- 4h. C-9 / C-1: 16 workers claim at the same instant (all blocked on one holder, then released)"
+# n rows (queued, due) for variant $2 of HUB $1; real FKs/triggers
+bulk() { q <<SQL
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select '$WS','$1', v.story_id, v.channel_id, 'telegram', v.id, g, 1, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version,
+  encode(sha256(convert_to('$WS|$1|'||v.story_id||'|'||v.channel_id||'|'||g,'UTF8')),'hex')
+  from public.cv_variants v join public.cv_variant_revisions r on (r.variant_id, r.revision) = (v.id, 1)
+  join public.cv_variant_asset_bindings b on (b.variant_id, b.revision) = (v.id, 1) join public.social_channels c on c.id = v.channel_id, generate_series(1,$3) g
+  where v.id = '$2';
+update public.pq_deliveries set state='queued', next_attempt_at = now() - interval '1 minute' where workspace_id='$WS' and state='held';
+SQL
+}
+race16() { # $1 = sql each worker runs; all 16 sessions are blocked on the claim advisory lock before the holder releases
+  H_open; H_send "begin; $ADV"; H_ready
+  for i in $(seq 16); do bg k$i w ${APP}w_k$i "$1"; done
+  blocked 16
+  H_send "commit;"; H_close; wait
+  for i in $(seq 16); do [ "$(rc k$i)" = 0 ] || fail "worker $i failed: $(out k$i)"; done
+  grep -qi deadlock $TMP/o_k*.out && fail "deadlock reported"
+  cat $TMP/o_k*.out | grep -E '^[0-9a-f]{8}-' | sort > $TMP/k_ids.txt
+}
+CLAIM6="select e->>'delivery_id' from jsonb_array_elements(public.pq_claim_deliveries('$WS',6)) e;"
+for plat in 4 2; do
+  wipe; generous
+  [ "$plat" = 2 ] && q -c "insert into contentpilot_private.pq_config (workspace_id, key, value) values ('$WS','inflight_platform',2) on conflict (workspace_id, key) do update set value = 2"
+  bulk $HUB $VAR1 10; bulk $HUB $VAR2 10; bulk $HUBC ${XV[0]} 10
+  race16 "$CLAIM6"
+  N=$(wc -l < $TMP/k_ids.txt)
+  [ "$(uniq -d $TMP/k_ids.txt | wc -l)" = 0 ] || fail "C-1: a delivery was leased twice"
+  [ "$N" = "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state='leased'")" ] || fail "C-1: leases reported ($N) differ from leased rows"
+  [ "$N" = "$([ $plat = 4 ] && echo 3 || echo 2)" ] || fail "C-9: with platform ceiling $plat and 3 channels exactly $([ $plat = 4 ] && echo 3 || echo 2) may be in flight, got $N"
+  [ "$(q -c "select coalesce(max(c),0) from (select count(*) c from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending') group by channel_id) s")" -le 1 ] || fail "C-9: channel ceiling exceeded"
+  [ "$(q -c "select coalesce(max(c),0) from (select count(*) c from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending') group by hub_id) s")" -le 2 ] || fail "C-9: HUB ceiling exceeded"
+  echo "ok - C-9: 16 simultaneous workers, platform ceiling $plat: $N leases, no duplicate, channel<=1, HUB<=2"
+done
+q -c "delete from contentpilot_private.pq_config where workspace_id='$WS' and key='inflight_platform'"
+wipe; generous
+bulk $HUB $VAR1 20; bulk $HUB $VAR2 20; bulk $HUBC ${XV[0]} 20
+# each worker claims and settles (cancel) 12 times, in one transaction, so the ceilings keep freeing up
+race16 "create temp table got(id uuid);
+do \$\$ declare e jsonb; i int; begin for i in 1..12 loop
+  for e in select jsonb_array_elements(public.pq_claim_deliveries('$WS',6)) loop
+    insert into got values ((e->>'delivery_id')::uuid);
+    perform set_config('request.jwt.claim.sub','$OWNER',false); perform public.pq_cancel((e->>'delivery_id')::uuid,'c1'); perform set_config('request.jwt.claim.sub','$DW',false);
+  end loop; end loop; end \$\$;
+select id from got;"
+[ "$(wc -l < $TMP/k_ids.txt)" = 60 ] && [ "$(uniq -d $TMP/k_ids.txt | wc -l)" = 0 ] || fail "C-1: 60 jobs must be claimed exactly once by 16 workers, got $(wc -l < $TMP/k_ids.txt) ($(uniq -d $TMP/k_ids.txt | wc -l) duplicates)"
+[ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state='cancelled'")" = 60 ] || fail "C-1: all 60 jobs settled"
+echo "ok - C-1: 16 workers, 60 jobs over 3 channels/2 HUBs: each claimed exactly once, total = jobs, no deadlock"
+wipe; generous
+
 echo "-- 5. hammer: claim / expire / enqueue / heartbeat from 5 sessions, no deadlock"
 nd 0 1 >/dev/null; D=$(nd 0 2)
 gen() { for i in $(seq 25); do
