@@ -64,8 +64,36 @@ Invariants in all 13 runs: 0 duplicate claims; 0 bucket violations (platform/cha
 - The 5 s crash-sweep dominates `wall s` in small runs.
 - Rate-bucket shortage deferral is covered exactly by P-8/4c–4e; in these runs the scaled buckets rarely bind, so the benchmark shows 0 violations, not a stress of the limiter.
 
+## Results — PostgreSQL 17.12 exact-head CI (authoritative run)
+Provenance (`raw-pg17-ci/PROVENANCE.md`): repo head `f581ee4d7fe655c1e1f9f32ea2dd92d11a86f696`, CI run 49610165229, DB job 152776970840, PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1) in the CI container, `CP06_REQUIRE_PG=1`. The 13 `BENCH_RESULT` JSON lines were extracted verbatim (timestamp prefix and the `BENCH_RESULT ` tag stripped, no other edit) to `raw-pg17-ci/bench_result.jsonl`: 12 matrix runs (rows 1-12) + 1 recovery run (row 13). This is **not** the PG18.7 local run above; the two data sets are separate and not mixed. Single run per cell on a shared GitHub-hosted runner, 100 jobs/run, no confidence interval.
+
+Column notes. **job/s** = `throughput_jobs_per_s`: jobs that went through `begin_send` (and, unless crashed, `finish`) divided by the wall time of the whole run, including one `psql` process spawn per RPC. **sent/s** = `sent_per_s`: only jobs that ended `sent` / same wall time, so it is always lower (the crash/timeout/5xx jobs ending `outcome_unknown` are in job/s but not in sent/s). **retry pending** = jobs still `queued` at the end of the run because a 429 put them behind a jittered retry delay (>= 5 s floor, design full jitter) that had not elapsed when the run stopped; they are neither lost nor failed (1-4 per run).
+
+| channels | workers | wall s | job/s | sent/s | claim RPC p50/p95/p99 ms (leasing calls) | claim→finish p50/p95/p99 ms | Jain channels | Jain HUBs | sent | outcome_unknown (injected) | retry pending |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | 40.188 | 2.439 | 2.14 | 29.602 / 37.327 / 40.452 | 126.204 / 131.867 / 149.39 | 1.0 | 1.0 | 86 | 12 (12) | 2 |
+| 1 | 2 | 39.167 | 2.502 | 2.196 | 33.735 / 42.227 / 48.416 | 133.331 / 145.627 / 170.019 | 1.0 | 1.0 | 86 | 12 (12) | 2 |
+| 1 | 4 | 43.833 | 2.259 | 1.985 | 44.654 / 61.9 / 64.363 | 161.871 / 189.986 / 200.669 | 1.0 | 1.0 | 87 | 12 (12) | 1 |
+| 1 | 8 | 57.131 | 1.715 | 1.505 | 70.168 / 184.341 / 216.299 | 281.883 / 342.318 / 399.08 | 1.0 | 1.0 | 86 | 12 (12) | 2 |
+| 10 | 1 | 21.756 | 4.413 | 3.861 | 28.993 / 39.282 / 40.101 | 126.133 / 129.572 / 134.391 | 1.0 | 1.0 | 84 | 12 (12) | 4 |
+| 10 | 2 | 16.26 | 5.966 | 5.228 | 28.56 / 43.392 / 62.978 | 132.398 / 142.27 / 151.876 | 1.0 | 1.0 | 85 | 12 (12) | 3 |
+| 10 | 4 | 16.718 | 5.802 | 5.084 | 49.888 / 83.552 / 125.484 | 176.148 / 195.594 / 203.878 | 1.0 | 1.0 | 85 | 12 (12) | 3 |
+| 10 | 8 | 19.99 | 4.802 | 4.202 | 76.851 / 152.344 / 240.061 | 288.466 / 382.116 / 419.969 | 1.0 | 1.0 | 84 | 12 (12) | 4 |
+| 90 | 1 | 21.372 | 4.539 | 3.977 | 31.613 / 40.633 / 41.625 | 125.938 / 131.954 / 138.841 | 1.0 | 1.0 | 85 | 12 (12) | 3 |
+| 90 | 2 | 13.881 | 7.06 | 6.196 | 31.893 / 44.879 / 47.161 | 130.71 / 140.322 / 159.69 | 0.9574 | 0.997 | 86 | 12 (12) | 2 |
+| 90 | 4 | 14.07 | 6.823 | 5.97 | 51.769 / 87.846 / 141.742 | 180.952 / 203.601 / 226.425 | 0.9783 | 0.9993 | 84 | 12 (12) | 4 |
+| 90 | 8 | 16.553 | 5.86 | 5.135 | 91.655 / 303.379 / 414.711 | 280.019 / 343.193 / 369.832 | 1.0 | 1.0 | 85 | 12 (12) | 3 |
+
+Jain: the standard matrix (equal demand) ranges 0.9574-1.0 over channels (1.0 at 1 and 10 channels; 0.9574 at 90 channels x 2 workers, 0.9783 at x 4, 1.0 at x 8) and 0.997-1.0 over HUBs. The **recovery** run is a different workload and is reported separately, never averaged with the matrix: Jain channels **0.8333**, HUBs 0.9615 (20 jobs on 10 channels with 4 crashes + 4 abandoned leases and a 2 s lease, so the first-window sample is tiny and uneven by construction; it is not a fairness claim).
+
+Recovery run (n=4 each, lease_sending_s=2, lease_leased_s=2): crash → `outcome_unknown` p50 1.999 s / max 2.02 s; abandoned `leased` job → re-leased p50 2.115 s / max 2.565 s; 16 sent + 4 `outcome_unknown` of 20; `outcome_unknown` (4) == injected crashes (4).
+
+Invariants (read from the 13 records, all hold): `violations` empty in all 13; `duplicate_claims` 0; `bucket_violations` platform/channel/bot all 0; `resend_after_outcome_unknown` 0; `outcome_unknown` == injected unknown-class (12 per standard run, 4 recovery); mock calls == attempt rows. Rate buckets are **benchmark-scaled** (not the provisional production provider rates), so they rarely bind: 0 violations shows no over-draw, not a stress of the limiter (limiter stress = P-8/4c-4e). Throughput is printed, never asserted; there is **no production SLO** and no extrapolation (250/500 channels, network, real providers are not measured).
+
+Table sizes (`queue_and_table_sizes` of the last standard run, 90 channels x 8 workers) are **accumulated across the whole DB suite** (the same disposable database that ran the CP07 concurrency tests), not the footprint of 100 jobs: e.g. `pq_audit_log` 10122 rows / 2891776 B, `pq_rate_buckets` 2288 rows, `pq_deliveries` 100 rows / 4325376 B (index 4055040 B, mostly empty-page overhead). All 15 tables are in the JSON.
+
 ## Not measured / limitations (no silent waiver)
-- **PG17 CI numbers**: the exact-head CI job (PG17.12, mandatory `CP06_REQUIRE_PG=1`) prints the same `BENCH_RESULT` lines; they are recorded separately once that run exists. Until then PG17 benchmark figures are *not measured*.
+- **PG17 CI numbers**: recorded above from CI run 49610165229 / job 152776970840 (head f581ee4). A later head's CI would print new numbers; they are not recorded here.
 - 250/500 channels (design: for CP10), network, real providers, real LLM, multi-node PG, long soak: not run. No production-like data volume.
 - Fairness is measured with equal demand; asymmetric 1000-vs-10 HUB fairness (P-7) is asserted in `cp07_queue.sh` 4f/4j/4k/4l, not here.
 - One run per cell; no warm-up discarding; the runner is shared cloud hardware.
