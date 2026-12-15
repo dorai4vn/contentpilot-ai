@@ -8,6 +8,7 @@
 #  1c. per-channel cap: 199 pending + two distinct valid stories race => 1 created, 1 CP712, pending = 200
 #  4. a live finish and a late (stale-fence) finish race for one delivery => exactly one settlement, no double external id (C-5, N-12)
 #  4b. cancel vs begin_send raced 6x (alternating queue order): exactly one wins, never both (N-16)
+#  4s. supersede vs begin_send raced 6x both orders: exactly one wins; sending is never touched (C-3, N-3)
 #  5. claim/expire/enqueue/heartbeat hammered from 5 sessions => no deadlock (lock order N-H1), no error
 #  5d. C-7: worker backend killed at each stage (leased, inside begin_send, after begin_send, inside finish, late report) => consistent state, outcome_unknown, 0 re-send
 #  5b. retention cleanup vs enqueue of one logical key: never a new row for a sent key (C-10, N-TB)
@@ -249,6 +250,58 @@ for r in 1 2 3 4 5 6; do
   echo "ok - round $r: exactly one winner ($S, attempts=$N)"
   wipe
 done
+wipe
+
+echo "-- 4s. supersede vs begin_send raced (C-3, N-3), both queue orders: exactly one wins; never an old-revision send after a won supersede; a sending job is never touched"
+# a real new revision $1 of VAR1 (clone of revision 1, qc_pass outcome, same image binding) made active; revision 1 is made active/latest again afterwards (restore)
+rev_to() { q <<SQL
+do \$\$ declare r public.cv_variant_revisions; t text := 'c7a race text $1';
+begin
+  select * into r from public.cv_variant_revisions where variant_id='$VAR1' and revision=1;
+  if $1 > 1 then
+    insert into public.cv_variant_revisions (workspace_id, hub_id, variant_id, revision, story_id, channel_id, selection_id, snapshot_id, kind, rendered_text, segments, content_sha256, qc_code_version)
+      values (r.workspace_id, r.hub_id, r.variant_id, $1, r.story_id, r.channel_id, r.selection_id, r.snapshot_id, 'human_edit', t, '[]'::jsonb, encode(sha256(convert_to(t,'UTF8')),'hex'), r.qc_code_version);
+    insert into public.cv_variant_asset_bindings (workspace_id, hub_id, variant_id, revision, selection_id, story_id, asset_id, spec_key)
+      select b.workspace_id, b.hub_id, b.variant_id, $1, b.selection_id, b.story_id, b.asset_id, b.spec_key from public.cv_variant_asset_bindings b where b.variant_id=r.variant_id and b.revision=1;
+  end if;
+  perform contentpilot_private.cv_add_outcome(r.workspace_id, r.hub_id, r.selection_id, r.channel_id, r.story_id, 'qc_pass', null, r.variant_id, $1);
+  update public.cv_variants set active_revision=$1, pointer_seq=pointer_seq+1 where id=r.variant_id;
+end \$\$;
+SQL
+}
+generous; owner_on true # the CP08 hook is already `allow` here (set at the top, as in 4b)
+for r in 1 2 3 4 5 6; do
+  D=$(nd $((700 + r)) 1); park "$D"
+  read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "round $r: claim returned nothing"
+  rev_to $((50 + r))
+  H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D' for update;"; H_ready
+  if [ $((r % 2)) = 0 ]; then
+    bg sp w ${APP}w_sp "select public.pq_supersede_revision('$VAR1')::text;"; blocked 1
+    bg bs w ${APP}w_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 2
+  else
+    bg bs w ${APP}w_bs "select public.pq_begin_send('$D','$T',$F)::text;"; blocked 1
+    bg sp w ${APP}w_sp "select public.pq_supersede_revision('$VAR1')::text;"; blocked 2
+  fi
+  H_send "rollback;"; H_close; wait
+  [ "$(rc sp)" = 0 ] || fail "round $r: supersede errored: $(out sp)"
+  S=$(st "$D"); N=$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'"); REV=$(q -c "select revision from public.pq_deliveries where id='$D'")
+  # the pointer already moved, so begin_send can never reach `sending`: whichever of the two gets the row lock first, the old revision is not sent
+  # (begin_send first => its own H1 re-check holds it h1_stale, supersede then finds it held on the old revision and moves it; supersede first => begin_send is stale_lease)
+  [ "$S" = held ] && [ "$N" = 0 ] && [ "$REV" = $((50 + r)) ] || fail "round $r: old revision must not be sendable: state=$S attempts=$N revision=$REV: $(out sp) $(out bs)"
+  grep -q '"result": "superseded"' $TMP/o_sp.out && { grep -q CP710 $TMP/o_bs.out || grep -q h1_stale $TMP/o_bs.out; } || fail "round $r: unexpected outcomes: $(out sp) $(out bs)"
+  [ "$(q -c "select count(*) from public.pq_deliveries where variant_id='$VAR1' and repost_epoch=$((700 + r))")" = 1 ] || fail "round $r: a second job exists"
+  echo "ok - round $r: exactly one winner ($S, attempts=$N, revision=$REV)"
+  rev_to 1; wipe
+done
+# begin_send committed first (pointer still on revision 1): the job is `sending`; a later pointer move + supersede must refuse and keep every fact (N-3)
+D=$(nd 799 1); park "$D"; read -r T F <<<"$(claim1)"; [ -n "$T" ] || fail "sending-first: claim returned nothing"
+w ${APP}w_bs1 "select public.pq_begin_send('$D','$T',$F)::text;" >/dev/null || fail "sending-first: begin_send failed"
+rev_to 60
+w ${APP}w_sp1 "select public.pq_supersede_revision('$VAR1')::text;" >$TMP/o_sp1.out || fail "sending-first: supersede errored"
+grep -q '"result": "refused"' $TMP/o_sp1.out || fail "sending-first: supersede must refuse: $(cat $TMP/o_sp1.out)"
+[ "$(st "$D")" = sending ] && [ "$(q -c "select revision from public.pq_deliveries where id='$D'")" = 1 ] && [ "$(q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$D'")" = 1 ] || fail "sending-first: the sending job must be untouched"
+echo "ok - begin_send first: sending job refused by supersede, revision/state/attempt untouched"
+rev_to 1; wipe
 wipe
 
 echo "-- 4c. rate bucket and channel cap under two racing claims (N-RL, C-6): platform bucket holds ONE token, two sessions claim two different channels"
@@ -535,8 +588,8 @@ S=$(st "$D")
 echo "ok - C-7 stage 5 (late report after kill): reconciled_sent, still 1 attempt"
 [ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()")" = 0 ] || fail "C-7 left sessions behind"
 wipe
-echo "-- 5e. C-8: 200 rounds, 6 sessions, every EXISTING lock-taking RPC at once (set_pq_hub_enabled, claim, begin_send, finish, cancel, expire, enqueue, heartbeat); 0 deadlock + invariants"
-# NOT claimed: design C-8 also names pq_supersede_revision, which does not exist (N-3/C-3 OPEN). This step covers the other RPCs only.
+echo "-- 5e. C-8: 200 rounds, 7 sessions, every lock-taking RPC at once (pq_supersede_revision, set_pq_hub_enabled, claim, begin_send, finish, cancel, expire, enqueue, heartbeat); 0 deadlock + invariants"
+# supersede is included: one session flips VAR1's active pointer between revision 1 and 51 (superuser stands in for CP06 activate) while the misc session calls pq_supersede_revision.
 generous; set_hook allow; owner_on true
 q <<SQL
 set session_replication_role = replica; -- 240 distinct-epoch queued rows over 2 channels (bulk fixture; the claim/cancel/finish paths under test run for real)
@@ -552,20 +605,24 @@ worker_round() { echo "do \$\$ declare r jsonb; begin for r in select * from jso
 gen_worker() { for i in $(seq 200); do worker_round; echo "do \$\$ begin perform public.pq_expire_leases('$WS'); $RCATCH \$\$;"; done; }
 gen_cancel() { for i in $(seq 200); do echo "do \$\$ declare x uuid; begin select id into x from public.pq_deliveries where workspace_id='$WS' and state in ('queued','leased') and random() < 0.2 order by random() limit 1; if x is not null then perform public.pq_cancel(x,'c8'); end if; $RCATCH \$\$;"; done; }
 gen_toggle() { for i in $(seq 200); do echo "do \$\$ begin perform public.set_pq_hub_enabled('$WS','$HUB', ($i % 2 = 0)); $RCATCH \$\$;"; done; echo "select public.set_pq_hub_enabled('$WS','$HUB',true) \\g /dev/null"; }
-gen_misc() { for i in $(seq 200); do echo "do \$\$ begin perform public.pq_enqueue_delivery('$WS','$HUB','$VAR1',1); perform public.pq_heartbeat(gen_random_uuid(), gen_random_uuid(), 1); $RCATCH \$\$;"; done; }
+gen_misc() { for i in $(seq 200); do echo "do \$\$ begin perform public.pq_supersede_revision('$VAR1'); $RCATCH \$\$;"; echo "do \$\$ begin perform public.pq_enqueue_delivery('$WS','$HUB','$VAR1',1); perform public.pq_heartbeat(gen_random_uuid(), gen_random_uuid(), 1); $RCATCH \$\$;"; done; }
 for i in 1 2 3; do bg c8w$i w ${APP}w_c8w$i "$(gen_worker)"; done
 bg c8c wo ${APP}w_c8c "$(gen_cancel)"
 bg c8t wo ${APP}w_c8t "$(gen_toggle)"
 bg c8m w ${APP}w_c8m "$(gen_misc)"
+{ for i in $(seq 200); do echo "update public.cv_variants set active_revision = $([ $((i % 2)) = 1 ] && echo 51 || echo 1), pointer_seq = pointer_seq + 1 where id = '$VAR1'; select pg_sleep(0.01);"; done; } >"$TMP/ptr.sql"
+bg c8p q -f "$TMP/ptr.sql"
 wait
-for n in c8w1 c8w2 c8w3 c8c c8t c8m; do [ "$(rc $n)" = 0 ] || fail "C-8 session $n failed (deadlock?): $(out $n | head -5)"; done
+for n in c8w1 c8w2 c8w3 c8c c8t c8m c8p; do [ "$(rc $n)" = 0 ] || fail "C-8 session $n failed (deadlock?): $(out $n | head -5)"; done
 grep -qi deadlock $TMP/o_c8*.out && fail "C-8: deadlock reported"
 [ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and repost_epoch>=101")" = 240 ] || fail "C-8: 240 fixture rows must still exist"
 [ "$(q -c "select count(*) from public.pq_delivery_attempts a join public.pq_deliveries d on d.id=a.delivery_id where d.workspace_id='$WS' and a.external_post_id is not null")" = "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state in ('sent','reconciled_sent')")" ] || fail "C-8: external ids must equal settled sends"
 [ "$(q -c "select count(*) from public.pq_deliveries d where workspace_id='$WS' and state='cancelled' and exists (select 1 from public.pq_delivery_attempts a where a.delivery_id=d.id and a.external_post_id is not null)")" = 0 ] || fail "C-8: a cancelled delivery carries an external id"
 [ "$(q -c "select count(*) from (select delivery_id from public.pq_delivery_attempts where external_post_id is not null group by 1 having count(*)>1) x")" = 0 ] || fail "C-8: a delivery was sent twice"
 [ "$(q -c "select count(*) from (select channel_id from public.pq_deliveries where workspace_id='$WS' and state in ('leased','sending') group by 1 having count(*)>1) x")" = 0 ] || fail "C-8: channel in-flight ceiling exceeded"
-echo "ok - C-8 (partial): 200 rounds x 6 sessions, $(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state in ('sent','reconciled_sent')") sent / $(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state='cancelled'") cancelled, 0 deadlock, 0 double send"
+[ "$(q -c "select active_revision from public.cv_variants where id='$VAR1'")" = 1 ] || fail "C-8: the pointer flipper must end on revision 1"
+[ "$(q -c "select count(*) from public.pq_deliveries d where workspace_id='$WS' and state in ('sending','sent','outcome_unknown','reconciled_sent') and exists (select 1 from public.pq_delivery_attempts a where a.delivery_id=d.id and a.revision <> d.revision)")" = 0 ] || fail "C-8: a delivery that reached the provider changed revision (supersede touched a sender)"
+echo "ok - C-8: 200 rounds x 7 sessions incl. supersede ($(q -c "select count(*) from contentpilot_private.pq_audit_log where action='pq_supersede_revision' and workspace_id='$WS'") cumulative supersede audit rows), $(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state in ('sent','reconciled_sent')") sent / $(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state='cancelled'") cancelled, 0 deadlock, 0 double send"
 wipe
 echo "-- 7. mock-only benchmark (phase 4): 120 synthetic deliveries, 2 channels, CP08 hook = test allow, no network. Asserts correctness; the rate is informational only"
 generous; set_hook allow

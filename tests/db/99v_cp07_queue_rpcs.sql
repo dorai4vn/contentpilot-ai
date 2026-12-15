@@ -82,7 +82,7 @@ delete from public.pq_deliveries where variant_id = :'var2' and repost_epoch = 0
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries where variant_id = :'var2'), 'fixture: no delivery left for variant 2');
 
 -- A. Principals, grants, Off ------------------------------------------------------------------------------------------------------------------
-select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['pq_begin_generation', 'pq_begin_send', 'pq_cancel', 'pq_claim_deliveries', 'pq_claim_generation', 'pq_enqueue_delivery', 'pq_enqueue_generation', 'pq_expire_generation', 'pq_expire_leases', 'pq_finish_delivery', 'pq_finish_generation', 'pq_heartbeat', 'pq_reconcile_delivery', 'pq_requeue_dead', 'pq_retention_cleanup', 'pq_sweep_needs_manual', 'set_pq_hub_enabled']
+select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['pq_begin_generation', 'pq_begin_send', 'pq_cancel', 'pq_claim_deliveries', 'pq_claim_generation', 'pq_enqueue_delivery', 'pq_enqueue_generation', 'pq_expire_generation', 'pq_expire_leases', 'pq_finish_delivery', 'pq_finish_generation', 'pq_heartbeat', 'pq_reconcile_delivery', 'pq_requeue_dead', 'pq_retention_cleanup', 'pq_supersede_revision', 'pq_sweep_needs_manual', 'set_pq_hub_enabled']
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like '%pq\_%' and has_function_privilege('authenticated', p.oid, 'execute')),
   'A0 exactly the twelve phase-2 RPCs + the Owner switch are executable by authenticated');
 select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
