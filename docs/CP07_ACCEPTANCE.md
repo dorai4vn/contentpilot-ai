@@ -23,7 +23,7 @@ Test names: `99u`/`99v`/`99w` = `tests/db/99{u,v,w}_cp07_*.sql` (section letter 
 | P-4 429 retry (flag), jitter bounds, >=1000 samples, retry-after, exhaustion -> dead + DLQ | COVERED (this batch, unrun until CI) | 99v N3 (flag off => unknown), N4/N5 (retry-after), **P4a-P4g (1000 samples x attempt 1 and 4, bounds + spread)**, G9 (exhaustion -> dead + DLQ), N6/N7 |
 | P-5 expired `leased` -> `queued`, no attempt, other worker claims | COVERED | 99v E |
 | P-6 late success on `outcome_unknown` -> `reconciled_sent`, 0 extra calls | COVERED | 99v E15, F4 |
-| P-7 fairness 1000-job HUB vs 10-job HUB, small HUB served within K claims | PARTIAL | 99v R5, R6, R7 (520 older rows), conc 4f (3 sessions, p_limit=1); the literal 1000 vs 10 with a recorded K is **OPEN** |
+| P-7 fairness 1000-job HUB vs 10-job HUB, small HUB served within K claims | MET (local PG17 run; exact-head CI pending) | conc 4g: 1000 older HUB A rows vs 10 HUB C rows, p_limit=1, K=2 (first HUB C lease at claim 2, all 10 served in 20 claims); R5, R6, R7, 4f remain. Found+fixed a real starvation defect: the 500-row shortlist was global-oldest, so HUB C was never served (claim 0 of 20) until the shortlist was capped per channel (3x batch) |
 | P-8 empty bucket -> delayed, no attempt, 0 over-bucket calls | COVERED | 99v R1-R4; conc 4c, 4e |
 
 ## Negative (N)

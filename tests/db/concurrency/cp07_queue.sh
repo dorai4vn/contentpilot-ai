@@ -330,6 +330,38 @@ echo "ok - 3 sessions, p_limit=1, 2 tokens: aged HUB-C row + older channel-1 row
 generous
 wipe
 
+echo "-- 4g. P-7 fairness: HUB A holds 1000 due rows (all OLDER), HUB C holds 10 younger rows; p_limit=1 claims, each lease settled before the next; K = 2 claims"
+for k in "channel $CHX" "bot $CHX"; do bk $k 1000 1000; done
+q -c "delete from contentpilot_private.pq_fair_state where workspace_id='$WS'"
+# real FKs/triggers; rows are inserted held, then queued (what CP08's release will do). A: variant $VAR1 epochs 1..1000, 9 min old (not aged) minus g ms; C: variant ${XV[0]} epochs 1..10, 1 min old
+for spec in "$HUB $VAR1 1000 9 minutes" "$HUBC ${XV[0]} 10 1 minute"; do set -- $spec
+  q <<SQL
+insert into public.pq_deliveries (workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key)
+select '$WS','$1', v.story_id, v.channel_id, 'telegram', v.id, g, 1, r.snapshot_id, b.asset_id, b.spec_key, c.credential_version,
+  encode(sha256(convert_to('$WS|$1|'||v.story_id||'|'||v.channel_id||'|'||g,'UTF8')),'hex')
+  from public.cv_variants v join public.cv_variant_revisions r on (r.variant_id, r.revision) = (v.id, 1)
+  join public.cv_variant_asset_bindings b on (b.variant_id, b.revision) = (v.id, 1) join public.social_channels c on c.id = v.channel_id, generate_series(1,$3) g
+  where v.id = '$2';
+update public.pq_deliveries set state='queued', next_attempt_at = now() - interval '$4 $5' - repost_epoch * interval '1 millisecond' where hub_id='$1' and state='held' and workspace_id='$WS';
+SQL
+done
+[ "$(q -c "select count(*) from public.pq_deliveries where hub_id='$HUB' and state='queued'")" = 1000 ] && [ "$(q -c "select count(*) from public.pq_deliveries where hub_id='$HUBC' and state='queued'")" = 10 ] || fail "P-7 fixture must be 1000 + 10 queued rows"
+K_FIRST=0; SERVED_C=0
+for n in $(seq 20); do
+  R=$(w ${APP}w_p7 "select (j->0->>'delivery_id')||' '||(j->0->>'hub_id') from (select public.pq_claim_deliveries('$WS',1) j) s;")
+  set -- $R; [ -n "${1:-}" ] || fail "P-7 claim $n returned no lease (HUB C rows served so far: $SERVED_C)"
+  if [ "$2" = "$HUBC" ]; then SERVED_C=$((SERVED_C + 1)); [ "$K_FIRST" = 0 ] && K_FIRST=$n; fi
+  q <<SQL
+$(as $OWNER)
+select public.pq_cancel('$1','p7') \g /dev/null
+SQL
+done
+[ "$K_FIRST" -ge 1 ] && [ "$K_FIRST" -le 2 ] || fail "P-7: HUB C first served at claim $K_FIRST (K=2)"
+[ "$SERVED_C" = 10 ] || fail "P-7: round-robin must serve all 10 HUB C rows in the first 20 claims, got $SERVED_C"
+echo "ok - P-7: 1000 older HUB A rows vs 10 HUB C rows, p_limit=1: HUB C first served at claim $K_FIRST (K=2), all 10 served within 20 claims"
+wipe
+generous
+
 echo "-- 5. hammer: claim / expire / enqueue / heartbeat from 5 sessions, no deadlock"
 nd 0 1 >/dev/null; D=$(nd 0 2)
 gen() { for i in $(seq 25); do
