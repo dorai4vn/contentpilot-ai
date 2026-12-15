@@ -3,9 +3,10 @@
 Read first. Keep only the current state. Self-referential SHA is deliberately not recorded: use `git log -1` on the branch.
 
 ## Current milestone
-CP07 Publishing Queue & Delivery Workers — **implementation, one branch / one draft PR** (issue #123; design PR #120 merged; hotfix #122 merged).
-Baseline `main` b14675cda81eebd8b55ace944570fdeb7307d379 (CI 49112879224 2/2 PASS per owner). CP06 and CP07 stay **OFF**; no merge/deploy/activation.
-Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pending exact-head CI + coordinator QC**; (2) enqueue/claim/lease/fence/expire/begin_send/finish + concurrency — **implemented, review fixes applied, pending exact-head CI + independent QC**; (3) rate/retry/jitter/DLQ/reconcile; (4) mock benchmark + `CP07_ACCEPTANCE.md`.
+CP08 Multi-Channel Auto Post — **DESIGN ONLY** (issue #139; `docs/architecture/CP08_DESIGN.md`; one docs-only draft PR; awaiting independent coordinator QC).
+Baseline `main` d21b0c1dd5752afd302bbe829b5081b45696a6c5: CP07 PR #124 **MERGED** (2026-12-15), post-merge push CI 49633763286 2/2 PASS. (Earlier wording in the phase sections below — "unmerged", baseline b14675c, "one draft PR" — is pre-merge history; CP07 migrations are now on `main` and must not be edited in place.)
+CP06 and CP07 stay **OFF**; provider evidence E/F and CP08 real send stay **DENY**; #118 (CP06 activation) deferred. No implementation, merge, deploy or activation without separate Owner GO.
+Plugins: no egm/context-mode claim beyond tool use for reading large files (filtered output only); ponytail applied (docs only, smallest change).
 
 ## Phase 1 delivered (migration `20261213090000_cp07_queue_schema.sql`, down `supabase/rollback/..._down.sql`)
 - Tables: private `pq_hub_settings` (absent = Off), `pq_audit_log` (append-only), `pq_config` (+ `pq_config_cap` hard caps), `pq_delivery_workers`/`pq_generation_workers` (D-3, disjoint from each other and from `sports_news_workers`), `pq_rate_buckets`, `pq_fair_state`, `pq_dedup_tombstones` (immutable), `pq_leases`, `pq_attempt_fences`; public (RLS select for HUB viewers, no API write) `pq_generation_jobs`, `pq_deliveries` (column-level select, no `idempotency_key`), `pq_delivery_attempts`, `pq_dead_letters`.
@@ -68,8 +69,8 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 - Remaining: exact-head CI of the closeout head, final acceptance (coordinator QC + Owner GO), activation gates DEFERRED. CP06/07 OFF, E/F and CP08 DENY unchanged.
 
 ## Next action and permissions
-- Coordinator: exact-head QC + CI on the draft PR, then continue phase 2 on the **same branch/PR** (lock order N-H1 for every write RPC; class N gate via `pq_assert_enabled`; tests C-1..C-10, N-5, N-16).
-- Forbidden without separate owner GO: merge/auto-merge, push to main, Production migration/deploy/activation, workflow/security/Vercel/Supabase changes, live RSS/social posts, real credentials/principals, service-role, CP08 scope.
+- Coordinator: independent QC of `docs/architecture/CP08_DESIGN.md` (open decisions OD-1..OD-4, DR-5, O-1 in §2/§17), then explicit Owner GO for CP08 implementation phase 1. No implementation before that.
+- Forbidden without separate owner GO: merge/auto-merge, push to main, Production migration/deploy/activation, workflow/security/Vercel/Supabase changes, live RSS/social posts, real credentials/principals, service-role, enabling CP06/07/08 or E/F.
 
 ## CP07 phase 3d (head after a596310; migration `20261213110000_cp07_queue_lifecycle.sql`, down `..._lifecycle_down.sql`, run before the rpcs down)
 - Done (new migration, 3 new public RPCs, no table/column): `pq_sweep_needs_manual` (S, delivery worker; outcome_unknown >24h by `updated_at` -> needs_manual; never queues/sends/closes attempts), `pq_requeue_dead` (Owner + HUB manager; exhausted -> refused+audit; `E AND (S OR F)` -> queued + DLQ resolved, else needs_manual; Off -> CP701 only on the queued path), `pq_retention_cleanup` (S; terminal >90d; tombstone written under `cv_variants FOR UPDATE` in the same tx; skips rows with an open attempt or a DLQ row <180d; audited per deletion). Lock order: workspace advisory -> hub settings -> cv_variants -> delivery.
