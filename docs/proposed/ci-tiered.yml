@@ -1,0 +1,162 @@
+# PROPOSAL (issue #141, PR #142) — NOT active. The GitHub App cannot modify .github/workflows. After QC the Owner replaces
+# .github/workflows/ci.yml with this file (see docs/ops/CI_TIERS.md for order + rollback). No new always-on duplicate workflow.
+#
+# Contract:
+#  * Required names are unchanged and NEVER skipped: "Lint, typecheck, test, build", "Migrations + RLS tests".
+#    "Migrations + RLS tests" is green ONLY after the FULL suite ran on a non-draft PR head / push to main. On a draft it fails
+#    fast (explicit "full pending"): non-success, never skipped, never satisfied by the fast result.
+#  * New required check "Full gate" re-verifies live (API) that the exact head is non-draft, open, base not drifted, and that the
+#    FULL database job really ran. It runs always, so it can never be "skipped = success".
+#  * Drafts additionally get advisory "Fast - ..." jobs (skipping those is fine: they are not required).
+#  * No pull_request_target, no labels, no secrets; PR code never decides its own tier (classifier comes from the BASE revision).
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  classify:
+    name: Classify (trusted base)
+    runs-on: ubuntu-latest
+    outputs:
+      tier: ${{ steps.c.outputs.tier }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.base.sha }}", path: trusted, persist-credentials: false }
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.head.sha }}", path: pr, fetch-depth: 0, persist-credentials: false }
+      - id: c
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          tier=full   # fail closed: push, missing script, crash, anything but exactly "docs"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if out=$(cd pr && node ../trusted/scripts/ci-classify.mjs "$BASE" "$HEAD" 2>/dev/null) && [ "$out" = docs ]; then tier=docs; fi
+            [ "$(git -C pr rev-parse HEAD)" = "$HEAD" ] || tier=full
+          fi
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
+          echo "tier=$tier base=$BASE head=$HEAD (tier only selects ADVISORY draft jobs; required jobs ignore it)" >> "$GITHUB_STEP_SUMMARY"
+
+  app:
+    name: Lint, typecheck, test, build   # unchanged semantic; always runs; also runs scripts/*.test.mjs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: node --test "scripts/*.test.mjs"   # classifier adversarial tests + test-db mode parity (package.json untouched: CP07 N-11)
+      - run: npm run build
+
+  docs-check:
+    name: Fast - docs check (advisory, draft docs-only)
+    needs: classify
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft && needs.classify.outputs.tier == 'docs'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.head.sha }}", fetch-depth: 0, persist-credentials: false }
+      # Real but narrow: whitespace errors / conflict markers only. No link, spelling or markdown lint.
+      - run: git diff --check "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+
+  database-fast:
+    name: Fast - Migrations + RLS (PG17, TEST_DB_MODE=fast) (advisory)
+    needs: classify
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft && needs.classify.outputs.tier != 'docs'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.head.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - env:
+          CP06_REQUIRE_PG: "1"
+          TEST_DB_MODE: fast
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: bash scripts/test-db.sh
+
+  database:
+    name: Migrations + RLS tests   # REQUIRED name, FULL semantic, never skipped
+    runs-on: ubuntu-latest
+    outputs:
+      full_ran: ${{ steps.full.outputs.full_ran }}
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Draft PR => full pending (non-success on purpose)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::error::Full DB suite pending - mark the PR ready for review (or push to main) to run it. Fast results never satisfy this check."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Apply migrations and run FULL RLS/security/concurrency/benchmark/rollback suite
+        env:
+          CP06_REQUIRE_PG: "1"
+          TEST_DB_MODE: full   # explicit; scripts/test-db.sh also defaults to full and rejects any other value but "fast"
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: bash scripts/test-db.sh
+      - id: full
+        run: echo "full_ran=true" >> "$GITHUB_OUTPUT"   # only reached if the full run above succeeded
+
+  full-gate:
+    name: Full gate   # REQUIRED (Owner adds it, source = GitHub Actions); always runs, never skipped
+    needs: [classify, app, database]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          EV_HEAD: ${{ github.event.pull_request.head.sha }}
+          EV_BASE: ${{ github.event.pull_request.base.sha }}
+          APP: ${{ needs.app.result }}
+          DB: ${{ needs.database.result }}
+          FULL_RAN: ${{ needs.database.outputs.full_ran }}
+        run: |
+          fail() { echo "::error::Full gate: $1"; exit 1; }
+          [ "$APP" = success ] || fail "app job result=$APP (skipped/cancelled/failure is not success)"
+          [ "$DB" = success ] || fail "database job result=$DB"
+          [ "$FULL_RAN" = true ] || fail "full DB suite did not run (fast result is never accepted)"
+          if [ "$EVENT" = pull_request ]; then
+            j=$(gh api "repos/$REPO/pulls/$PR") || fail "cannot read PR (fail closed)"
+            [ "$(jq -r .state <<<"$j")" = open ] || fail "PR not open"
+            [ "$(jq -r .draft <<<"$j")" = false ] || fail "PR is draft"
+            [ "$(jq -r .head.sha <<<"$j")" = "$EV_HEAD" ] || fail "stale: PR head moved after this run"
+            [ "$(jq -r .base.sha <<<"$j")" = "$EV_BASE" ] || fail "base drift: base branch moved, re-run on fresh base"
+            tip=$(gh api "repos/$REPO/branches/$(jq -r .base.ref <<<"$j")" --jq .commit.sha) || fail "cannot read base tip"
+            [ "$tip" = "$EV_BASE" ] || fail "base drift: base tip is $tip"
+          fi
+          echo "FULL evidence OK: event=$EVENT sha=$GITHUB_SHA head=${EV_HEAD:-n/a}" >> "$GITHUB_STEP_SUMMARY"
