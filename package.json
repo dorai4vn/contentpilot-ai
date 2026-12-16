@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run && node --test \"scripts/*.test.mjs\"",
+    "test": "vitest run",
     "test:watch": "vitest",
     "test:db": "bash scripts/test-db.sh",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",

@@ -24,7 +24,7 @@ Status: **proposal only, nothing is active.** `.github/workflows/ci.yml` is unch
 | Fast DB | `TEST_DB_MODE=fast bash scripts/test-db.sh`: real PG17, all migrations, **all** numbered RLS/security/core SQL suites, **all** concurrency suites. Skips only `tests/db/benchmark` and `tests/db/rollback`. |
 | Default DB mode | `full` (also when unset). Any other value exits 2 before touching a database. |
 | Parity | `scripts/test-db-modes.test.mjs` fails if a new `tests/db` entry is undeclared, if numbered SQL/migrations/concurrency are ever gated by mode, or if the skip set differs from the `full-only` inventory. |
-| Tests | `npm test` now also runs `scripts/*.test.mjs` (classifier adversarial tests + mode parity), so the full gate covers them. |
+| Tests | `scripts/*.test.mjs` (classifier adversarial tests + mode parity) run directly via `node --test "scripts/*.test.mjs"`; `package.json` is deliberately untouched (CP07 N-11 boundary). Wiring them into CI needs an Owner workflow edit (see below). |
 
 Because the fast lane is advisory, it gives earlier feedback; it does **not** shorten the required full checks.
 
