@@ -13,7 +13,7 @@ MIGRATIONS="$ROOT/supabase/migrations"
 ROLLBACK="$ROOT/supabase/rollback"
 TESTS="$ROOT/tests/db"
 FIRST_CP07="20261213090000"
-CP07_MIGRATIONS=(20261213090000_cp07_queue_schema 20261213100000_cp07_queue_rpcs 20261213110000_cp07_queue_lifecycle 20261213120000_cp07_queue_supersede 20261213130000_cp07_channel_fair_state)
+CP07_MIGRATIONS=(20261213090000_cp07_queue_schema 20261213100000_cp07_queue_rpcs 20261213110000_cp07_queue_lifecycle 20261213120000_cp07_queue_supersede 20261213130000_cp07_channel_fair_state 20261216090000_cp08_phase0_dr5_begin_send)
 SCRATCH="cp07_rollback_scratch"
 SCRATCH_URL="$(printf '%s' "$TEST_DATABASE_URL" | sed -E "s#^(postgres(ql)?://[^/?]*/)[^?]*#\1$SCRATCH#")"
 if [[ "$SCRATCH_URL" == "$TEST_DATABASE_URL" ]]; then echo "Cannot derive a scratch database URL; refusing to run" >&2; exit 1; fi

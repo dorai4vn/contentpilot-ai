@@ -76,23 +76,24 @@ jobs:
     needs: classify
     if: github.event_name == 'pull_request' && github.event.pull_request.draft && needs.classify.outputs.tier != 'docs'
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env: { POSTGRES_PASSWORD: postgres }
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ github.event.pull_request.head.sha }}", persist-credentials: false }
+      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.' && /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - env:
           CP06_REQUIRE_PG: "1"
           TEST_DB_MODE: fast
-          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: bash scripts/test-db.sh
 
   database:
@@ -100,13 +101,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       full_ran: ${{ steps.full.outputs.full_ran }}
-    services:
-      postgres:
-        image: postgres:17
-        env: { POSTGRES_PASSWORD: postgres }
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - name: Draft PR => full pending (non-success on purpose)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
@@ -114,6 +108,15 @@ jobs:
           echo "::error::Full DB suite pending - mark the PR ready for review (or push to main) to run it. Fast results never satisfy this check."
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.' && /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 24, cache: npm }
       - run: npm ci
@@ -121,7 +124,6 @@ jobs:
         env:
           CP06_REQUIRE_PG: "1"
           TEST_DB_MODE: full   # explicit; scripts/test-db.sh also defaults to full and rejects any other value but "fast"
-          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: bash scripts/test-db.sh
       - id: full
         run: echo "full_ran=true" >> "$GITHUB_OUTPUT"   # only reached if the full run above succeeded
