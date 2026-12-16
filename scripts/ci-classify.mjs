@@ -1,44 +1,58 @@
 #!/usr/bin/env node
-// CI tier classifier (issue #141). FAIL-CLOSED: anything not positively proven safe => "full".
-// Tiers: docs (markdown-only), app (src/ only; DB suites cannot be affected), full (everything else).
-// Input: `git diff --name-status --no-renames BASE HEAD` output (renames appear as delete+add, so BOTH paths are checked).
-// Usage: node scripts/ci-classify.mjs <base-sha> <head-sha>   -> prints tier on stdout.
+// CI tier classifier (issue #141). ADVISORY ONLY and FAIL-CLOSED: anything not positively proven docs-only => "full".
+// Tiers: "docs" (only plain markdown under docs/ or repo root, regular files, add/modify/delete) | "full" (everything else).
+// It never gates anything: the required checks in ci.yml always run the full suite.
+// TRUST: run this file from the BASE revision (never from the PR head), see docs/ops/CI_TIERS.md.
+// Usage: node ci-classify.mjs <base-sha> <head-sha>   -> prints exactly "docs" or "full" on stdout.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const SHA = /^[0-9a-f]{40}$/;
-// Only positively-allowlisted shapes; every other path (workflows, scripts, package*, supabase, tests/db, .claude, config...) is full.
-const DOCS = [/^docs\/.+\.md$/, /^[^/]+\.md$/];
-const APP = [/^src\/.+\.(ts|tsx|css)$/];
+const OK_MODE = new Set(["100644", "000000"]); // regular non-executable file, or absent side of add/delete
+const OK_STATUS = new Set(["A", "M", "D"]); // R/C/T/U/X/B/unknown => full
+// Segment = no "." / ".." / empty; chars restricted so no control chars, backslash, spaces or unicode tricks.
+const DOCS = /^(?:docs\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*)?[A-Za-z0-9_-][A-Za-z0-9._-]*\.md$/;
 
-export function classify(paths) {
-  if (!Array.isArray(paths) || paths.length === 0) return "full";
-  let tier = "docs";
-  for (const p of paths) {
-    if (typeof p !== "string" || p.includes("..") || p.startsWith("/") || p.includes("\0")) return "full";
-    if (DOCS.some((r) => r.test(p))) continue;
-    if (APP.some((r) => r.test(p))) tier = "app";
-    else return "full";
+/** entries: [{status, oldMode, newMode, path}] */
+export function classify(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return "full";
+  for (const e of entries) {
+    if (!e || !OK_STATUS.has(e.status) || !OK_MODE.has(e.oldMode) || !OK_MODE.has(e.newMode)) return "full";
+    if (typeof e.path !== "string" || !DOCS.test(e.path)) return "full";
   }
-  return tier;
+  return "docs";
 }
 
-export function changedPaths(nameStatus) {
-  return nameStatus.split("\n").filter(Boolean).map((l) => l.split("\t").slice(1)).flat();
+/** Parse `git diff --raw -z` output (NUL-safe). Any malformed record => null (caller treats as full). */
+export function parseRawZ(out) {
+  if (typeof out !== "string" || out === "") return [];
+  const parts = out.split("\0");
+  if (parts.pop() !== "") return null; // must end with NUL
+  const entries = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const m = /^:(\d{6}) (\d{6}) [0-9a-f]{40} [0-9a-f]{40} ([A-Z])\d*$/.exec(parts[i]);
+    const path = parts[i + 1];
+    if (!m || path === undefined || path === "") return null;
+    entries.push({ oldMode: m[1], newMode: m[2], status: m[3], path });
+  }
+  return entries;
 }
 
-function main() {
-  const [base, head] = process.argv.slice(2);
-  if (!SHA.test(base ?? "") || !SHA.test(head ?? "")) return "full";
+const git = (...a) => execFileSync("git", a, { encoding: "utf8", maxBuffer: 64 << 20 });
+
+export function main(argv, run = git) {
+  const [base, head, ...extra] = argv;
+  if (extra.length || !SHA.test(base ?? "") || !SHA.test(head ?? "")) return "full";
   try {
-    // Base drift: diff against the merge-base so a stale base cannot hide or invent changes; failure => full.
-    const mb = execFileSync("git", ["merge-base", base, head], { encoding: "utf8" }).trim();
-    if (!SHA.test(mb)) return "full";
-    const out = execFileSync("git", ["diff", "--name-status", "--no-renames", mb, head], { encoding: "utf8" });
-    return classify(changedPaths(out));
+    for (const s of [base, head]) if (run("cat-file", "-t", s).trim() !== "commit") return "full";
+    // Base drift: the recorded base must BE the merge-base, otherwise the diff would not be what the PR changes.
+    if (run("merge-base", base, head).trim() !== base) return "full";
+    const out = run("diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", base, head);
+    const entries = parseRawZ(out);
+    return entries === null ? "full" : classify(entries);
   } catch {
     return "full";
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) console.log(main());
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) console.log(main(process.argv.slice(2)));

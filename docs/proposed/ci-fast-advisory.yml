@@ -1,0 +1,64 @@
+# PROPOSAL (issue #141, PR #142) — NOT active. The GitHub App cannot modify .github/workflows; the Owner applies this
+# manually AFTER QC, as a NEW file .github/workflows/ci-fast.yml. .github/workflows/ci.yml is NOT changed: the required
+# checks "Lint, typecheck, test, build" and "Migrations + RLS tests" keep running the FULL suite on every PR/push.
+# This workflow is ADVISORY: distinct check names (never add them to branch protection), no job is ever skipped.
+name: CI fast (advisory)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: ci-fast-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  classify:
+    name: Fast - classify (advisory)
+    runs-on: ubuntu-latest
+    outputs:
+      tier: ${{ steps.c.outputs.tier }}
+    steps:
+      # Trusted classifier = BASE revision (never the PR head); the head is only data being diffed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.base.sha }}", path: trusted, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.head.sha }}", path: pr, fetch-depth: 0, persist-credentials: false }
+      - id: c
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          tier=full
+          # Script missing on base / crashes / prints anything but docs|full => full.
+          if out=$(cd pr && node ../trusted/scripts/ci-classify.mjs "$BASE" "$HEAD" 2>/dev/null) && [ "$out" = docs ]; then tier=docs; fi
+          [ "$(git -C pr rev-parse HEAD)" = "$HEAD" ] || tier=full
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
+          echo "advisory tier=$tier base=$BASE head=$HEAD" >> "$GITHUB_STEP_SUMMARY"
+  docs-check:
+    name: Fast - docs whitespace/conflict-marker check (advisory)
+    needs: classify
+    if: needs.classify.outputs.tier == 'docs'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.head.sha }}", fetch-depth: 0, persist-credentials: false }
+      # Real check, but only `git diff --check` (trailing whitespace, conflict markers). No link/spell/lint validation.
+      - run: git diff --check "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+  database-fast:
+    name: Fast - Migrations + RLS (PG17, TEST_DB_MODE=fast) (advisory)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ github.event.pull_request.head.sha }}", persist-credentials: false }
+      - env:
+          CP06_REQUIRE_PG: "1"
+          TEST_DB_MODE: fast
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: bash scripts/test-db.sh
