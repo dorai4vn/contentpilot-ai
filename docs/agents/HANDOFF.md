@@ -69,7 +69,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 - Remaining: exact-head CI of the closeout head, final acceptance (coordinator QC + Owner GO), activation gates DEFERRED. CP06/07 OFF, E/F and CP08 DENY unchanged.
 
 ## Next action and permissions
-- Coordinator: independent QC of `docs/architecture/CP08_DESIGN.md` rev. 3 (OD-1..OD-4, DR-5, O-1 đã chốt hướng thiết kế; §2/§17), rồi explicit Owner GO cho CP08 implementation (bước 0 = amendment CP07 DR-5/O-1 cần QC riêng). No implementation before that.
+- Coordinator: independent re-QC of `docs/architecture/CP08_DESIGN.md` rev. 4 (docs-only; fixes the 6 QC findings of head 21db798: authorization subtransaction atomicity, FN12 project/day aggregate cap + route-switch safety, G1 fence wording, abort quota compensation + late-success-after-abort, phase order [phase 0 = DR-5 only; O-1 abort/precall = phase 5 after schema/ledger/stop/mode], §16 incl. Channel Automation + mock orchestrator integration; no new Owner policy). Then explicit Owner GO for CP08 implementation. No implementation before that.
 - Forbidden without separate owner GO: merge/auto-merge, push to main, Production migration/deploy/activation, workflow/security/Vercel/Supabase changes, live RSS/social posts, real credentials/principals, service-role, enabling CP06/07/08 or E/F.
 
 ## CP07 phase 3d (head after a596310; migration `20261213110000_cp07_queue_lifecycle.sql`, down `..._lifecycle_down.sql`, run before the rpcs down)
