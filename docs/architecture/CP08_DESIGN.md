@@ -1,10 +1,10 @@
 # CP08 — Multi-Channel Auto Post (DESIGN ONLY)
 
-Trạng thái: **bản thiết kế để coordinator QC độc lập.** Không implement, không migration, không thay đổi runtime/config/workflow.
+Trạng thái: **bản thiết kế để coordinator QC độc lập (rev. 3: đã tích hợp 6 quyết định kỹ thuật Owner chốt sau comment trên PR #140; vẫn chỉ thiết kế).** Không implement, không migration, không thay đổi runtime/config/workflow.
 Baseline: `main` `d21b0c1dd5752afd302bbe829b5081b45696a6c5` (PR #124 merged 2026-12-15T19:58:31Z; CI push 49633763286, 2/2 PASS, đã xác minh bằng `gh`).
 Issue: #139. Roadmap: `docs/product/PRODUCT_ROADMAP.md` mục CP08. Yêu cầu: CR04, CR09, CR10 trong `docs/product/PRODUCT_REQUIREMENTS.md`.
 
-Nhãn: **[V]** đã xác minh trong source/migration/doc tại baseline; **[A]** đề xuất (chưa tồn tại); **[U]** chưa xác minh, coi như *không có* cho tới khi có bằng chứng; **[D]** quyết định Owner còn mở.
+Nhãn: **[V]** đã xác minh trong source/migration/doc tại baseline; **[A]** đề xuất (chưa tồn tại); **[U]** chưa xác minh, coi như *không có* cho tới khi có bằng chứng; **[D]** quyết định Owner (rev. 3: OD-1..OD-4, DR-5, O-1 đã chốt hướng thiết kế, xem §2; nhãn [D] hiện không còn mục mở).
 
 ## 0. Phạm vi và cam kết an toàn
 
@@ -36,12 +36,20 @@ Nhãn: **[V]** đã xác minh trong source/migration/doc tại baseline; **[A]**
 ### 1.1 Đối chiếu HANDOFF cũ (sửa trong cùng PR, chỉ docs)
 `docs/agents/HANDOFF.md` mục "Current milestone" và "Next action" còn mô tả trạng thái *trước merge* ("implementation, one branch / one draft PR", baseline `b14675c`, "continue phase 2 on the same branch/PR", các migration "unmerged"). Bằng chứng hiện tại: PR #124 **MERGED** vào `main` `d21b0c1`, CI push 49633763286 2/2 PASS. Hai mục đó được viết lại; phần lịch sử phase/batch giữ nguyên (không xoá bằng chứng). Nhãn "unmerged so edited in place" trong tiêu đề phase cũ là *lịch sử* — hiện các migration CP07 đã ở `main` và **không được sửa tại chỗ nữa** (xem §14, R).
 
-## 2. Xung đột yêu cầu cần Owner (không tự quyết)
+## 2. Quyết định Owner đã chốt (rev. 3) — chốt hướng thiết kế, KHÔNG phải GO implement
 
-- **[D] OD-1 — Auto có thời hạn?** `PRODUCT_REQUIREMENTS.md` §3 nguyên tắc 2 và FN08 nói Auto bền vững không hết hạn, cửa sổ `ends_at` (≤ 8h) chỉ là *legacy*; chỉ dẫn vận hành của dự án yêu cầu giữ Auto Publish **có giới hạn thời gian**. Thiết kế chọn mặc định **chặt hơn** thoả cả hai cách đọc: CP08 chỉ đánh giá mode hiệu lực qua hàm hiện có và, với kênh multi-channel, **yêu cầu cửa sổ Auto còn hạn** (`ends_at > now()`, ≤ 8h; persistent không đủ). Cho phép persistent là quyết định Owner riêng.
-- **[D] OD-2** Người duyệt có được là tác giả (chỉnh tay) của revision không? Mặc định đề xuất: **không** (tách người sửa/người duyệt) — Owner xác nhận.
-- **[D] OD-3** Ai được *xoá* Stop? Mặc định: manager HUB được **đặt** stop; chỉ Owner được **gỡ** stop HUB/nhóm; gỡ stop kênh: manager. Owner xác nhận.
-- **[D] OD-4** Quota delivery CP08 cộng thêm hay thay `daily_quota` FN12 trên đường dynamic. Mặc định: **cả hai đều phải thoả** (hiệu lực = min), không đếm đôi.
+Owner đã chốt sáu quyết định kỹ thuật (bảng khuyến nghị, ChatGPT "chốt"). Chỉ chốt **hướng thiết kế**; implement, merge, activation, gửi thật vẫn cần Owner GO riêng. Không quyết định nào cấp role/permission mới hay nới trần.
+
+| ID | Quyết định đã chốt | Áp dụng |
+|---|---|---|
+| **OD-1** | Auto **bền vững (persistent) được phép**, với **opt-in tường minh** bởi người có quyền hiện có (ghi ai/khi nào), và luôn chịu lịch/tần suất/quota đã cấu hình, mode cấp trên và mọi Emergency Stop. **Cửa sổ có thời hạn FN12 (≤ 8 giờ, ràng buộc `persistent or ends_at <= starts_at + 8h` trong `20261128090000_sports_automation_modes.sql`) giữ nguyên, không đổi lặng lẽ.** Hai loại phải phân biệt ở audit, DB và UI. | §4, §6.2(3), §19.4 |
+| **OD-2** | manager/Owner **được tự duyệt** revision/đích do chính mình chỉnh tay, trong quyền hiện có; **audit bắt buộc**; cổng **QC độc lập (H1 `qc_pass`) không đổi**; sửa tay ⇒ revision mới ⇒ approval cũ mất hiệu lực. | §5.2, §7 |
+| **OD-3** | **Owner** gỡ stop HUB/nhóm; **manager được uỷ quyền** chỉ gỡ stop **kênh trong phạm vi của mình**; **không bao giờ** override stop cấp trên. | §5.3, §9, §10 |
+| **OD-4** | Hiệu lực quota = **min(trần CP08, `daily_quota` FN12)**; đặt chỗ + quyết toán nguyên tử; định nghĩa tường minh source/variant/delivery; không đếm đôi. | §8 |
+| **DR-5** | Duyệt **thiết kế** sửa hẹp `pq_begin_send` (migration mới) lưu lý do từ chối đã làm sạch + audit, **không rollback** denial phục hồi được; không attempt/không gọi provider/không lộ thông tin nhạy cảm; lỗi uỷ quyền cứng giữ nguyên. | §6.4 G1 |
+| **O-1** | Duyệt **thiết kế** kiểm lại stop ngay trước khi gọi provider + `pq_abort_before_call`: chỉ chứng minh abort *trước* lời gọi bởi worker có fence hợp lệ; không chắc chắn giả; không blind retry; crash/mơ hồ ⇒ bảo thủ; thừa nhận race tới socket; mock-only. | §9, §6.4 G4 |
+
+Còn **chưa** quyết/chưa đạt (xem §17): mọi cổng kích hoạt (#118, E/F, rate chính thức, hosting worker, provisioning principal, benchmark hạ tầng thật), tên route UX, DDL nơi lưu cấu hình theo kênh.
 
 ## 3. Kiến trúc, ranh giới tin cậy
 
@@ -63,13 +71,13 @@ Ranh giới: (T1) trình duyệt → RPC: không tin client, quyền do DB kiể
 
 ## 4. Ngữ nghĩa mode và snapshot
 
-Mode hiệu lực = `automation_mode(ws, project)` **đọc tại thời điểm `begin_send`**, không lưu ở lúc enqueue [A].
+Mode hiệu lực = `automation_mode(ws, project)` **đọc tại thời điểm `begin_send`**, không lưu ở lúc enqueue [A]. Mode hiệu lực luôn ≤ min(cấu hình kênh, mode project/HUB) và bị stop chặn; **persistent ≠ timed** (OD-1): audit ghi loại Auto đã dùng (`auto_timed|auto_persistent`); persistent không bao giờ miễn lịch, quota hay stop.
 
 | Mode | Điều kiện gửi (mọi điều kiện đều phải đúng, cùng tx) |
 |---|---|
 | Off | Từ chối; delivery giữ `held` (`held_reason='mode_off'`). Thiếu cấu hình = Off. |
 | Semi | Có approval `approved` đúng `(variant_id, revision, channel_id/destination, snapshot_id)`, chưa consumed, chưa revoked. |
-| Auto | Revision `qc_pass` (H1) + cửa sổ Auto còn hạn (OD-1) + quota + không stop. Không cần approval. |
+| Auto | Revision `qc_pass` (H1) + **một trong hai** nguồn Auto (OD-1): (a) *Auto có thời hạn* — cửa sổ FN12 `persistent=false`, `ends_at > now()`, ≤ 8 giờ (legacy, giữ nguyên); (b) *Auto bền vững* — cửa sổ `persistent=true, ends_at='infinity'` (hàm `automation_mode` hiện có đã biểu diễn) do opt-in tường minh — **và** kênh được cấu hình tham gia + lịch/tần suất cho phép + quota + không stop. Không cần approval. |
 
 Chuyển Auto→Semi giữa chừng: delivery đã `queued` **không** gửi qua snapshot mode cũ — lúc `begin_send` mode là Semi, không có approval ⇒ `held('approval_required')` (CR09, test AC-N4). Chuyển →Off: deny + held; hàng đã `sending` tuân §9. Kênh/HUB mới tạo `enabled=false`, không kế thừa credential hay Auto (V6, nguyên tắc 3).
 
@@ -91,10 +99,10 @@ pending ──approve(manager)──► approved ──consume(begin_send, cùng
    │                              │ revoke / revision superseded / destination đổi
    └─reject──► rejected           └──────────────────────────────────► revoked
 ```
-`consumed`, `rejected`, `revoked` là cuối (trigger chặn cạnh khác); approval của revision cũ không bao giờ chuyển sang revision mới.
+`consumed`, `rejected`, `revoked` là cuối (trigger chặn cạnh khác); approval của revision cũ không bao giờ chuyển sang revision mới. **OD-2:** `approve` cho phép người duyệt = người vừa chỉnh tay revision đó (manager/Owner, trong quyền hiện có, không role mới); hàng approval lưu `approver_id`, `revision_author_id`, `self_approved` (suy ra phía server, không do client gửi) + audit append-only bắt buộc. Tự duyệt **không thay QC**: `approve` chỉ nhận revision đã `qc_pass` (H1), chưa QC ⇒ `qc_required`. Sửa tay tạo revision mới ⇒ approval cũ `revoked` cùng tx (stale approval không dùng được).
 
 ### 5.3 Stop [A]
-`inactive ──set_stop(manager+)──► active ──clear_stop(Owner/manager theo OD-3)──► inactive`; mỗi chuyển ghi audit append-only và tăng `version`.
+`inactive ──set_stop(manager+)──► active ──clear_stop(theo OD-3)──► inactive`; mỗi chuyển ghi audit append-only và tăng `version`. **OD-3:** stop HUB/nhóm chỉ Owner gỡ; stop kênh do manager được uỷ quyền *trong phạm vi quyền hiện có của họ trên kênh đó* gỡ. `clear_stop` chỉ đổi hàng stop **của đúng scope** được gọi; không có tham số/đường nào gỡ hoặc vượt stop tổ tiên; stop hiệu lực = OR của HUB → nhóm → kênh, nên gỡ stop kênh khi HUB/nhóm còn stop ⇒ vẫn `deny:stopped_hub|group`. Không role/permission mới.
 
 ## 6. Hợp đồng `pq_send_authorization` thật [A]
 
@@ -104,21 +112,35 @@ Giữ `(p_delivery_id uuid) returns text`; trả `'allow'` hoặc mã `deny:<cod
 ### 6.2 Thứ tự kiểm (tất cả trong tx của `pq_begin_send`, khoá đã giữ theo V3)
 1. Gate CP08 (`send_enabled` HUB) — thiếu ⇒ `deny:cp08_off`.
 2. Stop: HUB, nhóm chứa kênh (qua `channel_group_members`), kênh — khoá SHARE theo thứ tự id; bất kỳ active ⇒ `deny:stopped_<scope>`.
-3. Mode + cửa sổ (OD-1) — Off/hết hạn ⇒ deny.
+3. Mode + nguồn Auto (OD-1): Off ⇒ deny; Auto có thời hạn hết hạn ⇒ deny; Auto bền vững cần opt-in còn hiệu lực + kênh tham gia + trong lịch/tần suất. Persistent **không** miễn bước 1, 2, 9.
 4. Eligibility lại: `hubs.status`, `channel_groups.status`, kênh enabled/active/credential/target (đã có phần trong H1; CP08 bổ sung HUB/nhóm).
 5. Hồ sơ/giới hạn hệ thống: độ dài/định dạng theo snapshot profile (CP05 system rules) tính lại trên revision đang gửi.
 6. Image gate: tái khẳng định H1 `no_valid_image`/`asset_rights` (CP08 không nới).
 7. Semi: `FOR UPDATE` approval khớp đúng bộ khoá; đánh dấu `consumed_by_delivery` (cùng tx ⇒ hoặc cùng commit `sending` hoặc cùng rollback).
-8. Quota (§8): đặt chỗ nguyên tử cho delivery-attempt (và kiểm trần HUB/nền tảng/kênh).
-9. Dedup từng kênh: không tồn tại delivery thành công/`sending`/`outcome_unknown` khác cho `(hub, story, channel, epoch)` (khoá idempotency CP07 đã UNIQUE ⇒ đây là kiểm lại phòng thủ).
+8. Dedup từng kênh: không tồn tại delivery thành công/`sending`/`outcome_unknown` khác cho `(hub, story, channel, epoch)` (khoá idempotency CP07 đã UNIQUE ⇒ kiểm lại phòng thủ).
+9. Quota (§8) — **bước ghi cuối, ngay trước `return 'allow'`**: đặt chỗ nguyên tử theo min(CP08, FN12). Mọi `deny` ở bước 1–8 vì vậy chưa ghi gì ⇒ không cần hoàn quota khi `pq_begin_send` lưu denial (G1). (Rev. 3 đổi thứ tự dedup/quota so với rev. trước vì lý do này.)
 
 ### 6.3 Fail-closed
 Bất kỳ lỗi, NULL, hàng thiếu, hoặc ngoại lệ trong thân hàm ⇒ không `'allow'` (bọc `exception when others → deny:internal`; tx vẫn rollback ở V3 nên không để lại trạng thái nửa vời). Hàm chỉ có **một** return `'allow'` ở cuối.
 
 ### 6.4 Hệ quả và khoảng trống cần thiết kế
-- **G1 (V3):** từ chối bằng `raise` làm rollback — không lưu lý do. Đề xuất [A]: `pq_begin_send` (migration mới, `CREATE OR REPLACE`, cần QC coordinator vì sửa mã CP07 đã nghiệm thu) ánh xạ `deny:*` có thể phục hồi thành `held(reason)` + audit giống nhánh `h1_stale`, còn `deny:stopped_*`/`cp08_off` giữ `raise` để không ghi gì. Nếu không sửa CP07: denial không có lý do lưu (chấp nhận được nhưng khó vận hành) — **[D] DR-5**.
+- **G1 (V3) — DR-5, thiết kế đã duyệt, chưa implement:** hiện `pq_begin_send` `raise 'send_denied'` (CP714) ⇒ rollback ⇒ không lưu lý do. Sửa **hẹp** bằng migration mới (`CREATE OR REPLACE public.pq_begin_send`; không sửa migration CP07 đã ở `main`; chữ ký/grant/`search_path` không đổi; cần QC coordinator vì đụng mã đã nghiệm thu):
+  - **Phục hồi được** (allowlist tường minh trong thân hàm; mọi giá trị khác = cứng): `deny:mode_off`, `deny:approval_required`, `deny:auto_window_expired`, `deny:not_scheduled`, `deny:quota_exhausted`, `deny:stopped_hub|group|channel`, `deny:channel_ineligible`. Hành vi: `state='held'`, `held_reason` = mã bỏ tiền tố `deny:` (khớp regex sẵn có `^[a-z][a-z0-9_]{0,39}$`), `pq_drop_lease` (fence tăng, như nhánh `h1_stale`), 1 dòng `pq_audit_log` `pq_send_denied {delivery_id, code}`, trả `{result:'held', reason}`, **commit**.
+  - **Cứng — vẫn `raise` + rollback, không ghi gì:** `deny:cp08_off`, `deny:cp08_not_installed` (stub hiện tại ⇒ test CP07 không đổi), `deny:internal`, NULL/giá trị lạ, lỗi quyền 42501, `stale_lease` (CP710), `pq_assert_enabled` (CP701), mọi lỗi SQL.
+  - **Không** tạo attempt, **không** ghi `pq_attempt_fences`, **không** đổi `attempt_count`, không gọi adapter. Lý do lưu là mã enum cố định (không văn bản tự do, tên người dùng, nội dung, credential — canary N-13). Cùng một tx nên không trạng thái nửa vời; lease bị drop nên worker giữ fence cũ không làm gì được.
+  - **Quota:** deny phục hồi được xảy ra trước bước 9 ⇒ chưa có đặt chỗ để hoàn; nếu sau này thêm bước ghi sau quota thì phải hoàn bằng savepoint (test C-4/N-7).
+  - **Vận hành:** `held` chỉ thoát bằng `pq_release` (G2) ⇒ không vòng claim→deny, một audit mỗi lần chuyển.
+  - **Rollback:** down khôi phục *chính xác* thân hàm CP07 hiện tại (so catalog fingerprint), chạy trước down CP07; hàng `held` với lý do mới vẫn hợp lệ với CP07 cũ (cùng regex).
+  - **Regression bắt buộc:** 99u/99v/99w, concurrency CP07, `99za`, rollback cp04–07 giữ nguyên và xanh; test mới DR-1..DR-5 (§15).
 - **G2 (V2):** cần RPC `pq_release` (Owner/manager): `held→queued` chỉ khi `pq_release_authorization='allow'` (kiểm mode/stop/approval tồn tại), không bỏ qua `begin_send`.
 - **G3:** thứ tự khoá hợp nhất (mở rộng N-H1 của CP07): `pq_hub_settings` → `cv_variants` → `pq_deliveries` → `pq_leases` → `cp08_stops` (theo id tăng) → mode row → `cp08_approvals` → `cp08_quota_*` (theo scope id tăng). Mọi RPC ghi CP08 (`set_stop`, `approve`, `revoke`, `set_mode` hiện có) phải theo cùng thứ tự; test deadlock 5 session như CP07.
+- **G4 (O-1, thiết kế đã duyệt, mock-only, chưa implement) — kiểm lại trước provider + `pq_abort_before_call`.** Hiện CP07 không có đường an toàn nói "chưa gọi provider" sau khi `sending` commit: `pq_finish_delivery` chỉ nhận `sent|rejected|credential_invalid|connect_failed|rate_limited|unknown`, và hàm cạnh trạng thái **không có** `sending→held` (chỉ `sending→queued|sent|dead|outcome_unknown|reconciled_sent`) [V, `…cp07_queue_schema.sql` ~148–158].
+  1. `cp08_precall_check(delivery, lease_token, fence)` (worker giao, chỉ đọc): xác nhận chính worker này là người gửi (`pq_attempt_fences.worker_id = auth.uid()`, fence hiện tại, lease còn hạn, state=`sending`, attempt hiện tại chưa có outcome) rồi chạy lại bước 1–3 của §6.2 (gate, stop, mode) **không ghi** quota/approval; trả `allow` hoặc mã deny. Worker gọi ngay trước `adapter.publish`.
+  2. Nếu deny ⇒ worker **chưa** gọi provider và gọi `pq_abort_before_call(delivery, lease_token, fence, code)`. Chỉ thành công khi cùng các điều kiện (người gửi gốc, fence hiện tại, lease còn hạn, `sending`, attempt mở, chưa outcome), khoá theo G3. Hiệu ứng: (i) **attempt**: đóng với outcome `transient_prelive` + `error_code='aborted_precall'` (giá trị đã có trong CHECK; không đổi schema cột); attempt **vẫn đếm** — `attempt_count` không giảm, `pq_attempt_fences` giữ, hàng đã đóng bị trigger đóng băng; (ii) **trạng thái**: `sending→held` (cần **thêm cạnh `('sending','held')`** trong migration DR-5, có down) — **không** dùng `sending→queued` để tránh retry mù; (iii) **lease**: drop, fence tăng; (iv) **quota**: hoàn đặt chỗ delivery vì không có lời gọi (ledger `released_precall`, cùng tx); approval Semi đã `consumed` **không** quay lại `approved` ⇒ gỡ stop xong phải duyệt lại (bảo thủ có chủ đích); (v) **audit**: `pq_aborted_precall {delivery_id, attempt_no, code}`; không external id, không `outcome_unknown`, không retry tự động (quay lại hàng đợi chỉ qua `pq_release` + `begin_send` đầy đủ).
+  3. **DB không chứng minh được "chưa gọi"** — đó là *quan sát của worker được uỷ quyền*, cùng ranh giới tin cậy với `connect_failed` (HANDOFF Phase 3b): khai sai chỉ có thể gây trùng, và đường quay lại vẫn qua uỷ quyền đầy đủ. UI/tài liệu không dùng chữ "đã chặn"/"chắc chắn không gửi"; chỉ "đã huỷ trước lời gọi theo báo cáo worker".
+  4. **Bảo thủ:** worker sai/fence cũ/lease hết hạn ⇒ `stale_lease`, không ghi gì; attempt đã có outcome ⇒ từ chối; worker crash hoặc mất kết nối sau `precall_check` ⇒ không ai gọi abort ⇒ sweeper CP07 settle `sending→outcome_unknown` (giữ nguyên, không đoán "chưa gửi"); mọi kết quả mơ hồ ⇒ `outcome_unknown`.
+  5. **Race không tránh được:** giữa `precall_check`=allow và byte ra socket vẫn có thể có stop; O-1 chỉ thu hẹp cửa sổ. Không có test nào tuyên bố "0 gửi sau stop theo đồng hồ".
+  6. Test mock-only AO-1..AO-8 (§15). Down: bỏ hai hàm mới + cạnh `sending→held` (khôi phục đúng thân hàm cạnh cũ).
 
 ## 7. Snapshot và race theo revision [A]
 
@@ -127,7 +149,7 @@ Bất kỳ lỗi, NULL, hàng thiếu, hoặc ngoại lệ trong thân hàm ⇒ 
 | Duyệt vs `pq_supersede_revision` | approve khoá `cv_variants` SHARE rồi kiểm `active_revision = approval.revision`; supersede dùng khoá của CP07 | Thắng-trước: approve thấy revision cũ ⇒ `revision_not_active`; hoặc approve commit trước ⇒ supersede revoke approval (cùng tx) |
 | Duyệt vs `begin_send` | approval `FOR UPDATE` trong authorization | Đúng một: gửi (consumed) hoặc approval bị thu hồi ⇒ held |
 | Hai worker cùng consume một approval | `consumed_by_delivery` unique + FOR UPDATE | Một thắng, một `held('approval_required')` |
-| Sửa tay (revision mới) sau khi duyệt | H2: revision mới phải QC lại; approval cũ không áp dụng | Không bao giờ gửi bản chưa duyệt qua approval cũ |
+| Sửa tay (revision mới) sau khi duyệt | H2: revision mới phải QC lại; approval cũ `revoked` cùng tx. OD-2: người sửa có thể tự duyệt revision **mới sau khi QC**, có audit `self_approved` | Không bao giờ gửi bản chưa duyệt/chưa QC qua approval cũ |
 | Đổi snapshot/profile giữa enqueue và send | `snapshot_id` bất biến trên delivery; H1 `snapshot_mismatch` | held `h1_stale` |
 | Đổi mode/stop sau claim | Đọc tại `begin_send` (không cache) | deny |
 
@@ -141,10 +163,11 @@ Ba quota **độc lập** (SYSTEM_ARCHITECTURE §8), vòng đời reserve → co
 |---|---|---|---|
 | source | CP06 selection (không đổi) | story duy nhất/ngày | khi chọn story; CP08 **không** ghi |
 | variant | CP06 budget/ledger (H3, không đổi) | variant sinh | trước lời gọi LLM; CP08 **không** ghi |
-| delivery | **CP08** (`cp08_quota_ledger`, private) | mỗi lần *gọi gửi*, kể cả retry | reserve trong `pq_send_authorization`; consume khi commit `sending`; release khi tx rollback (deny) — tự động vì cùng tx |
+| delivery | **CP08** (`cp08_quota_ledger`, private) | mỗi lần *gọi gửi* (một attempt tại `begin_send`), kể cả retry | reserve ở bước 9 của authorization; consume khi commit `sending` (cùng tx ⇒ reserve+consume là một bước nguyên tử); release khi tx rollback (hard deny) hoặc khi `pq_abort_before_call` (ledger `released_precall`); `outcome_unknown` giữ consumed |
 
-- Retry cùng delivery tốn thêm quota delivery, **không** tốn source/variant. `outcome_unknown` giữ `consumed` (bảo thủ) tới khi đối soát xác định; không tự release.
-- Phạm vi trần: theo HUB, nền tảng, kênh (+ `daily_quota` FN12 theo project, OD-4). Ngày Asia/Dubai. Trần cứng nằm ở bảng cấu hình tương tự `pq_config_cap`; không nâng quá trần.
+- Retry cùng delivery tốn thêm quota delivery, **không** tốn source/variant. `outcome_unknown` giữ `consumed` (bảo thủ) tới khi đối soát xác định; không tự release. Attempt bị abort trước lời gọi (G4) *vẫn* tính vào `attempt_count`/`max_attempts` nhưng không tốn quota delivery.
+- **OD-4 (đã chốt):** trần hiệu lực = **min** của (a) trần CP08 theo HUB/nền tảng/kênh (cấu hình, hạ được, không vượt trần cứng tương tự `pq_config_cap`) và (b) `daily_quota` FN12 (1..120, bảng `sports_automation_modes`) của project. Cả hai phải thoả; thiếu một cấu hình ⇒ deny (fail closed). **Không đếm đôi:** đường dynamic chỉ ghi `cp08_quota_ledger` và **không** ghi `sports_auto_publish_deliveries`; đường legacy FN12 không ghi ledger (legacy inert khi route dynamic sở hữu project, V7/§14). Một delivery-attempt chỉ chiếm **một** đơn vị, được so với cả hai trần. Đặt chỗ: một câu `UPDATE … SET reserved=reserved+1 WHERE reserved+used < LEAST(cap_scope…, daily_quota) RETURNING` theo từng scope, khoá scope theo id tăng (G3); không đọc-rồi-ghi.
+- Ngày Asia/Dubai (đồng bộ FN12).
 - Chỉ số "thành công" đếm riêng, không dùng làm cap. KPI hiển thị lấy từ dữ liệu thật; thiếu = "unknown", không bịa.
 - Lock đặt chỗ theo thứ tự scope id tăng (G3) để hai kênh cùng HUB không deadlock.
 
@@ -152,14 +175,14 @@ Ba quota **độc lập** (SYSTEM_ARCHITECTURE §8), vòng đời reserve → co
 
 - Scope: HUB, nhóm, kênh, cộng mode Off hiện có (V7). Đặt stop lấy `FOR UPDATE` trên hàng stop; `begin_send` lấy SHARE (§6.2) ⇒ sau khi `set_stop` commit, **không** `begin_send` mới nào trả `allow`; `begin_send` đã commit trước đó thì đã `sending`.
 - **Ranh giới không loại được:** giữa commit `sending` và byte ghi ra socket, Stop có thể bật; request đã rời đi không thu hồi được. Tài liệu **không hứa** "0 lời gọi sau thời điểm stop theo đồng hồ" và không coi timeout HTTP là bảo vệ. Cam kết kiểm thử được: *sau khi worker quan sát stop (hoặc `begin_send` bị từ chối) không có lần gửi mới nào bắt đầu*; lần gửi in-flight đã rời đi được đối soát (kết quả `unknown` ⇒ `outcome_unknown`).
-- **Tuỳ chọn O-1 [D]:** kiểm lại stop **ngay trước** `fetch` bằng RPC đọc `cp08_send_still_allowed`. Giảm cửa sổ, **không xoá**. Nếu deny, worker không có observation an toàn trong CP07 để chốt "chưa gửi" (finish chỉ có `sent|rejected|credential_invalid|connect_failed|rate_limited|unknown`) ⇒ cần RPC mới `pq_abort_before_call` (CP07 amendment, Owner/QC duyệt). Mặc định thiết kế: **không** O-1; chấp nhận cửa sổ và đối soát.
+- **O-1 (Owner đã duyệt thiết kế):** kiểm lại stop **ngay trước** lời gọi provider bằng `cp08_precall_check`, và nếu deny thì `pq_abort_before_call` (chi tiết, hiệu ứng attempts/quota/audit/lease: §6.4 G4). Giảm cửa sổ, **không xoá**; crash/mơ hồ ⇒ `outcome_unknown`. Chưa implement; mock-only khi implement.
 - Stop không huỷ `sending`; stop kênh không đổi trạng thái kênh khác (cô lập lỗi CR10).
 
 ## 10. H1, QC, ảnh, profile, quyền
 
 - H1/QC/ảnh/rights: dùng nguyên `pq_h1_reason` [V4]; CP08 không nới điều kiện nào và không có đường bỏ qua ảnh (AC04: 0 delivery thành công thiếu `image_evidence` hợp lệ).
 - Profile CP05: tính lại giới hạn hệ thống theo snapshot trên revision đang gửi; rule `mandatory`/system không bị tầng thấp gỡ (CR06, không đổi).
-- Quyền (theo CP03/CP04): `viewer` đọc; `manager` HUB: approve/reject/revoke, set stop, cancel, release; `Owner`: bật Auto, gỡ stop HUB/nhóm (OD-3), repost, reconcile. Mọi RPC `security definer`, `search_path=''`, revoke `public/anon/service_role`, kiểm `hub_access_role` bên trong; Server Action/Route Handler gọi `requireUser()` trước.
+- Quyền (theo CP03/CP04): `viewer` đọc; `manager` HUB: approve/reject/revoke (kể cả tự duyệt bản mình sửa, OD-2, có audit), set stop, gỡ stop **kênh** trong phạm vi được uỷ quyền (OD-3), cancel, release; `Owner`: bật Auto (kể cả opt-in persistent, OD-1), gỡ stop HUB/nhóm (OD-3), repost, reconcile. Không ai override stop cấp trên; không role/permission mới. Mọi RPC `security definer`, `search_path=''`, revoke `public/anon/service_role`, kiểm `hub_access_role` bên trong; Server Action/Route Handler gọi `requireUser()` trước.
 - Repost: chỉ qua thao tác repost được uỷ quyền riêng (tăng `epoch`, CR10) — CP08 không thêm đường gửi lần hai.
 
 ## 11. Bằng chứng nhà cung cấp E/F và không blind retry
@@ -201,7 +224,9 @@ Truy vết: CR04, CR09, CR10, roadmap CP08. Mỗi dòng: ID → yêu cầu → l
 | P-1 | Auto: variant `qc_pass` + cửa sổ còn hạn + quota ⇒ `allow`, 1 attempt | DB |
 | P-2 | Semi: approval đúng bộ khoá ⇒ allow; approval consumed trong cùng commit `sending` | DB |
 | P-3 | Semi duyệt từng bài, hàng loạt có xác nhận, duyệt một phần: chỉ phần được duyệt & còn hợp lệ gửi | DB |
-| P-4 | Từ chối rồi duyệt lại / sửa tay ⇒ revision mới QC lại rồi duyệt lại | DB |
+| P-4 | Từ chối rồi duyệt lại / sửa tay ⇒ revision mới QC lại rồi duyệt lại; approval cũ `revoked` | DB |
+| P-7 | OD-2: người sửa tay (manager/Owner) tự duyệt revision mới **sau `qc_pass`** ⇒ allow; audit có `revision_author_id`, `approver_id`, `self_approved=true`; tự duyệt khi chưa QC ⇒ `qc_required`; viewer/ngoài quyền ⇒ từ chối | DB |
+| P-8 | OD-1: Auto persistent (opt-in tường minh) ⇒ allow trong lịch/quota; audit ghi `auto_persistent`; cửa sổ timed vẫn bị ràng buộc ≤ 8h và ghi `auto_timed`; thiếu opt-in ⇒ deny; persistent không vượt stop/quota/lịch | DB |
 | P-5 | Một kênh: hành vi y hệt FN12 (hồi quy R-4) | DB+e2e |
 | P-6 | Quota delivery reserve→consume; tx rollback ⇒ release | DB |
 | N-1 | Mode Off/thiếu cấu hình ⇒ deny, mock count=0 | DB+mock |
@@ -210,7 +235,22 @@ Truy vết: CR04, CR09, CR10, roadmap CP08. Mỗi dòng: ID → yêu cầu → l
 | N-4 | Stop HUB / nhóm / kênh (mỗi scope) ⇒ deny; kênh khác không bị đổi trạng thái | DB |
 | N-5 | Kênh disabled/archived, HUB/nhóm archived, credential đổi ⇒ deny, không fallback kênh khác | DB |
 | N-6 | Thiếu ảnh/rights ⇒ deny; 0 delivery thành công thiếu `image_evidence` | DB |
-| N-7 | Vượt trần delivery (HUB/nền tảng/kênh/FN12 daily) ⇒ deny, không vượt dù song song | DB |
+| N-7 | Vượt trần delivery (HUB/nền tảng/kênh/FN12 daily) ⇒ deny, không vượt dù song song; hiệu lực = min (OD-4); thiếu một cấu hình ⇒ deny | DB |
+| N-16 | OD-4: một delivery-attempt chiếm đúng 1 đơn vị (không đếm đôi CP08 + FN12); đường dynamic không ghi `sports_auto_publish_deliveries`, legacy không ghi ledger; source/variant không bị CP08 ghi; retry tốn thêm delivery, không source/variant; `outcome_unknown` giữ consumed | DB |
+| N-17 | OD-3: Owner gỡ stop HUB/nhóm; manager gỡ stop kênh trong phạm vi; manager gỡ stop HUB/nhóm ⇒ từ chối; gỡ stop kênh khi HUB/nhóm còn stop ⇒ hiệu lực vẫn deny; viewer/ngoài phạm vi ⇒ từ chối; audit mỗi chuyển | DB |
+| DR-1 | Mỗi mã deny phục hồi được ⇒ `held(reason)` + audit `pq_send_denied` **được commit**; 0 attempt, 0 fence, `attempt_count` không đổi, mock count=0, quota không đổi | DB+mock |
+| DR-2 | Mỗi mã cứng (`cp08_off`, stub, `internal`, NULL/lạ, 42501, CP710, CP701) ⇒ rollback, 0 ghi | DB |
+| DR-3 | Lý do/audit không chứa nội dung, credential, tên người dùng, văn bản tự do (canary) | DB |
+| DR-4 | Hồi quy CP07 toàn bộ (99u/99v/99w, concurrency, `99za`, rollback cp04–07) không đổi và xanh; cancel vs begin_send vẫn đúng một người thắng | CI |
+| DR-5 | Down của migration DR-5 khôi phục đúng thân `pq_begin_send` (fingerprint), apply/down/apply, dữ liệu nguyên vẹn | rollback |
+| AO-1 | `precall_check`=deny ⇒ `pq_abort_before_call` ⇒ attempt đóng `transient_prelive/aborted_precall`, `attempt_count` giữ nguyên, state `held`, lease drop (fence+1), quota `released_precall`, audit; mock count=0 | DB+mock |
+| AO-2 | Chỉ worker gửi gốc với fence hiện tại và lease còn hạn được abort; worker khác/fence cũ/lease hết hạn ⇒ từ chối, 0 ghi | DB |
+| AO-3 | Attempt đã có outcome (kể cả `late_report`) hoặc state ≠ `sending` ⇒ abort bị từ chối | DB |
+| AO-4 | Không tự requeue: sau abort delivery `held`, chỉ `pq_release`+`begin_send` đầy đủ mới đi tiếp; approval Semi đã consumed không tái dùng | DB |
+| AO-5 | Crash/mất kết nối sau `precall_check` ⇒ sweeper settle `outcome_unknown`; không bao giờ tự đoán "chưa gửi" | DB+kill |
+| AO-6 | abort vs `finish`/sweeper/cancel đua (đảo thứ tự, ≥200 vòng) ⇒ đúng một kết cục, không deadlock | race |
+| AO-7 | Cạnh `sending→held` chỉ qua `pq_abort_before_call`; `sending→queued` hành vi retry CP07 không đổi | DB |
+| AO-8 | Tài liệu/UI không dùng "đã chặn/chắc chắn không gửi"; race tới socket được ghi, không có test tuyên bố 0 tuyệt đối | review |
 | N-8 | Dedup: revision mới không cho lần gửi thành công thứ hai cùng kênh; repost cần thao tác riêng | DB |
 | N-9 | Lỗi 5xx/401 mock ở kênh A không đổi trạng thái kênh B (chaos) | DB+mock |
 | N-10 | Hook trả giá trị lạ/NULL/ngoại lệ ⇒ không allow (fail-closed) | DB |
@@ -237,6 +277,7 @@ Thiết kế yêu cầu test ở PG17 CI trên đúng head PR; test local PG kh�
 
 ## 16. Chia giai đoạn implement (chỉ sau QC độc lập + Owner GO implement riêng)
 
+0. (Sau QC + GO riêng) Migration sửa hẹp CP07: DR-5 (`pq_begin_send`) + O-1 (`pq_abort_before_call`, cạnh `sending→held`), kèm down và toàn bộ hồi quy CP07; hook vẫn DENY nên hành vi quan sát được không đổi.
 1. Schema + RLS + công tắc `send_enabled` (đóng) + stop tables + audit + down + DB tests; hook vẫn DENY.
 2. Approval Semi (RPC, state trigger, race với supersede) + `pq_release`.
 3. Stop HUB/nhóm/kênh + quota delivery ledger + trần.
@@ -248,7 +289,8 @@ Mỗi bước không entrypoint/cron/worker thật; mỗi bước một checkpoi
 
 - #118 (CP06 activation) còn OPEN: D-8, D-13, quyền tái dùng nguồn, Humanizer bound, đánh giá người, TLS peer, PG partial call-cap.
 - E/F provider evidence; giới hạn rate chính thức của từng nền tảng; hosting/runtime worker; provisioning principal worker giao/sinh và đường đọc credential riêng; benchmark hạ tầng thật.
-- Quyết định Owner: OD-1..OD-4, DR-5 (sửa `pq_begin_send` để lưu lý do), O-1 (kiểm trước `fetch` + `pq_abort_before_call`). Phụ lục UX §19 được Owner duyệt hướng UX nhưng **không** giải quyết các quyết định này.
+- Quyết định kỹ thuật OD-1..OD-4, DR-5, O-1: **Owner đã chốt hướng thiết kế (§2)**; không còn là blocker thiết kế. Còn lại thật sự: QC thiết kế độc lập (coordinator); Owner GO implement riêng; đặt tên route UX và DDL cấu hình theo kênh (chốt ở implement); các mục [U] cần bằng chứng khi implement (giá trị rate/quota khởi điểm, thời hạn tối đa/opt-in persistent hiển thị thế nào).
+- Các thiết kế DR-5/O-1 sửa mã CP07 đã nghiệm thu ⇒ cần QC độc lập riêng và regression đầy đủ trước khi merge implement.
 - Activation riêng: bật CP06 → bật CP07 → `send_enabled` CP08 → từng HUB/kênh; mỗi bước cần Owner GO; merge ≠ deploy ≠ activation.
 
 ## 18. Sổ đăng ký rủi ro
@@ -257,14 +299,17 @@ Mỗi bước không entrypoint/cron/worker thật; mỗi bước một checkpoi
 |---|---|
 | Đổi `STABLE`→`VOLATILE` hoặc sửa `pq_begin_send` phá bất biến CP07 | migration mới + test catalog/regression CP07 toàn bộ + QC |
 | Deadlock do thứ tự khoá mới | G3 + test hammer |
-| Hai quota (CP08 + FN12 daily) lệch | OD-4: min, không đếm đôi; test tổng |
-| Cửa sổ in-flight bị hiểu nhầm là "đã chặn" | §9 ghi rõ; test S-1 |
-| Cấu hình Auto persistent vượt ý định thời hạn | OD-1 mặc định chặt |
+| Hai quota (CP08 + FN12 daily) lệch | OD-4: min, không đếm đôi; test N-7/N-16 |
+| Cửa sổ in-flight bị hiểu nhầm là "đã chặn" | §9/G4 ghi rõ; S-1, AO-5, AO-8 |
+| Auto persistent chạy vô hạn ngoài ý muốn | OD-1: opt-in tường minh + audit; vẫn bị lịch/quota/stop; timed ≤ 8h giữ nguyên; UI tách "Auto liên tục" vs "Auto có thời hạn"; P-8 |
+| Tự duyệt (OD-2) bị dùng để lách QC | `approve` chỉ nhận revision `qc_pass`; audit `self_approved`; P-7 |
+| `pq_abort_before_call` bị dùng để che một lần gửi đã xảy ra | quan sát worker, không phải bằng chứng; attempt vẫn đếm, không hoàn approval, chỉ về `held`, không retry mù (G4, AO-2..AO-5) |
+| Lưu denial (DR-5) gây bão audit/held | held chỉ thoát qua `pq_release`; 1 audit/lần chuyển |
 | Nhầm lẫn nhãn "unmerged" cũ trong HANDOFF | §1.1 sửa mục hiện hành |
 
 ## 19. Phụ lục UX/IA — Channel Management, Content Profile, Channel Automation (Owner đã chốt hướng UX; chỉ thiết kế)
 
-**Phạm vi phê duyệt:** Owner duyệt *hướng UX/IA* này. Việc đó **không** phải duyệt OD-1..OD-4, DR-5, O-1 (vẫn **[D] chưa quyết**, xem §2/§17), **không** phải duyệt implement, merge, activation hay bật gửi thật. CP06/CP07 Off; E/F = DENY; CP08 real send = DENY. Không quyền mới, không nới trần quota/mode. Mọi UI dưới đây là **[A] đề xuất**, chưa có code.
+**Phạm vi phê duyệt:** Owner duyệt *hướng UX/IA* này. Việc duyệt UX tách biệt với sáu quyết định kỹ thuật OD-1..OD-4, DR-5, O-1 (Owner chốt riêng ở rev. 3, §2; các quyết định đó được tích hợp vào phụ lục này); **không** phải duyệt implement, merge, activation hay bật gửi thật. CP06/CP07 Off; E/F = DENY; CP08 real send = DENY. Không quyền mới, không nới trần quota/mode. Mọi UI dưới đây là **[A] đề xuất**, chưa có code.
 
 ### 19.1 Hiện trạng điều hướng/route/quyền [V] (đọc từ source)
 
@@ -294,7 +339,7 @@ Không đổi route ⇒ không redirect, không gãy bookmark/link. Test nav/tra
 | Khu vực | Sở hữu duy nhất | Không được làm |
 |---|---|---|
 | **Channel Management** | vòng đời kênh (tạo/archive/enable), kết nối, credential, nhóm kênh | — |
-| **Channel Automation** | *cấu hình theo kênh*: tham gia automation, mode cấu hình (Off/Semi/Auto), lịch/tần suất, quota theo kênh — **chỉ trong khuôn khổ hợp đồng mode/quota đã duyệt** (§4, §8; OD-1, OD-4 còn mở) | tạo/sửa/xoá kênh, đổi credential, đổi nhóm, tự đặt trần mới |
+| **Channel Automation** | *cấu hình theo kênh*: tham gia automation, mode cấu hình (Off/Semi/Auto), lịch/tần suất, quota theo kênh — **chỉ trong khuôn khổ hợp đồng mode/quota đã chốt** (§4, §8; OD-1: Auto liên tục cần opt-in tường minh, Auto có thời hạn ≤ 8h giữ nguyên; OD-4: min với `daily_quota`) | tạo/sửa/xoá kênh, đổi credential, đổi nhóm, tự đặt trần mới |
 | **Auto Post** | điều phối tổng thể, hàng đợi/trạng thái, **Emergency Stop HUB** (§9), mode/quota project hiện có | sửa cấu hình từng kênh; quản lý kênh |
 | **Bài chờ duyệt** | duyệt Semi theo `(variant_revision, destination)` (§5.2) | — |
 
@@ -305,10 +350,10 @@ Channel Automation **tham chiếu cùng `social_channels.id`** (không bảng k�
 Mỗi dòng kênh hiển thị **ba lớp tách rời, không gộp thành một nhãn**:
 
 1. **Cấu hình theo kênh** (chỉnh được): tham gia?, mode cấu hình, lịch, quota.
-2. **Mode hiệu lực** (chỉ đọc, tính bằng hàm hiện có/hợp đồng §4): kết quả sau khi áp mode project/HUB, cửa sổ Auto (OD-1), quota min (OD-4). Có thể **thấp hơn** cấu hình (vd. cấu hình Auto nhưng hiệu lực Off).
+2. **Mode hiệu lực** (chỉ đọc, tính bằng hàm hiện có/hợp đồng §4): kết quả sau khi áp mode project/HUB, nguồn Auto (OD-1), quota min (OD-4). Hiển thị tách **"Auto liên tục"** (persistent, có opt-in) và **"Auto có thời hạn"** (cửa sổ ≤ 8h, còn bao lâu) — không gộp một nhãn Auto. Có thể **thấp hơn** cấu hình (vd. cấu hình Auto nhưng hiệu lực Off).
 3. **Chặn do cấp trên** (chỉ đọc): Emergency Stop HUB/nhóm/kênh (§9), HUB/nhóm archived, kênh disabled/credential không hợp lệ (H1). Hiển thị *lý do* thật; không đọc được ⇒ "Không xác định", **không** đoán.
 
-Cấu hình **không** ghi đè stop, mode project, trần 8 giờ hay quota; UI không có điều khiển nâng trần/vượt cấp. Lưu cấu hình không tạo quyền mới: quyền ghi theo quyền hiện có (HUB `manager`; bật Auto vẫn Owner theo §10), **không thêm role/permission**. Copy UI không được nói "đang chạy Auto" khi chỉ là cấu hình.
+Cấu hình **không** ghi đè stop, mode project, trần 8 giờ của cửa sổ có thời hạn (legacy FN12, giữ nguyên) hay quota; Auto liên tục chỉ có khi opt-in tường minh còn hiệu lực và vẫn chịu stop/lịch/quota; UI không có điều khiển nâng trần/vượt cấp. Lưu cấu hình không tạo quyền mới: quyền ghi theo quyền hiện có (HUB `manager`; bật Auto vẫn Owner theo §10), **không thêm role/permission**. Copy UI không được nói "đang chạy Auto" khi chỉ là cấu hình.
 
 ### 19.5 Trạng thái UX (desktop + mobile; Light/Dark/System; Premium Sports SaaS, Design System V1.0)
 
@@ -331,7 +376,8 @@ Cấu hình **không** ghi đè stop, mode project, trần 8 giờ hay quota; UI
 | UX-04 | Không CRUD kênh/credential/nhóm trong Channel Automation; không route ghi trùng Channel Management | review + test route |
 | UX-05 | Channel Automation dùng cùng `social_channels.id`; không bảng/cột sao chép tên/nền tảng/trạng thái | DB schema test |
 | UX-06 | Ba lớp hiển thị tách; cấu hình Auto + stop ⇒ hiệu lực "Bị chặn", không nhãn "đang chạy" | render |
-| UX-07 | Lưu cấu hình không vượt trần mode/quota/8h/stop (server từ chối; UI không đưa lựa chọn) | DB + unit |
+| UX-07 | Lưu cấu hình không vượt trần mode/quota/stop; cửa sổ có thời hạn vẫn ≤ 8h (legacy); Auto liên tục chỉ khi opt-in tường minh (server từ chối; UI không đưa lựa chọn vượt cấp) | DB + unit |
+| UX-14 | UI phân biệt "Auto liên tục" và "Auto có thời hạn"; gỡ stop: nút chỉ hiện đúng scope được phép (HUB/nhóm: Owner; kênh: manager được uỷ quyền), stop cấp trên hiển thị là chặn không gỡ được từ dòng kênh (OD-3) | render |
 | UX-08 | Viewer chỉ đọc; thiếu quyền ghi ⇒ RPC từ chối; không role/permission mới | DB/RLS |
 | UX-09 | Phân trang ổn định; bulk giới hạn N, kiểm quyền từng kênh, audit, không vượt trang | unit + DB |
 | UX-10 | Trạng thái loading/empty/error/forbidden/stopped/conflict + Light/Dark/System + mobile | render + e2e smoke |
@@ -341,8 +387,8 @@ Cấu hình **không** ghi đè stop, mode project, trần 8 giờ hay quota; UI
 
 ### 19.8 Ngoài phạm vi phụ lục
 
-Không đụng module không liên quan; không workflow/config/Vercel/Supabase; không migration/schema/runtime trong PR này; không gọi mạng/live/RSS/social; không secret. Quyết định còn mở không đổi: OD-1, OD-2, OD-3, OD-4, DR-5, O-1.
+Không đụng module không liên quan; không workflow/config/Vercel/Supabase; không migration/schema/runtime trong PR này; không gọi mạng/live/RSS/social; không secret. OD-1..OD-4, DR-5, O-1 đã được Owner chốt hướng thiết kế (§2); điều đó không phải GO implement/merge/activation.
 
 ## 20. Xác minh tài liệu này
 
-Chỉ docs. Phụ lục §19 (UX/IA): đã đọc `workspace-nav.tsx`, `workspace-nav.test.tsx`, `automation/page.tsx`, `hubs/[hubId]/channels|profiles/page.tsx` để ghi route/quyền hiện có. Đã đọc: HANDOFF, PRODUCT_ROADMAP/REQUIREMENTS, SYSTEM_ARCHITECTURE §8, CP06/CP07 design + acceptance, migrations CP04.1/CP07/FN08, `adapter.ts`, và xác minh `gh` (#124 merged, CI 49633763286, #118/#119/#123). Chưa chạy `npm run check`/DB test cục bộ (chỉ đổi markdown; CI PR là bằng chứng). Không gọi mạng ngoài GitHub API chỉ-đọc; không secret.
+Chỉ docs. Rev. 3: đối chiếu trực tiếp `pq_begin_send` (`20261213100000_cp07_queue_rpcs.sql` ~260–290), hàm cạnh trạng thái + CHECK `outcome`/`held_reason` (`20261213090000_cp07_queue_schema.sql`), ràng buộc cửa sổ 8h/persistent + `daily_quota` (`20261128090000_sports_automation_modes.sql`); chưa có bước nào chạy DB/test (chỉ markdown, không migration). Phụ lục §19 (UX/IA): đã đọc `workspace-nav.tsx`, `workspace-nav.test.tsx`, `automation/page.tsx`, `hubs/[hubId]/channels|profiles/page.tsx` để ghi route/quyền hiện có. Đã đọc: HANDOFF, PRODUCT_ROADMAP/REQUIREMENTS, SYSTEM_ARCHITECTURE §8, CP06/CP07 design + acceptance, migrations CP04.1/CP07/FN08, `adapter.ts`, và xác minh `gh` (#124 merged, CI 49633763286, #118/#119/#123). Chưa chạy `npm run check`/DB test cục bộ (chỉ đổi markdown; CI PR là bằng chứng). Không gọi mạng ngoài GitHub API chỉ-đọc; không secret.

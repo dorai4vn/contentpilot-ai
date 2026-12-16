@@ -3,7 +3,7 @@
 Read first. Keep only the current state. Self-referential SHA is deliberately not recorded: use `git log -1` on the branch.
 
 ## Current milestone
-CP08 Multi-Channel Auto Post — **DESIGN ONLY** (issue #139; `docs/architecture/CP08_DESIGN.md`; one docs-only draft PR; awaiting independent coordinator QC).
+CP08 Multi-Channel Auto Post — **DESIGN ONLY** (issue #139; `docs/architecture/CP08_DESIGN.md` rev. 3; docs-only draft PR #140; awaiting independent coordinator QC). Rev. 3: Owner chốt 6 quyết định kỹ thuật (design-level, không phải GO implement): OD-1 Auto persistent được phép với opt-in tường minh, cửa sổ timed FN12 ≤ 8h giữ nguyên; OD-2 tự duyệt bản tự sửa (audit, QC không đổi); OD-3 Owner gỡ stop HUB/nhóm, manager gỡ stop kênh trong phạm vi, không override cấp trên; OD-4 quota = min(CP08, FN12), không đếm đôi; DR-5 sửa hẹp `pq_begin_send` lưu denial phục hồi được; O-1 `cp08_precall_check` + `pq_abort_before_call` (+ cạnh `sending→held`). Test IDs mới: P-7, P-8, N-16, N-17, DR-1..5, AO-1..8, UX-14.
 Baseline `main` d21b0c1dd5752afd302bbe829b5081b45696a6c5: CP07 PR #124 **MERGED** (2026-12-15), post-merge push CI 49633763286 2/2 PASS. (Earlier wording in the phase sections below — "unmerged", baseline b14675c, "one draft PR" — is pre-merge history; CP07 migrations are now on `main` and must not be edited in place.)
 CP06 and CP07 stay **OFF**; provider evidence E/F and CP08 real send stay **DENY**; #118 (CP06 activation) deferred. No implementation, merge, deploy or activation without separate Owner GO.
 Plugins: no egm/context-mode claim beyond tool use for reading large files (filtered output only); ponytail applied (docs only, smallest change).
@@ -69,7 +69,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 - Remaining: exact-head CI of the closeout head, final acceptance (coordinator QC + Owner GO), activation gates DEFERRED. CP06/07 OFF, E/F and CP08 DENY unchanged.
 
 ## Next action and permissions
-- Coordinator: independent QC of `docs/architecture/CP08_DESIGN.md` (open decisions OD-1..OD-4, DR-5, O-1 in §2/§17), then explicit Owner GO for CP08 implementation phase 1. No implementation before that.
+- Coordinator: independent QC of `docs/architecture/CP08_DESIGN.md` rev. 3 (OD-1..OD-4, DR-5, O-1 đã chốt hướng thiết kế; §2/§17), rồi explicit Owner GO cho CP08 implementation (bước 0 = amendment CP07 DR-5/O-1 cần QC riêng). No implementation before that.
 - Forbidden without separate owner GO: merge/auto-merge, push to main, Production migration/deploy/activation, workflow/security/Vercel/Supabase changes, live RSS/social posts, real credentials/principals, service-role, enabling CP06/07/08 or E/F.
 
 ## CP07 phase 3d (head after a596310; migration `20261213110000_cp07_queue_lifecycle.sql`, down `..._lifecycle_down.sql`, run before the rpcs down)
