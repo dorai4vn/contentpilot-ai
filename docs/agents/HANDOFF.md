@@ -189,3 +189,9 @@ Phases (design §12): (1) schema/RLS/Off/DENY stub/down/DB tests — **DONE, pen
 - Lesson: a regex scan of function source must strip `--` comments first (M20 first matched the comment "no blind LLM re-call"); `sed` in a pipe to a file block-buffers, so a local log looks stalled while it runs.
 - Remaining: design §7 benchmark + report, R-4 diff, per-stage 200 reading of C-7 (decision), final acceptance (coordinator QC + Owner GO). CP06/07 OFF, E/F and CP08 DENY unchanged.
 
+
+## CP08 phase 0 (DR-5) — issue #145, draft PR (checkpoint 0/8)
+- Migration `20261216090000_cp08_phase0_dr5_begin_send.sql` (+ down): only `CREATE OR REPLACE public.pq_begin_send`; exact 15-code recoverable allowlist => held + audit `pq_send_denied` committed, lease fence +1, no attempt/fence row; everything else (stub `cp08_not_installed`, NULL, unknown, hook error) stays `raise CP714`/rollback. Hook stays the DENY stub.
+- Tests: `tests/db/99zb_cp08_phase0_dr5.sql` (DR-1..4, DR-6; runs in Fast, single tx + ROLLBACK), `tests/db/rollback/cp08_phase0_rollback.sh` (DR-5, full mode). CP04–07 rollback scripts only got the new migration name added to their coverage lists.
+- Local runs were PG18 (CI is PG17); `20_content_management.sql` fails on PG18 only (23001 vs 23503) and was skipped locally. Not done: true multi-session race for DR path (CP07 concurrency suite unchanged), full benchmark. Next: independent QC + owner merge GO; Ready Full CI on exact head.
+- Plugins: ponytail applied (smallest change); context-mode hook truncated some output so Read/Grep were used; egm not run (implementation, not design review).
