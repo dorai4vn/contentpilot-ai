@@ -10,6 +10,17 @@
 set -euo pipefail
 shopt -s nullglob
 
+# TEST_DB_MODE: "full" (default, what the required CI check runs) or "fast" (advisory: same migrations, RLS/security/core SQL
+# and every concurrency suite; runs CP07 race loops at 20 rounds instead of 200; skips ONLY the CP07 benchmark and the destructive rollback regressions). Anything else fails closed.
+MODE="${TEST_DB_MODE:-full}"
+case "$MODE" in
+  full | fast) ;;
+  *) echo "Invalid TEST_DB_MODE='$MODE' (expected full|fast)" >&2; exit 2 ;;
+esac
+echo "==> DB test mode: $MODE"
+# Fast mode keeps every CP07 concurrency scenario and assertion but runs fewer race rounds (full/default: 200, design section 8).
+if [[ "$MODE" == "fast" ]]; then export CP07_RACE_ROUNDS="${CP07_RACE_ROUNDS:-20}"; fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MIGRATIONS="$ROOT/supabase/migrations"
 TESTS="$ROOT/tests/db"
@@ -77,14 +88,18 @@ for f in "$TESTS"/concurrency/*.sh; do
   TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
 done
 
-# CP07 design section 7 mock benchmark (invariants asserted, throughput only printed): after the CP07 concurrency suite, before the destructive rollback tests.
-echo "==> Running CP07 mock benchmark"
-TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$TESTS/benchmark/cp07_bench.sh"
+if [[ "$MODE" == "full" ]]; then
+  # CP07 design section 7 mock benchmark (invariants asserted, throughput only printed): after the CP07 concurrency suite, before the destructive rollback tests.
+  echo "==> Running CP07 mock benchmark"
+  TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$TESTS/benchmark/cp07_bench.sh"
 
-# Destructive rollback regression: runs LAST and only inside its own scratch database (see the script header).
-for f in "$TESTS"/rollback/*.sh; do
-  echo "==> Running rollback regression $(basename "$f")"
-  TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
-done
+  # Destructive rollback regression: runs LAST and only inside its own scratch database (see the script header).
+  for f in "$TESTS"/rollback/*.sh; do
+    echo "==> Running rollback regression $(basename "$f")"
+    TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
+  done
+else
+  echo "==> SKIPPED in fast mode: CP07 benchmark + rollback regressions (required CI runs full)"
+fi
 
-echo "==> Database tests passed"
+echo "==> Database tests passed ($MODE)"
