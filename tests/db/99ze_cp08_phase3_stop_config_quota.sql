@@ -45,9 +45,9 @@ select pg_temp.ok((select bool_and(has_function_privilege('authenticated', p.oid
       and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0))
     from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('cp08_set_stop', 'cp08_clear_stop', 'cp08_effective_stop', 'cp08_set_channel_automation', 'cp08_set_channel_automation_bulk')),
   'A2 authenticated executes; no anon/PUBLIC/service_role');
-select pg_temp.ok(count(*) = 4 and not bool_or(has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute')
+select pg_temp.ok(count(*) = 5 and not bool_or(has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute')
       or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0)), 'A3 quota helper / stop writer / config core are private (no API role, no PUBLIC)')
-  from pg_proc p where p.pronamespace = 'contentpilot_private'::regnamespace and p.proname in ('cp08_stop_write', 'cp08_channel_config_apply', 'cp08_fn12_used', 'cp08_quota_reserve');
+  from pg_proc p where p.pronamespace = 'contentpilot_private'::regnamespace and p.proname in ('cp08_stop_write', 'cp08_channel_config_apply', 'cp08_fn12_used', 'cp08_legacy_claims', 'cp08_quota_reserve');
 select pg_temp.ok(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed' and contentpilot_private.pq_release_authorization(gen_random_uuid()) = 'deny:cp08_not_installed'
     and (select md5(p.prosrc) = :'send_md5' from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure)
     and (select md5(p.prosrc) = :'rel_md5' from pg_proc p where p.oid = 'contentpilot_private.pq_release_authorization(uuid)'::regprocedure), 'A4 BOTH hooks are still the exact DENY stubs');

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CP08 phase 3 (Stop / Channel Automation RPCs + private quota helpers) rollback regression (DISPOSABLE databases only). Own scratch database.
-#   0. every migration older than phase 3 (CP07 + phases 0-2, hooks stay the exact DENY stubs) -> fingerprint F0; the 9 phase-3 functions are ABSENT
-#   1. apply phase 3: ONLY those 9 functions appear (catalog fingerprint: every other function incl. both hooks/pq_begin_send/FN12 claim, all tables/policies/triggers identical)
+#   0. every migration older than phase 3 (CP07 + phases 0-2, hooks stay the exact DENY stubs) -> fingerprint F0; the 10 phase-3 functions are ABSENT
+#   1. apply phase 3: ONLY those 10 functions appear (catalog fingerprint: every other function incl. both hooks/pq_begin_send/FN12 claim, all tables/policies/triggers identical)
 #   2. down -> catalog == F0 and data identical; apply/down/apply identical
 #   3. rows written through the RPCs (stop, channel config, audit) are RETAINED business data: down still succeeds and they remain; a re-apply keeps them
 set -euo pipefail
@@ -85,7 +85,7 @@ select 'data|' || table_schema || '.' || table_name || '|' ||
 order by 1;
 SQL
 }
-P3FN="cp08_set_stop cp08_clear_stop cp08_effective_stop cp08_set_channel_automation cp08_set_channel_automation_bulk cp08_stop_write cp08_channel_config_apply cp08_fn12_used cp08_quota_reserve"
+P3FN="cp08_set_stop cp08_clear_stop cp08_effective_stop cp08_set_channel_automation cp08_set_channel_automation_bulk cp08_stop_write cp08_channel_config_apply cp08_fn12_used cp08_legacy_claims cp08_quota_reserve"
 apply_p3() { "${PSQL[@]}" -f "$MIGRATIONS/$P3.sql"; }
 rollback_p3() { "${PSQL[@]}" -f "$ROLLBACK/${P3}_down.sql"; }
 assert_same() { # <expected> <actual> <label>
@@ -109,8 +109,8 @@ apply_p3
 fingerprint_schema >"$WORK/schema1.txt"
 for fn in $P3FN; do grep -q "^fn|[a-z_]*\.$fn(" "$WORK/schema1.txt" || { echo "phase 3 function $fn missing after apply" >&2; exit 1; }; done
 # ONLY function lines were added: the old catalog is a subset (so no existing function/table/trigger/policy/ACL changed) and every addition is a phase-3 function
-assert_same <(cat "$WORK/schema0.txt") <(grep -v "^fn|[a-z_]*\.\($(echo $P3FN | tr ' ' '|' | sed 's/|/\\|/g')\)(" "$WORK/schema1.txt") "catalog unchanged by phase 3 except the 9 added functions (hooks, begin_send, FN12 claim, route/mode guards identical)"
-[[ "$(grep -c '^fn|' "$WORK/schema1.txt")" == "$(( $(grep -c '^fn|' "$WORK/schema0.txt") + 9 ))" ]] || { echo "phase 3 added a number of functions other than 9" >&2; exit 1; }
+assert_same <(cat "$WORK/schema0.txt") <(grep -v "^fn|[a-z_]*\.\($(echo $P3FN | tr ' ' '|' | sed 's/|/\\|/g')\)(" "$WORK/schema1.txt") "catalog unchanged by phase 3 except the 10 added functions (hooks, begin_send, FN12 claim, route/mode guards identical)"
+[[ "$(grep -c '^fn|' "$WORK/schema1.txt")" == "$(( $(grep -c '^fn|' "$WORK/schema0.txt") + 10 ))" ]] || { echo "phase 3 added a number of functions other than 10" >&2; exit 1; }
 rollback_p3
 fingerprint_schema >"$WORK/schema2.txt"
 fingerprint_data >"$WORK/data2.txt"

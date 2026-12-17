@@ -173,12 +173,18 @@ end $$;
 -- Quota helpers (PRIVATE; no API grant; phase 4 is the only caller). Dubai day, DB-computed.
 -- ---------------------------------------------------------------------------
 -- FN12 merged usage of the project/day: CP08 attempts (ledger) + EVERY legacy claim row of the project (all destinations/windows). The two sources are only summed on read.
+create function contentpilot_private.cp08_legacy_claims(p_workspace_id uuid, p_project_id uuid, p_day date) returns integer
+language sql stable security definer set search_path = '' as $$
+  select count(*)::integer from contentpilot_private.sports_auto_publish_deliveries a join contentpilot_private.sports_auto_publish_windows w on w.id = a.window_id
+   where (w.workspace_id, w.project_id) = (p_workspace_id, p_project_id) and (a.started_at at time zone 'Asia/Dubai')::date = p_day
+$$;
+revoke all on function contentpilot_private.cp08_legacy_claims(uuid, uuid, date) from public, anon, authenticated, service_role;
+
 create function contentpilot_private.cp08_fn12_used(p_workspace_id uuid, p_project_id uuid, p_day date) returns integer
 language sql stable security definer set search_path = '' as $$
   select coalesce((select l.used + l.reserved from contentpilot_private.cp08_quota_ledger l
                     where (l.workspace_id, l.scope_kind, l.scope_ref, l.dubai_day) = (p_workspace_id, 'fn12_project_day', p_project_id::text, p_day)), 0)
-       + (select count(*)::integer from contentpilot_private.sports_auto_publish_deliveries a join contentpilot_private.sports_auto_publish_windows w on w.id = a.window_id
-           where (w.workspace_id, w.project_id) = (p_workspace_id, p_project_id) and (a.started_at at time zone 'Asia/Dubai')::date = p_day)
+       + contentpilot_private.cp08_legacy_claims(p_workspace_id, p_project_id, p_day)
 $$;
 revoke all on function contentpilot_private.cp08_fn12_used(uuid, uuid, date) from public, anon, authenticated, service_role;
 
@@ -189,7 +195,7 @@ revoke all on function contentpilot_private.cp08_fn12_used(uuid, uuid, date) fro
 -- Source/variant ledgers (CP06) are never read or written. Returns {ok, code|result}; hard errors (unknown delivery, trigger refusal) raise.
 create function contentpilot_private.cp08_quota_reserve(p_delivery_id uuid, p_attempt_no integer) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare d public.pq_deliveries; v_proj uuid; v_day date := (clock_timestamp() at time zone 'Asia/Dubai')::date; v_fn12 integer; v_chan integer; v_legacy integer; s record; v_n integer;
+declare d public.pq_deliveries; v_proj uuid; v_day date := (clock_timestamp() at time zone 'Asia/Dubai')::date; v_fn12 integer; v_chan integer; s record; v_n integer;
 begin
   if p_delivery_id is null or p_attempt_no is null or p_attempt_no < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
   select * into d from public.pq_deliveries x where x.id = p_delivery_id;
@@ -202,8 +208,10 @@ begin
   select m.daily_quota into v_fn12 from contentpilot_private.sports_automation_modes m where (m.workspace_id, m.project_id) = (d.workspace_id, v_proj) for share;
   select a.daily_quota into v_chan from public.cp08_channel_automation a where a.channel_id = d.channel_id and a.participates;
   if v_fn12 is null or coalesce(v_chan, 0) = 0 then return jsonb_build_object('ok', false, 'code', 'quota_exhausted'); end if;
-  v_legacy := contentpilot_private.cp08_fn12_used(d.workspace_id, v_proj, v_day) - coalesce((select l.used + l.reserved from contentpilot_private.cp08_quota_ledger l
-                where (l.workspace_id, l.scope_kind, l.scope_ref, l.dubai_day) = (d.workspace_id, 'fn12_project_day', v_proj::text, v_day)), 0);
+  -- Root-cause fix for the Q1 deadlock: concurrent reservers of one project-day inserted/updated the 4 scope rows (unique-index + FK key-share waits) in interleaved order.
+  -- One transaction-scoped advisory lock per (workspace, project, Dubai day), taken AFTER the G3 mode-row share lock and BEFORE any cp08_quota_* write, serializes every
+  -- reservation of the project-day (all its HUB/platform/channel scopes belong to this project), so no wait cycle is possible and there is no partial quota.
+  perform pg_advisory_xact_lock(hashtextextended('cp08_quota:' || d.workspace_id::text || ':' || v_proj::text || ':' || v_day::text, 0));
   begin
     for s in select t.kind, t.ref, t.cap from (values ('channel', d.channel_id::text, least(v_fn12, v_chan)), ('fn12_project_day', v_proj::text, v_fn12),
                                                        ('hub', d.hub_id::text, v_fn12), ('platform', d.hub_id::text || ':' || d.platform, v_fn12)) t(kind, ref, cap) order by t.kind, t.ref loop
@@ -217,7 +225,7 @@ begin
       if v_n = 0 then raise exception 'cp08_quota_already_reserved' using errcode = 'CPQ02'; end if;
       update contentpilot_private.cp08_quota_ledger l set cap = s.cap, used = l.used + 1, updated_at = now()
        where (l.workspace_id, l.scope_kind, l.scope_ref, l.dubai_day) = (d.workspace_id, s.kind, s.ref, v_day)
-         and l.used + l.reserved + case when s.kind = 'fn12_project_day' then v_legacy else 0 end < s.cap;
+         and l.used + l.reserved + case when s.kind = 'fn12_project_day' then contentpilot_private.cp08_legacy_claims(d.workspace_id, v_proj, v_day) else 0 end < s.cap;
       get diagnostics v_n = row_count;
       if v_n = 0 then raise exception 'cp08_quota_exhausted' using errcode = 'CPQ01'; end if;
     end loop;
