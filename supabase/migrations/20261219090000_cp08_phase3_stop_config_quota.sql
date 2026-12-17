@@ -170,6 +170,24 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- HUB / platform daily caps (OD-4, §8/N-7): private, additive, NO seed and NO default positive cap. An absent row = no cap configured = DENY.
+-- No API grant and no RPC: nothing in the app can write it; an Owner-approved operator sets it explicitly. Effective cap = least(this cap, FN12 daily_quota).
+-- ---------------------------------------------------------------------------
+create table contentpilot_private.cp08_quota_caps (
+  workspace_id uuid not null,
+  hub_id       uuid not null,
+  scope_kind   text not null check (scope_kind in ('hub', 'platform')),
+  platform     text check (platform in ('telegram', 'discord', 'facebook')),
+  daily_cap    integer not null check (daily_cap between 0 and 1000),
+  set_at       timestamptz not null default now(),
+  constraint cp08_quota_caps_hub_fkey foreign key (workspace_id, hub_id) references public.hubs (workspace_id, id) on delete restrict,
+  constraint cp08_quota_caps_typed check ((scope_kind = 'hub') = (platform is null))
+);
+create unique index cp08_quota_caps_key on contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, coalesce(platform, ''));
+alter table contentpilot_private.cp08_quota_caps enable row level security;
+revoke all on table contentpilot_private.cp08_quota_caps from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
 -- Quota helpers (PRIVATE; no API grant; phase 4 is the only caller). Dubai day, DB-computed.
 -- ---------------------------------------------------------------------------
 -- FN12 merged usage of the project/day: CP08 attempts (ledger) + EVERY legacy claim row of the project (all destinations/windows). The two sources are only summed on read.
@@ -189,13 +207,13 @@ $$;
 revoke all on function contentpilot_private.cp08_fn12_used(uuid, uuid, date) from public, anon, authenticated, service_role;
 
 -- One delivery attempt = ONE unit on the channel, platform, HUB and project-day (fn12_project_day) scopes. Effective caps (OD-4):
---   channel = min(channel config daily_quota, FN12 daily_quota); platform/HUB/project-day = FN12 daily_quota (no per-HUB/platform cap surface exists in the phase-1 schema);
+--   channel = min(channel config, FN12); HUB / platform = min(cp08_quota_caps row, FN12) (row REQUIRED, absent = deny); project-day = FN12;
 --   project-day additionally counts every legacy claim row. A missing mode row, no dynamic route, a non-participating channel or quota 0 => exhausted (fail closed).
 -- All-or-nothing: any scope without room rolls back every scope/event already written by this call. Idempotent per (delivery, attempt): never a second charge.
 -- Source/variant ledgers (CP06) are never read or written. Returns {ok, code|result}; hard errors (unknown delivery, trigger refusal) raise.
 create function contentpilot_private.cp08_quota_reserve(p_delivery_id uuid, p_attempt_no integer) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare d public.pq_deliveries; v_proj uuid; v_day date := (clock_timestamp() at time zone 'Asia/Dubai')::date; v_fn12 integer; v_chan integer; s record; v_n integer;
+declare d public.pq_deliveries; v_proj uuid; v_day date := (clock_timestamp() at time zone 'Asia/Dubai')::date; v_fn12 integer; v_chan integer; v_hubcap integer; v_platcap integer; s record; v_n integer;
 begin
   if p_delivery_id is null or p_attempt_no is null or p_attempt_no < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
   select * into d from public.pq_deliveries x where x.id = p_delivery_id;
@@ -212,9 +230,13 @@ begin
   -- One transaction-scoped advisory lock per (workspace, project, Dubai day), taken AFTER the G3 mode-row share lock and BEFORE any cp08_quota_* write, serializes every
   -- reservation of the project-day (all its HUB/platform/channel scopes belong to this project), so no wait cycle is possible and there is no partial quota.
   perform pg_advisory_xact_lock(hashtextextended('cp08_quota:' || d.workspace_id::text || ':' || v_proj::text || ':' || v_day::text, 0));
+  -- OD-4: configured HUB and platform caps are REQUIRED (read after the lock, so one consistent value per reservation); either missing => fail closed
+  select c.daily_cap into v_hubcap from contentpilot_private.cp08_quota_caps c where (c.workspace_id, c.hub_id, c.scope_kind) = (d.workspace_id, d.hub_id, 'hub');
+  select c.daily_cap into v_platcap from contentpilot_private.cp08_quota_caps c where (c.workspace_id, c.hub_id, c.scope_kind, c.platform) = (d.workspace_id, d.hub_id, 'platform', d.platform);
+  if v_hubcap is null or v_platcap is null then return jsonb_build_object('ok', false, 'code', 'quota_exhausted'); end if;
   begin
     for s in select t.kind, t.ref, t.cap from (values ('channel', d.channel_id::text, least(v_fn12, v_chan)), ('fn12_project_day', v_proj::text, v_fn12),
-                                                       ('hub', d.hub_id::text, v_fn12), ('platform', d.hub_id::text || ':' || d.platform, v_fn12)) t(kind, ref, cap) order by t.kind, t.ref loop
+                                                       ('hub', d.hub_id::text, least(v_fn12, v_hubcap)), ('platform', d.hub_id::text || ':' || d.platform, least(v_fn12, v_platcap))) t(kind, ref, cap) order by t.kind, t.ref loop
       insert into contentpilot_private.cp08_quota_ledger (workspace_id, scope_kind, project_id, hub_id, platform, channel_id, dubai_day, cap)
         values (d.workspace_id, s.kind, case when s.kind = 'fn12_project_day' then v_proj end, case when s.kind <> 'fn12_project_day' then d.hub_id end,
                 case when s.kind = 'platform' then d.platform end, case when s.kind = 'channel' then d.channel_id end, v_day, s.cap)

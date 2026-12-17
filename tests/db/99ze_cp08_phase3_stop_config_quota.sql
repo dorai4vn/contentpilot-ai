@@ -188,6 +188,9 @@ select destination_id as dest from contentpilot_private.sports_delivery_routes w
 select (clock_timestamp() at time zone 'Asia/Dubai')::date as day \gset
 insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values (:'ws', :'proj', :'dest', 'off', 3)
   on conflict (workspace_id, project_id) do update set daily_quota = 3, destination_id = excluded.destination_id;
+-- OD-4: explicit HUB + platform caps for this disposable fixture (a real tenant has none => deny); large so FN12 / channel stay binding in D1..D13
+insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap)
+  select :'ws', :'hub', 'hub', null, 50 union all select :'ws', :'hub', 'platform', d.platform, 50 from public.pq_deliveries d where d.id = :'dl';
 -- fixture: ch1 participates with quota 2; attempts 90/91 are the charged ones, 92+ are refused probes of the same delivery
 update public.cp08_channel_automation set participates = true, configured_mode = 'semi', daily_quota = 2, version = version + 1 where channel_id = :'ch1';
 select (contentpilot_private.cp08_quota_reserve(:'dl', 90) ->> 'ok')::boolean as r1 \gset
@@ -243,6 +246,36 @@ select pg_temp.denied(format($q$select contentpilot_private.cp08_quota_reserve(%
 select pg_temp.denied($q$select * from contentpilot_private.cp08_quota_ledger$q$, '42501', 'D18 authenticated cannot read the ledger');
 reset role;
 select pg_temp.ok((select count(*) = :n_cv_ledger from contentpilot_private.cv_budget_ledgers), 'D19 N-16/FQ-2: source/variant (CP06 budget) ledger untouched by every quota call');
+-- OD-4 configured HUB / platform caps (fail closed, each independently binding)
+insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values (:'ws', :'proj', :'dest', 'off', 10);
+update public.cp08_channel_automation set participates = true, configured_mode = 'semi', daily_quota = 9, version = version + 1 where channel_id = :'ch1';
+select pg_temp.denied($q$insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap) values (gen_random_uuid(), gen_random_uuid(), 'hub', null, 5)$q$, '23503', 'D20 cap row needs an existing (workspace, hub) (cross-tenant/unknown HUB refused)');
+select pg_temp.denied(format($q$insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap) values (%L, %L, 'hub', 'telegram', 5)$q$, :'ws', :'hub'), '23514', 'D21 scope/platform typing enforced');
+select pg_temp.denied(format($q$insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap) values (%L, %L, 'hub', null, 5)$q$, :'ws', :'hub'), '23505', 'D22 one cap row per HUB/platform scope');
+delete from contentpilot_private.cp08_quota_caps where scope_kind = 'hub' and hub_id = :'hub';
+select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'code' = 'quota_exhausted' and (select count(*) = 0 from contentpilot_private.cp08_quota_events where delivery_id = :'dl' and attempt_no = 96),
+  'D23 N-7: missing HUB cap => denied, no write (platform cap present)');
+insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap) values (:'ws', :'hub', 'hub', null, 50);
+delete from contentpilot_private.cp08_quota_caps where scope_kind = 'platform' and hub_id = :'hub';
+select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'code' = 'quota_exhausted' and (select count(*) = 0 from contentpilot_private.cp08_quota_events where delivery_id = :'dl' and attempt_no = 96),
+  'D24 N-7: missing platform cap => denied, no write (HUB cap present)');
+insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap) select :'ws', :'hub', 'platform', d.platform, 50 from public.pq_deliveries d where d.id = :'dl';
+update contentpilot_private.cp08_quota_caps set daily_cap = 2 where scope_kind = 'hub' and hub_id = :'hub';
+select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'code' = 'quota_exhausted' and (select used = 2 from contentpilot_private.cp08_quota_ledger where scope_kind = 'hub' and dubai_day = :'day')
+    and (select used = 2 from contentpilot_private.cp08_quota_ledger where scope_kind = 'channel' and dubai_day = :'day' and channel_id = :'ch1') and (select count(*) = 0 from contentpilot_private.cp08_quota_events where delivery_id = :'dl' and attempt_no = 96),
+  'D25 HUB cap (2) binds although FN12 (10), platform (50) and channel (9) have room; whole reservation rolled back');
+update contentpilot_private.cp08_quota_caps set daily_cap = 50 where scope_kind = 'hub' and hub_id = :'hub';
+update contentpilot_private.cp08_quota_caps set daily_cap = 2 where scope_kind = 'platform' and hub_id = :'hub';
+select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'code' = 'quota_exhausted' and (select count(*) = 0 from contentpilot_private.cp08_quota_events where delivery_id = :'dl' and attempt_no = 96),
+  'D26 platform cap (2) binds independently of the HUB cap (50)');
+update contentpilot_private.cp08_quota_caps set daily_cap = 9 where hub_id = :'hub';
+select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'result' = 'reserved'
+    and (select cap = 9 from contentpilot_private.cp08_quota_ledger where scope_kind = 'hub' and dubai_day = :'day') and (select cap = 9 from contentpilot_private.cp08_quota_ledger where scope_kind = 'platform' and dubai_day = :'day')
+    and (select cap = 9 from contentpilot_private.cp08_quota_ledger where scope_kind = 'channel' and dubai_day = :'day' and channel_id = :'ch1') and (select cap = 10 from contentpilot_private.cp08_quota_ledger where scope_kind = 'fn12_project_day' and dubai_day = :'day'),
+  'D27 all caps configured => reserved; each scope cap = min(its configured cap, FN12)');
+set role authenticated;
+select pg_temp.denied($q$select * from contentpilot_private.cp08_quota_caps$q$, '42501', 'D28 authenticated cannot read or write the cap table');
+reset role;
 
 -- E. regression pins -------------------------------------------------------------------------------------------------------------------
 select pg_temp.ok((select md5(p.prosrc) = :'begin_md5' from pg_proc p where p.oid = 'public.pq_begin_send(uuid,uuid,bigint)'::regprocedure)

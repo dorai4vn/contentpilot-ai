@@ -291,3 +291,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 - Fixes: 99ze E2 compared against global committed state (fixtures leave `sent` rows) => now before/after count; added missing concurrency script referenced by 99ze header.
 - Quota helper does NOT check hub/mode Off by design (not an authorization); the Off/Stop gate before any allow is phase 4 (begin_send hook). Trace in phase 4.
 - CP08 P3 repair (#155): cp08_quota_reserve now takes a per-project-day advisory xact lock after the mode-row share lock (Q1 deadlock root cause); legacy claims counted directly at update time (cp08_legacy_claims). OD-4 per-HUB/platform CP08 cap config still absent in schema (open owner decision). Not run locally (PG18 only); CI Fast pending.
+
+### CP08 phase 3 — OD-4 caps checkpoint (PR #155)
+- Added private `contentpilot_private.cp08_quota_caps` (HUB/platform daily caps; no seed, no grant, absent = deny; effective = min(cap, FN12)); down drops it. `cp08_legacy_claims` added to the exact 99zb allowlist; phase-3 rollback filters only `cp08_quota_caps`. Advisory project-day lock still follows the G3 mode-row SHARE lock and precedes every quota write; caps are read after it.
+- 99ze D20–D28 + concurrency Q3 added. NOT run locally (only PG18 present, owner asked for CI); verify with PG17 Fast CI. Plugins: none invoked beyond ponytail guidance.

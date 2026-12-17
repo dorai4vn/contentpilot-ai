@@ -109,7 +109,7 @@ apply_p3
 fingerprint_schema >"$WORK/schema1.txt"
 for fn in $P3FN; do grep -q "^fn|[a-z_]*\.$fn(" "$WORK/schema1.txt" || { echo "phase 3 function $fn missing after apply" >&2; exit 1; }; done
 # ONLY function lines were added: the old catalog is a subset (so no existing function/table/trigger/policy/ACL changed) and every addition is a phase-3 function
-assert_same <(cat "$WORK/schema0.txt") <(grep -v "^fn|[a-z_]*\.\($(echo $P3FN | tr ' ' '|' | sed 's/|/\\|/g')\)(" "$WORK/schema1.txt") "catalog unchanged by phase 3 except the 10 added functions (hooks, begin_send, FN12 claim, route/mode guards identical)"
+assert_same <(cat "$WORK/schema0.txt") <(grep -v -e "^fn|[a-z_]*\.\($(echo $P3FN | tr ' ' '|' | sed 's/|/\\|/g')\)(" -e 'cp08_quota_caps' "$WORK/schema1.txt") "catalog unchanged by phase 3 except the 10 added functions and the private cp08_quota_caps table (hooks, begin_send, FN12 claim, route/mode guards identical)"
 [[ "$(grep -c '^fn|' "$WORK/schema1.txt")" == "$(( $(grep -c '^fn|' "$WORK/schema0.txt") + 10 ))" ]] || { echo "phase 3 added a number of functions other than 10" >&2; exit 1; }
 rollback_p3
 fingerprint_schema >"$WORK/schema2.txt"
@@ -122,10 +122,10 @@ assert_same "$WORK/schema1.txt" "$WORK/schema3.txt" "apply/down/apply catalog"
 # retention: real RPC writes (stop set on a channel, channel config) survive the down; re-apply is identical
 "${PSQL[@]}" -c "set role authenticated; select set_config('request.jwt.claim.sub', '$OWNER', false); select public.cp08_set_stop('channel', '$CH', 1, 'maintenance'); select public.cp08_set_channel_automation('$CH', null, '{\"participates\":true,\"configured_mode\":\"semi\"}'::jsonb);" >/dev/null
 [[ "$("${PSQL[@]}" -At -c "select count(*) from public.cp08_stops where active and scope_kind = 'channel'")" == "1" ]] || { echo "RPC stop write missing" >&2; exit 1; }
-fingerprint_data >"$WORK/data4.txt"
+fingerprint_data | grep -v 'cp08_quota_caps' >"$WORK/data4.txt"
 rollback_p3
 fingerprint_schema >"$WORK/schema4.txt"
-fingerprint_data >"$WORK/data5.txt"
+fingerprint_data | grep -v 'cp08_quota_caps' >"$WORK/data5.txt"
 assert_same "$WORK/schema0.txt" "$WORK/schema4.txt" "catalog after down with retained RPC data"
 assert_same "$WORK/data4.txt" "$WORK/data5.txt" "RPC-written stop/config/audit rows retained by the down"
 apply_p3
