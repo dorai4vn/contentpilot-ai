@@ -413,6 +413,10 @@ reset role;
 select pg_temp.ok(pg_get_functiondef('public.cp08_submit_human_edit(uuid,integer,bigint,jsonb,jsonb)'::regprocedure) ~ 'pg_advisory_xact_lock[\s\S]*from public\.cv_variants x where x\.id = p_variant_id for update'
   and pg_get_functiondef('public.cp08_submit_human_edit(uuid,integer,bigint,jsonb,jsonb)'::regprocedure) !~ 'cv_variants x where x\.id = p_variant_id for share',
   'E1-12 submit: selection advisory first, then exclusive variant row lock (no SHARE)');
+-- E1-13 recorder lock order = actual CP06 order (HUB setting SHARE, then selection advisory, then variant); advisory-before-SHARE deadlocks with a queued exclusive setting writer.
+-- Dynamic proof: tests/db/concurrency/cp08_phase2_approvals.sh section 4.
+select pg_temp.ok(pg_get_functiondef('public.cp08_record_edit_qc(uuid,uuid,uuid,integer,text,jsonb)'::regprocedure) ~ 'cp06_hub_settings[\s\S]*for share;[\s\S]*pg_advisory_xact_lock[\s\S]*from public\.cv_variants v where v\.id = p_variant_id for update',
+  'E1-13 recorder: HUB setting SHARE, then selection advisory, then variant row lock');
 -- E1-8/E1-10 positive stand-ins were removed: the positive P-7 chain runs through the real engine RPCs in section P7 below (E1-7 above stays a negative-only check).
 reset role;
 -- legacy human_edit revisions (earlier fixtures, no author row) still fail closed

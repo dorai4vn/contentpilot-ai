@@ -329,8 +329,10 @@ begin
      or jsonb_typeof(p_qc) is distinct from 'object' or (select auth.uid()) is not null then raise exception 'Invalid request' using errcode = '22023'; end if;
   select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (p_workspace_id, p_hub_id, p_variant_id, p_revision);
   if not found then return jsonb_build_object('result', 'refused', 'reason', 'unknown_revision'); end if;
-  perform pg_advisory_xact_lock(hashtextextended('cv_selection:' || r.selection_id, 0)); -- CP06 order: selection advisory, then HUB setting, then variant
+  -- actual CP06 order (record_generation_result header, settle): HUB setting FOR SHARE, then cv_selection advisory, then variant. Advisory-before-SHARE would deadlock with a queued
+  -- exclusive setting writer (set_cp06_hub_enabled) against any CP06 writer holding the advisory that wants SHARE. The revision's selection_id is immutable, so the read above is safe.
   select s.enabled into v_on from contentpilot_private.cp06_hub_settings s where (s.workspace_id, s.hub_id) = (p_workspace_id, p_hub_id) for share;
+  perform pg_advisory_xact_lock(hashtextextended('cv_selection:' || r.selection_id, 0));
   if v_on is distinct from true then return jsonb_build_object('result', 'refused', 'reason', 'hub_off'); end if;
   perform 1 from public.cv_variants v where v.id = p_variant_id for update;
   if r.kind <> 'human_edit' or not exists (select 1 from public.cp08_revision_authors a where (a.variant_id, a.revision) = (p_variant_id, p_revision)) then

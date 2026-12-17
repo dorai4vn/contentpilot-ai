@@ -31,6 +31,7 @@ SQL
 }
 wm() { sess $MGR "$@"; }
 wd() { sess $DW "$@"; }
+wo() { sess $OWNER "$@"; }
 HUB=$(q -c "select id from public.hubs where workspace_id='$WS' and name='C07 Hub'")
 CH1=$(q -c "select (array_agg(id order by name))[1] from public.social_channels where hub_id='$HUB'")
 CH2=$(q -c "select (array_agg(id order by name))[2] from public.social_channels where hub_id='$HUB'")
@@ -210,5 +211,82 @@ for r in $(seq $MIX_ROUNDS); do
   rm -f $TMP/o_*
   echo "ok - mixed round $r (pointer moved=$MOVED): 5 sessions, no deadlock, A1=$(st $A1) A2=$(st $A2)"
 done
+
+echo "-- 4. human-edit writers: lock order (CP06 actual: HUB setting SHARE -> selection advisory -> variant) vs a queued exclusive setting writer, revision numbering"
+SEL=$(q -c "select selection_id from public.cv_variant_revisions where variant_id='$VAR1' and revision=1")
+AKEY="hashtextextended('cv_selection:$SEL', 0)"
+SEGS() { printf '[{"field":"body","text":"c8a lock proof %s","break_after":false,"intent":"assert","claim_ids":[]}]' "$1"; }
+sub_sql() { echo "select public.cp08_submit_human_edit('$VAR1', 1, (select pointer_seq from public.cv_variants where id='$VAR1'), '$(SEGS "$1")'::jsonb)::text;"; }
+cnt() { q -c "select (select count(*) from public.cv_variant_revisions where variant_id='$VAR1'), (select count(*) from public.cp08_revision_authors where variant_id='$VAR1')"; }
+cp06_on() { q <<SQL
+$(as $OWNER)
+select public.set_cp06_hub_enabled('$WS','$HUB',$1) \g /dev/null
+SQL
+}
+eng() { local app=$1; shift; PGAPPNAME=$app psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose <<SQL
+set role contentpilot_cp06_engine; set lock_timeout='20s'; set statement_timeout='30s';
+$*
+SQL
+}
+pid_of() { q -c "select pid from pg_stat_activity where application_name='$1'"; }
+# waits (bounded, polled) until session $1 waits on a lock of event $2 (advisory | tuple | transactionid ...); dumps diagnostics instead of waiting blind
+waits() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name='$1' and wait_event_type='Lock' and wait_event='$2'")" = 1 ] && return 0
+    [ -f "$TMP/o_${3:-none}.rc" ] && { dump; fail "$1 exited before blocking on $2"; }; sleep 0.2; done; dump; fail "$1 never blocked on $2"; }
+blocked_by_only() { # $1 = blocked app, $2 = the one app that must be its only blocker
+  [ "$(q -c "select pg_blocking_pids(a.pid) = array[b.pid] from pg_stat_activity a, pg_stat_activity b where a.application_name='$1' and b.application_name='$2'")" = t ] || { dump; fail "$1 must be blocked ONLY by $2 (it must already hold the HUB setting SHARE)"; }; }
+wipe4() { q <<SQL
+set session_replication_role = replica;
+create temp table _a4 as select variant_id, revision from public.cp08_revision_authors where variant_id='$VAR1';
+delete from public.cv_variant_qc_results x using _a4 where (x.variant_id, x.revision) = (_a4.variant_id, _a4.revision);
+delete from public.cv_channel_outcomes x using _a4 where (x.variant_id, x.revision) = (_a4.variant_id, _a4.revision);
+delete from public.cv_variant_revision_facts x using _a4 where (x.variant_id, x.revision) = (_a4.variant_id, _a4.revision);
+delete from public.cp08_revision_authors x using _a4 where (x.variant_id, x.revision) = (_a4.variant_id, _a4.revision);
+delete from public.cv_variant_revisions x using _a4 where (x.variant_id, x.revision) = (_a4.variant_id, _a4.revision);
+delete from contentpilot_private.pq_audit_log where workspace_id='$WS' and action in ('cp08_human_edit_submitted','cp08_edit_qc_recorded');
+SQL
+}
+wipe4; cp06_on true; rev_to 1; rm -f $TMP/o_*
+read -r REV0 AUT0 < <(q -F ' ' -c "select (select count(*) from public.cv_variant_revisions where variant_id='$VAR1'), (select count(*) from public.cp08_revision_authors where variant_id='$VAR1')")
+# 4a. holder = a CP06-style writer already holding ONLY the selection advisory. submit must block on it WHILE already holding the setting SHARE (so a queued exclusive setting writer
+# is blocked by submit alone); the variant row is still free (submit has not locked it before the advisory); after release no deadlock and exactly one new authored revision.
+H_open; H_send "begin; select pg_advisory_xact_lock($AKEY);"; H_ready
+bg s1 wm ${APP}w_s1 "$(sub_sql 4a)"; waits ${APP}w_s1 advisory s1
+q -c "begin; set local lock_timeout='3s'; select 1 from public.cv_variants where id='$VAR1' for update; commit" >/dev/null || fail "4a: the variant row must be free while submit waits on the selection advisory"
+bg st wo ${APP}w_st "select public.set_cp06_hub_enabled('$WS','$HUB',false)::text;"; waits ${APP}w_st transactionid st
+blocked_by_only ${APP}w_st ${APP}w_s1
+H_send "rollback;"; H_close; wait
+[ "$(rc s1)" = 0 ] && [ "$(rc st)" = 0 ] || fail "4a: no session may fail (deadlock?): $(out s1) / $(out st)"
+grep -q '"result": "submitted"' $TMP/o_s1.out || fail "4a: submit (HUB was On when it took SHARE) must be submitted: $(out s1)"
+[ "$(q -c "select enabled from contentpilot_private.cp06_hub_settings where (workspace_id,hub_id)=('$WS','$HUB')")" = f ] || fail "4a: the queued setting writer must have committed Off after submit"
+[ "$(cnt)" = "$((REV0+1))|$((AUT0+1))" ] || fail "4a: exactly one new revision + author expected, got $(cnt)"
+# 4c. committed Off: submit fails closed (feature_disabled CP601), zero writes
+rm -f $TMP/o_*; bg s2 wm ${APP}w_s2 "$(sub_sql 4c)"; settled s2
+[ "$(rc s2)" != 0 ] && grep -q 'CP601' $TMP/o_s2.out && [ "$(cnt)" = "$((REV0+1))|$((AUT0+1))" ] || fail "4c: committed Off must refuse submit with CP601 and write nothing: rc=$(rc s2) $(out s2)"
+echo "ok - 4a/4c submit: advisory wait while holding setting SHARE, variant free, queued Off writer blocked only by submit, no deadlock, committed Off refuses with zero writes"
+
+# 4b. the engine recorder uses the SAME order: it must wait on the advisory while holding the setting SHARE (queued Off writer blocked only by it); no deadlock.
+cp06_on true; rm -f $TMP/o_*
+NREV=$(q -c "select max(revision) from public.cp08_revision_authors where variant_id='$VAR1'")
+NSHA=$(q -c "select content_sha256 from public.cv_variant_revisions where variant_id='$VAR1' and revision=$NREV")
+H_open; H_send "begin; select pg_advisory_xact_lock($AKEY);"; H_ready
+bg r1 eng ${APP}w_r1 "select public.cp08_record_edit_qc('$WS','$HUB','$VAR1',$NREV,'$NSHA','{\"outcome\":\"qc_text_pass\",\"results\":[]}'::jsonb)::text;"; waits ${APP}w_r1 advisory r1
+bg st wo ${APP}w_st "select public.set_cp06_hub_enabled('$WS','$HUB',false)::text;"; waits ${APP}w_st transactionid st
+blocked_by_only ${APP}w_st ${APP}w_r1
+H_send "rollback;"; H_close; wait
+[ "$(rc r1)" = 0 ] && [ "$(rc st)" = 0 ] || fail "4b: no session may fail (deadlock?): $(out r1) / $(out st)"
+grep -q '"reason": "invalid_qc"' $TMP/o_r1.out && [ "$(q -c "select count(*) from public.cv_variant_qc_results where variant_id='$VAR1' and revision=$NREV")" = 0 ] || fail "4b: empty QC must be refused invalid_qc with zero QC rows: $(out r1)"
+echo "ok - 4b recorder: advisory wait while holding setting SHARE, queued Off writer blocked only by it, no deadlock, invalid payload writes nothing"
+# 4d. revision numbering: 3 concurrent submits (distinct texts, same exact base) wait on the one advisory, then get consecutive unique revisions, one author each
+cp06_on true; rm -f $TMP/o_*
+read -r REV1 AUT1 < <(q -F ' ' -c "select (select count(*) from public.cv_variant_revisions where variant_id='$VAR1'), (select count(*) from public.cp08_revision_authors where variant_id='$VAR1')")
+MAX1=$(q -c "select max(revision) from public.cv_variant_revisions where variant_id='$VAR1'")
+H_open; H_send "begin; select pg_advisory_xact_lock($AKEY);"; H_ready
+for i in 1 2 3; do bg n$i wm ${APP}w_n$i "$(sub_sql 4d$i)"; waits ${APP}w_n$i advisory n$i; done
+H_send "rollback;"; H_close; wait
+for i in 1 2 3; do [ "$(rc n$i)" = 0 ] && grep -q '"result": "submitted"' $TMP/o_n$i.out || fail "4d: submit $i failed: $(out n$i)"; done
+[ "$(cnt)" = "$((REV1+3))|$((AUT1+3))" ] && [ "$(q -c "select string_agg(revision::text, ',' order by revision) from public.cv_variant_revisions where variant_id='$VAR1' and revision > $MAX1")" = "$((MAX1+1)),$((MAX1+2)),$((MAX1+3))" ] || fail "4d: 3 consecutive unique revisions + 3 authors expected, got $(cnt)"
+echo "ok - 4d: 3 concurrent submits => revisions $((MAX1+1))..$((MAX1+3)), 3 authors, no duplicate, no deadlock"
+cp06_on true; wipe4; rev_to 1
+echo "note: a variant spanning two selections cannot be raced here (the 99u/99v fixture has one selection per variant); the FOR UPDATE variant lock that serializes that case is asserted in 99zd E1-12 and in its CP06 peers"
 if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "server log shows a deadlock during the CP08 phase-2 races"; fi
 echo "ok - CP08 phase 2 concurrency: request idempotency, C-1 x $RACE_ROUNDS, mixed bulk/supersede/request x $MIX_ROUNDS, 0 deadlocks"
