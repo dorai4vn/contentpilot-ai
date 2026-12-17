@@ -66,7 +66,10 @@ H_open() { rm -f "$HF"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL
 H_send() { printf '%s\n' "$1" >&9; }
 H_ready() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name='${APP}h' and state='idle in transaction'")" -ge 1 ] && return 0; sleep 0.2; done; fail "holder never took its lock"; }
 H_close() { exec 9>&-; wait "$HPID"; }
-blocked() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}w\_%' and wait_event_type='Lock'")" -ge "$1" ] && return 0; sleep 0.2; done; fail "expected $1 blocked contender(s)"; }
+dump() { echo "-- diag: pg_stat_activity (named sessions) + contender results" >&2
+  q -c "select application_name, state, wait_event_type, wait_event, pg_blocking_pids(pid) from pg_stat_activity where application_name like '${APP}%' order by 1" >&2 || true
+  for f in "$TMP"/o_*.rc; do [ -f "$f" ] && echo "$(basename "$f") rc=$(cat "$f") out=$(cat "${f%.rc}.out")" >&2; done; true; }
+blocked() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}w\_%' and wait_event_type='Lock'")" -ge "$1" ] && return 0; sleep 0.2; done; dump; fail "expected $1 blocked contender(s)"; }
 bg() { local n=$1; shift; ( set +e; "$@" >"$TMP/o_$n.out" 2>&1; echo $? >"$TMP/o_$n.rc" ) & }
 out() { cat "$TMP/o_$1.out"; }
 rc() { cat "$TMP/o_$1.rc"; }
@@ -129,7 +132,8 @@ echo "-- 2. C-1: approve vs supersede, $RACE_ROUNDS rounds (r%4: 1,2 pointer mov
 for r in $(seq $RACE_ROUNDS); do
   wipe; A=$(mk $VAR1); [ -n "$A" ] || fail "C-1 round $r: no approval"
   MOVED=0; case $((r % 4)) in 1|2) MOVED=1; rev_to $((80000 + r));; esac
-  H_open; H_send "begin; select 1 from public.cp08_approvals where id='$A' for update;"; H_ready
+  # holder = common variant row X (approve and supersede both take cv_variants FOR SHARE first): both demonstrably block, even when the approval row is already terminal
+  H_open; H_send "begin; select 1 from public.cv_variants where id='$VAR1' for update;"; H_ready
   if [ $((r % 2)) = 1 ]; then
     bg ap wm ${APP}w_ap "$(apr_sql $A)"; blocked 1
     bg su wd ${APP}w_su "select public.pq_supersede_revision('$VAR1')::text;"; blocked 2
@@ -184,7 +188,7 @@ for r in $(seq $MIX_ROUNDS); do
   wipe; A1=$(mk $VAR1); A2=$(mk $VAR2); [ -n "$A1" ] && [ -n "$A2" ] || fail "mixed round $r: approvals missing"
   MOVED=$((r % 2)); [ $MOVED = 1 ] && rev_to $((85000 + r))
   I1=$(bulk_item $A1); I2=$(bulk_item $A2)
-  H_open; H_send "begin; select 1 from public.cp08_approvals where id in ('$A1','$A2') order by id for update;"; H_ready
+  H_open; H_send "begin; select 1 from public.cv_variants where id in ('$VAR1','$VAR2') order by id for update;"; H_ready # both variants, id order; every contender takes a variant lock first
   bg b1 wm ${APP}w_b1 "select public.cp08_approve_bulk('[$I1,$I2]'::jsonb)::text;"
   bg b2 wm ${APP}w_b2 "select public.cp08_approve_bulk('[$I2,$I1]'::jsonb)::text;"
   bg s1 wd ${APP}w_s1 "select public.pq_supersede_revision('$VAR1')::text;"
