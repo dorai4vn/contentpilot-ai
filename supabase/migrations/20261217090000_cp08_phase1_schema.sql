@@ -4,7 +4,7 @@
 --   * No public function, no approval/stop/quota/authorization/precall/abort RPC, no worker/cron/network call, no credential.
 --   * cp08_hub_settings.send_enabled defaults false; nothing in this migration writes it and no API role can write any CP08 table.
 -- Additive changes to existing objects: (a) AFTER INSERT triggers on hubs/channel_groups/social_channels that seed one inactive stop row
---   (backfilled below), (b) BEFORE UPDATE guard on sports_delivery_routes (dynamic->legacy only), (c) guard_mode_route() additionally requires
+--   (backfilled below), (b) BEFORE UPDATE guard on sports_delivery_routes (dynamic->legacy only), (c) guard_mode_route() is UNCHANGED (no CP08 switch on legacy/CP04 paths); was: additionally requires
 --   cp08_hub_settings.send_enabled for Semi/Auto on a dynamic route (absent/false => CP503, the existing code). No FN12 claim function changes.
 -- Rollback: supabase/rollback/20261217090000_cp08_phase1_schema_down.sql (refuses while approvals/quota/evidence/audit data or an active stop/enabled switch exist;
 --   run BEFORE the CP07 down scripts: restrict FKs point into pq_deliveries and CP06 tables).
@@ -16,11 +16,16 @@ begin;
 -- Audit detail must be enum-like scalars only: no free text, bodies, URLs, tokens or names (N-13).
 create function contentpilot_private.cp08_detail_ok(p_detail jsonb) returns boolean
 language sql immutable set search_path = '' as $$
-  select jsonb_typeof(p_detail) = 'object' and pg_column_size(p_detail) <= 1024 and not exists (
+  select jsonb_typeof(p_detail) = 'object' and pg_column_size(p_detail) <= 512 and not exists (
     select 1 from jsonb_each(p_detail) e
-     where e.key !~ '^[a-z][a-z0-9_]{0,39}$'
-        or not (jsonb_typeof(e.value) in ('boolean', 'number', 'null')
-                or (jsonb_typeof(e.value) = 'string' and (e.value #>> '{}') ~ '^[a-z0-9_:.-]{0,64}$')))
+     where e.key not in ('code', 'scope', 'kind', 'mode', 'platform', 'from_state', 'to_state', 'count', 'version', 'ok')
+        or not ((e.key in ('count', 'version') and jsonb_typeof(e.value) = 'number' and (e.value #>> '{}') ~ '^[0-9]{1,6}$')
+             or (e.key = 'ok' and jsonb_typeof(e.value) = 'boolean')
+             or (e.key not in ('count', 'version', 'ok') and jsonb_typeof(e.value) = 'string'
+                 and (e.value #>> '{}') in ('hub', 'group', 'channel', 'project_day', 'telegram', 'discord', 'facebook', 'off', 'semi', 'auto',
+                   'held', 'queued', 'leased', 'sending', 'sent', 'dead', 'cancelled', 'outcome_unknown', 'needs_manual',
+                   'stop_set', 'stop_cleared', 'send_enabled', 'send_disabled', 'approved', 'rejected', 'revoked', 'consumed',
+                   'quota_reserved', 'quota_released', 'quota_reinstated', 'late_success', 'denied'))))
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -210,7 +215,7 @@ create table contentpilot_private.cp08_quota_events (
   at           timestamptz not null default now(),
   constraint cp08_quota_events_identity_key unique (delivery_id, attempt_no, scope_kind, scope_ref, dubai_day, kind),
   constraint cp08_quota_events_delivery_fkey foreign key (workspace_id, hub_id, delivery_id) references public.pq_deliveries (workspace_id, hub_id, id) on delete restrict,
-  constraint cp08_quota_events_attempt_fkey foreign key (delivery_id, attempt_no) references public.pq_delivery_attempts (delivery_id, attempt_no) on delete restrict,
+  constraint cp08_quota_events_attempt_fkey foreign key (delivery_id, attempt_no) references public.pq_delivery_attempts (delivery_id, attempt_no) on delete restrict deferrable initially deferred,
   constraint cp08_quota_events_project_fkey foreign key (workspace_id, project_id) references public.content_projects (workspace_id, id) on delete restrict,
   constraint cp08_quota_events_ledger_fkey foreign key (workspace_id, scope_kind, scope_ref, dubai_day)
     references contentpilot_private.cp08_quota_ledger (workspace_id, scope_kind, scope_ref, dubai_day) on delete restrict
@@ -231,13 +236,15 @@ begin
     raise exception 'cp08_event_scope_mismatch' using errcode = '23514';
   end if;
   if new.kind = 'reserved' then
-    -- the project is never inferred: it must hold a dynamic route to exactly this delivery's channel
+    -- OPEN CONFLICT (HANDOFF): CP06/CP07 rows carry no project_id, so a multi-channel project<->delivery link is not source-backed. FAIL CLOSED:
+    -- accepted only if the project holds a dynamic route to exactly this delivery's channel; nothing is guessed or remapped.
     if not exists (select 1 from contentpilot_private.sports_delivery_routes r
                     where (r.workspace_id, r.project_id, r.channel_id) = (new.workspace_id, new.project_id, d.channel_id) and r.route = 'dynamic') then
       raise exception 'cp08_event_project_unresolved' using errcode = '23514';
     end if;
   elsif not exists (select 1 from contentpilot_private.cp08_quota_events e
-                     where (e.delivery_id, e.attempt_no, e.scope_kind, e.scope_ref, e.dubai_day) = (new.delivery_id, new.attempt_no, new.scope_kind, new.scope_ref, new.dubai_day)
+                     where (e.workspace_id, e.hub_id, e.project_id, e.delivery_id, e.attempt_no, e.scope_kind, e.scope_ref, e.dubai_day)
+                           = (new.workspace_id, new.hub_id, new.project_id, new.delivery_id, new.attempt_no, new.scope_kind, new.scope_ref, new.dubai_day)
                        and e.kind = case new.kind when 'released_precall' then 'reserved' else 'released_precall' end) then
     raise exception 'cp08_event_predecessor_missing' using errcode = '23514';
   end if;
@@ -282,7 +289,7 @@ create table public.cp08_approvals (
   constraint cp08_approvals_approver check (status not in ('approved', 'consumed') or approver_id is not null),
   constraint cp08_approvals_consumed check ((status = 'consumed') = (consumed_by_delivery is not null and consumed_at is not null)
                                             and ((consumed_by_delivery is null) = (consumed_at is null))),
-  constraint cp08_approvals_self check (self_approved = (approver_id is not null and approver_id = revision_author_id))
+  constraint cp08_approvals_self check (self_approved = coalesce(approver_id = revision_author_id, false))
 );
 -- at most one live approval per variant revision; one approval per consuming delivery
 create unique index cp08_approvals_live_key on public.cp08_approvals (variant_id, revision) where status in ('pending', 'approved');
@@ -420,37 +427,7 @@ create trigger cp08_route_switch_guard before update on contentpilot_private.spo
 for each row when (old.route = 'dynamic' and new.route = 'legacy') execute function contentpilot_private.cp08_route_switch_guard();
 revoke all on function contentpilot_private.cp08_route_switch_guard() from public, anon, authenticated, service_role;
 
--- Additive guard_mode_route (CP04.1 body kept; one added condition): Semi/Auto on a dynamic route also needs the channel's HUB cp08_hub_settings.send_enabled.
--- Absent or false => CP503 (existing code). Nothing here enables any HUB.
-create or replace function contentpilot_private.guard_mode_route()
-returns trigger language plpgsql security definer set search_path = '' as $$
-declare r contentpilot_private.sports_delivery_routes; v_channel uuid; c public.social_channels; d public.publishing_destinations; v_send boolean;
-begin
-  select * into r from contentpilot_private.sports_delivery_routes x where (x.workspace_id, x.project_id) = (new.workspace_id, new.project_id);
-  select d2.channel_id into v_channel from public.publishing_destinations d2 where (d2.workspace_id, d2.id) = (new.workspace_id, new.destination_id);
-  if r.route = 'dynamic' then
-    if new.destination_id is distinct from r.destination_id then
-      raise exception 'Destination must match the dynamic route' using errcode = 'CP409';
-    end if;
-    if new.mode <> 'off' then
-      select * into d from public.publishing_destinations x where (x.workspace_id, x.id) = (new.workspace_id, new.destination_id);
-      select * into c from public.social_channels x where x.id = r.channel_id and x.workspace_id = r.workspace_id;
-      select s.send_enabled into v_send from contentpilot_private.cp08_hub_settings s where (s.workspace_id, s.hub_id) = (c.workspace_id, c.hub_id) for share;
-      if d.id is null or c.id is null or d.channel_id is distinct from c.id or d.kind <> 'telegram' or d.status <> 'active'
-         or c.platform <> 'telegram' or c.status <> 'active' or not c.enabled or c.target_ref <> d.target_ref
-         or c.credential_status <> 'active'
-         or not exists (select 1 from public.channel_credentials k where k.channel_id = c.id and k.revoked_at is null
-                          and k.version = c.credential_version and k.ciphertext is not null)
-         or not exists (select 1 from public.hubs h where (h.workspace_id, h.id) = (c.workspace_id, c.hub_id) and h.status = 'active')
-         or v_send is distinct from true then
-        raise exception 'Dynamic route delivery is not available' using errcode = 'CP503';
-      end if;
-    end if;
-  elsif v_channel is not null then
-    raise exception 'A channel destination requires the dynamic route' using errcode = 'CP409';
-  end if;
-  return new;
-end $$;
-revoke all on function contentpilot_private.guard_mode_route() from public, anon, authenticated, service_role;
+-- guard_mode_route() is deliberately NOT replaced: CP04.1 already allows eligible single-channel dynamic Semi/Auto (99e asserts it). CP08 send_enabled
+-- is enforced only at the CP08 trust boundary (pq_send_authorization stub = exact DENY in phases 1-3; authorization gate in phase 4).
 
 commit;

@@ -237,7 +237,10 @@ select pg_temp.check_mode((select p.prosecdef and p.proconfig = array['search_pa
     and not exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0)
   from pg_proc p where p.oid = 'public.pq_begin_send(uuid,uuid,bigint)'::regprocedure), 'DR-6 signature, SECURITY DEFINER, search_path, grants preserved (authenticated only)');
 select pg_temp.check_mode((select not has_function_privilege('authenticated', 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure, 'execute')), 'DR-6 the hook itself stays unreachable from authenticated');
--- nothing else of CP08 exists: no abort / precall / release, no cp08_* table
-select pg_temp.check_mode(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'contentpilot_private') and p.proname ~ '^(cp08_|pq_abort|pq_release$)')
-  and not exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public', 'contentpilot_private') and c.relname like 'cp08\_%'), 'scope: no CP08 table, precall, abort or release function exists in phase 0');
+-- Phase 0 absence of CP08 tables is asserted at its own scratch boundary (tests/db/rollback/cp08_phase0_rollback.sh, migrations stop before phase 1).
+-- Here (full chain) only the exact phase-1 trigger/helper functions may exist: no abort / precall / release / RPC.
+select pg_temp.check_mode(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'contentpilot_private')
+    and (p.proname ~ '^(pq_abort|pq_release$)' or (p.proname ~ '^cp08_' and p.proname not in ('cp08_detail_ok', 'cp08_stops_guard', 'cp08_stop_seed', 'cp08_channel_automation_guard',
+      'cp08_quota_ledger_guard', 'cp08_quota_events_guard', 'cp08_approvals_guard', 'cp08_abort_late_evidence_guard', 'cp08_route_switch_guard')))),
+  'scope: no precall, abort, release or CP08 RPC function exists (only the exact phase-1 guards)');
 rollback;
