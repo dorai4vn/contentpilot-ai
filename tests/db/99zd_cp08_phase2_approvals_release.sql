@@ -153,7 +153,7 @@ begin
   insert into public.cv_variant_asset_bindings (workspace_id, hub_id, variant_id, revision, selection_id, story_id, asset_id, spec_key)
     select ws, hb, vr, n, b.selection_id, b.story_id, b.asset_id, b.spec_key from public.cv_variant_asset_bindings b where b.variant_id = vr and b.revision = 1;
   if qc then perform contentpilot_private.cv_add_outcome(ws, hb, r.selection_id, r.channel_id, r.story_id, 'qc_pass', null, vr, n); end if;
-  update public.cv_variants set active_revision = n, pointer_seq = pointer_seq + 1 where id = vr;
+  perform contentpilot_private.cv_set_active_revision(vr, (select pointer_seq from public.cv_variants where id = vr), n); -- the real CP06 pointer writer
 end $$;
 -- the pending approval of revision 1 must be revoked by the supersede below; revision 2 = human_edit WITHOUT QC first
 select pg_temp.as_user(:'mgr');
@@ -325,9 +325,11 @@ reset role;
 -- an APPROVED stale row (forced to the approved shape the RPC writes): the pointer write revokes it too
 update public.cp08_approvals set status = 'approved', approver_id = :'owner'::uuid, revision_author_id = :'owner'::uuid, self_approved = true, decided_at = now() where id = :'h2';
 select count(*) as n_aud0 from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked' \gset
--- no-op write (same revision, pointer_seq bump) must not fire
-update public.cv_variants set active_revision = 103, pointer_seq = pointer_seq + 1 where id = :'var1';
-select pg_temp.ok(pg_temp.ast(:'h2') = 'approved' and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked') = :n_aud0, 'H2-4 a no-op pointer write does not revoke or audit');
+-- no-op through the real writer (same revision, same seq) must not fire; an illegal seq bump on an unchanged pointer stays refused by the (unrelaxed) guard
+select pointer_seq as seq0 from public.cv_variants where id = :'var1' \gset
+select contentpilot_private.cv_set_active_revision(:'var1', :'seq0', 103) as seq1 \gset
+select pg_temp.ok(:'seq1'::bigint = :'seq0'::bigint and pg_temp.ast(:'h2') = 'approved' and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked') = :n_aud0, 'H2-4 a no-op pointer write (real helper) does not revoke or audit');
+select pg_temp.denied(format($q$update public.cv_variants set active_revision = 103, pointer_seq = pointer_seq + 1 where id = %L$q$, :'var1'), '42501', 'H2-4b guard still rejects a seq bump without a pointer change');
 -- rollback of the writer transaction restores pointer, approval and audit together
 savepoint h2sp;
 select pg_temp.bump(104, false, 'human_edit');

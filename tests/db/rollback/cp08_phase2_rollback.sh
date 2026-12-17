@@ -122,7 +122,10 @@ done
 [[ "$(grep '^fn|[a-z_]*\.pq_supersede_revision(' "$WORK/schema0.txt" | cut -d'|' -f3)" != "$(grep '^fn|[a-z_]*\.pq_supersede_revision(' "$WORK/schema1.txt" | cut -d'|' -f3)" ]] \
   || { echo "pq_supersede_revision body NOT changed by phase 2 (revoke path missing)" >&2; exit 1; }
 # no table/column/policy change: only fn lines may differ
-assert_same <(grep -v '^fn|' "$WORK/schema0.txt") <(grep -v '^fn|' "$WORK/schema1.txt") "non-function catalog unchanged by phase 2"
+# the ONLY allowed non-function change is the exact H2 pointer trigger
+[[ "$(grep -c '^trg|cv_variants|cv_variants_cp08_revoke_stale|.*AFTER UPDATE OF active_revision ON public.cv_variants FOR EACH ROW WHEN ((old.active_revision IS DISTINCT FROM new.active_revision)) EXECUTE FUNCTION contentpilot_private.cp08_revoke_stale_on_pointer()' "$WORK/schema1.txt")" == "1" ]] || { echo "H2 trigger missing/different after phase 2 apply" >&2; exit 1; }
+! grep -q 'cv_variants_cp08_revoke_stale' "$WORK/schema0.txt" || { echo "H2 trigger present before phase 2" >&2; exit 1; }
+assert_same <(grep -v '^fn|' "$WORK/schema0.txt") <(grep -v '^fn|\|^trg|cv_variants|cv_variants_cp08_revoke_stale|' "$WORK/schema1.txt") "non-function catalog unchanged by phase 2 (except the exact H2 trigger)"
 rollback_p2
 fingerprint_schema >"$WORK/schema2.txt"
 fingerprint_data >"$WORK/data2.txt"

@@ -83,7 +83,7 @@ begin
       select b.workspace_id, b.hub_id, b.variant_id, $1, b.selection_id, b.story_id, b.asset_id, b.spec_key from public.cv_variant_asset_bindings b where b.variant_id=r.variant_id and b.revision=1;
   end if;
   perform contentpilot_private.cv_add_outcome(r.workspace_id, r.hub_id, r.selection_id, r.channel_id, r.story_id, 'qc_pass', null, r.variant_id, $1);
-  update public.cv_variants set active_revision=$1, pointer_seq=pointer_seq+1 where id=r.variant_id and active_revision<>$1;
+  perform contentpilot_private.cv_set_active_revision(r.variant_id, (select pointer_seq from public.cv_variants where id=r.variant_id), $1); -- real CP06 writer (no-op if already there)
 end \$\$;
 SQL
 }
