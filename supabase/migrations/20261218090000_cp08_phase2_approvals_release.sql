@@ -1,0 +1,221 @@
+-- CP08 phase 2 (design docs/architecture/CP08_DESIGN.md rev. 5 §16 phase 2, §5.2, §6.4 G1-G3, §7, §14-15): Semi approval lifecycle RPCs + pq_release (held -> queued).
+-- ONLY additive functions + one CREATE OR REPLACE of public.pq_supersede_revision (adds the atomic revoke of stale pending/approved approvals; every other line unchanged).
+--   * Real send stays DENY: pq_send_authorization and pq_release_authorization are NOT touched (still the exact deny:cp08_not_installed stubs) => pq_release can only
+--     raise the HARD denial today. No approval is ever consumed here (no begin_send change); no stop/quota/authorization/precall/abort/worker/UI/network/credential.
+--   * Role semantics = existing HUB manager/Owner (hub_access_role(...) = 'manager', exactly like pq_cancel). Viewers, plain workspace members, the delivery worker and
+--     strangers get 42501 (an unknown id gives the same 42501: no existence oracle).
+--   * Every binding (channel, snapshot, content hash, platform) is derived server-side from the revision; the client only CONFIRMS (approve) and has no authority.
+--   * revision_author_id is derived from the actual source: cv_selections.requested_by of the revision's selection, ONLY for kind='generated'. A 'human_edit' revision
+--     (no writer and no author column exist in the source) or an unknown requester => `revision_author_unresolved`, fail closed, nothing is written.
+-- Lock order (G3, = CP07 N-H1 extended): pq_hub_settings(SHARE) -> cv_variants(SHARE) -> pq_deliveries -> cp08_approvals. Approve/supersede/release/cancel are all consistent.
+-- Down: supabase/rollback/20261218090000_cp08_phase2_approvals_release_down.sql (drops the 6 functions, restores the exact CP07 pq_supersede_revision).
+begin;
+
+-- Private audit helper: one append-only pq_audit_log row (ids only, no content/credential) + one scalar cp08_audit_log row for decisions.
+create function contentpilot_private.cp08_approval_audit(p_approval_id uuid, p_event text, p_decision text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare a public.cp08_approvals;
+begin
+  select * into a from public.cp08_approvals x where x.id = p_approval_id;
+  insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+    values (a.workspace_id, a.hub_id, (select auth.uid()), 'cp08_approval_' || p_event,
+      jsonb_build_object('approval_id', a.id, 'variant_id', a.variant_id, 'revision', a.revision, 'channel_id', a.channel_id, 'snapshot_id', a.snapshot_id,
+        'approver_id', a.approver_id, 'revision_author_id', a.revision_author_id, 'self_approved', a.self_approved));
+  if p_decision is not null then
+    insert into contentpilot_private.cp08_audit_log (workspace_id, hub_id, actor_id, action, detail)
+      values (a.workspace_id, a.hub_id, (select auth.uid()), 'approval_decided', jsonb_build_object('to_state', p_decision, 'kind', p_decision, 'mode', 'semi'));
+  end if;
+end $$;
+revoke all on function contentpilot_private.cp08_approval_audit(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- request: a pending approval for the variant's ACTIVE revision (idempotent while one is live)
+create function public.cp08_request_approval(p_variant_id uuid, p_revision integer) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v public.cv_variants; r public.cv_variant_revisions; a public.cp08_approvals;
+begin
+  if p_variant_id is null or p_revision is null or p_revision < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
+  select x.workspace_id, x.hub_id into v_ws, v_hub from public.cv_variants x where x.id = p_variant_id;
+  if v_ws is null or public.hub_access_role(v_ws, v_hub) is distinct from 'manager' then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(v_ws, v_hub);
+  select * into v from public.cv_variants x where x.id = p_variant_id for share;
+  if v.active_revision is distinct from p_revision then return jsonb_build_object('result', 'refused', 'reason', 'revision_not_active'); end if;
+  select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (v_ws, v_hub, p_variant_id, p_revision);
+  if not found then return jsonb_build_object('result', 'refused', 'reason', 'revision_not_found'); end if;
+  select * into a from public.cp08_approvals x where x.variant_id = p_variant_id and x.revision = p_revision and x.status in ('pending', 'approved') for update;
+  if found then return jsonb_build_object('result', 'exists', 'approval_id', a.id, 'status', a.status); end if;
+  if exists (select 1 from public.cp08_approvals x where x.variant_id = p_variant_id and x.revision = p_revision and x.status = 'consumed') then
+    return jsonb_build_object('result', 'refused', 'reason', 'already_consumed');
+  end if;
+  insert into public.cp08_approvals (workspace_id, hub_id, variant_id, revision, story_id, channel_id, platform, snapshot_id, content_sha256)
+    values (v_ws, v_hub, p_variant_id, p_revision, r.story_id, r.channel_id, v.platform, r.snapshot_id, r.content_sha256) returning * into a;
+  perform contentpilot_private.cp08_approval_audit(a.id, 'requested', null);
+  return jsonb_build_object('result', 'requested', 'approval_id', a.id, 'revision', a.revision, 'channel_id', a.channel_id, 'snapshot_id', a.snapshot_id, 'content_sha256', a.content_sha256);
+end $$;
+
+-- approve: the caller CONFIRMS the exact revision/channel/snapshot/hash; any mismatch, stale revision, missing independent QC or unresolved author => refused, 0 writes
+create function public.cp08_approve(p_approval_id uuid, p_revision integer, p_channel_id uuid, p_snapshot_id uuid, p_content_sha256 text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v_var uuid; a public.cp08_approvals; r public.cv_variant_revisions; o public.cv_channel_outcomes; v_author uuid; v_uid uuid := (select auth.uid());
+  v_active integer;
+begin
+  select x.workspace_id, x.hub_id, x.variant_id into v_ws, v_hub, v_var from public.cp08_approvals x where x.id = p_approval_id;
+  if v_ws is null or public.hub_access_role(v_ws, v_hub) is distinct from 'manager' then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(v_ws, v_hub);
+  select x.active_revision into v_active from public.cv_variants x where x.id = v_var for share;
+  select * into a from public.cp08_approvals x where x.id = p_approval_id for update;
+  if a.status <> 'pending' then return jsonb_build_object('result', 'refused', 'reason', 'not_pending', 'status', a.status); end if;
+  if (a.revision, a.channel_id, a.snapshot_id, a.content_sha256) is distinct from (p_revision, p_channel_id, p_snapshot_id, p_content_sha256) then
+    return jsonb_build_object('result', 'refused', 'reason', 'binding_mismatch');
+  end if;
+  if v_active is distinct from a.revision then return jsonb_build_object('result', 'refused', 'reason', 'revision_not_active'); end if;
+  select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (a.workspace_id, a.hub_id, a.variant_id, a.revision);
+  if not found or (r.channel_id, r.snapshot_id, r.content_sha256) is distinct from (a.channel_id, a.snapshot_id, a.content_sha256) then
+    return jsonb_build_object('result', 'refused', 'reason', 'binding_mismatch');
+  end if;
+  -- H1: the latest QC outcome of THIS revision must be qc_pass (self-approval never replaces QC, OD-2)
+  select * into o from public.cv_channel_outcomes x where (x.selection_id, x.channel_id) = (r.selection_id, r.channel_id) order by x.seq desc limit 1;
+  if o.outcome is distinct from 'qc_pass' or (o.variant_id, o.revision) is distinct from (a.variant_id, a.revision) then
+    return jsonb_build_object('result', 'refused', 'reason', 'qc_required');
+  end if;
+  -- author from the actual source (the generation requester); human_edit has no recorded author => fail closed
+  if r.kind = 'generated' then
+    select s.requested_by into v_author from public.cv_selections s where (s.workspace_id, s.hub_id, s.id) = (r.workspace_id, r.hub_id, r.selection_id);
+  end if;
+  if v_author is null then return jsonb_build_object('result', 'refused', 'reason', 'revision_author_unresolved'); end if;
+  update public.cp08_approvals set status = 'approved', approver_id = v_uid, revision_author_id = v_author, self_approved = (v_uid = v_author), decided_at = now() where id = a.id;
+  perform contentpilot_private.cp08_approval_audit(a.id, 'approved', 'approved');
+  return jsonb_build_object('result', 'approved', 'approval_id', a.id, 'self_approved', (v_uid = v_author));
+end $$;
+
+-- reject (pending only) / revoke (pending or approved): terminal, immutable afterwards (state-edge trigger of phase 1)
+create function contentpilot_private.cp08_approval_close(p_approval_id uuid, p_to text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v_var uuid; a public.cp08_approvals;
+begin
+  select x.workspace_id, x.hub_id, x.variant_id into v_ws, v_hub, v_var from public.cp08_approvals x where x.id = p_approval_id;
+  if v_ws is null or public.hub_access_role(v_ws, v_hub) is distinct from 'manager' then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(v_ws, v_hub);
+  perform 1 from public.cv_variants x where x.id = v_var for share;
+  select * into a from public.cp08_approvals x where x.id = p_approval_id for update;
+  if a.status not in ('pending', 'approved') or (p_to = 'rejected' and a.status <> 'pending') then
+    return jsonb_build_object('result', 'refused', 'reason', 'not_open', 'status', a.status);
+  end if;
+  update public.cp08_approvals set status = p_to, decided_at = coalesce(decided_at, now()) where id = a.id;
+  perform contentpilot_private.cp08_approval_audit(a.id, p_to, p_to);
+  return jsonb_build_object('result', p_to, 'approval_id', a.id);
+end $$;
+revoke all on function contentpilot_private.cp08_approval_close(uuid, text) from public, anon, authenticated, service_role;
+create function public.cp08_reject_approval(p_approval_id uuid) returns jsonb
+language sql security definer set search_path = '' as $$ select contentpilot_private.cp08_approval_close(p_approval_id, 'rejected') $$;
+create function public.cp08_revoke_approval(p_approval_id uuid) returns jsonb
+language sql security definer set search_path = '' as $$ select contentpilot_private.cp08_approval_close(p_approval_id, 'revoked') $$;
+
+-- bulk approve with confirmation: each item is its own subtransaction (partial success is safe; a bad item changes nothing and never blocks the others).
+-- Items run in approval-id order (deterministic lock order => no deadlock between two bulks). The client has no authority: every item is re-validated server-side.
+create function public.cp08_approve_bulk(p_items jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare it record; v_res jsonb := '[]'::jsonb; v_out jsonb; v_seen uuid[] := '{}';
+begin
+  if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) not between 1 and 50 then raise exception 'Invalid request' using errcode = '22023'; end if;
+  begin
+    perform 1 from jsonb_to_recordset(p_items) as x(approval_id uuid, revision integer, channel_id uuid, snapshot_id uuid, content_sha256 text);
+  exception when others then raise exception 'Invalid request' using errcode = '22023';
+  end;
+  for it in select * from jsonb_to_recordset(p_items) as x(approval_id uuid, revision integer, channel_id uuid, snapshot_id uuid, content_sha256 text) order by x.approval_id loop
+    if it.approval_id is null or it.approval_id = any (v_seen) then
+      v_res := v_res || jsonb_build_object('approval_id', it.approval_id, 'result', 'refused', 'reason', 'invalid_item');
+      continue;
+    end if;
+    v_seen := v_seen || it.approval_id;
+    begin
+      v_out := public.cp08_approve(it.approval_id, it.revision, it.channel_id, it.snapshot_id, it.content_sha256);
+    exception
+      when sqlstate '42501' then v_out := jsonb_build_object('result', 'refused', 'reason', 'not_allowed');
+      when others then v_out := jsonb_build_object('result', 'refused', 'reason', 'error');
+    end;
+    v_res := v_res || (jsonb_build_object('approval_id', it.approval_id) || v_out);
+  end loop;
+  return jsonb_build_object('result', 'done', 'items', v_res);
+end $$;
+
+-- pq_release (G2): held -> queued only when the CP08 release hook returns exactly 'allow'. HARD denial (stub / NULL / unknown / attempts_exhausted) => raise CP714, 0 writes;
+-- a recoverable deny:<code> (design §6.4 G1 table, DR-6) => result 'refused', 0 writes. No lease, no attempt, no provider call, no approval consumed; begin_send re-checks everything.
+create function public.pq_release(p_delivery_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v_var uuid; d public.pq_deliveries; v_auth text; v_code text;
+begin
+  select x.workspace_id, x.hub_id, x.variant_id into v_ws, v_hub, v_var from public.pq_deliveries x where x.id = p_delivery_id;
+  if v_ws is null or public.hub_access_role(v_ws, v_hub) is distinct from 'manager' then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(v_ws, v_hub);
+  perform 1 from public.cv_variants x where x.id = v_var for share;
+  select * into d from public.pq_deliveries x where x.id = p_delivery_id for update;
+  if d.state <> 'held' then return jsonb_build_object('result', 'not_held', 'state', d.state); end if;
+  if d.attempt_count >= d.max_attempts then raise exception 'attempts_exhausted' using errcode = 'CP714'; end if;
+  v_auth := contentpilot_private.pq_release_authorization(d.id);
+  if v_auth is distinct from 'allow' then
+    -- dr5_recoverable_allowlist (exact; must equal design §6.4 G1 "Phục hồi được" and the begin_send allowlist, test DR-6)
+    v_code := case when pg_catalog.left(v_auth, 5) = 'deny:' and pg_catalog.substr(v_auth, 6) = any (array['mode_off', 'approval_required', 'auto_window_expired', 'not_scheduled', 'auto_not_opted_in', 'quota_exhausted', 'stopped_hub', 'stopped_group', 'stopped_channel', 'stop_state_missing', 'membership_changed', 'channel_ineligible', 'profile_limit', 'image_gate', 'duplicate']::text[])
+                   then pg_catalog.substr(v_auth, 6) end;
+    if v_code is null then raise exception 'release_denied' using errcode = 'CP714'; end if;
+    return jsonb_build_object('result', 'refused', 'reason', v_code);
+  end if;
+  update public.pq_deliveries set state = 'queued', held_reason = null where id = d.id;
+  insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+    values (d.workspace_id, d.hub_id, (select auth.uid()), 'pq_release', jsonb_build_object('delivery_id', d.id, 'from', 'held', 'held_reason', d.held_reason));
+  return jsonb_build_object('result', 'queued', 'delivery_id', d.id);
+end $$;
+
+-- pq_supersede_revision: IDENTICAL to the CP07 body plus the final atomic revoke of stale approvals (revision no longer active, or binding differs from the active revision).
+create or replace function public.pq_supersede_revision(p_variant_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v public.cv_variants; r public.cv_variant_revisions; b public.cv_variant_asset_bindings; c public.social_channels; d public.pq_deliveries;
+  v_ok boolean; v_res jsonb := '[]'::jsonb; v_revoked integer;
+begin
+  if p_variant_id is null then raise exception 'Invalid request' using errcode = '22023'; end if;
+  select x.workspace_id, x.hub_id into v_ws, v_hub from public.cv_variants x where x.id = p_variant_id;
+  if v_ws is null or not contentpilot_private.can_run_delivery_worker(v_ws) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.pq_assert_enabled(v_ws, v_hub);
+  select * into v from public.cv_variants x where x.id = p_variant_id for share;
+  select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (v_ws, v_hub, p_variant_id, v.active_revision);
+  select * into b from public.cv_variant_asset_bindings x where (x.variant_id, x.revision) = (p_variant_id, v.active_revision);
+  select * into c from public.social_channels x where (x.workspace_id, x.hub_id, x.id) = (v_ws, v_hub, v.channel_id);
+  v_ok := r.snapshot_id is not null and b.asset_id is not null and c.id is not null;
+  for d in select * from public.pq_deliveries x where x.variant_id = p_variant_id order by x.id for update loop
+    if d.state not in ('held', 'queued', 'leased') then
+      v_res := v_res || jsonb_build_object('delivery_id', d.id, 'result', 'refused', 'state', d.state); -- sending / unknown / sent / ... are never touched
+    elsif d.revision = v.active_revision then
+      v_res := v_res || jsonb_build_object('delivery_id', d.id, 'result', 'unchanged', 'state', d.state); -- idempotent
+    else
+      -- fail closed: without a complete new handoff the old identity stays but the job is held (H1 refuses it later)
+      update public.pq_deliveries set state = 'held', held_reason = case when v_ok then 'revision_superseded' else 'h1_stale' end,
+        revision = case when v_ok then v.active_revision else revision end,
+        snapshot_id = case when v_ok then r.snapshot_id else snapshot_id end,
+        asset_id = case when v_ok then b.asset_id else asset_id end,
+        spec_key = case when v_ok then b.spec_key else spec_key end,
+        credential_version = case when v_ok then c.credential_version else credential_version end
+        where id = d.id;
+      perform contentpilot_private.pq_drop_lease(d.id); -- fence+1: a leased token can no longer begin_send
+      insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+        values (v_ws, v_hub, (select auth.uid()), 'pq_supersede_revision', jsonb_build_object('delivery_id', d.id, 'from', d.state, 'old_revision', d.revision, 'new_revision', v.active_revision, 'complete', v_ok));
+      v_res := v_res || jsonb_build_object('delivery_id', d.id, 'result', 'superseded', 'from', d.state);
+    end if;
+  end loop;
+  -- CP08 phase 2 (§7): same transaction, after deliveries (G3). An approval never moves to another revision; pending/approved ones of a stale binding become revoked.
+  update public.cp08_approvals a set status = 'revoked', decided_at = coalesce(a.decided_at, now())
+   where a.variant_id = p_variant_id and a.status in ('pending', 'approved')
+     and (a.revision is distinct from v.active_revision or a.channel_id is distinct from v.channel_id
+          or a.snapshot_id is distinct from r.snapshot_id or a.content_sha256 is distinct from r.content_sha256);
+  get diagnostics v_revoked = row_count;
+  if v_revoked > 0 then
+    insert into contentpilot_private.cp08_audit_log (workspace_id, hub_id, actor_id, action, detail)
+      values (v_ws, v_hub, (select auth.uid()), 'approval_decided', jsonb_build_object('to_state', 'revoked', 'kind', 'revoked', 'mode', 'semi', 'count', v_revoked));
+  end if;
+  return jsonb_build_object('result', case when jsonb_array_length(v_res) = 0 then 'no_delivery' else 'done' end, 'deliveries', v_res);
+end $$;
+
+revoke all on function public.cp08_request_approval(uuid, integer), public.cp08_approve(uuid, integer, uuid, uuid, text), public.cp08_reject_approval(uuid),
+  public.cp08_revoke_approval(uuid), public.cp08_approve_bulk(jsonb), public.pq_release(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.cp08_request_approval(uuid, integer), public.cp08_approve(uuid, integer, uuid, uuid, text), public.cp08_reject_approval(uuid),
+  public.cp08_revoke_approval(uuid), public.cp08_approve_bulk(jsonb), public.pq_release(uuid) to authenticated;
+
+commit;
