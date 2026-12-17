@@ -68,13 +68,15 @@ select pg_temp.denied($$insert into contentpilot_private.cp08_audit_log (workspa
 \set viewer '00000000-0000-0000-0000-0000000c7a03'
 \set dw '00000000-0000-0000-0000-0000000c7a11'
 \set gw '00000000-0000-0000-0000-0000000c7a12'
+\set nw '00000000-0000-0000-0000-0000000c7a13'
 \set stranger '00000000-0000-0000-0000-0000000c7a14'
 reset role;
 select id as hub from public.hubs where workspace_id = :'ws' and name = 'C07 Hub' \gset
 select project_id as proj from public.hubs where id = :'hub' \gset
 select (array_agg(id order by name))[1] as ch1, (array_agg(id order by name))[2] as chx from public.social_channels where hub_id = :'hub' \gset
-select id as var1 from public.cv_variants where channel_id = :'ch1' \gset
-select id as varx from public.cv_variants where channel_id = :'chx' \gset
+-- 99x seeded extra stories: ONE deterministic variant per channel (lowest id) so every \gset yields exactly one row
+select id as var1 from public.cv_variants where channel_id = :'ch1' order by id limit 1 \gset
+select id as varx from public.cv_variants where channel_id = :'chx' order by id limit 1 \gset
 select story_id as story, snapshot_id as snap1, content_sha256 as sha1 from public.cv_variant_revisions where variant_id = :'var1' and revision = 1 \gset
 select snapshot_id as snapx from public.cv_variant_revisions where variant_id = :'varx' and revision = 1 \gset
 select asset_id as asset1 from public.cv_variant_asset_bindings where variant_id = :'var1' and revision = 1 \gset
@@ -131,10 +133,19 @@ select public.set_pq_hub_enabled(:'ws', :'hub', true);
 select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'chx') as v0 \gset
 reset role;
 select pg_temp.ok((select route = 'dynamic' and channel_id = :'chx' and destination_id is not null from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj')), 'route is dynamic on the second channel (valid destination, binding intact)');
+-- 99z deliberately leaves outcome_unknown / needs_manual deliveries in this project: the guard must see ALL four outstanding states
+select pg_temp.ok((select count(*) > 0 from public.pq_deliveries where workspace_id = :'ws' and hub_id = :'hub' and state in ('leased', 'sending', 'outcome_unknown', 'needs_manual')), 'fixture: preexisting unresolved deliveries exist in the project HUB');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format($$select public.set_sports_delivery_route(%L, %L, 'legacy')$$, :'ws', :'proj'), 'CP409', 'route switch denied while preexisting outcome_unknown/needs_manual deliveries are unresolved', 'route_switch_quota_in_use');
+reset role;
+-- settle via source-valid edges (outcome_unknown -> reconciled_sent, needs_manual -> cancelled; mock ids, no provider); rolled back with the suite
+update public.pq_deliveries set state = 'reconciled_sent', external_post_id = 'mock-settle-' || id::text, completed_at = now() where workspace_id = :'ws' and hub_id = :'hub' and state = 'outcome_unknown';
+update public.pq_deliveries set state = 'cancelled', completed_at = now() where workspace_id = :'ws' and hub_id = :'hub' and state = 'needs_manual';
+select pg_temp.ok((select count(*) = 0 from public.pq_deliveries where workspace_id = :'ws' and hub_id = :'hub' and state in ('leased', 'sending', 'outcome_unknown', 'needs_manual')), 'fixture: zero outstanding deliveries across all four states');
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_sports_delivery_route(:'ws', :'proj', 'legacy');
 reset role;
-select pg_temp.ok((select route = 'legacy' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj')), 'route dynamic->legacy unchanged while the project has no CP08 evidence');
+select pg_temp.ok((select route = 'legacy' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj')), 'route dynamic->legacy unchanged while the project has no CP08 evidence and nothing outstanding');
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'chx');
 reset role;
@@ -147,6 +158,18 @@ select pg_temp.ok((select state = 'leased' from public.pq_deliveries where id = 
 select pg_temp.as_user(:'owner');
 select pg_temp.denied(format($$select public.set_sports_delivery_route(%L, %L, 'legacy')$$, :'ws', :'proj'), 'CP409', 'route switch denied: outstanding delivery of another channel in the project HUB', 'route_switch_quota_in_use');
 rollback to savepoint s6b;
+select pg_temp.as_user(:'owner');
+
+-- 6b2. historical-only evidence (reservation for YESTERDAY, no same-day event, nothing outstanding): denied until the lock order is proven; undone with the savepoint
+savepoint s6b2;
+select pg_temp.nd(5005, :'ch1', :'var1', :'story', :'snap1', :'asset1') as dh \gset
+select pg_temp.ev(:'dh', 1, :'proj', 'fn12_project_day', 'reserved', :'day'::date - 1);
+select pg_temp.attempt(:'dh', 1);
+select pg_temp.ev(:'dh', 1, :'proj', 'fn12_project_day', 'released_precall', :'day'::date - 1);
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format($$select public.set_sports_delivery_route(%L, %L, 'legacy')$$, :'ws', :'proj'), 'CP409', 'route switch denied for historical CP08 data until C-12', 'route_switch_denied_unproven_lock');
+reset role;
+rollback to savepoint s6b2;
 select pg_temp.as_user(:'owner');
 
 -- 6c. quota events: accepted on a NON-route channel; project derived from hubs.project_id; wrong/foreign project, scope, predecessor denied
@@ -187,15 +210,6 @@ reset role;
 select pg_temp.ok((select route = 'legacy' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj_other')), 'another project switches freely: CP08 data of project A does not touch project B');
 reset role;
 
--- 6e2. historical-only evidence (no same-day event, nothing outstanding) is denied until the lock order is proven; undone with the savepoint
-savepoint s6e;
-set session_replication_role = replica;
-update contentpilot_private.cp08_quota_events set dubai_day = dubai_day - 1; -- fixture move to yesterday, disposable only
-update public.cp08_abort_late_evidence set dubai_day = dubai_day - 1;
-set session_replication_role = origin;
-select pg_temp.as_user(:'owner');
-select pg_temp.denied(format($$select public.set_sports_delivery_route(%L, %L, 'legacy')$$, :'ws', :'proj'), 'CP409', 'route switch denied for historical CP08 data until C-12', 'route_switch_denied_unproven_lock');
-rollback to savepoint s6e;
 
 -- 6f. approvals: exact binding, provenance, NULL loopholes, approved -> consumed on the exact delivery
 create function pg_temp.apr(var uuid, rev integer, story uuid, ch uuid, snap uuid, sha text) returns uuid security definer language plpgsql as $$
@@ -229,7 +243,9 @@ select pg_temp.denied($$delete from public.cp08_approvals$$, '42501', 'approvals
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.create_hub(:'ws', 'C08 Hub B', 'c08-hub-b') as hubb \gset
 select public.create_channel(:'ws', :'hubb', 'telegram', 'B1', '-1006300000099') as chb \gset
+select public.create_channel_group(:'ws', :'hubb', 'C08 Group B') as grpb \gset
 reset role;
+select pg_temp.ok((select count(*) = 1 from public.cp08_stops where hub_id = :'hubb' and scope_kind = 'group' and group_id = :'grpb' and not active and version = 1), 'new channel group gets one inactive stop at creation');
 select pg_temp.ok((select count(*) = 1 from public.cp08_stops where hub_id = :'hubb' and scope_kind = 'hub' and not active and version = 1)
   and (select count(*) = 1 from public.cp08_stops where hub_id = :'hubb' and scope_kind = 'channel' and not active and version = 1), 'new HUB and new channel get one inactive stop each at creation');
 insert into public.cp08_channel_automation (workspace_id, hub_id, channel_id) values (:'ws', :'hubb', :'chb');
@@ -260,8 +276,19 @@ select pg_temp.as_user(:'mgr');
 select pg_temp.ok(split_part(pg_temp.counts(), '/', 1)::int >= 3 and split_part(pg_temp.counts(), '/', 2)::int >= 1 and split_part(pg_temp.counts(), '/', 3)::int >= 1 and split_part(pg_temp.counts(), '/', 4)::int = 0, 'HUB manager reads approvals + evidence of its HUB, nothing of the other HUB');
 select pg_temp.as_user(:'viewer');
 select pg_temp.ok(split_part(pg_temp.counts(), '/', 1)::int >= 3 and split_part(pg_temp.counts(), '/', 2)::int = 0 and split_part(pg_temp.counts(), '/', 3)::int = 0 and split_part(pg_temp.counts(), '/', 4)::int = 0, 'HUB viewer reads stops only (no approvals / evidence)');
-select pg_temp.as_user(:'gw');
+select pg_temp.as_user(:'nw');
 select pg_temp.ok(pg_temp.counts() = '0/0/0/0', 'member without HUB grant reads nothing');
+select pg_temp.as_user(:'gw');
+select pg_temp.ok(pg_temp.counts() = '0/0/0/0', 'generation worker (no HUB manager/viewer grant) reads nothing');
+reset role;
+set role anon;
+select pg_temp.denied($$select count(*) from public.cp08_stops$$, '42501', 'anon cannot read stops');
+reset role;
+set role service_role;
+select pg_temp.denied($$select count(*) from public.cp08_approvals$$, '42501', 'service_role cannot read approvals');
+select pg_temp.denied($$select count(*) from contentpilot_private.cp08_quota_events$$, '42501', 'service_role cannot read private quota events');
+reset role;
+set role authenticated;
 select pg_temp.as_user(:'stranger');
 select pg_temp.ok(pg_temp.counts() = '0/0/0/0', 'user outside the workspace reads nothing');
 select pg_temp.as_user(:'owner');

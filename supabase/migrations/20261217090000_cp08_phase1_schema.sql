@@ -402,9 +402,9 @@ revoke all on function contentpilot_private.cp08_detail_ok(jsonb), contentpilot_
 -- 'automation:<ws><project>' (source: 20261209090000_cp04_1_roles_and_delivery_route.sql); the lock is taken again here (same transaction => no-op)
 -- so any other writer is serialised too and the Dubai day is computed DB-side under the lock. No counter is touched; no legacy claim is changed.
 --   route_switch_quota_in_use          : any CP08 event of the project TODAY (released, used=0 included), same-day late evidence, or an outstanding
---                                        leased/sending/outcome_unknown/needs_manual delivery on the route's channel (may still report late).
+--                                        leased/sending/outcome_unknown/needs_manual delivery of any channel of the project's HUB (hubs.project_id aggregate; may still report late).
 --   route_switch_denied_unproven_lock  : the project has ANY historical CP08 event/evidence, until the lock order is proven (C-12/FQ-8, a later phase).
---   route_switch_denied_unresolved     : the route channel / HUB cannot be resolved (fail closed).
+--   route_switch_denied_unresolved     : the project's HUB cannot be resolved (fail closed).
 -- ---------------------------------------------------------------------------
 create function contentpilot_private.cp08_route_switch_guard() returns trigger language plpgsql security definer set search_path = '' as $$
 declare v_day date;
