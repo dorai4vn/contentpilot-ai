@@ -57,7 +57,7 @@ done
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "${base%%_*}" < "$FIRST_CP04" ]] && continue
-  [[ "$base" == "20261213090000_cp07_queue_schema" || "$base" == "20261213100000_cp07_queue_rpcs" || "$base" == "20261213110000_cp07_queue_lifecycle" || "$base" == "20261213120000_cp07_queue_supersede" || "$base" == "20261213130000_cp07_channel_fair_state" || "$base" == "20261216090000_cp08_phase0_dr5_begin_send" || "$base" == "20261217090000_cp08_phase1_schema" ]] && continue # cp07_rollback.sh owns CP07+phase0; cp08_phase1_rollback.sh owns phase1 (exact names only)
+  [[ "$base" == "20261213090000_cp07_queue_schema" || "$base" == "20261213100000_cp07_queue_rpcs" || "$base" == "20261213110000_cp07_queue_lifecycle" || "$base" == "20261213120000_cp07_queue_supersede" || "$base" == "20261213130000_cp07_channel_fair_state" || "$base" == "20261216090000_cp08_phase0_dr5_begin_send" || "$base" == "20261217090000_cp08_phase1_schema" || "$base" == "20261218090000_cp08_phase2_approvals_release" ]] && continue # cp07_rollback.sh owns CP07+phase0; cp08_phase1/2_rollback.sh own phase1/2 (exact names only)
   [[ "${base%%_*}" > "$LAST_CP04" ]] && { printf '%s\n' "${CP041_MIGRATIONS[@]}" "${CP05_MIGRATIONS[@]}" "${CP06_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is covered by neither the CP04, CP04.1, CP05 nor CP06 rollback test" >&2; exit 1; }; continue; }
   printf '%s\n' "${CP04_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is not covered by the CP04 rollback test" >&2; exit 1; }
 done

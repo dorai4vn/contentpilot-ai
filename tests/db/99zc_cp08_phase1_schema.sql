@@ -44,7 +44,7 @@ select pg_temp.ok(not exists (select 1 from information_schema.role_table_grants
 select pg_temp.ok(not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name like 'cp08\_%'
     and (g.grantee in ('anon', 'service_role', 'PUBLIC') or (g.grantee = 'authenticated' and g.privilege_type <> 'SELECT'))), 'public CP08 tables: authenticated SELECT only');
 select pg_temp.ok((select bool_and(c.relrowsecurity) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public', 'contentpilot_private') and c.relname like 'cp08\_%' and c.relkind = 'r'), 'RLS enabled on every CP08 table');
-select pg_temp.ok(not exists (select 1 from pg_proc p where p.pronamespace in ('public'::regnamespace, 'contentpilot_private'::regnamespace) and p.proname like 'cp08\_%'
+select pg_temp.ok(not exists (select 1 from pg_proc p where p.pronamespace in ('public'::regnamespace, 'contentpilot_private'::regnamespace) and p.proname like 'cp08\_%' and p.proname not in ('cp08_request_approval', 'cp08_approve', 'cp08_approve_bulk', 'cp08_reject_approval', 'cp08_revoke_approval', 'cp08_submit_human_edit', 'cp08_record_edit_qc')
     and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))), 'no CP08 function is executable by API roles');
 
 -- 5. stops: every existing object has exactly one inactive stop row; send switch absent = deny
