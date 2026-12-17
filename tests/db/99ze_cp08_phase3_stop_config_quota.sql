@@ -29,6 +29,7 @@ select id as hub from public.hubs where workspace_id = :'ws' and name = 'C07 Hub
 select project_id as proj from public.hubs where id = :'hub' \gset
 select (array_agg(id order by name))[1] as ch1, (array_agg(id order by name))[2] as chx from public.social_channels where hub_id = :'hub' \gset
 select d.id as dl from public.pq_deliveries d where d.hub_id = :'hub' and d.channel_id = :'ch1' order by d.id limit 1 \gset
+select count(*) as n_sent0 from public.pq_deliveries where state in ('sending', 'sent') \gset
 select md5(p.prosrc) as send_md5 from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure \gset
 select md5(p.prosrc) as rel_md5 from pg_proc p where p.oid = 'contentpilot_private.pq_release_authorization(uuid)'::regprocedure \gset
 select md5(p.prosrc) as begin_md5 from pg_proc p where p.oid = 'public.pq_begin_send(uuid,uuid,bigint)'::regprocedure \gset
@@ -247,5 +248,5 @@ select pg_temp.ok((select count(*) = :n_cv_ledger from contentpilot_private.cv_b
 select pg_temp.ok((select md5(p.prosrc) = :'begin_md5' from pg_proc p where p.oid = 'public.pq_begin_send(uuid,uuid,bigint)'::regprocedure)
     and (select md5(p.prosrc) = :'send_md5' from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure)
     and (select md5(p.prosrc) = :'rel_md5' from pg_proc p where p.oid = 'contentpilot_private.pq_release_authorization(uuid)'::regprocedure), 'E1 begin_send and BOTH hook bodies unchanged by phase 3');
-select pg_temp.ok((select count(*) = 0 from public.pq_deliveries where state in ('sending', 'sent') and updated_at > now() - interval '1 minute'), 'E2 no send happened during this suite (no allow path exists)');
+select pg_temp.ok((select count(*) = :n_sent0 from public.pq_deliveries where state in ('sending', 'sent')), 'E2 no send happened during this suite (no allow path exists)');
 rollback;
