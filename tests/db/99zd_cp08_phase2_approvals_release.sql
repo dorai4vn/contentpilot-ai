@@ -407,6 +407,12 @@ select public.cp08_request_approval(:'var1', :e1rev) ->> 'approval_id' as e1a \g
 select pg_temp.as_user(:'owner');
 select pg_temp.ok((public.cp08_approve(:'e1a', :e1rev, :'ch1', :'e1snap', :'e1sha') ->> 'reason') = 'qc_required' and pg_temp.ast(:'e1a') = 'pending', 'E1-7 human edit WITHOUT independent QC cannot be approved (qc_required), author known or not');
 reset role;
+-- E1-12 lock-order / serialization contract of the submit writer (static proof; a multi-session submit race needs a COMMITTED CP06 chain and is not part of this suite):
+-- the per-selection advisory lock is taken BEFORE the variant row lock, and the variant lock is exclusive (FOR UPDATE, as in generation/QC writers) so two submits from
+-- different selections of the same variant serialize on it and max(revision)+1 cannot collide.
+select pg_temp.ok(pg_get_functiondef('public.cp08_submit_human_edit(uuid,integer,bigint,jsonb,jsonb)'::regprocedure) ~ 'pg_advisory_xact_lock[\s\S]*from public\.cv_variants x where x\.id = p_variant_id for update'
+  and pg_get_functiondef('public.cp08_submit_human_edit(uuid,integer,bigint,jsonb,jsonb)'::regprocedure) !~ 'cv_variants x where x\.id = p_variant_id for share',
+  'E1-12 submit: selection advisory first, then exclusive variant row lock (no SHARE)');
 -- E1-8/E1-10 positive stand-ins were removed: the positive P-7 chain runs through the real engine RPCs in section P7 below (E1-7 above stays a negative-only check).
 reset role;
 -- legacy human_edit revisions (earlier fixtures, no author row) still fail closed

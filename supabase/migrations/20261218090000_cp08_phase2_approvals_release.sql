@@ -284,7 +284,9 @@ begin
   select * into b from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (v_ws, v_hub, p_variant_id, p_base_revision);
   if not found then return jsonb_build_object('result', 'refused', 'reason', 'stale_base'); end if; -- a base that does not exist can never be the active one
   perform pg_advisory_xact_lock(hashtextextended('cv_selection:' || b.selection_id, 0));
-  select * into v from public.cv_variants x where x.id = p_variant_id for share;
+  -- FOR UPDATE (not SHARE): a variant spans selections (unique per story+channel), so the per-selection advisory lock does not serialize two submits from different selections;
+  -- the exclusive row lock does, and it makes max(revision)+1 below race-free against generation / QC writers (same advisory -> variant order, they also lock FOR UPDATE).
+  select * into v from public.cv_variants x where x.id = p_variant_id for update;
   if v.active_revision is distinct from p_base_revision or v.pointer_seq is distinct from p_expected_seq then return jsonb_build_object('result', 'refused', 'reason', 'stale_base'); end if;
   select s.qc_code_version into v_ver from public.cv_selections s where (s.workspace_id, s.hub_id, s.id) = (b.workspace_id, b.hub_id, b.selection_id);
   if contentpilot_private.cv_item_problem(jsonb_build_object('segments', p_segments, 'hashtags', v_tags, 'qc_code_version', v_ver), v_ws, v_hub, b.selection_id, b.story_id) is distinct from 'qc' then
