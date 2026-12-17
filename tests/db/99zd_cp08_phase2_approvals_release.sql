@@ -487,4 +487,16 @@ select pg_temp.ok(:'e2res' = 'recorded' and :'e2out' = 'qc_text_pass' and :'e2re
   and not exists (select 1 from public.cv_channel_outcomes where variant_id = :'var1' and revision = :e2rev and outcome = 'qc_pass')
   and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_edit_qc_recorded' and detail ->> 'content_sha256' = :'e2sha' and (detail ->> 'revision')::int = :e2rev) = 1,
   'E2-5 validated engine QC on the exact hash: qc_text_pass + one row per mandatory rule + one audit; exact replay writes nothing; NOT qc_pass (binding/differentiation/activate remain separate)');
+-- E3: a settled revision never reports a changed / malformed / duplicated payload as an exact replay (refused, zero writes)
+select pg_temp.as_user('');
+set role contentpilot_cp06_engine;
+select public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', jsonb_set(:'e2qc'::jsonb, '{results,0,detail}', '"changed"'))  ->> 'reason' as e3_detail,
+       public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', :'e2qc_empty'::jsonb) ->> 'reason' as e3_empty,
+       public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', jsonb_set(:'e2qc'::jsonb, '{outcome}', '"qc_fail"')) ->> 'reason' as e3_outcome,
+       public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', jsonb_set(:'e2qc'::jsonb, '{results}', (:'e2qc'::jsonb -> 'results') || (:'e2qc'::jsonb -> 'results' -> 0))) ->> 'reason' as e3_dup \gset
+reset role;
+select pg_temp.ok(:'e3_detail' in ('replay_conflict', 'invalid_qc') and :'e3_empty' = 'invalid_qc' and :'e3_outcome' in ('replay_conflict', 'invalid_qc') and :'e3_dup' in ('replay_conflict', 'invalid_qc')
+  and (select count(*) from public.cv_variant_qc_results where variant_id = :'var1' and revision = :e2rev) = :e2_mand
+  and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_edit_qc_recorded' and detail ->> 'content_sha256' = :'e2sha') = 1,
+  format('E3-1 conflicting/malformed/duplicated replay refused with zero writes (detail=%s empty=%s outcome=%s dup=%s)', :'e3_detail', :'e3_empty', :'e3_outcome', :'e3_dup'));
 rollback;

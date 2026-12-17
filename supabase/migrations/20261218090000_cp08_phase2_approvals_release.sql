@@ -337,10 +337,21 @@ begin
   select * into o from public.cv_channel_outcomes x where (x.selection_id, x.channel_id) = (r.selection_id, r.channel_id) order by x.seq desc limit 1;
   if (select max(x.revision) from public.cv_variant_revisions x where x.variant_id = p_variant_id) <> p_revision or (o.variant_id, o.revision) is distinct from (p_variant_id, p_revision) then
     return jsonb_build_object('result', 'refused', 'reason', 'stale_edit'); end if;
-  if o.outcome in ('qc_text_pass', 'qc_fail') then return jsonb_build_object('result', 'recorded', 'outcome', o.outcome, 'replayed', true); end if;
-  if o.outcome <> 'candidate' then return jsonb_build_object('result', 'refused', 'reason', 'not_candidate'); end if;
+  if o.outcome not in ('candidate', 'qc_text_pass', 'qc_fail') then return jsonb_build_object('result', 'refused', 'reason', 'not_candidate'); end if;
+  -- the payload is validated by the real rule registry in EVERY case (also on replay), so a changed/malformed payload is never reported as a replay
   if contentpilot_private.cv_item_problem(jsonb_build_object('segments', r.segments, 'hashtags', r.hashtags, 'qc_code_version', r.qc_code_version, 'qc', p_qc),
        p_workspace_id, p_hub_id, r.selection_id, r.story_id) is not null then return jsonb_build_object('result', 'refused', 'reason', 'invalid_qc'); end if;
+  if o.outcome in ('qc_text_pass', 'qc_fail') then
+    -- exact replay only: same outcome AND same normalized row multiset (nullable fields normalized as at insert); anything else is a conflict, zero writes
+    if p_qc ->> 'outcome' is distinct from o.outcome or
+       (select coalesce(jsonb_agg(j order by j::text), '[]') from (select jsonb_build_object('rule_id', x.rule_id, 'result', x.result, 'reason_code', x.reason_code,
+          'segment_seq', x.segment_seq, 'detail', x.detail) j from public.cv_variant_qc_results x where x.variant_id = p_variant_id and x.revision = p_revision) a)
+       is distinct from
+       (select coalesce(jsonb_agg(j order by j::text), '[]') from (select jsonb_build_object('rule_id', q ->> 'rule_id', 'result', q ->> 'result', 'reason_code', nullif(q ->> 'reason_code', ''),
+          'segment_seq', (q ->> 'segment_seq')::int, 'detail', nullif(q ->> 'detail', '')) j from jsonb_array_elements(p_qc -> 'results') q) b)
+    then return jsonb_build_object('result', 'refused', 'reason', 'replay_conflict'); end if;
+    return jsonb_build_object('result', 'recorded', 'outcome', o.outcome, 'replayed', true);
+  end if;
   insert into public.cv_variant_qc_results (workspace_id, hub_id, variant_id, revision, rule_id, result, reason_code, segment_seq, detail)
   select p_workspace_id, p_hub_id, p_variant_id, p_revision, q ->> 'rule_id', q ->> 'result', nullif(q ->> 'reason_code', ''), (q ->> 'segment_seq')::int, nullif(q ->> 'detail', '')
     from jsonb_array_elements(p_qc -> 'results') q;
