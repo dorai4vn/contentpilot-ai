@@ -389,7 +389,7 @@ reset role;
 do $$ begin
   update public.cp08_revision_authors set author_id = '00000000-0000-0000-0000-0000000c7a03';
   raise sqlstate 'CPE01' using message = 'ASSERTION FAILED: E1-6 authorship is mutable';
-exception when sqlstate 'CPE01' then raise; when others then raise notice 'ok - E1-6 authorship rows are immutable (update refused)'; end $$;
+exception when sqlstate 'CPE01' then raise; when sqlstate '42501' then raise notice 'ok - E1-6 authorship rows are immutable (refuse_change 42501)'; end $$;
 -- stand-in for the engine steps (see header): bind the same image, make the edit active, QC optional
 create function pg_temp.e1_stand_in(n integer, qc boolean) returns void language plpgsql as $$
 declare vr uuid := current_setting('c08r.var1')::uuid; ws uuid := current_setting('c08r.ws')::uuid; hb uuid := current_setting('c08r.hub')::uuid; r public.cv_variant_revisions;
@@ -409,11 +409,12 @@ select pg_temp.ok((public.cp08_approve(:'e1a', :e1rev, :'ch1', :'e1snap', :'e1sh
 reset role;
 select pg_temp.e1_stand_in(:e1rev, true);
 select pg_temp.as_user(:'owner');
-select pg_temp.ok((public.cp08_approve(:'e1a', :e1rev, :'ch1', :'e1snap', :'e1sha') ->> 'result') = 'approved'
+select r ->> 'result' as e1a_result, coalesce(r ->> 'reason', '-') as e1a_reason from (select public.cp08_approve(:'e1a', :e1rev, :'ch1', :'e1snap', :'e1sha') as r) q \gset
+select pg_temp.ok(:'e1a_result' = 'approved'
   and (select (approver_id, revision_author_id, self_approved) = (:'owner'::uuid, :'mgr'::uuid, false) from public.cp08_approvals where id = :'e1a')
   and exists (select 1 from contentpilot_private.pq_audit_log where action = 'cp08_approval_approved' and actor_id = :'owner'::uuid and detail ->> 'approval_id' = :'e1a'
     and detail ->> 'revision_author_id' = :'mgr' and (detail ->> 'self_approved') = 'false'),
-  'E1-8 P-7 positive (QC step stand-in): the editor is the AUTHOR (not the requester label); another manager approves => self_approved=false, audit actor exact');
+  format('E1-8 P-7 positive (QC step stand-in, not P-7 complete): editor is AUTHOR; another manager approves => self_approved=false, audit actor exact (result=%s reason=%s)', :'e1a_result', :'e1a_reason'));
 -- owner edits the now-active revision and approves their own edit after QC => self_approved=true with the OWNER as author
 reset role;
 select pg_temp.as_user(:'owner');
@@ -427,9 +428,11 @@ select content_sha256 as e1sha2, snapshot_id as e1snap2 from public.cv_variant_r
 select pg_temp.e1_stand_in(:e1rev2, true);
 select pg_temp.as_user(:'owner');
 select public.cp08_request_approval(:'var1', :e1rev2) ->> 'approval_id' as e1b \gset
-select pg_temp.ok((public.cp08_approve(:'e1b', :e1rev2, :'ch1', :'e1snap2', :'e1sha2') ->> 'result') = 'approved'
-  and (select (approver_id, revision_author_id, self_approved) = (:'owner'::uuid, :'owner'::uuid, true) from public.cp08_approvals where id = :'e1b'),
-  'E1-10 self-approval of an own human edit after QC is allowed and audited as self_approved=true (OD-2)');
+select r ->> 'result' as e1b_result2, coalesce(r ->> 'reason', '-') as e1b_reason from (select public.cp08_approve(:'e1b', :e1rev2, :'ch1', :'e1snap2', :'e1sha2') as r) q \gset
+select pg_temp.ok(:'e1b_result2' = 'approved'
+  and (select (approver_id, revision_author_id, self_approved) = (:'owner'::uuid, :'owner'::uuid, true) from public.cp08_approvals where id = :'e1b')
+  and exists (select 1 from contentpilot_private.pq_audit_log where action = 'cp08_approval_approved' and actor_id = :'owner'::uuid and detail ->> 'approval_id' = :'e1b' and (detail ->> 'self_approved') = 'true'),
+  format('E1-10 self-approval of an own human edit after QC (stand-in) is audited as self_approved=true (OD-2) (result=%s reason=%s)', :'e1b_result2', :'e1b_reason'));
 -- legacy human_edit revisions (earlier fixtures, no author row) still fail closed
 select pg_temp.ok(exists (select 1 from public.cv_variant_revisions r where r.kind = 'human_edit' and not exists (select 1 from public.cp08_revision_authors x where (x.variant_id, x.revision) = (r.variant_id, r.revision))),
   'E1-11 legacy human_edit revisions without provenance exist in this fixture and keep revision_author_unresolved (covered by D3 above)');
