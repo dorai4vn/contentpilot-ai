@@ -7,6 +7,7 @@ begin
   if c is distinct from true then raise exception 'ASSERTION FAILED: %', m; end if;
   raise notice 'ok - %', m;
 end $$;
+create function pg_temp.as_user(u text) returns void language sql as $$ select set_config('request.jwt.claim.sub', u, false) $$;
 create function pg_temp.denied(stmt text, expected text, m text, msgpat text default null) returns void language plpgsql as $$
 begin
   execute stmt;
@@ -79,9 +80,13 @@ select snapshot_id as snapx from public.cv_variant_revisions where variant_id = 
 select asset_id as asset1 from public.cv_variant_asset_bindings where variant_id = :'var1' and revision = 1 \gset
 select asset_id as assetx from public.cv_variant_asset_bindings where variant_id = :'varx' and revision = 1 \gset
 select story_id as storyx from public.cv_variants where id = :'varx' \gset
+-- real auth context (production triggers stay active): owner creates a project in ws; an outsider creates its own foreign workspace + project
+select pg_temp.as_user(:'owner');
 insert into public.content_projects (workspace_id, name) values (:'ws', 'C08 other project') returning id as proj_other \gset
-insert into public.workspaces (id, name, created_by) values (:'xws', 'C08 foreign WS', :'owner');
+select pg_temp.as_user(:'stranger');
+insert into public.workspaces (id, name) values (:'xws', 'C08 foreign WS');
 insert into public.content_projects (workspace_id, name) values (:'xws', 'C08 foreign project') returning id as proj_xws \gset
+select pg_temp.as_user(:'owner');
 select (clock_timestamp() at time zone 'Asia/Dubai')::date as day \gset
 select pg_temp.ok(:'chx' <> :'ch1' and :'proj_xws' <> :'proj' and :'proj_other' <> :'proj' and :'snapx' <> :'snap1', 'fixtures: second channel of the SAME hub + other/foreign projects resolved');
 select set_config('c08q.ws', :'ws', false), set_config('c08q.hub', :'hub', false);
@@ -124,9 +129,13 @@ insert into contentpilot_private.cp08_quota_ledger (workspace_id, scope_kind, hu
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_pq_hub_enabled(:'ws', :'hub', true);
 select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'chx') as v0 \gset
+reset role;
 select pg_temp.ok((select route = 'dynamic' and channel_id = :'chx' and destination_id is not null from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj')), 'route is dynamic on the second channel (valid destination, binding intact)');
+set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_sports_delivery_route(:'ws', :'proj', 'legacy');
+reset role;
 select pg_temp.ok((select route = 'legacy' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj')), 'route dynamic->legacy unchanged while the project has no CP08 evidence');
+set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'chx');
 reset role;
 
@@ -174,6 +183,7 @@ select pg_temp.denied(format($$update public.hubs set project_id = %L where id =
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_sports_delivery_route(:'ws', :'proj_other', 'dynamic', :'chx');
 select public.set_sports_delivery_route(:'ws', :'proj_other', 'legacy');
+reset role;
 select pg_temp.ok((select route = 'legacy' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj_other')), 'another project switches freely: CP08 data of project A does not touch project B');
 reset role;
 
