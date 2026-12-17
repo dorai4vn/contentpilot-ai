@@ -346,7 +346,8 @@ create table public.cp08_abort_late_evidence (
   delivery_id      uuid not null,
   attempt_no       integer not null check (attempt_no >= 1),
   dubai_day        date not null,
-  external_post_id text not null check (external_post_id ~ '^[A-Za-z0-9_.:@=/+-]{1,512}$'),
+  -- PostgreSQL ARE repetition bounds max out at 255; keep the 512-character limit separate.
+  external_post_id text not null check (char_length(external_post_id) between 1 and 512 and external_post_id ~ '^[A-Za-z0-9_.:@=/+-]+$'),
   reported_at      timestamptz not null default now(),
   state_at_report  text not null check (state_at_report in ('held', 'queued', 'leased', 'sending', 'sent', 'reconciled_sent', 'dead', 'cancelled', 'outcome_unknown', 'needs_manual')),
   incident_kind    text not null check (incident_kind in ('late_success_unsent', 'possible_duplicate_inflight', 'duplicate_after_sent', 'duplicate_after_settled',

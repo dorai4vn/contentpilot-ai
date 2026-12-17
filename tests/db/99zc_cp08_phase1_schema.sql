@@ -195,6 +195,19 @@ select pg_temp.ok((select count(*) = 3 from contentpilot_private.cp08_quota_even
 -- 6d. late evidence: project derived + must equal the original event project; immutable
 select pg_temp.denied(format($$insert into public.cp08_abort_late_evidence (workspace_id, hub_id, project_id, delivery_id, attempt_no, dubai_day, external_post_id, state_at_report, incident_kind)
   values (%L, %L, %L, %L, 1, %L, 'post-1', 'sent', 'duplicate_after_sent')$$, :'ws', :'hub', :'proj_other', :'d1', :'day'), '23514', 'evidence: other project denied');
+-- Exercise the actual CHECK on valid bindings, including the 512-character boundary.
+select pg_temp.denied(format($$insert into public.cp08_abort_late_evidence (workspace_id, hub_id, project_id, delivery_id, attempt_no, dubai_day, external_post_id, state_at_report, incident_kind)
+  values (%L, %L, %L, %L, 1, %L, '', 'sent', 'duplicate_after_sent')$$, :'ws', :'hub', :'proj', :'d1', :'day'), '23514', 'evidence: empty external id denied');
+select pg_temp.denied(format($$insert into public.cp08_abort_late_evidence (workspace_id, hub_id, project_id, delivery_id, attempt_no, dubai_day, external_post_id, state_at_report, incident_kind)
+  values (%L, %L, %L, %L, 1, %L, repeat('a', 513), 'sent', 'duplicate_after_sent')$$, :'ws', :'hub', :'proj', :'d1', :'day'), '23514', 'evidence: 513-character external id denied');
+select pg_temp.denied(format($$insert into public.cp08_abort_late_evidence (workspace_id, hub_id, project_id, delivery_id, attempt_no, dubai_day, external_post_id, state_at_report, incident_kind)
+  values (%L, %L, %L, %L, 1, %L, 'post with space', 'sent', 'duplicate_after_sent')$$, :'ws', :'hub', :'proj', :'d1', :'day'), '23514', 'evidence: disallowed character denied');
+savepoint evidence_max_length;
+insert into public.cp08_abort_late_evidence (workspace_id, hub_id, project_id, delivery_id, attempt_no, dubai_day, external_post_id, state_at_report, incident_kind)
+  values (:'ws', :'hub', :'proj', :'d1', 1, :'day', repeat('a', 512), 'sent', 'duplicate_after_sent');
+select pg_temp.ok((select char_length(external_post_id) = 512 from public.cp08_abort_late_evidence where delivery_id = :'d1' and attempt_no = 1), 'evidence: 512-character external id accepted');
+rollback to savepoint evidence_max_length;
+release savepoint evidence_max_length;
 insert into public.cp08_abort_late_evidence (workspace_id, hub_id, project_id, delivery_id, attempt_no, dubai_day, external_post_id, state_at_report, incident_kind)
   values (:'ws', :'hub', :'proj', :'d1', 1, :'day', 'post-1', 'sent', 'duplicate_after_sent');
 select pg_temp.denied($$update public.cp08_abort_late_evidence set external_post_id = 'x'$$, '42501', 'evidence immutable (update)');
@@ -271,7 +284,7 @@ select set_config('c08q.hubb', :'hubb', false);
 grant execute on function pg_temp.counts() to public;
 set role authenticated;
 select pg_temp.as_user(:'owner');
-select pg_temp.ok(split_part(pg_temp.counts(), '/', 1)::int >= 3 and split_part(pg_temp.counts(), '/', 2)::int >= 1 and split_part(pg_temp.counts(), '/', 3)::int >= 1 and split_part(pg_temp.counts(), '/', 4)::int = 2, 'owner reads stops (both HUBs), approvals and evidence');
+select pg_temp.ok(split_part(pg_temp.counts(), '/', 1)::int >= 3 and split_part(pg_temp.counts(), '/', 2)::int >= 1 and split_part(pg_temp.counts(), '/', 3)::int >= 1 and split_part(pg_temp.counts(), '/', 4)::int = 3, 'owner reads stops (both HUBs), approvals and evidence');
 select pg_temp.as_user(:'mgr');
 select pg_temp.ok(split_part(pg_temp.counts(), '/', 1)::int >= 3 and split_part(pg_temp.counts(), '/', 2)::int >= 1 and split_part(pg_temp.counts(), '/', 3)::int >= 1 and split_part(pg_temp.counts(), '/', 4)::int = 0, 'HUB manager reads approvals + evidence of its HUB, nothing of the other HUB');
 select pg_temp.as_user(:'viewer');
