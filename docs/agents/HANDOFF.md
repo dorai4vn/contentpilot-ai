@@ -231,3 +231,9 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 - NEW `tests/db/concurrency/cp08_phase2_approvals.sh` (runs in fast AND full; rounds = `CP07_RACE_ROUNDS`, 20 fast / 200 full): 5-session request idempotency, C-1 approve vs supersede (moved/unmoved x both orders), mixed 2 bulks + 2 supersedes + request (5 sessions), server-log deadlock scan.
 - Local note: PG18 gives 23001 instead of 23503 in `20_content_management.sql:395` (CI uses PG17); patched only locally, not committed.
 - NEXT (not done): OD-2 trusted human author + atomic invalidation in the pointer writer (still only the supersede worker revokes stale approvals).
+
+## CP08 Phase 2 checkpoint D1 (PR #152, OD-2 source check — no code change)
+- Source check (grep migrations/src): `kind='human_edit'` chỉ tồn tại trong CHECK của `cv_variant_revisions` (CP06 core:245). 4 writer INSERT revision (generation_result, qc_finalization, qc_integration, variant_hashtags) đều dùng `kind` mặc định `generated`; không có writer human_edit, không có cột tác giả/`edited_by`. Con trỏ `active_revision` chỉ đổi qua `cv_set_active_revision` (CP06) gọi từ RPC finish/qc.
+- Kết luận: KHÔNG thêm positive P-7 giả. Hành vi hiện tại đúng và đã có test D3 (99zd): `human_edit` => `revision_author_unresolved`; generated requester không bị gán nhãn editor.
+- Phụ thuộc chính xác để mở P-7 dương: (1) writer authenticated mới `cv_human_edit_revision` (manager/Owner, tác giả = auth.uid() ghi vào cột mới bất biến, không nhận identity từ client) tạo revision mới + asset binding + QC outcome qua đúng đường CP06 QC độc lập (không sao chép qc_pass); (2) cùng tx revoke approval cũ ở writer con trỏ (D2). Cần migration CP06-bổ sung (không sửa file đã merge) + sửa catalog fingerprint có chủ đích.
+- Chưa chạy test mới (không có thay đổi code). CI là bằng chứng duy nhất.
