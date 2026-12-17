@@ -41,13 +41,20 @@ begin
   if v.active_revision is distinct from p_revision then return jsonb_build_object('result', 'refused', 'reason', 'revision_not_active'); end if;
   select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (v_ws, v_hub, p_variant_id, p_revision);
   if not found then return jsonb_build_object('result', 'refused', 'reason', 'revision_not_found'); end if;
-  select * into a from public.cp08_approvals x where x.variant_id = p_variant_id and x.revision = p_revision and x.status in ('pending', 'approved') for update;
-  if found then return jsonb_build_object('result', 'exists', 'approval_id', a.id, 'status', a.status); end if;
-  if exists (select 1 from public.cp08_approvals x where x.variant_id = p_variant_id and x.revision = p_revision and x.status = 'consumed') then
+  -- consumed = this exact binding already sent once: never resurrected (a revision's binding is immutable, so (variant, revision, channel, snapshot, hash) is the exact binding)
+  if exists (select 1 from public.cp08_approvals x where (x.variant_id, x.revision, x.channel_id, x.snapshot_id, x.content_sha256) = (p_variant_id, p_revision, r.channel_id, r.snapshot_id, r.content_sha256) and x.status = 'consumed') then
     return jsonb_build_object('result', 'refused', 'reason', 'already_consumed');
   end if;
+  -- atomic idempotency: the partial unique index cp08_approvals_live_key decides. Concurrent first requests all reach this INSERT; the losers wait for the winner's
+  -- commit and take the DO NOTHING branch (no error, no second row, no second audit).
   insert into public.cp08_approvals (workspace_id, hub_id, variant_id, revision, story_id, channel_id, platform, snapshot_id, content_sha256)
-    values (v_ws, v_hub, p_variant_id, p_revision, r.story_id, r.channel_id, v.platform, r.snapshot_id, r.content_sha256) returning * into a;
+    values (v_ws, v_hub, p_variant_id, p_revision, r.story_id, r.channel_id, v.platform, r.snapshot_id, r.content_sha256)
+    on conflict (variant_id, revision) where status in ('pending', 'approved') do nothing returning * into a;
+  if a.id is null then
+    select * into a from public.cp08_approvals x where x.variant_id = p_variant_id and x.revision = p_revision and x.status in ('pending', 'approved');
+    if not found then return jsonb_build_object('result', 'refused', 'reason', 'concurrent_change'); end if; -- the live row closed between conflict and read: caller retries
+    return jsonb_build_object('result', 'exists', 'approval_id', a.id, 'status', a.status);
+  end if;
   perform contentpilot_private.cp08_approval_audit(a.id, 'requested', null);
   return jsonb_build_object('result', 'requested', 'approval_id', a.id, 'revision', a.revision, 'channel_id', a.channel_id, 'snapshot_id', a.snapshot_id, 'content_sha256', a.content_sha256);
 end $$;
@@ -111,7 +118,8 @@ create function public.cp08_revoke_approval(p_approval_id uuid) returns jsonb
 language sql security definer set search_path = '' as $$ select contentpilot_private.cp08_approval_close(p_approval_id, 'revoked') $$;
 
 -- bulk approve with confirmation: each item is its own subtransaction (partial success is safe; a bad item changes nothing and never blocks the others).
--- Items run in approval-id order (deterministic lock order => no deadlock between two bulks). The client has no authority: every item is re-validated server-side.
+-- Items run in (variant_id, approval_id) order = the G3 lock order across variants (variant SHARE -> approval row), so two bulks and the single-variant writers
+-- (supersede locks its approvals in id order too) can never wait for each other in a cycle. A deadlock/lock timeout is never hidden: it is reported per item. The client has no authority: every item is re-validated server-side.
 create function public.cp08_approve_bulk(p_items jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare it record; v_res jsonb := '[]'::jsonb; v_out jsonb; v_seen uuid[] := '{}';
@@ -121,7 +129,7 @@ begin
     perform 1 from jsonb_to_recordset(p_items) as x(approval_id uuid, revision integer, channel_id uuid, snapshot_id uuid, content_sha256 text);
   exception when others then raise exception 'Invalid request' using errcode = '22023';
   end;
-  for it in select * from jsonb_to_recordset(p_items) as x(approval_id uuid, revision integer, channel_id uuid, snapshot_id uuid, content_sha256 text) order by x.approval_id loop
+  for it in select x.* from jsonb_to_recordset(p_items) as x(approval_id uuid, revision integer, channel_id uuid, snapshot_id uuid, content_sha256 text) left join public.cp08_approvals ap on ap.id = x.approval_id order by ap.variant_id nulls last, x.approval_id loop
     if it.approval_id is null or it.approval_id = any (v_seen) then
       v_res := v_res || jsonb_build_object('approval_id', it.approval_id, 'result', 'refused', 'reason', 'invalid_item');
       continue;
@@ -131,6 +139,8 @@ begin
       v_out := public.cp08_approve(it.approval_id, it.revision, it.channel_id, it.snapshot_id, it.content_sha256);
     exception
       when sqlstate '42501' then v_out := jsonb_build_object('result', 'refused', 'reason', 'not_allowed');
+      when sqlstate '40P01' then v_out := jsonb_build_object('result', 'refused', 'reason', 'deadlock_detected');
+      when sqlstate '55P03' then v_out := jsonb_build_object('result', 'refused', 'reason', 'lock_unavailable');
       when others then v_out := jsonb_build_object('result', 'refused', 'reason', 'error');
     end;
     v_res := v_res || (jsonb_build_object('approval_id', it.approval_id) || v_out);
@@ -201,6 +211,7 @@ begin
     end if;
   end loop;
   -- CP08 phase 2 (§7): same transaction, after deliveries (G3). An approval never moves to another revision; pending/approved ones of a stale binding become revoked.
+  perform 1 from public.cp08_approvals a where a.variant_id = p_variant_id and a.status in ('pending', 'approved') order by a.id for update; -- id order = bulk approve order
   update public.cp08_approvals a set status = 'revoked', decided_at = coalesce(a.decided_at, now())
    where a.variant_id = p_variant_id and a.status in ('pending', 'approved')
      and (a.revision is distinct from v.active_revision or a.channel_id is distinct from v.channel_id
