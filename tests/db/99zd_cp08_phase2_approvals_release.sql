@@ -407,32 +407,8 @@ select public.cp08_request_approval(:'var1', :e1rev) ->> 'approval_id' as e1a \g
 select pg_temp.as_user(:'owner');
 select pg_temp.ok((public.cp08_approve(:'e1a', :e1rev, :'ch1', :'e1snap', :'e1sha') ->> 'reason') = 'qc_required' and pg_temp.ast(:'e1a') = 'pending', 'E1-7 human edit WITHOUT independent QC cannot be approved (qc_required), author known or not');
 reset role;
-select pg_temp.e1_stand_in(:e1rev, true);
-select pg_temp.as_user(:'owner');
-select r ->> 'result' as e1a_result, coalesce(r ->> 'reason', '-') as e1a_reason from (select public.cp08_approve(:'e1a', :e1rev, :'ch1', :'e1snap', :'e1sha') as r) q \gset
-select pg_temp.ok(:'e1a_result' = 'approved'
-  and (select (approver_id, revision_author_id, self_approved) = (:'owner'::uuid, :'mgr'::uuid, false) from public.cp08_approvals where id = :'e1a')
-  and exists (select 1 from contentpilot_private.pq_audit_log where action = 'cp08_approval_approved' and actor_id = :'owner'::uuid and detail ->> 'approval_id' = :'e1a'
-    and detail ->> 'revision_author_id' = :'mgr' and (detail ->> 'self_approved') = 'false'),
-  format('E1-8 P-7 positive (QC step stand-in, not P-7 complete): editor is AUTHOR; another manager approves => self_approved=false, audit actor exact (result=%s reason=%s)', :'e1a_result', :'e1a_reason'));
--- owner edits the now-active revision and approves their own edit after QC => self_approved=true with the OWNER as author
+-- E1-8/E1-10 positive stand-ins were removed: the positive P-7 chain runs through the real engine RPCs in section P7 below (E1-7 above stays a negative-only check).
 reset role;
-select pg_temp.as_user(:'owner');
-select pointer_seq as e1seq3 from public.cv_variants where id = :'var1' \gset
-select public.cp08_submit_human_edit(:'var1', :e1rev, :e1seq3, :'segB'::jsonb) ->> 'revision' as e1rev2 \gset
-reset role;
-select pg_temp.e1_stand_in(:e1rev2, false);
-select contentpilot_private.cv_set_active_revision(:'var1', :e1seq3, :e1rev2) as e1seq4 \gset
-select pg_temp.ok(pg_temp.ast(:'e1a') = 'revoked', 'E1-9 the pointer move to the new edit revoked the previous approval atomically (D2 trigger)');
-select content_sha256 as e1sha2, snapshot_id as e1snap2 from public.cv_variant_revisions where variant_id = :'var1' and revision = :e1rev2 \gset
-select pg_temp.e1_stand_in(:e1rev2, true);
-select pg_temp.as_user(:'owner');
-select public.cp08_request_approval(:'var1', :e1rev2) ->> 'approval_id' as e1b \gset
-select r ->> 'result' as e1b_result2, coalesce(r ->> 'reason', '-') as e1b_reason from (select public.cp08_approve(:'e1b', :e1rev2, :'ch1', :'e1snap2', :'e1sha2') as r) q \gset
-select pg_temp.ok(:'e1b_result2' = 'approved'
-  and (select (approver_id, revision_author_id, self_approved) = (:'owner'::uuid, :'owner'::uuid, true) from public.cp08_approvals where id = :'e1b')
-  and exists (select 1 from contentpilot_private.pq_audit_log where action = 'cp08_approval_approved' and actor_id = :'owner'::uuid and detail ->> 'approval_id' = :'e1b' and (detail ->> 'self_approved') = 'true'),
-  format('E1-10 self-approval of an own human edit after QC (stand-in) is audited as self_approved=true (OD-2) (result=%s reason=%s)', :'e1b_result2', :'e1b_reason'));
 -- legacy human_edit revisions (earlier fixtures, no author row) still fail closed
 select pg_temp.ok(exists (select 1 from public.cv_variant_revisions r where r.kind = 'human_edit' and not exists (select 1 from public.cp08_revision_authors x where (x.variant_id, x.revision) = (r.variant_id, r.revision))),
   'E1-11 legacy human_edit revisions without provenance exist in this fixture and keep revision_author_unresolved (covered by D3 above)');
@@ -499,4 +475,30 @@ select pg_temp.ok(:'e3_detail' in ('replay_conflict', 'invalid_qc') and :'e3_emp
   and (select count(*) from public.cv_variant_qc_results where variant_id = :'var1' and revision = :e2rev) = :e2_mand
   and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_edit_qc_recorded' and detail ->> 'content_sha256' = :'e2sha') = 1,
   format('E3-1 conflicting/malformed/duplicated replay refused with zero writes (detail=%s empty=%s outcome=%s dup=%s)', :'e3_detail', :'e3_empty', :'e3_outcome', :'e3_dup'));
+-- P7. REAL chain (§5.2/§7, P-7): submit -> cp08_record_edit_qc -> bind_variant_asset -> record_differentiation_round -> activate_variant_revision -> request -> cp08_approve.
+-- No direct DML on outcomes/QC/bindings/pointer in the positive path. Runtime caller of the engine steps for an edit is NOT built yet (open gap, see HANDOFF).
+reset role;
+\set p7seg1 '[{"field":"body","text":"P7 manager edit","break_after":false,"intent":"assert","claim_ids":[]}]'
+\set p7seg2 '[{"field":"body","text":"P7 owner edit","break_after":false,"intent":"assert","claim_ids":[]}]'
+-- chain 1: manager edits, Owner approves => self_approved=false; e1a (pending on the previous pointer) is revoked atomically by the pointer advance
+\set p7who :mgr
+\set p7seg :'p7seg1'
+\set p7approver :owner
+\set p7self false
+\set p7tag mgr-edit
+\ir lib/cp08_p7_chain.sql
+select pg_temp.ok(pg_temp.ast(:'e1a') = 'revoked' and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked' and detail ->> 'approval_id' = :'e1a') = 1,
+  'P7-8 the stale pending approval (E1-7) was revoked by the real activate (one audit)');
+select :'p7a' as p7a1, :p7rev as p7rev1 \gset
+-- chain 2: Owner edits the active edit and approves it themself => self_approved=true (OD-2); the approved row of chain 1 is revoked atomically
+\set p7who :owner
+\set p7seg :'p7seg2'
+\set p7tag owner-edit
+\set p7self true
+\ir lib/cp08_p7_chain.sql
+select pg_temp.ok(pg_temp.ast(:'p7a1') = 'revoked' and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked' and detail ->> 'approval_id' = :'p7a1') = 1
+  and pg_temp.ast(:'p7a') = 'approved' and :'p7a' <> :'p7a1',
+  'P7-9 the approved row of the previous edit was revoked atomically by the pointer advance; the new edit has its own approved row');
+select pg_temp.ok(:'p7ap' = 'approved' and :p7rev::int <> :p7rev1::int and (select count(*) from public.cp08_approvals where variant_id = :'var1' and status = 'approved') = 1,
+  'P7-10 exactly one live approval remains and it is bound to the newest edit');
 rollback;
