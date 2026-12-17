@@ -252,3 +252,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 - `cp08_submit_human_edit` lock order fixed to CP06's (selection advisory first, then variant SHARE with exact base/seq re-read; a missing base => `stale_base`). Previous order (SHARE then advisory) inverted against `activate_variant_revision` (advisory then pointer UPDATE) = real deadlock risk.
 - 99zd E1-4b: write RPC `\gset` separately, then assert distinct revision, persisted author and exact hash. No local PG run; CI Fast is the evidence.
 - Gap: no deterministic lock-inversion race test yet; E2 (engine-only QC recorder for human_edit) still open — P-7 not complete.
+
+## E2 checkpoint (PR #152)
+- Added `public.cp08_record_edit_qc` (engine role only, refused for any auth.uid session): validates QC via `cv_item_problem` (rule registry/coverage/consistency/pinned facts), exact hash, authored human_edit, latest revision/outcome, CP06 ON; writes qc_text_pass|qc_fail + QC rows + audit; replay writes nothing. Tests E2-1..5 in 99zd; allowlists/rollback P2FN/down updated.
+- GAP: qc_pass still needs existing bind_variant_asset + record_differentiation_round + activate_variant_revision on the edit revision; E1-8/E1-10 stand-ins NOT yet replaced (next). E1 advisory/variant lock-order deterministic proof + cross-selection revision serialization: still open. Not run locally (no PG); CI Fast is the evidence.

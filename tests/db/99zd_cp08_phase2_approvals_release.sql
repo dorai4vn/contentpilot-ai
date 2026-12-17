@@ -436,5 +436,55 @@ select pg_temp.ok(:'e1b_result2' = 'approved'
 -- legacy human_edit revisions (earlier fixtures, no author row) still fail closed
 select pg_temp.ok(exists (select 1 from public.cv_variant_revisions r where r.kind = 'human_edit' and not exists (select 1 from public.cp08_revision_authors x where (x.variant_id, x.revision) = (r.variant_id, r.revision))),
   'E1-11 legacy human_edit revisions without provenance exist in this fixture and keep revision_author_unresolved (covered by D3 above)');
+-- E2. Engine-only QC recorder for a human edit (cp08_record_edit_qc). Real RPCs with deterministic QC input; qc_pass/binding/differentiation/activate remain the existing engine steps (gap, not claimed).
 reset role;
+select pg_temp.as_user(:'owner');
+select pointer_seq as e2seq, active_revision as e2base from public.cv_variants where id = :'var1' \gset
+select r ->> 'revision' as e2rev, r ->> 'content_sha256' as e2sha from (select public.cp08_submit_human_edit(:'var1', :e2base, :e2seq, :'segA'::jsonb) as r) q \gset
+reset role;
+select jsonb_build_object('outcome', 'qc_text_pass', 'results', (select jsonb_agg(jsonb_build_object('rule_id', x.rule_id, 'result', 'pass')) from contentpilot_private.cv_qc_rules x
+  where x.qc_code_version = (select s.qc_code_version from public.cv_selections s where s.id = :'sel1') and x.mandatory))::text as e2qc \gset
+select jsonb_build_object('outcome', 'qc_text_pass', 'results', '[]'::jsonb)::text as e2qc_empty \gset
+select count(*) as e2_mand from contentpilot_private.cv_qc_rules x where x.qc_code_version = (select s.qc_code_version from public.cv_selections s where s.id = :'sel1') and x.mandatory \gset
+select r.workspace_id as e2lw, r.hub_id as e2lh, r.variant_id as e2lv, r.revision as e2lr, r.content_sha256 as e2ls from public.cv_variant_revisions r
+  where r.kind = 'human_edit' and not exists (select 1 from public.cp08_revision_authors x where (x.variant_id, x.revision) = (r.variant_id, r.revision)) limit 1 \gset
+select pg_temp.as_user(:'owner');
+set role authenticated;
+select pg_temp.denied(format($q$select public.cp08_record_edit_qc(%L, %L, %L, %s, %L, %L::jsonb)$q$, :'ws', :'hub', :'var1', :e2rev, :'e2sha', :'e2qc'), '42501', 'E2-1 an Owner/manager cannot record a QC verdict (ACL: engine role only)');
+reset role;
+set role contentpilot_cp06_engine;
+select pg_temp.denied(format($q$select public.cp08_record_edit_qc(%L, %L, %L, %s, %L, %L::jsonb)$q$, :'ws', :'hub', :'var1', :e2rev, :'e2sha', :'e2qc'), '22023', 'E2-2 a session carrying a user identity (dual role) is refused even as the engine role');
+select pg_temp.as_user('');
+select pg_temp.ok((public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, repeat('0', 64), :'e2qc'::jsonb) ->> 'reason') = 'hash_mismatch', 'E2-3a wrong content hash refused');
+select pg_temp.ok((public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', :'e2qc_empty'::jsonb) ->> 'reason') = 'invalid_qc'
+  and (public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', replace(:'e2qc', '"pass"', '"fail"')::jsonb) ->> 'reason') = 'invalid_qc', 'E2-3b incomplete coverage / verdict inconsistent with its own rows refused (no raw verdict shortcut)');
+select pg_temp.ok((public.cp08_record_edit_qc(:'e2lw', :'e2lh', :'e2lv', :e2lr, :'e2ls', :'e2qc'::jsonb) ->> 'reason') = 'not_human_edit', 'E2-3c legacy human_edit without provenance refused');
+select pg_temp.ok((public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e1rev, :'e1sha', :'e2qc'::jsonb) ->> 'reason') = 'stale_edit', 'E2-3d an edit that is no longer the latest revision is refused (stale)');
+reset role;
+select pg_temp.ok(not exists (select 1 from public.cv_variant_qc_results where variant_id = :'var1' and revision = :e2rev), 'E2-3e every refusal wrote no QC row');
+-- CP06 OFF refusal (the HUB setting is restored by the final rollback)
+select pg_temp.as_user(:'owner');
+set role authenticated;
+select public.set_cp06_hub_enabled(:'ws', :'hub', false);
+reset role;
+select pg_temp.as_user('');
+set role contentpilot_cp06_engine;
+select pg_temp.ok((public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', :'e2qc'::jsonb) ->> 'reason') = 'hub_off', 'E2-4 CP06 OFF refuses the recorder');
+reset role;
+select pg_temp.as_user(:'owner');
+set role authenticated;
+select public.set_cp06_hub_enabled(:'ws', :'hub', true);
+reset role;
+select pg_temp.as_user('');
+set role contentpilot_cp06_engine;
+select r ->> 'result' as e2res, r ->> 'outcome' as e2out from (select public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', :'e2qc'::jsonb) as r) q \gset
+select r ->> 'replayed' as e2rep from (select public.cp08_record_edit_qc(:'ws', :'hub', :'var1', :e2rev, :'e2sha', :'e2qc'::jsonb) as r) q \gset
+reset role;
+select pg_temp.ok(:'e2res' = 'recorded' and :'e2out' = 'qc_text_pass' and :'e2rep' = 'true'
+  and (select (outcome, revision) = ('qc_text_pass', :e2rev) from public.cv_channel_outcomes where selection_id = :'sel1' and channel_id = :'ch1' order by seq desc limit 1)
+  and (select count(*) from public.cv_variant_qc_results where variant_id = :'var1' and revision = :e2rev) = :e2_mand
+  and (select count(*) from public.cv_channel_outcomes where variant_id = :'var1' and revision = :e2rev and outcome = 'qc_text_pass') = 1
+  and not exists (select 1 from public.cv_channel_outcomes where variant_id = :'var1' and revision = :e2rev and outcome = 'qc_pass')
+  and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_edit_qc_recorded' and detail ->> 'content_sha256' = :'e2sha' and (detail ->> 'revision')::int = :e2rev) = 1,
+  'E2-5 validated engine QC on the exact hash: qc_text_pass + one row per mandatory rule + one audit; exact replay writes nothing; NOT qc_pass (binding/differentiation/activate remain separate)');
 rollback;

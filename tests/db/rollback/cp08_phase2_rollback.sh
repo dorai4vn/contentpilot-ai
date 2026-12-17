@@ -84,7 +84,7 @@ select 'data|' || table_schema || '.' || table_name || '|' ||
 order by 1;
 SQL
 }
-P2FN="cp08_request_approval cp08_approve cp08_reject_approval cp08_revoke_approval cp08_approve_bulk pq_release cp08_approval_audit cp08_approval_close cp08_revoke_stale_on_pointer cp08_submit_human_edit"
+P2FN="cp08_request_approval cp08_approve cp08_reject_approval cp08_revoke_approval cp08_approve_bulk pq_release cp08_approval_audit cp08_approval_close cp08_revoke_stale_on_pointer cp08_submit_human_edit cp08_record_edit_qc"
 apply_p2() { "${PSQL[@]}" -f "$MIGRATIONS/$P2.sql"; }
 rollback_p2() { "${PSQL[@]}" -f "$ROLLBACK/${P2}_down.sql"; }
 assert_same() { # <expected> <actual> <label>

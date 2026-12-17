@@ -315,6 +315,43 @@ begin
   return jsonb_build_object('result', 'submitted', 'variant_id', p_variant_id, 'revision', v_rev, 'content_sha256', v_sha);
 end $$;
 
+-- E2: independent QC of a human edit. ENGINE role only (same trust as record_generation_result: no authenticated/service_role grant, and refused for any auth.uid() session, so an
+-- editor/manager/Owner can never record a verdict). Only qc_text_pass|qc_fail is writable (validated by the SAME cv_item_problem rule registry / mandatory coverage / verdict
+-- consistency / pinned facts); qc_pass still needs the existing asset binding + differentiation round, activation the existing activate_variant_revision. Refuses: CP06 OFF,
+-- revision that is not an authored human_edit, hash mismatch, a revision that is no longer the variant's latest / the channel's latest outcome (stale edit). Exact replay writes nothing.
+create function public.cp08_record_edit_qc(p_workspace_id uuid, p_hub_id uuid, p_variant_id uuid, p_revision integer, p_content_sha256 text, p_qc jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare r public.cv_variant_revisions; o public.cv_channel_outcomes; v_on boolean;
+begin
+  if p_workspace_id is null or p_hub_id is null or p_variant_id is null or p_revision is null or coalesce(p_content_sha256, '') !~ '^[0-9a-f]{64}$'
+     or jsonb_typeof(p_qc) is distinct from 'object' or (select auth.uid()) is not null then raise exception 'Invalid request' using errcode = '22023'; end if;
+  select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (p_workspace_id, p_hub_id, p_variant_id, p_revision);
+  if not found then return jsonb_build_object('result', 'refused', 'reason', 'unknown_revision'); end if;
+  perform pg_advisory_xact_lock(hashtextextended('cv_selection:' || r.selection_id, 0)); -- CP06 order: selection advisory, then HUB setting, then variant
+  select s.enabled into v_on from contentpilot_private.cp06_hub_settings s where (s.workspace_id, s.hub_id) = (p_workspace_id, p_hub_id) for share;
+  if v_on is distinct from true then return jsonb_build_object('result', 'refused', 'reason', 'hub_off'); end if;
+  perform 1 from public.cv_variants v where v.id = p_variant_id for update;
+  if r.kind <> 'human_edit' or not exists (select 1 from public.cp08_revision_authors a where (a.variant_id, a.revision) = (p_variant_id, p_revision)) then
+    return jsonb_build_object('result', 'refused', 'reason', 'not_human_edit'); end if;
+  if r.content_sha256 <> p_content_sha256 then return jsonb_build_object('result', 'refused', 'reason', 'hash_mismatch'); end if;
+  select * into o from public.cv_channel_outcomes x where (x.selection_id, x.channel_id) = (r.selection_id, r.channel_id) order by x.seq desc limit 1;
+  if (select max(x.revision) from public.cv_variant_revisions x where x.variant_id = p_variant_id) <> p_revision or (o.variant_id, o.revision) is distinct from (p_variant_id, p_revision) then
+    return jsonb_build_object('result', 'refused', 'reason', 'stale_edit'); end if;
+  if o.outcome in ('qc_text_pass', 'qc_fail') then return jsonb_build_object('result', 'recorded', 'outcome', o.outcome, 'replayed', true); end if;
+  if o.outcome <> 'candidate' then return jsonb_build_object('result', 'refused', 'reason', 'not_candidate'); end if;
+  if contentpilot_private.cv_item_problem(jsonb_build_object('segments', r.segments, 'hashtags', r.hashtags, 'qc_code_version', r.qc_code_version, 'qc', p_qc),
+       p_workspace_id, p_hub_id, r.selection_id, r.story_id) is not null then return jsonb_build_object('result', 'refused', 'reason', 'invalid_qc'); end if;
+  insert into public.cv_variant_qc_results (workspace_id, hub_id, variant_id, revision, rule_id, result, reason_code, segment_seq, detail)
+  select p_workspace_id, p_hub_id, p_variant_id, p_revision, q ->> 'rule_id', q ->> 'result', nullif(q ->> 'reason_code', ''), (q ->> 'segment_seq')::int, nullif(q ->> 'detail', '')
+    from jsonb_array_elements(p_qc -> 'results') q;
+  perform contentpilot_private.cv_add_outcome(p_workspace_id, p_hub_id, r.selection_id, r.channel_id, r.story_id, p_qc ->> 'outcome', null, p_variant_id, p_revision);
+  insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+    values (p_workspace_id, p_hub_id, null, 'cp08_edit_qc_recorded', jsonb_build_object('variant_id', p_variant_id, 'revision', p_revision, 'content_sha256', r.content_sha256, 'outcome', p_qc ->> 'outcome'));
+  return jsonb_build_object('result', 'recorded', 'outcome', p_qc ->> 'outcome', 'replayed', false);
+end $$;
+revoke all on function public.cp08_record_edit_qc(uuid, uuid, uuid, integer, text, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.cp08_record_edit_qc(uuid, uuid, uuid, integer, text, jsonb) to contentpilot_cp06_engine;
+
 revoke all on function public.cp08_request_approval(uuid, integer), public.cp08_approve(uuid, integer, uuid, uuid, text), public.cp08_reject_approval(uuid),
   public.cp08_revoke_approval(uuid), public.cp08_approve_bulk(jsonb), public.pq_release(uuid), public.cp08_submit_human_edit(uuid, integer, bigint, jsonb, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.cp08_request_approval(uuid, integer), public.cp08_approve(uuid, integer, uuid, uuid, text), public.cp08_reject_approval(uuid),

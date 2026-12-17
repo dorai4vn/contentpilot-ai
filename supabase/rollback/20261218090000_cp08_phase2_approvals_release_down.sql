@@ -14,6 +14,7 @@ begin
     raise exception 'CP08 phase 2 down refused: human-edit authorship rows exist (provenance is retained business data)' using errcode = 'CP409';
   end if;
 end $$;
+drop function public.cp08_record_edit_qc(uuid, uuid, uuid, integer, text, jsonb);
 drop function public.cp08_submit_human_edit(uuid, integer, bigint, jsonb, jsonb);
 drop table public.cp08_revision_authors;
 drop trigger cv_variants_cp08_revoke_stale on public.cv_variants;
