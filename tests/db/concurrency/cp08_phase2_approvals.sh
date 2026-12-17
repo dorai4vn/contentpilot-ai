@@ -5,7 +5,8 @@
 #     after revoke a new request makes a NEW row and the revoked row stays revoked (no resurrection)
 #  2. C-1: approve vs supersede, RACE_ROUNDS rounds (200 full / 20 fast; quarter-cycle = pointer moved/unmoved x both queue orders): a stale approval is never approved, never left live
 #  3. mixed: 2 bulks (opposite item order) + supersede on each variant + request, 5 live sessions per round => no deadlock, no hidden error, exact state and audit
-# Limit (next checkpoint, OD-2): the pointer WRITER does not yet revoke atomically; the revoke here is the supersede worker path, exactly as the phase-2 migration states.
+#  2b. H2: approve vs the real POINTER WRITER (rev_to = revision insert + pointer UPDATE, whose cv_variants trigger revokes in the same tx), RACE_ROUNDS rounds, both queue orders
+# Note: since H2 a raw pointer move before the race already revokes the live row, so the 'moved' quarter of section 2 starts from a revoked row (supersede must add nothing: still exactly 1 revoke audit).
 set -euo pipefail
 : "${TEST_DATABASE_URL:?}"
 WS=c7a00000-0000-0000-0000-000000000001
@@ -151,6 +152,32 @@ for r in $(seq $RACE_ROUNDS); do
   [ $((r % 25)) = 0 ] && echo "ok - C-1 rounds 1..$r (both orders, moved/unmoved)"
 done
 echo "ok - C-1: $RACE_ROUNDS rounds approve vs supersede, never a live stale approval, exact audit"
+
+echo "-- 2b. H2: approve vs the pointer writer itself, $RACE_ROUNDS rounds (r%2: 1 approve queues first, 0 writer first)"
+pw() { PGAPPNAME=${APP}w_pw rev_to "$1"; }
+for r in $(seq $RACE_ROUNDS); do
+  wipe; A=$(mk $VAR1); [ -n "$A" ] || fail "H2 round $r: no approval"
+  H_open; H_send "begin; select 1 from public.cp08_approvals where id='$A' for update;"; H_ready
+  if [ $((r % 2)) = 1 ]; then
+    bg ap wm ${APP}w_ap "$(apr_sql $A)"; blocked 1
+    bg pw pw $((90000 + r)); blocked 2
+  else
+    bg pw pw $((90000 + r)); blocked 1
+    bg ap wm ${APP}w_ap "$(apr_sql $A)"; blocked 2
+  fi
+  H_send "rollback;"; H_close; wait
+  [ "$(rc ap)" = 0 ] && [ "$(rc pw)" = 0 ] || fail "H2 round $r: no session may fail (deadlock?): $(out ap) / $(out pw)"
+  [ "$(st $A)" = revoked ] && [ "$(live $VAR1)" = 0 ] && [ "$(aud $A revoked)" = 1 ] && [ "$(revoked_aud)" = 1 ] || fail "H2 round $r: stale approval must end revoked with exactly one audit: $(st $A) live=$(live $VAR1) aud=$(aud $A revoked)"
+  if [ $((r % 2)) = 1 ]; then
+    [ "$(aud $A approved)" = 1 ] && grep -q '"result": "approved"' $TMP/o_ap.out || fail "H2 round $r (approve first): approve must win, then be revoked by the writer: $(out ap)"
+  else
+    [ "$(aud $A approved)" = 0 ] && grep -q '"result": "refused"' $TMP/o_ap.out || fail "H2 round $r (writer first): approve must be refused, never approved: $(out ap)"
+  fi
+  rev_to 1
+  rm -f $TMP/o_*
+  [ $((r % 25)) = 0 ] && echo "ok - H2 rounds 1..$r (both orders)"
+done
+echo "ok - H2: $RACE_ROUNDS rounds approve vs pointer writer, no stale live row after commit, exact single audit"
 
 echo "-- 3. mixed: 2 bulks (opposite order) + supersede VAR1 + supersede VAR2 + request, $MIX_ROUNDS rounds"
 for r in $(seq $MIX_ROUNDS); do

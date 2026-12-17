@@ -8,6 +8,8 @@ begin
     raise exception 'CP08 phase 2 down refused: a pending/approved approval exists' using errcode = 'CP409';
   end if;
 end $$;
+drop trigger cv_variants_cp08_revoke_stale on public.cv_variants;
+drop function contentpilot_private.cp08_revoke_stale_on_pointer();
 drop function public.pq_release(uuid);
 drop function public.cp08_approve_bulk(jsonb);
 drop function public.cp08_revoke_approval(uuid);

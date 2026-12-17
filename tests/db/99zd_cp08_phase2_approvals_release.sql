@@ -64,7 +64,7 @@ select pg_temp.ok((select bool_and(has_function_privilege('authenticated', p.oid
       and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0))
     from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('cp08_request_approval', 'cp08_approve', 'cp08_approve_bulk', 'cp08_reject_approval', 'cp08_revoke_approval', 'pq_release', 'pq_supersede_revision')),
   'A2 authenticated executes the RPCs; no anon/PUBLIC/service_role (supersede ACL unchanged)');
-select pg_temp.ok(not exists (select 1 from pg_proc p where p.pronamespace = 'contentpilot_private'::regnamespace and p.proname in ('cp08_approval_audit', 'cp08_approval_close')
+select pg_temp.ok(not exists (select 1 from pg_proc p where p.pronamespace = 'contentpilot_private'::regnamespace and p.proname in ('cp08_approval_audit', 'cp08_approval_close', 'cp08_revoke_stale_on_pointer')
     and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute'))), 'A3 private helpers are not executable by API roles');
 select pg_temp.ok(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed' and contentpilot_private.pq_release_authorization(gen_random_uuid()) = 'deny:cp08_not_installed',
   'A4 BOTH hooks are still the exact DENY stubs');
@@ -158,6 +158,10 @@ end $$;
 -- the pending approval of revision 1 must be revoked by the supersede below; revision 2 = human_edit WITHOUT QC first
 select pg_temp.as_user(:'mgr');
 select public.cp08_request_approval(:'var1', 1) ->> 'approval_id' as a4 \gset
+reset role;
+-- D/G keep exercising the defence-in-depth path (stale live row left by a raw pointer write is refused by approve and revoked by supersede): the H2 pointer trigger is
+-- disabled for that stretch only and re-enabled before section H2 below (which proves the trigger itself).
+alter table public.cv_variants disable trigger cv_variants_cp08_revoke_stale;
 select pg_temp.bump(101, false, 'human_edit');
 select pg_temp.as_user(:'mgr');
 select pg_temp.ok((public.cp08_approve(:'a4', 1, :'ch1', :'snap1', :'sha1') ->> 'reason') = 'revision_not_active' and pg_temp.ast(:'a4') = 'pending', 'D1 approve of the OLD revision after the pointer moved => revision_not_active, 0 writes');
@@ -298,6 +302,45 @@ select public.pq_supersede_revision(:'var1') ->> 'result' as sres \gset
 select pg_temp.ok(pg_temp.ast(:'c3') = 'revoked', 'G6 an APPROVED approval of a revision that is no longer active is revoked by supersede');
 select pg_temp.denied(format($q$update public.cp08_approvals set status = 'approved' where id = %L$q$, :'c3'), '23514', 'G7 revoked approval can never be resurrected');
 reset role;
+alter table public.cv_variants enable trigger cv_variants_cp08_revoke_stale;
+
+-- H2. same-transaction revoke on the pointer writer itself (trigger on cv_variants.active_revision) --------------------------------------------
+select pg_temp.ok((select tgenabled = 'O' from pg_trigger where tgrelid = 'public.cv_variants'::regclass and tgname = 'cv_variants_cp08_revoke_stale'), 'H2-0 pointer trigger installed and enabled');
+select pg_temp.as_user(:'owner');
+select public.cp08_request_approval(:'var1', 1) ->> 'approval_id' as h1 \gset
+reset role;
+select c3_status from (select status as c3_status from public.cp08_approvals where id = :'c3') x \gset
+select decided_at as c3_dec from public.cp08_approvals where id = :'c3' \gset
+select (select active_revision from public.cv_variants where id = :'var1') as ar0 \gset
+select pg_temp.bump(103, false, 'human_edit'); -- the pointer write itself, no supersede call
+select pg_temp.ok(pg_temp.ast(:'h1') = 'revoked' and (select decided_at is not null from public.cp08_approvals where id = :'h1'), 'H2-1 a PENDING approval of the previous revision is revoked by the pointer write itself (no supersede needed)');
+select pg_temp.ok((select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked' and detail->>'approval_id' = :'h1') = 1
+  and (select count(*) from contentpilot_private.cp08_audit_log where action = 'approval_decided' and detail->>'to_state' = 'revoked' and workspace_id = (select workspace_id from public.cp08_approvals where id = :'h1')) >= 1
+  and not exists (select 1 from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked' and detail::text ~* 'rendered_text|c08 phase2 text'),
+  'H2-2 exactly one per-row audit with the exact binding ids and no content');
+select pg_temp.ok(pg_temp.ast(:'c3') = :'c3_status' and (select decided_at is not distinct from :'c3_dec'::timestamptz from public.cp08_approvals where id = :'c3'), 'H2-3 terminal rows are untouched');
+select pg_temp.as_user(:'owner');
+select public.cp08_request_approval(:'var1', 103) ->> 'approval_id' as h2 \gset
+reset role;
+-- an APPROVED stale row (forced to the approved shape the RPC writes): the pointer write revokes it too
+update public.cp08_approvals set status = 'approved', approver_id = :'owner'::uuid, revision_author_id = :'owner'::uuid, self_approved = true, decided_at = now() where id = :'h2';
+select count(*) as n_aud0 from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked' \gset
+-- no-op write (same revision, pointer_seq bump) must not fire
+update public.cv_variants set active_revision = 103, pointer_seq = pointer_seq + 1 where id = :'var1';
+select pg_temp.ok(pg_temp.ast(:'h2') = 'approved' and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked') = :n_aud0, 'H2-4 a no-op pointer write does not revoke or audit');
+-- rollback of the writer transaction restores pointer, approval and audit together
+savepoint h2sp;
+select pg_temp.bump(104, false, 'human_edit');
+select pg_temp.ok(pg_temp.ast(:'h2') = 'revoked', 'H2-5a an APPROVED approval of the previous revision is revoked by the pointer write');
+rollback to savepoint h2sp;
+select pg_temp.ok(pg_temp.ast(:'h2') = 'approved' and (select active_revision from public.cv_variants where id = :'var1') = 103
+  and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked') = :n_aud0, 'H2-5b rollback restores pointer, approval status and audit together');
+select pg_temp.bump(104, false, 'human_edit');
+select pg_temp.as_user(:'dw');
+select public.pq_supersede_revision(:'var1') ->> 'result' as sres \gset
+select pg_temp.ok(pg_temp.ast(:'h2') = 'revoked' and (select count(*) from contentpilot_private.pq_audit_log where action = 'cp08_approval_revoked' and detail->>'approval_id' = :'h2') = 1, 'H2-6 a later worker supersede adds no duplicate audit for the already revoked row');
+reset role;
+select pg_temp.ok(pg_temp.ast(:'ax') = 'approved', 'H2-7 the other variant is untouched');
 select pg_temp.ok((select count(*) from public.pq_delivery_attempts) = :n_attempts and (select count(*) from contentpilot_private.cp08_quota_events) = :n_events and not exists (select 1 from public.cp08_approvals where status = 'consumed'),
   'H1 no phase-2 path consumed an approval, wrote a quota event or created an attempt');
 rollback;

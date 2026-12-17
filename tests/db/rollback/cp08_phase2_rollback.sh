@@ -84,7 +84,7 @@ select 'data|' || table_schema || '.' || table_name || '|' ||
 order by 1;
 SQL
 }
-P2FN="cp08_request_approval cp08_approve cp08_reject_approval cp08_revoke_approval cp08_approve_bulk pq_release cp08_approval_audit cp08_approval_close"
+P2FN="cp08_request_approval cp08_approve cp08_reject_approval cp08_revoke_approval cp08_approve_bulk pq_release cp08_approval_audit cp08_approval_close cp08_revoke_stale_on_pointer"
 apply_p2() { "${PSQL[@]}" -f "$MIGRATIONS/$P2.sql"; }
 rollback_p2() { "${PSQL[@]}" -f "$ROLLBACK/${P2}_down.sql"; }
 assert_same() { # <expected> <actual> <label>
@@ -110,7 +110,7 @@ grep -q '^data|public\.pq_deliveries|[1-9]' "$WORK/data0.txt" || { echo "baselin
 
 apply_p2
 fingerprint_schema >"$WORK/schema1.txt"
-for fn in cp08_request_approval cp08_approve cp08_reject_approval cp08_revoke_approval cp08_approve_bulk pq_release cp08_approval_audit cp08_approval_close; do
+for fn in $P2FN; do
   grep -q "^fn|[a-z_]*\.$fn(" "$WORK/schema1.txt" || { echo "phase 2 function $fn missing after apply" >&2; exit 1; }
 done
 # the DENY hooks and every other function stay byte-identical; ONLY pq_supersede_revision body changes (same signature + ACL)

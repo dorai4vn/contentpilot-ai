@@ -224,6 +224,25 @@ begin
   return jsonb_build_object('result', case when jsonb_array_length(v_res) = 0 then 'no_delivery' else 'done' end, 'deliveries', v_res);
 end $$;
 
+-- H2 (§5.2/§7): same-transaction revoke on the ACTUAL pointer writer. Every pointer move (cv_set_active_revision = CP06 activate/deactivate/finish/QC callers, or any
+-- other UPDATE of active_revision) revokes pending/approved approvals of a revision that is no longer active, before the writer commits => no stale live row after commit.
+-- G3: the writer already holds cv_variants FOR UPDATE, then approvals in id order (variant -> approvals, same as approve/close/supersede). No CP07 setting is read (works while OFF).
+-- Terminal rows are untouched; no-op writes (same revision) do not fire. One per-row append-only audit (actor = auth.uid(), ids/binding only, no content). A later
+-- supersede finds nothing left to revoke, so no duplicate audit. A rollback of the writer transaction rolls back the revoke and its audit with it.
+create function contentpilot_private.cp08_revoke_stale_on_pointer() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  for v_id in select a.id from public.cp08_approvals a where a.variant_id = new.id and a.status in ('pending', 'approved') and a.revision is distinct from new.active_revision order by a.id for update loop
+    update public.cp08_approvals set status = 'revoked', decided_at = coalesce(decided_at, now()) where id = v_id;
+    perform contentpilot_private.cp08_approval_audit(v_id, 'revoked', 'revoked');
+  end loop;
+  return null;
+end $$;
+revoke all on function contentpilot_private.cp08_revoke_stale_on_pointer() from public, anon, authenticated, service_role;
+create trigger cv_variants_cp08_revoke_stale after update of active_revision on public.cv_variants
+  for each row when (old.active_revision is distinct from new.active_revision) execute function contentpilot_private.cp08_revoke_stale_on_pointer();
+
 revoke all on function public.cp08_request_approval(uuid, integer), public.cp08_approve(uuid, integer, uuid, uuid, text), public.cp08_reject_approval(uuid),
   public.cp08_revoke_approval(uuid), public.cp08_approve_bulk(jsonb), public.pq_release(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.cp08_request_approval(uuid, integer), public.cp08_approve(uuid, integer, uuid, uuid, text), public.cp08_reject_approval(uuid),
