@@ -1,6 +1,6 @@
 -- CP08 phase 3 (design docs/architecture/CP08_DESIGN.md rev. 5 §16 phase 3, §5.3, §8, §9, §10, §19.3-4): Stop set/clear (OD-3), Channel Automation configuration RPCs
 -- (single + bounded bulk, optimistic version) and the PRIVATE atomic multi-scope delivery quota helper incl. the project-wide FN12 merged cap (OD-4).
--- ONLY additive functions. No table/constraint/trigger/existing function is created, altered or replaced. Real send stays DENY:
+-- Additive only: functions plus ONE private table (cp08_quota_caps, OD-4 HUB/platform caps; no grants, no seed). No existing table/constraint/trigger/function is altered or replaced. Real send stays DENY:
 --   * pq_send_authorization / pq_release_authorization / pq_begin_send are NOT touched (still the exact stubs / phase-0 body); nothing here calls the quota helper
 --     (phase 4 is its only caller) => no allow, no send, no cron/worker/UI/network/credential. No FN12 claim function and no route/mode code changes.
 --   * Roles = existing ones only (hub_access_role = 'manager' for a HUB manager/Owner; workspace Owner). No new role/permission.
@@ -9,7 +9,7 @@
 -- Config: keyed by social_channels.id (no channel CRUD / credential / copy). Absent row = Off / not participating. Moving to Auto or opting in to persistent Auto = Owner;
 --   lowering (off/semi, opt-in off) and the other fields = HUB manager. Timed FN12 Auto windows (<= 8 h) are not touched. Audit = ids + enum scalars only (no content/secret).
 -- Quota helper: lock order (G3 extension) sports_automation_modes(SHARE) -> cp08_quota_* scopes in (scope_kind, scope_ref) ascending; all-or-nothing in one subtransaction.
--- Down: supabase/rollback/20261219090000_cp08_phase3_stop_config_quota_down.sql (drops the 9 functions; no data is created by this migration).
+-- Down: supabase/rollback/20261219090000_cp08_phase3_stop_config_quota_down.sql (drops the 10 functions and cp08_quota_caps; no data is created by this migration).
 begin;
 
 -- ---------------------------------------------------------------------------

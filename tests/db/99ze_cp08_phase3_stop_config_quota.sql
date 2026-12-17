@@ -190,7 +190,7 @@ insert into contentpilot_private.sports_automation_modes (workspace_id, project_
   on conflict (workspace_id, project_id) do update set daily_quota = 3, destination_id = excluded.destination_id;
 -- OD-4: explicit HUB + platform caps for this disposable fixture (a real tenant has none => deny); large so FN12 / channel stay binding in D1..D13
 insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap)
-  select :'ws', :'hub', 'hub', null, 50 union all select :'ws', :'hub', 'platform', d.platform, 50 from public.pq_deliveries d where d.id = :'dl';
+  select :'ws'::uuid, :'hub'::uuid, 'hub', null::text, 50 union all select :'ws'::uuid, :'hub'::uuid, 'platform', d.platform, 50 from public.pq_deliveries d where d.id = :'dl';
 -- fixture: ch1 participates with quota 2; attempts 90/91 are the charged ones, 92+ are refused probes of the same delivery
 update public.cp08_channel_automation set participates = true, configured_mode = 'semi', daily_quota = 2, version = version + 1 where channel_id = :'ch1';
 select (contentpilot_private.cp08_quota_reserve(:'dl', 90) ->> 'ok')::boolean as r1 \gset
@@ -259,7 +259,7 @@ insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_ki
 delete from contentpilot_private.cp08_quota_caps where scope_kind = 'platform' and hub_id = :'hub';
 select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'code' = 'quota_exhausted' and (select count(*) = 0 from contentpilot_private.cp08_quota_events where delivery_id = :'dl' and attempt_no = 96),
   'D24 N-7: missing platform cap => denied, no write (HUB cap present)');
-insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap) select :'ws', :'hub', 'platform', d.platform, 50 from public.pq_deliveries d where d.id = :'dl';
+insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap) select :'ws'::uuid, :'hub'::uuid, 'platform', d.platform, 50 from public.pq_deliveries d where d.id = :'dl';
 update contentpilot_private.cp08_quota_caps set daily_cap = 2 where scope_kind = 'hub' and hub_id = :'hub';
 select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'code' = 'quota_exhausted' and (select used = 2 from contentpilot_private.cp08_quota_ledger where scope_kind = 'hub' and dubai_day = :'day')
     and (select used = 2 from contentpilot_private.cp08_quota_ledger where scope_kind = 'channel' and dubai_day = :'day' and channel_id = :'ch1') and (select count(*) = 0 from contentpilot_private.cp08_quota_events where delivery_id = :'dl' and attempt_no = 96),
@@ -269,7 +269,9 @@ update contentpilot_private.cp08_quota_caps set daily_cap = 2 where scope_kind =
 select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'code' = 'quota_exhausted' and (select count(*) = 0 from contentpilot_private.cp08_quota_events where delivery_id = :'dl' and attempt_no = 96),
   'D26 platform cap (2) binds independently of the HUB cap (50)');
 update contentpilot_private.cp08_quota_caps set daily_cap = 9 where hub_id = :'hub';
-select pg_temp.ok(contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'result' = 'reserved'
+-- separate statement: same-statement subselects would read the pre-reserve snapshot
+select contentpilot_private.cp08_quota_reserve(:'dl', 96) ->> 'result' as r27 \gset
+select pg_temp.ok(:'r27' = 'reserved'
     and (select cap = 9 from contentpilot_private.cp08_quota_ledger where scope_kind = 'hub' and dubai_day = :'day') and (select cap = 9 from contentpilot_private.cp08_quota_ledger where scope_kind = 'platform' and dubai_day = :'day')
     and (select cap = 9 from contentpilot_private.cp08_quota_ledger where scope_kind = 'channel' and dubai_day = :'day' and channel_id = :'ch1') and (select cap = 10 from contentpilot_private.cp08_quota_ledger where scope_kind = 'fn12_project_day' and dubai_day = :'day'),
   'D27 all caps configured => reserved; each scope cap = min(its configured cap, FN12)');
