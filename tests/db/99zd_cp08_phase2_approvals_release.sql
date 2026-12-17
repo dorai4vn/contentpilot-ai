@@ -376,8 +376,13 @@ select pg_temp.ok((select (kind, qc_code_version) = ('human_edit', (select s.qc_
   and not exists (select 1 from public.cv_variant_asset_bindings where variant_id = :'var1' and revision = :e1rev)
   and exists (select 1 from contentpilot_private.pq_audit_log where action = 'cp08_human_edit_submitted' and actor_id = :'mgr'::uuid and (detail ->> 'revision')::int = :e1rev and detail ->> 'author_id' = :'mgr'),
   'E1-4 submit: human_edit revision + author = auth.uid() + candidate outcome only; NO QC rows, NO binding, pointer unmoved; audit actor exact');
-select pg_temp.ok((public.cp08_submit_human_edit(:'var1', :e1base, :e1seq, :'segB'::jsonb) ->> 'result') = 'submitted'
-  and (select count(*) from public.cp08_revision_authors where variant_id = :'var1') = :n_auth0 + 2, 'E1-4b a second edit on the same base is a separate revision with its own author row');
+-- the write RPC runs in its own statement (\gset); the checks read afterwards (no volatile write + read in one SELECT)
+select r ->> 'result' as e1b_result, r ->> 'revision' as e1rev_b, r ->> 'content_sha256' as e1sha_b from (select public.cp08_submit_human_edit(:'var1', :e1base, :e1seq, :'segB'::jsonb) as r) q \gset
+select pg_temp.ok(:'e1b_result' = 'submitted' and :'e1rev_b'::int <> :e1rev
+  and (select author_id = :'mgr'::uuid from public.cp08_revision_authors where variant_id = :'var1' and revision = :'e1rev_b'::int)
+  and (select content_sha256 = :'e1sha_b' from public.cv_variant_revisions where variant_id = :'var1' and revision = :'e1rev_b'::int)
+  and (select count(*) from public.cp08_revision_authors where variant_id = :'var1' and revision in (:e1rev, :'e1rev_b'::int)) = 2,
+  'E1-4b a second edit on the same base is a separate, distinct revision with its own author row and exact hash');
 set role authenticated;
 select pg_temp.denied(format($q$insert into public.cp08_revision_authors (workspace_id, hub_id, variant_id, revision, author_id) values (%L, %L, %L, %s, %L)$q$, :'ws', :'hub', :'var1', :e1rev, :'viewer'), '42501', 'E1-5 no API DML: author rows cannot be forged by the caller (RLS/ACL)');
 reset role;

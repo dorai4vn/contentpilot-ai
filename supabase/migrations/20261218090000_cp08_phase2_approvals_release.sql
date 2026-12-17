@@ -279,11 +279,13 @@ begin
   select x.workspace_id, x.hub_id into v_ws, v_hub from public.cv_variants x where x.id = p_variant_id;
   if v_ws is null or public.hub_access_role(v_ws, v_hub) is distinct from 'manager' then raise exception 'Not allowed' using errcode = '42501'; end if;
   perform contentpilot_private.cp06_assert_enabled(v_ws, v_hub);
+  -- Lock order = CP06 (activate/QC/generation): cv_selection advisory FIRST, then the variant row. The base revision is immutable, so its selection_id can be read
+  -- unlocked; the exact active base/seq is re-read under the variant lock below (taking SHARE before the advisory would deadlock against activate's pointer UPDATE).
+  select * into b from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (v_ws, v_hub, p_variant_id, p_base_revision);
+  if not found then return jsonb_build_object('result', 'refused', 'reason', 'stale_base'); end if; -- a base that does not exist can never be the active one
+  perform pg_advisory_xact_lock(hashtextextended('cv_selection:' || b.selection_id, 0));
   select * into v from public.cv_variants x where x.id = p_variant_id for share;
   if v.active_revision is distinct from p_base_revision or v.pointer_seq is distinct from p_expected_seq then return jsonb_build_object('result', 'refused', 'reason', 'stale_base'); end if;
-  select * into b from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (v_ws, v_hub, p_variant_id, p_base_revision);
-  if not found then return jsonb_build_object('result', 'refused', 'reason', 'revision_not_found'); end if;
-  perform pg_advisory_xact_lock(hashtextextended('cv_selection:' || b.selection_id, 0));
   select s.qc_code_version into v_ver from public.cv_selections s where (s.workspace_id, s.hub_id, s.id) = (b.workspace_id, b.hub_id, b.selection_id);
   if contentpilot_private.cv_item_problem(jsonb_build_object('segments', p_segments, 'hashtags', v_tags, 'qc_code_version', v_ver), v_ws, v_hub, b.selection_id, b.story_id) is distinct from 'qc' then
     return jsonb_build_object('result', 'refused', 'reason', 'invalid_edit');
