@@ -16,6 +16,8 @@ end $$;
 
 drop trigger cp08_route_switch_guard on contentpilot_private.sports_delivery_routes;
 drop trigger cp08_stop_seed on public.hubs;
+drop trigger cp08_hub_project_pin on public.hubs;
+drop function contentpilot_private.cp08_hub_project_pin();
 drop trigger cp08_stop_seed on public.channel_groups;
 drop trigger cp08_stop_seed on public.social_channels;
 drop table public.cp08_abort_late_evidence;

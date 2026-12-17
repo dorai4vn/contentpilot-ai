@@ -235,12 +235,16 @@ begin
   if d.id is null or l.scope_kind is null or (d.workspace_id, d.hub_id) is distinct from (new.workspace_id, new.hub_id) or v_match is distinct from true then
     raise exception 'cp08_event_scope_mismatch' using errcode = '23514';
   end if;
+  -- project is DERIVED, never trusted: hubs.project_id of the delivery's exact (workspace, hub) (hub_registry: NOT NULL, unique (workspace, project)).
+  -- Multi-channel/platform deliveries of one HUB share one project; the delivery channel need NOT equal the legacy route channel.
+  if new.project_id is distinct from (select h.project_id from public.hubs h where (h.workspace_id, h.id) = (d.workspace_id, d.hub_id)) then
+    raise exception 'cp08_event_project_unresolved' using errcode = '23514';
+  end if;
   if new.kind = 'reserved' then
-    -- OPEN CONFLICT (HANDOFF): CP06/CP07 rows carry no project_id, so a multi-channel project<->delivery link is not source-backed. FAIL CLOSED:
-    -- accepted only if the project holds a dynamic route to exactly this delivery's channel; nothing is guessed or remapped.
+    -- a reservation needs the project's current dynamic route (no fallback/retarget); release/reinstate bind to the ORIGINAL event only
     if not exists (select 1 from contentpilot_private.sports_delivery_routes r
-                    where (r.workspace_id, r.project_id, r.channel_id) = (new.workspace_id, new.project_id, d.channel_id) and r.route = 'dynamic') then
-      raise exception 'cp08_event_project_unresolved' using errcode = '23514';
+                    where (r.workspace_id, r.project_id) = (new.workspace_id, new.project_id) and r.route = 'dynamic') then
+      raise exception 'cp08_event_project_no_dynamic_route' using errcode = '23514';
     end if;
   elsif not exists (select 1 from contentpilot_private.cp08_quota_events e
                      where (e.workspace_id, e.hub_id, e.project_id, e.delivery_id, e.attempt_no, e.scope_kind, e.scope_ref, e.dubai_day)
@@ -286,7 +290,7 @@ create table public.cp08_approvals (
   constraint cp08_approvals_delivery_fkey foreign key (workspace_id, hub_id, consumed_by_delivery)
     references public.pq_deliveries (workspace_id, hub_id, id) on delete restrict,
   constraint cp08_approvals_decided check ((status = 'pending') = (decided_at is null) and (status <> 'pending' or approver_id is null)),
-  constraint cp08_approvals_approver check (status not in ('approved', 'consumed') or approver_id is not null),
+  constraint cp08_approvals_approver check (status not in ('approved', 'consumed') or (approver_id is not null and revision_author_id is not null)),
   constraint cp08_approvals_consumed check ((status = 'consumed') = (consumed_by_delivery is not null and consumed_at is not null)
                                             and ((consumed_by_delivery is null) = (consumed_at is null))),
   constraint cp08_approvals_self check (self_approved = coalesce(approver_id = revision_author_id, false))
@@ -357,9 +361,9 @@ create index cp08_abort_late_evidence_hub_idx on public.cp08_abort_late_evidence
 -- the project must be the one that reserved the attempt (event) or hold the dynamic route to the delivery's channel: never inferred
 create function contentpilot_private.cp08_abort_late_evidence_guard() returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-  if not (exists (select 1 from contentpilot_private.cp08_quota_events e where (e.delivery_id, e.attempt_no, e.project_id) = (new.delivery_id, new.attempt_no, new.project_id))
-          or exists (select 1 from contentpilot_private.sports_delivery_routes r join public.pq_deliveries d on d.id = new.delivery_id
-                      where (r.workspace_id, r.project_id, r.channel_id) = (new.workspace_id, new.project_id, d.channel_id) and r.route = 'dynamic')) then
+  -- project derived from the delivery's HUB (hubs.project_id) and equal to any original event of the attempt; the current route is never consulted
+  if new.project_id is distinct from (select h.project_id from public.hubs h where (h.workspace_id, h.id) = (new.workspace_id, new.hub_id))
+     or exists (select 1 from contentpilot_private.cp08_quota_events e where (e.delivery_id, e.attempt_no) = (new.delivery_id, new.attempt_no) and e.project_id <> new.project_id) then
     raise exception 'cp08_evidence_project_unresolved' using errcode = '23514';
   end if;
   return new;
@@ -403,17 +407,14 @@ revoke all on function contentpilot_private.cp08_detail_ok(jsonb), contentpilot_
 --   route_switch_denied_unresolved     : the route channel / HUB cannot be resolved (fail closed).
 -- ---------------------------------------------------------------------------
 create function contentpilot_private.cp08_route_switch_guard() returns trigger language plpgsql security definer set search_path = '' as $$
-declare v_day date; v_hub uuid;
+declare v_day date;
 begin
   perform pg_advisory_xact_lock(hashtextextended('automation:' || old.workspace_id || old.project_id, 0));
   v_day := (clock_timestamp() at time zone 'Asia/Dubai')::date;
-  select c.hub_id into v_hub from public.social_channels c where c.id = old.channel_id and c.workspace_id = old.workspace_id;
-  if old.channel_id is null or v_hub is null then
-    raise exception 'route_switch_denied_unresolved' using errcode = 'CP409';
-  end if;
   if exists (select 1 from contentpilot_private.cp08_quota_events e where (e.workspace_id, e.project_id, e.dubai_day) = (old.workspace_id, old.project_id, v_day))
      or exists (select 1 from public.cp08_abort_late_evidence v where (v.workspace_id, v.project_id, v.dubai_day) = (old.workspace_id, old.project_id, v_day))
-     or exists (select 1 from public.pq_deliveries d where (d.workspace_id, d.hub_id, d.channel_id) = (old.workspace_id, v_hub, old.channel_id)
+     or exists (select 1 from public.pq_deliveries d join public.hubs h on (h.workspace_id, h.id) = (d.workspace_id, d.hub_id)
+                 where (h.workspace_id, h.project_id) = (old.workspace_id, old.project_id)
                    and d.state in ('leased', 'sending', 'outcome_unknown', 'needs_manual')) then
     raise exception 'route_switch_quota_in_use' using errcode = 'CP409';
   end if;
@@ -426,6 +427,15 @@ end $$;
 create trigger cp08_route_switch_guard before update on contentpilot_private.sports_delivery_routes
 for each row when (old.route = 'dynamic' and new.route = 'legacy') execute function contentpilot_private.cp08_route_switch_guard();
 revoke all on function contentpilot_private.cp08_route_switch_guard() from public, anon, authenticated, service_role;
+
+-- hubs.project_id / workspace_id are the trusted project association for CP08: pin them (no existing RPC updates them).
+create function contentpilot_private.cp08_hub_project_pin() returns trigger language plpgsql set search_path = '' as $$
+begin
+  raise exception 'HUB project association is immutable' using errcode = '23514';
+end $$;
+create trigger cp08_hub_project_pin before update of workspace_id, project_id on public.hubs
+for each row when (old.workspace_id is distinct from new.workspace_id or old.project_id is distinct from new.project_id) execute function contentpilot_private.cp08_hub_project_pin();
+revoke all on function contentpilot_private.cp08_hub_project_pin() from public, anon, authenticated, service_role;
 
 -- guard_mode_route() is deliberately NOT replaced: CP04.1 already allows eligible single-channel dynamic Semi/Auto (99e asserts it). CP08 send_enabled
 -- is enforced only at the CP08 trust boundary (pq_send_authorization stub = exact DENY in phases 1-3; authorization gate in phase 4).
