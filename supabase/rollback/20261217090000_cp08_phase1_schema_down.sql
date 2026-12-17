@@ -13,8 +13,9 @@ begin
   if exists (select 1 from public.cp08_channel_automation) then
     raise exception 'CP08 phase 1 down refused: channel automation configuration exists' using errcode = 'CP409';
   end if;
-  if exists (select 1 from public.cp08_stops where active or version <> 1 or reason_code is not null) or exists (select 1 from contentpilot_private.cp08_hub_settings where send_enabled) then
-    raise exception 'CP08 phase 1 down refused: an active stop or an enabled send switch exists' using errcode = 'CP409';
+  -- any stop row that is not the pristine seed (inactive, v1, no reason/actor) or any send-switch row (even false) would be silently discarded
+  if exists (select 1 from public.cp08_stops where active or version <> 1 or reason_code is not null or set_by is not null) or exists (select 1 from contentpilot_private.cp08_hub_settings) then
+    raise exception 'CP08 phase 1 down refused: a non-default stop or a send-switch row exists' using errcode = 'CP409';
   end if;
 end $$;
 

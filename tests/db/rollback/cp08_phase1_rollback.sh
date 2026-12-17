@@ -3,7 +3,7 @@
 #   0. everything older than the phase-1 migration (incl. CP07 + phase 0, with the legacy before_* hooks) -> fingerprint F0; phase-0 boundary: NO CP08 object exists
 #   1. apply phase 1, run its down script -> catalog fingerprint (columns, ACLs, RLS, policies, functions, triggers, constraints, indexes) == F0; pre-existing data identical
 #   2. apply/down/apply: the second apply is identical to the first
-#   3. down REFUSES while approval / quota data exists (nothing dropped), and succeeds once it is gone
+#   3. down REFUSES while any CP08 state exists (nothing dropped, data untouched), and succeeds once it is gone
 set -euo pipefail
 : "${TEST_DATABASE_URL:?TEST_DATABASE_URL (a DISPOSABLE database) is required}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -39,7 +39,12 @@ for f in "$MIGRATIONS"/*.sql; do
 done
 # representative pre-phase-1 data (real CP06/CP07 fixtures incl. PQ deliveries + attempts), same suites cp07_rollback.sh uses; committed, so every table is compared
 out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/99h0_cp06_legacy_fixture_wrappers.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99u_cp07_queue_schema.sql" 2>&1)" || { echo "$out" >&2; exit 1; }
-for t in public.hubs public.social_channels public.content_projects public.pq_deliveries public.pq_delivery_attempts; do
+# valid dynamic route through the EXISTING CP04.1 setter (Owner, authenticated role), exactly as 99zc 6a: the HUB's second channel is the route target
+OWNER="00000000-0000-0000-0000-0000000c7a01"
+read -r WS0 HUB0 PROJ0 CHX0 < <("${PSQL[@]}" -At -F ' ' -c "select h.workspace_id, h.id, h.project_id, (array_agg(c.id order by c.name))[2] from public.hubs h join public.social_channels c on c.hub_id = h.id where h.workspace_id = 'c7a00000-0000-0000-0000-000000000001' and h.name = 'C07 Hub' group by h.workspace_id, h.id, h.project_id")
+[[ -n "$WS0" && -n "$HUB0" && -n "$PROJ0" && -n "$CHX0" ]] || { echo "fixture HUB with two channels not found" >&2; exit 1; }
+"${PSQL[@]}" -c "set role authenticated; select set_config('request.jwt.claim.sub', '$OWNER', false); select public.set_pq_hub_enabled('$WS0', '$HUB0', true); select public.set_sports_delivery_route('$WS0', '$PROJ0', 'dynamic', '$CHX0');" >/dev/null
+for t in public.hubs public.social_channels public.content_projects public.pq_deliveries public.pq_delivery_attempts contentpilot_private.sports_delivery_routes; do
   c="$("${PSQL[@]}" -At -c "select count(*) from $t")"
   [[ "$c" -gt 0 ]] || { echo "pre-phase-1 fixture is empty: $t (rollback evidence would be meaningless)" >&2; exit 1; }
   echo "  fixture rows before phase 1: $t=$c"
@@ -57,7 +62,7 @@ select 'fn|' || n.nspname || '.' || p.proname || '(' || pg_get_function_identity
  where n.nspname in ('public', 'contentpilot_private') and p.prokind = 'f'
    and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
 union all
-select 'pol|' || schemaname || '.' || tablename || '|' || policyname || '|' || cmd::text || '|' || coalesce(qual, '') || '|' || coalesce(with_check, '') from pg_policies
+select 'pol|' || schemaname || '.' || tablename || '|' || policyname || '|' || cmd::text || '|' || array_to_string(roles, ',') || '|' || coalesce(qual, '') || '|' || coalesce(with_check, '') from pg_policies
  where schemaname in ('public', 'contentpilot_private')
 union all
 select 'trg|' || c.relname || '|' || t.tgname || '|' || pg_get_triggerdef(t.oid) from pg_trigger t join pg_class c on c.oid = t.tgrelid
@@ -78,7 +83,6 @@ fingerprint_data() {
 select 'data|' || table_schema || '.' || table_name || '|' ||
   (xpath('/row/c/text()', query_to_xml(format('select count(*)::text || ''/'' || md5(coalesce(string_agg(t::text, ''|'' order by t::text), '''')) as c from %I.%I t', table_schema, table_name), false, true, '')))[1]::text
   from information_schema.tables where table_schema in ('public', 'contentpilot_private') and table_type = 'BASE TABLE'
-
 order by 1;
 SQL
 }
@@ -96,10 +100,20 @@ fingerprint_schema >"$WORK/schema0.txt"
 fingerprint_data >"$WORK/data0.txt"
 [[ -s "$WORK/schema0.txt" ]] || { echo "Empty pre-phase-1 fingerprint" >&2; exit 1; }
 grep -q 'pq_begin_send' "$WORK/schema0.txt" || { echo "CP07/phase-0 schema missing from the baseline" >&2; exit 1; }
+# both exact DENY hooks and both FN12 functions are part of the catalog fingerprint
+for fn in pq_send_authorization pq_release_authorization claim_social_deliveries finish_social_delivery; do
+  [[ "$(grep -c "^fn|[a-z_]*\.$fn(" "$WORK/schema0.txt")" -ge 1 ]] || { echo "baseline fingerprint lacks function $fn" >&2; exit 1; }
+done
+# every table has a non-null count/md5 fingerprint (no silent exclusion, no NULL xpath result)
+! grep -qv '^data|[a-z_]*\.[a-z0-9_]*|[0-9]*/[0-9a-f]\{32\}$' "$WORK/data0.txt" || { echo "baseline data fingerprint has an empty/invalid entry" >&2; exit 1; }
+grep -q '^data|public\.pq_deliveries|[1-9]' "$WORK/data0.txt" || { echo "baseline PQ data fingerprint is empty" >&2; exit 1; }
 
 apply_p1
 fingerprint_schema >"$WORK/schema1.txt"
 grep -q 'cp08_approvals' "$WORK/schema1.txt" || { echo "phase 1 objects missing after apply" >&2; exit 1; }
+for fn in pq_send_authorization pq_release_authorization claim_social_deliveries finish_social_delivery guard_mode_route; do
+  assert_same <(grep "^fn|[a-z_]*\.$fn(" "$WORK/schema0.txt") <(grep "^fn|[a-z_]*\.$fn(" "$WORK/schema1.txt") "function $fn unchanged by phase 1"
+done
 rollback_p1
 fingerprint_schema >"$WORK/schema2.txt"
 fingerprint_data >"$WORK/data2.txt"
@@ -109,11 +123,19 @@ apply_p1
 fingerprint_schema >"$WORK/schema3.txt"
 assert_same "$WORK/schema1.txt" "$WORK/schema3.txt" "apply/down/apply catalog"
 
-# refusal while CP08 data exists. Rows use REAL fixture ids; triggers/FKs are skipped (replica) only to place/clean rows that have no writer in phase 1.
+# Refusal while CP08 data exists. Every row is inserted with ORDINARY triggers/FKs from REAL committed CP06/CP07 fixture keys (approval binding from a real
+# revision, event/evidence on a real delivery+attempt, project from hubs.project_id, the real dynamic route seeded above). session_replication_role=replica is
+# used ONLY for privileged cleanup of immutable disposable rows (their guards forbid delete) and to restore the exact stop preimage.
 # Every refusal must leave catalog AND data (all tables incl. PQ + CP08) untouched, and the clean state must be restorable.
-read -r WS HUB CH DL AT < <("${PSQL[@]}" -At -F ' ' -c "select d.workspace_id, d.hub_id, d.channel_id, d.id, a.attempt_no from public.pq_delivery_attempts a join public.pq_deliveries d on d.id = a.delivery_id limit 1")
+read -r WS HUB CH DL AT < <("${PSQL[@]}" -At -F ' ' -c "select d.workspace_id, d.hub_id, d.channel_id, d.id, a.attempt_no from public.pq_delivery_attempts a join public.pq_deliveries d on d.id = a.delivery_id where d.hub_id = '$HUB0' order by d.id, a.attempt_no limit 1")
+[[ -n "$WS" && -n "$HUB" && -n "$DL" && -n "$CH" ]] || { echo "no usable fixture delivery/attempt in the scratch database" >&2; exit 1; }
 PROJ="$("${PSQL[@]}" -At -c "select project_id from public.hubs where id = '$HUB'")"
-[[ -n "$WS" && -n "$HUB" && -n "$PROJ" && -n "$DL" ]] || { echo "no usable fixture delivery/attempt in the scratch database" >&2; exit 1; }
+DAY="$("${PSQL[@]}" -At -c "select (clock_timestamp() at time zone 'Asia/Dubai')::date")"
+# exact committed revision of the delivery's own variant (joined on every key); no match = test failure
+read -r VAR REV STORY SNAP SHA PLAT < <("${PSQL[@]}" -At -F ' ' -c "select r.variant_id, r.revision, r.story_id, r.snapshot_id, r.content_sha256, s.platform from public.pq_deliveries d join public.cv_variant_revisions r on (r.workspace_id, r.hub_id, r.variant_id, r.revision) = (d.workspace_id, d.hub_id, d.variant_id, d.revision) join public.content_profile_snapshots s on (s.workspace_id, s.hub_id, s.id, s.channel_id) = (r.workspace_id, r.hub_id, r.snapshot_id, r.channel_id) where d.id = '$DL' and r.channel_id = d.channel_id limit 1")
+[[ -n "$PROJ" && -n "$VAR" && -n "$REV" && -n "$STORY" && -n "$SNAP" && -n "$SHA" && -n "$PLAT" ]] || { echo "no committed variant revision/snapshot matches the fixture delivery (approval binding)" >&2; exit 1; }
+n="$("${PSQL[@]}" -At -c "select count(*) from contentpilot_private.sports_delivery_routes where workspace_id = '$WS' and project_id = '$PROJ' and route = 'dynamic'")"
+[[ "$n" == "1" ]] || { echo "fixture project has no dynamic route (needed for a valid reservation)" >&2; exit 1; }
 RB="set session_replication_role = replica;"
 fingerprint_data >"$WORK/data3.txt"
 refuses() { # <label>
@@ -126,29 +148,35 @@ refuses() { # <label>
   assert_same "$WORK/data_pre.txt" "$WORK/data_post.txt" "all table data (incl. PQ + CP08) untouched after refused down ($1)"
 }
 clean() { "${PSQL[@]}" -c "$RB delete from $1"; }
-EV="insert into contentpilot_private.cp08_quota_events (workspace_id, hub_id, project_id, delivery_id, attempt_no, scope_kind, scope_ref, dubai_day, kind) values ('$WS', '$HUB', '$PROJ', '$DL', $AT, 'fn12_project_day', '$PROJ', current_date, 'reserved')"
-"${PSQL[@]}" -c "$RB insert into contentpilot_private.cp08_quota_ledger (workspace_id, scope_kind, project_id, dubai_day, cap) values ('$WS', 'fn12_project_day', '$PROJ', current_date, 1)"
+"${PSQL[@]}" -c "insert into contentpilot_private.cp08_quota_ledger (workspace_id, scope_kind, project_id, dubai_day, cap) values ('$WS', 'fn12_project_day', '$PROJ', '$DAY', 1)"
 refuses "quota ledger row"
-clean contentpilot_private.cp08_quota_ledger
-"${PSQL[@]}" -c "$RB $EV"
-refuses "quota event row"
+# a valid event needs its parent ledger: refusal is shown for the legitimate ledger + reserved event pair (the deferred attempt FK is satisfied by the real attempt)
+"${PSQL[@]}" -c "insert into contentpilot_private.cp08_quota_events (workspace_id, hub_id, project_id, delivery_id, attempt_no, scope_kind, scope_ref, dubai_day, kind) values ('$WS', '$HUB', '$PROJ', '$DL', $AT, 'fn12_project_day', '$PROJ', '$DAY', 'reserved')"
+refuses "quota ledger + reserved event"
 clean contentpilot_private.cp08_quota_events
-"${PSQL[@]}" -c "$RB insert into public.cp08_abort_late_evidence (workspace_id, hub_id, project_id, delivery_id, attempt_no, dubai_day, external_post_id, state_at_report, incident_kind) values ('$WS', '$HUB', '$PROJ', '$DL', $AT, current_date, 'post-1', 'sent', 'duplicate_after_sent')"
-refuses "late-success evidence row"
+clean contentpilot_private.cp08_quota_ledger
+"${PSQL[@]}" -c "insert into public.cp08_abort_late_evidence (workspace_id, hub_id, project_id, delivery_id, attempt_no, dubai_day, external_post_id, state_at_report, incident_kind) values ('$WS', '$HUB', '$PROJ', '$DL', $AT, '$DAY', 'mock-post-1', 'sent', 'duplicate_after_sent')"
+refuses "late-success evidence row (no ledger)"
 clean public.cp08_abort_late_evidence
-"${PSQL[@]}" -c "$RB insert into public.cp08_approvals (workspace_id, hub_id, variant_id, revision, story_id, channel_id, platform, snapshot_id, content_sha256) values ('$WS', '$HUB', gen_random_uuid(), 1, gen_random_uuid(), '$CH', 'telegram', gen_random_uuid(), repeat('a', 64))"
-refuses "approval row"
+"${PSQL[@]}" -c "insert into public.cp08_approvals (workspace_id, hub_id, variant_id, revision, story_id, channel_id, platform, snapshot_id, content_sha256) values ('$WS', '$HUB', '$VAR', $REV, '$STORY', '$CH', '$PLAT', '$SNAP', '$SHA')"
+refuses "pending approval row"
 clean public.cp08_approvals
-"${PSQL[@]}" -c "$RB update public.cp08_stops set active = true, version = version + 1 where hub_id = '$HUB' and scope_kind = 'hub'"
+# active stop through the ordinary guard (version +1); then metadata drift (inactive but version/reason changed); the exact preimage is restored for cleanup only
+"${PSQL[@]}" -c "update public.cp08_stops set active = true, version = version + 1, reason_code = 'owner_stop' where hub_id = '$HUB' and scope_kind = 'hub'"
 refuses "active stop"
-"${PSQL[@]}" -c "$RB update public.cp08_stops set active = false, version = 1 where hub_id = '$HUB' and scope_kind = 'hub'"
-"${PSQL[@]}" -c "$RB insert into contentpilot_private.cp08_hub_settings (workspace_id, hub_id, send_enabled) values ('$WS', '$HUB', true)"
+"${PSQL[@]}" -c "update public.cp08_stops set active = false, version = version + 1 where hub_id = '$HUB' and scope_kind = 'hub'"
+refuses "stop metadata drift (cleared, but version/reason changed)"
+"${PSQL[@]}" -c "$RB update public.cp08_stops set active = false, version = 1, reason_code = null where hub_id = '$HUB' and scope_kind = 'hub'"
+"${PSQL[@]}" -c "insert into contentpilot_private.cp08_hub_settings (workspace_id, hub_id, send_enabled) values ('$WS', '$HUB', true)"
 refuses "enabled send switch"
-clean contentpilot_private.cp08_hub_settings
-"${PSQL[@]}" -c "$RB insert into contentpilot_private.cp08_audit_log (workspace_id, hub_id, action, detail) values ('$WS', '$HUB', 'stop_set', '{\"code\":\"stop_set\"}')"
+"${PSQL[@]}" -c "delete from contentpilot_private.cp08_hub_settings"
+"${PSQL[@]}" -c "insert into contentpilot_private.cp08_hub_settings (workspace_id, hub_id, send_enabled) values ('$WS', '$HUB', false)"
+refuses "send-switch row (even disabled)"
+"${PSQL[@]}" -c "delete from contentpilot_private.cp08_hub_settings"
+"${PSQL[@]}" -c "insert into contentpilot_private.cp08_audit_log (workspace_id, hub_id, action, detail) values ('$WS', '$HUB', 'stop_set', '{\"code\":\"stop_set\"}')"
 refuses "audit row"
 clean contentpilot_private.cp08_audit_log
-"${PSQL[@]}" -c "$RB insert into public.cp08_channel_automation (workspace_id, hub_id, channel_id, participates) values ('$WS', '$HUB', '$CH', true)"
+"${PSQL[@]}" -c "insert into public.cp08_channel_automation (workspace_id, hub_id, channel_id, participates) values ('$WS', '$HUB', '$CH', true)"
 refuses "non-default channel automation"
 clean public.cp08_channel_automation
 fingerprint_data >"$WORK/data4.txt"

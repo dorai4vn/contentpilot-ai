@@ -4,8 +4,8 @@
 --   * No public function, no approval/stop/quota/authorization/precall/abort RPC, no worker/cron/network call, no credential.
 --   * cp08_hub_settings.send_enabled defaults false; nothing in this migration writes it and no API role can write any CP08 table.
 -- Additive changes to existing objects: (a) AFTER INSERT triggers on hubs/channel_groups/social_channels that seed one inactive stop row
---   (backfilled below), (b) BEFORE UPDATE guard on sports_delivery_routes (dynamic->legacy only), (c) guard_mode_route() is UNCHANGED (no CP08 switch on legacy/CP04 paths); was: additionally requires
---   cp08_hub_settings.send_enabled for Semi/Auto on a dynamic route (absent/false => CP503, the existing code). No FN12 claim function changes.
+--   (backfilled below), (b) BEFORE UPDATE guard on sports_delivery_routes (dynamic->legacy only), (c) guard_mode_route() is UNCHANGED (existing CP04.1 behaviour for eligible
+--   dynamic Semi/Auto is preserved; the CP08 send_enabled deny lives only at the CP08 trust boundary). No FN12 claim function changes.
 -- Rollback: supabase/rollback/20261217090000_cp08_phase1_schema_down.sql (refuses while approvals/quota/evidence/audit data or an active stop/enabled switch exist;
 --   run BEFORE the CP07 down scripts: restrict FKs point into pq_deliveries and CP06 tables).
 begin;
@@ -359,7 +359,7 @@ create table public.cp08_abort_late_evidence (
 );
 create index cp08_abort_late_evidence_project_day_idx on public.cp08_abort_late_evidence (workspace_id, project_id, dubai_day);
 create index cp08_abort_late_evidence_hub_idx on public.cp08_abort_late_evidence (workspace_id, hub_id, reported_at);
--- the project must be the one that reserved the attempt (event) or hold the dynamic route to the delivery's channel: never inferred
+-- the project is derived from the delivery's HUB (hubs.project_id) and must equal the original event's project when one exists: never inferred
 create function contentpilot_private.cp08_abort_late_evidence_guard() returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   -- project derived from the delivery's HUB (hubs.project_id) and equal to any original event of the attempt; the current route is never consulted
