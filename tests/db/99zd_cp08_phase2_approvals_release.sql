@@ -345,4 +345,88 @@ reset role;
 select pg_temp.ok(pg_temp.ast(:'ax') = 'approved', 'H2-7 the other variant is untouched');
 select pg_temp.ok((select count(*) from public.pq_delivery_attempts) = :n_attempts and (select count(*) from contentpilot_private.cp08_quota_events) = :n_events and not exists (select 1 from public.cp08_approvals where status = 'consumed'),
   'H1 no phase-2 path consumed an approval, wrote a quota event or created an attempt');
+-- E1. OD-2 / P-7 prerequisite: trusted human-edit authorship (cp08_submit_human_edit) -----------------------------------------------------------
+-- The submit RPC writes the revision + author + a `candidate` outcome ONLY. The engine steps that do not exist for an edit yet (QC on the exact hash, asset binding,
+-- differentiation round, activate) are STAND-INS below, written by the disposable-DB superuser through the real internal writers (cv_add_outcome / cv_set_active_revision);
+-- they are labelled e1_stand_in and are NOT claimed as the production QC path (open gap: engine-only QC recorder for human_edit revisions).
+reset role;
+\set segA '[{"field":"body","text":"E1 human edit A","break_after":false,"intent":"assert","claim_ids":[]}]'
+\set segB '[{"field":"body","text":"E1 human edit B","break_after":false,"intent":"assert","claim_ids":[]}]'
+\set segBad '[{"field":"body","text":"E1 bad","break_after":false,"intent":"assert","claim_ids":["f_ffffffffffffffff"]}]'
+select active_revision as e1base, pointer_seq as e1seq from public.cv_variants where id = :'var1' \gset
+select count(*) as n_auth0 from public.cp08_revision_authors \gset
+select pg_temp.as_user(:'viewer');
+select pg_temp.denied(format($q$select public.cp08_submit_human_edit(%L, %s, %s, %L::jsonb)$q$, :'var1', :e1base, :e1seq, :'segA'), '42501', 'E1-1a viewer cannot submit a human edit');
+select pg_temp.as_user(:'stranger');
+select pg_temp.denied(format($q$select public.cp08_submit_human_edit(%L, %s, %s, %L::jsonb)$q$, :'var1', :e1base, :e1seq, :'segA'), '42501', 'E1-1b foreign user cannot submit a human edit');
+select pg_temp.as_user(:'dw');
+select pg_temp.denied(format($q$select public.cp08_submit_human_edit(%L, %s, %s, %L::jsonb)$q$, :'var1', :e1base, :e1seq, :'segA'), '42501', 'E1-1c delivery worker cannot submit a human edit');
+select pg_temp.as_user(:'mgr');
+select pg_temp.ok((public.cp08_submit_human_edit(:'var1', :e1base, :e1seq + 1, :'segA'::jsonb) ->> 'reason') = 'stale_base'
+  and (public.cp08_submit_human_edit(:'var1', :e1base + 1, :e1seq, :'segA'::jsonb) ->> 'reason') = 'stale_base', 'E1-2 stale pointer_seq / base revision => stale_base');
+select pg_temp.ok((public.cp08_submit_human_edit(:'var1', :e1base, :e1seq, :'segBad'::jsonb) ->> 'reason') = 'invalid_edit'
+  and (public.cp08_submit_human_edit(:'var1', :e1base, :e1seq, '[]'::jsonb) ->> 'reason') = 'invalid_edit', 'E1-3 unpinned claim / empty segments => invalid_edit');
+select pg_temp.ok((select count(*) from public.cp08_revision_authors) = :n_auth0, 'E1-3b refusals wrote nothing');
+select public.cp08_submit_human_edit(:'var1', :e1base, :e1seq, :'segA'::jsonb) ->> 'revision' as e1rev \gset
+select pg_temp.ok((select (kind, qc_code_version) = ('human_edit', (select s.qc_code_version from public.cv_selections s where s.id = :'sel1')) from public.cv_variant_revisions where variant_id = :'var1' and revision = :e1rev)
+  and (select (author_id, source) = (:'mgr'::uuid, 'human_edit') from public.cp08_revision_authors where variant_id = :'var1' and revision = :e1rev)
+  and (select active_revision = :e1base and pointer_seq = :e1seq from public.cv_variants where id = :'var1')
+  and (select (outcome, revision) = ('candidate', :e1rev) from public.cv_channel_outcomes where selection_id = :'sel1' and channel_id = :'ch1' order by seq desc limit 1)
+  and not exists (select 1 from public.cv_variant_qc_results where variant_id = :'var1' and revision = :e1rev)
+  and not exists (select 1 from public.cv_variant_asset_bindings where variant_id = :'var1' and revision = :e1rev)
+  and exists (select 1 from contentpilot_private.pq_audit_log where action = 'cp08_human_edit_submitted' and actor_id = :'mgr'::uuid and (detail ->> 'revision')::int = :e1rev and detail ->> 'author_id' = :'mgr'),
+  'E1-4 submit: human_edit revision + author = auth.uid() + candidate outcome only; NO QC rows, NO binding, pointer unmoved; audit actor exact');
+select pg_temp.ok((public.cp08_submit_human_edit(:'var1', :e1base, :e1seq, :'segB'::jsonb) ->> 'result') = 'submitted'
+  and (select count(*) from public.cp08_revision_authors where variant_id = :'var1') = :n_auth0 + 2, 'E1-4b a second edit on the same base is a separate revision with its own author row');
+set role authenticated;
+select pg_temp.denied(format($q$insert into public.cp08_revision_authors (workspace_id, hub_id, variant_id, revision, author_id) values (%L, %L, %L, %s, %L)$q$, :'ws', :'hub', :'var1', :e1rev, :'viewer'), '42501', 'E1-5 no API DML: author rows cannot be forged by the caller (RLS/ACL)');
+reset role;
+do $$ begin
+  update public.cp08_revision_authors set author_id = '00000000-0000-0000-0000-0000000c7a03';
+  raise sqlstate 'CPE01' using message = 'ASSERTION FAILED: E1-6 authorship is mutable';
+exception when sqlstate 'CPE01' then raise; when others then raise notice 'ok - E1-6 authorship rows are immutable (update refused)'; end $$;
+-- stand-in for the engine steps (see header): bind the same image, make the edit active, QC optional
+create function pg_temp.e1_stand_in(n integer, qc boolean) returns void language plpgsql as $$
+declare vr uuid := current_setting('c08r.var1')::uuid; ws uuid := current_setting('c08r.ws')::uuid; hb uuid := current_setting('c08r.hub')::uuid; r public.cv_variant_revisions;
+begin
+  select * into r from public.cv_variant_revisions where variant_id = vr and revision = n;
+  insert into public.cv_variant_asset_bindings (workspace_id, hub_id, variant_id, revision, selection_id, story_id, asset_id, spec_key)
+    select ws, hb, vr, n, b.selection_id, b.story_id, b.asset_id, b.spec_key from public.cv_variant_asset_bindings b where b.variant_id = vr and b.revision = 1 on conflict do nothing;
+  if qc then perform contentpilot_private.cv_add_outcome(ws, hb, r.selection_id, r.channel_id, r.story_id, 'qc_pass', null, vr, n); end if;
+end $$;
+select pg_temp.e1_stand_in(:e1rev, false);
+select contentpilot_private.cv_set_active_revision(:'var1', :e1seq, :e1rev) as e1seq2 \gset
+select content_sha256 as e1sha, snapshot_id as e1snap from public.cv_variant_revisions where variant_id = :'var1' and revision = :e1rev \gset
+select pg_temp.as_user(:'mgr');
+select public.cp08_request_approval(:'var1', :e1rev) ->> 'approval_id' as e1a \gset
+select pg_temp.as_user(:'owner');
+select pg_temp.ok((public.cp08_approve(:'e1a', :e1rev, :'ch1', :'e1snap', :'e1sha') ->> 'reason') = 'qc_required' and pg_temp.ast(:'e1a') = 'pending', 'E1-7 human edit WITHOUT independent QC cannot be approved (qc_required), author known or not');
+reset role;
+select pg_temp.e1_stand_in(:e1rev, true);
+select pg_temp.as_user(:'owner');
+select pg_temp.ok((public.cp08_approve(:'e1a', :e1rev, :'ch1', :'e1snap', :'e1sha') ->> 'result') = 'approved'
+  and (select (approver_id, revision_author_id, self_approved) = (:'owner'::uuid, :'mgr'::uuid, false) from public.cp08_approvals where id = :'e1a')
+  and exists (select 1 from contentpilot_private.pq_audit_log where action = 'cp08_approval_approved' and actor_id = :'owner'::uuid and detail ->> 'approval_id' = :'e1a'
+    and detail ->> 'revision_author_id' = :'mgr' and (detail ->> 'self_approved') = 'false'),
+  'E1-8 P-7 positive (QC step stand-in): the editor is the AUTHOR (not the requester label); another manager approves => self_approved=false, audit actor exact');
+-- owner edits the now-active revision and approves their own edit after QC => self_approved=true with the OWNER as author
+reset role;
+select pg_temp.as_user(:'owner');
+select pointer_seq as e1seq3 from public.cv_variants where id = :'var1' \gset
+select public.cp08_submit_human_edit(:'var1', :e1rev, :e1seq3, :'segB'::jsonb) ->> 'revision' as e1rev2 \gset
+reset role;
+select pg_temp.e1_stand_in(:e1rev2, false);
+select contentpilot_private.cv_set_active_revision(:'var1', :e1seq3, :e1rev2) as e1seq4 \gset
+select pg_temp.ok(pg_temp.ast(:'e1a') = 'revoked', 'E1-9 the pointer move to the new edit revoked the previous approval atomically (D2 trigger)');
+select content_sha256 as e1sha2, snapshot_id as e1snap2 from public.cv_variant_revisions where variant_id = :'var1' and revision = :e1rev2 \gset
+select pg_temp.e1_stand_in(:e1rev2, true);
+select pg_temp.as_user(:'owner');
+select public.cp08_request_approval(:'var1', :e1rev2) ->> 'approval_id' as e1b \gset
+select pg_temp.ok((public.cp08_approve(:'e1b', :e1rev2, :'ch1', :'e1snap2', :'e1sha2') ->> 'result') = 'approved'
+  and (select (approver_id, revision_author_id, self_approved) = (:'owner'::uuid, :'owner'::uuid, true) from public.cp08_approvals where id = :'e1b'),
+  'E1-10 self-approval of an own human edit after QC is allowed and audited as self_approved=true (OD-2)');
+-- legacy human_edit revisions (earlier fixtures, no author row) still fail closed
+select pg_temp.ok(exists (select 1 from public.cv_variant_revisions r where r.kind = 'human_edit' and not exists (select 1 from public.cp08_revision_authors x where (x.variant_id, x.revision) = (r.variant_id, r.revision))),
+  'E1-11 legacy human_edit revisions without provenance exist in this fixture and keep revision_author_unresolved (covered by D3 above)');
+reset role;
 rollback;

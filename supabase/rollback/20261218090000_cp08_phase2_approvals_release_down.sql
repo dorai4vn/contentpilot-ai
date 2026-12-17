@@ -8,6 +8,14 @@ begin
     raise exception 'CP08 phase 2 down refused: a pending/approved approval exists' using errcode = 'CP409';
   end if;
 end $$;
+do $$
+begin
+  if exists (select 1 from public.cp08_revision_authors) then
+    raise exception 'CP08 phase 2 down refused: human-edit authorship rows exist (provenance is retained business data)' using errcode = 'CP409';
+  end if;
+end $$;
+drop function public.cp08_submit_human_edit(uuid, integer, bigint, jsonb, jsonb);
+drop table public.cp08_revision_authors;
 drop trigger cv_variants_cp08_revoke_stale on public.cv_variants;
 drop function contentpilot_private.cp08_revoke_stale_on_pointer();
 drop function public.pq_release(uuid);

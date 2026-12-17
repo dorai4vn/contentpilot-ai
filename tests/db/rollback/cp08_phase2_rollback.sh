@@ -84,7 +84,7 @@ select 'data|' || table_schema || '.' || table_name || '|' ||
 order by 1;
 SQL
 }
-P2FN="cp08_request_approval cp08_approve cp08_reject_approval cp08_revoke_approval cp08_approve_bulk pq_release cp08_approval_audit cp08_approval_close cp08_revoke_stale_on_pointer"
+P2FN="cp08_request_approval cp08_approve cp08_reject_approval cp08_revoke_approval cp08_approve_bulk pq_release cp08_approval_audit cp08_approval_close cp08_revoke_stale_on_pointer cp08_submit_human_edit"
 apply_p2() { "${PSQL[@]}" -f "$MIGRATIONS/$P2.sql"; }
 rollback_p2() { "${PSQL[@]}" -f "$ROLLBACK/${P2}_down.sql"; }
 assert_same() { # <expected> <actual> <label>
@@ -125,7 +125,11 @@ done
 # the ONLY allowed non-function change is the exact H2 pointer trigger
 [[ "$(grep -c '^trg|cv_variants|cv_variants_cp08_revoke_stale|.*AFTER UPDATE OF active_revision ON public.cv_variants FOR EACH ROW WHEN ((old.active_revision IS DISTINCT FROM new.active_revision)) EXECUTE FUNCTION contentpilot_private.cp08_revoke_stale_on_pointer()' "$WORK/schema1.txt")" == "1" ]] || { echo "H2 trigger missing/different after phase 2 apply" >&2; exit 1; }
 ! grep -q 'cv_variants_cp08_revoke_stale' "$WORK/schema0.txt" || { echo "H2 trigger present before phase 2" >&2; exit 1; }
-assert_same <(grep -v '^fn|' "$WORK/schema0.txt") <(grep -v '^fn|\|^trg|cv_variants|cv_variants_cp08_revoke_stale|' "$WORK/schema1.txt") "non-function catalog unchanged by phase 2 (except the exact H2 trigger)"
+! grep -q 'cp08_revision_authors' "$WORK/schema0.txt" || { echo "E1 authorship table present before phase 2" >&2; exit 1; }
+[[ "$(grep -c 'cp08_revision_authors' "$WORK/schema1.txt")" -ge 5 ]] || { echo "E1 authorship table (columns/PK/FK/triggers/policy) missing after phase 2 apply" >&2; exit 1; }
+grep -q 'cp08_revision_authors_immutable' "$WORK/schema1.txt" || { echo "E1 authorship immutability trigger missing" >&2; exit 1; }
+# the ONLY other allowed non-function change is the E1 provenance table cp08_revision_authors (all of its catalog lines)
+assert_same <(grep -v '^fn|' "$WORK/schema0.txt") <(grep -v '^fn|\|^trg|cv_variants|cv_variants_cp08_revoke_stale|\|cp08_revision_authors' "$WORK/schema1.txt") "non-function catalog unchanged by phase 2 (except the exact H2 trigger and the E1 authorship table)"
 rollback_p2
 fingerprint_schema >"$WORK/schema2.txt"
 fingerprint_data >"$WORK/data2.txt"

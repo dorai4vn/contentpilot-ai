@@ -5,8 +5,8 @@
 --   * Role semantics = existing HUB manager/Owner (hub_access_role(...) = 'manager', exactly like pq_cancel). Viewers, plain workspace members, the delivery worker and
 --     strangers get 42501 (an unknown id gives the same 42501: no existence oracle).
 --   * Every binding (channel, snapshot, content hash, platform) is derived server-side from the revision; the client only CONFIRMS (approve) and has no authority.
---   * revision_author_id is derived from the actual source: cv_selections.requested_by of the revision's selection, ONLY for kind='generated'. A 'human_edit' revision
---     (no writer and no author column exist in the source) or an unknown requester => `revision_author_unresolved`, fail closed, nothing is written.
+--   * revision_author_id is derived from the actual source: cv_selections.requested_by for kind='generated'; for kind='human_edit' ONLY the immutable
+--     cp08_revision_authors row written by cp08_submit_human_edit (author = auth.uid()). Legacy/unknown author => `revision_author_unresolved`, fail closed.
 -- Lock order (G3, = CP07 N-H1 extended): pq_hub_settings(SHARE) -> cv_variants(SHARE) -> pq_deliveries -> cp08_approvals. Approve/supersede/release/cancel are all consistent.
 -- Down: supabase/rollback/20261218090000_cp08_phase2_approvals_release_down.sql (drops the 6 functions, restores the exact CP07 pq_supersede_revision).
 begin;
@@ -87,6 +87,8 @@ begin
   -- author from the actual source (the generation requester); human_edit has no recorded author => fail closed
   if r.kind = 'generated' then
     select s.requested_by into v_author from public.cv_selections s where (s.workspace_id, s.hub_id, s.id) = (r.workspace_id, r.hub_id, r.selection_id);
+  elsif r.kind = 'human_edit' then -- only the immutable provenance row written by cp08_submit_human_edit; legacy human_edit without one stays unresolved
+    select x.author_id into v_author from public.cp08_revision_authors x where (x.variant_id, x.revision) = (r.variant_id, r.revision);
   end if;
   if v_author is null then return jsonb_build_object('result', 'refused', 'reason', 'revision_author_unresolved'); end if;
   update public.cp08_approvals set status = 'approved', approver_id = v_uid, revision_author_id = v_author, self_approved = (v_uid = v_author), decided_at = now() where id = a.id;
@@ -243,9 +245,77 @@ revoke all on function contentpilot_private.cp08_revoke_stale_on_pointer() from 
 create trigger cv_variants_cp08_revoke_stale after update of active_revision on public.cv_variants
   for each row when (old.active_revision is distinct from new.active_revision) execute function contentpilot_private.cp08_revoke_stale_on_pointer();
 
+-- OD-2 provenance (E1): immutable author of a human_edit revision. Written ONLY by cp08_submit_human_edit from auth.uid(); no API DML, no update/delete.
+create table public.cp08_revision_authors (
+  workspace_id uuid not null,
+  hub_id       uuid not null,
+  variant_id   uuid not null,
+  revision     integer not null,
+  author_id    uuid not null,
+  source       text not null default 'human_edit' check (source = 'human_edit'),
+  created_at   timestamptz not null default now(),
+  primary key (variant_id, revision),
+  constraint cp08_revision_authors_revision_fkey foreign key (workspace_id, hub_id, variant_id, revision)
+    references public.cv_variant_revisions (workspace_id, hub_id, variant_id, revision) on delete restrict
+);
+create trigger cp08_revision_authors_immutable before update or delete on public.cp08_revision_authors for each row execute function contentpilot_private.refuse_change();
+create trigger cp08_revision_authors_no_truncate before truncate on public.cp08_revision_authors for each statement execute function contentpilot_private.refuse_change();
+alter table public.cp08_revision_authors enable row level security;
+revoke all on table public.cp08_revision_authors from public, anon, authenticated, service_role;
+grant select on table public.cp08_revision_authors to authenticated;
+create policy "HUB managers read cp08_revision_authors" on public.cp08_revision_authors for select to authenticated using (public.has_hub_access(workspace_id, hub_id, 'manager'));
+
+-- Submit a human edit as a NEW immutable revision (manager/Owner; author = auth.uid(), never a parameter). It records ONLY the revision, its pinned-fact links, the
+-- author and a `candidate` outcome. It writes NO QC row/verdict, no asset binding, no pointer move: the revision cannot become qc_pass or active until the existing
+-- engine path (QC on the exact hash -> asset binding -> differentiation round -> activate_variant_revision) runs, so cp08_approve keeps refusing it (qc_required).
+-- Fails closed while CP06 is OFF (cp06_assert_enabled). Text validation reuses cv_item_problem (shape/pinned facts/hashtags/length); its only acceptable result here
+-- is 'qc' (every check before the QC block passed; the QC block cannot be satisfied by a caller and is never supplied).
+create function public.cp08_submit_human_edit(p_variant_id uuid, p_base_revision integer, p_expected_seq bigint, p_segments jsonb, p_hashtags jsonb default '[]'::jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_ws uuid; v_hub uuid; v public.cv_variants; b public.cv_variant_revisions; v_uid uuid := (select auth.uid()); v_ver text; v_segs jsonb;
+  v_tags jsonb := coalesce(p_hashtags, '[]'::jsonb); v_rev integer; v_text text; v_sha text;
+begin
+  if p_variant_id is null or p_base_revision is null or p_base_revision < 1 or p_expected_seq is null or v_uid is null then raise exception 'Invalid request' using errcode = '22023'; end if;
+  select x.workspace_id, x.hub_id into v_ws, v_hub from public.cv_variants x where x.id = p_variant_id;
+  if v_ws is null or public.hub_access_role(v_ws, v_hub) is distinct from 'manager' then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform contentpilot_private.cp06_assert_enabled(v_ws, v_hub);
+  select * into v from public.cv_variants x where x.id = p_variant_id for share;
+  if v.active_revision is distinct from p_base_revision or v.pointer_seq is distinct from p_expected_seq then return jsonb_build_object('result', 'refused', 'reason', 'stale_base'); end if;
+  select * into b from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (v_ws, v_hub, p_variant_id, p_base_revision);
+  if not found then return jsonb_build_object('result', 'refused', 'reason', 'revision_not_found'); end if;
+  perform pg_advisory_xact_lock(hashtextextended('cv_selection:' || b.selection_id, 0));
+  select s.qc_code_version into v_ver from public.cv_selections s where (s.workspace_id, s.hub_id, s.id) = (b.workspace_id, b.hub_id, b.selection_id);
+  if contentpilot_private.cv_item_problem(jsonb_build_object('segments', p_segments, 'hashtags', v_tags, 'qc_code_version', v_ver), v_ws, v_hub, b.selection_id, b.story_id) is distinct from 'qc' then
+    return jsonb_build_object('result', 'refused', 'reason', 'invalid_edit');
+  end if;
+  select jsonb_agg(jsonb_build_object('field', e.value ->> 'field', 'text', e.value ->> 'text', 'break_after', (e.value ->> 'break_after')::boolean,
+           'intent', e.value ->> 'intent', 'claim_ids', e.value -> 'claim_ids') order by e.ordinality) into v_segs
+    from jsonb_array_elements(p_segments) with ordinality e(value, ordinality);
+  v_text := contentpilot_private.cv_render_final(v_segs, v_tags);
+  v_sha := encode(sha256(convert_to(v_text, 'UTF8')), 'hex');
+  if v_sha = b.content_sha256 then return jsonb_build_object('result', 'refused', 'reason', 'no_change'); end if;
+  select coalesce(max(x.revision), 0) + 1 into v_rev from public.cv_variant_revisions x where x.variant_id = p_variant_id;
+  insert into public.cv_variant_revisions (workspace_id, hub_id, variant_id, revision, story_id, channel_id, selection_id, snapshot_id, kind, generation_attempt,
+      headline, body, cta, rendered_text, hashtags, segments, content_sha256, qc_code_version)
+  select v_ws, v_hub, p_variant_id, v_rev, b.story_id, b.channel_id, b.selection_id, b.snapshot_id, 'human_edit',
+      least(10, (select count(*) from public.cv_variant_revisions y where y.variant_id = p_variant_id and y.selection_id = b.selection_id) + 1),
+      (select string_agg(e ->> 'text', ' ') from jsonb_array_elements(v_segs) e where e ->> 'field' = 'headline'),
+      (select string_agg(e ->> 'text', ' ') from jsonb_array_elements(v_segs) e where e ->> 'field' = 'body'),
+      (select string_agg(e ->> 'text', ' ') from jsonb_array_elements(v_segs) e where e ->> 'field' = 'cta'),
+      v_text, v_tags, v_segs, v_sha, v_ver;
+  insert into public.cv_variant_revision_facts (workspace_id, hub_id, variant_id, revision, selection_id, story_id, fact_id, segment_seq)
+  select distinct v_ws, v_hub, p_variant_id, v_rev, b.selection_id, b.story_id, c #>> '{}', (e.ordinality - 1)::int
+    from jsonb_array_elements(v_segs) with ordinality e(value, ordinality), jsonb_array_elements(e.value -> 'claim_ids') c;
+  insert into public.cp08_revision_authors (workspace_id, hub_id, variant_id, revision, author_id) values (v_ws, v_hub, p_variant_id, v_rev, v_uid);
+  perform contentpilot_private.cv_add_outcome(v_ws, v_hub, b.selection_id, b.channel_id, b.story_id, 'candidate', null, p_variant_id, v_rev);
+  insert into contentpilot_private.pq_audit_log (workspace_id, hub_id, actor_id, action, detail)
+    values (v_ws, v_hub, v_uid, 'cp08_human_edit_submitted', jsonb_build_object('variant_id', p_variant_id, 'revision', v_rev, 'base_revision', p_base_revision, 'content_sha256', v_sha, 'author_id', v_uid));
+  return jsonb_build_object('result', 'submitted', 'variant_id', p_variant_id, 'revision', v_rev, 'content_sha256', v_sha);
+end $$;
+
 revoke all on function public.cp08_request_approval(uuid, integer), public.cp08_approve(uuid, integer, uuid, uuid, text), public.cp08_reject_approval(uuid),
-  public.cp08_revoke_approval(uuid), public.cp08_approve_bulk(jsonb), public.pq_release(uuid) from public, anon, authenticated, service_role;
+  public.cp08_revoke_approval(uuid), public.cp08_approve_bulk(jsonb), public.pq_release(uuid), public.cp08_submit_human_edit(uuid, integer, bigint, jsonb, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.cp08_request_approval(uuid, integer), public.cp08_approve(uuid, integer, uuid, uuid, text), public.cp08_reject_approval(uuid),
-  public.cp08_revoke_approval(uuid), public.cp08_approve_bulk(jsonb), public.pq_release(uuid) to authenticated;
+  public.cp08_revoke_approval(uuid), public.cp08_approve_bulk(jsonb), public.pq_release(uuid), public.cp08_submit_human_edit(uuid, integer, bigint, jsonb, jsonb) to authenticated;
 
 commit;
