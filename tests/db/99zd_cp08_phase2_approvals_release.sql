@@ -485,7 +485,7 @@ reset role;
 \set p7seg2 '[{"field":"body","text":"P7 owner edit","break_after":false,"intent":"assert","claim_ids":[]}]'
 -- chain 1: manager edits, Owner approves => self_approved=false; e1a (pending on the previous pointer) is revoked atomically by the pointer advance
 \set p7who :mgr
-\set p7seg :'p7seg1'
+\set p7seg :p7seg1
 \set p7approver :owner
 \set p7self false
 \set p7tag mgr-edit
@@ -495,7 +495,7 @@ select pg_temp.ok(pg_temp.ast(:'e1a') = 'revoked' and (select count(*) from cont
 select :'p7a' as p7a1, :p7rev as p7rev1 \gset
 -- chain 2: Owner edits the active edit and approves it themself => self_approved=true (OD-2); the approved row of chain 1 is revoked atomically
 \set p7who :owner
-\set p7seg :'p7seg2'
+\set p7seg :p7seg2
 \set p7tag owner-edit
 \set p7self true
 \ir lib/cp08_p7_chain.sql
