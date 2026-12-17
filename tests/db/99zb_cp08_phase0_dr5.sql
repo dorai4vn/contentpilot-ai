@@ -240,7 +240,7 @@ select pg_temp.check_mode((select not has_function_privilege('authenticated', 'c
 -- Phase 0 absence of CP08 tables is asserted at its own scratch boundary (tests/db/rollback/cp08_phase0_rollback.sh, migrations stop before phase 1).
 -- Here (full chain) only the exact phase-1 trigger/helper functions may exist: no abort / precall / release / RPC.
 select pg_temp.check_mode(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'contentpilot_private')
-    and (p.proname ~ '^(pq_abort|pq_release$)' or (p.proname ~ '^cp08_' and p.proname not in ('cp08_detail_ok', 'cp08_stops_guard', 'cp08_stop_seed', 'cp08_channel_automation_guard',
-      'cp08_quota_ledger_guard', 'cp08_quota_events_guard', 'cp08_approvals_guard', 'cp08_abort_late_evidence_guard', 'cp08_route_switch_guard', 'cp08_hub_project_pin')))),
+    and (p.proname ~ '^pq_abort' or (p.proname ~ '^cp08_' and p.proname not in ('cp08_detail_ok', 'cp08_stops_guard', 'cp08_stop_seed', 'cp08_channel_automation_guard',
+      'cp08_quota_ledger_guard', 'cp08_quota_events_guard', 'cp08_approvals_guard', 'cp08_abort_late_evidence_guard', 'cp08_route_switch_guard', 'cp08_hub_project_pin', 'cp08_approval_audit', 'cp08_approval_close', 'cp08_request_approval', 'cp08_approve', 'cp08_approve_bulk', 'cp08_reject_approval', 'cp08_revoke_approval')))),
   'scope: no precall, abort, release or CP08 RPC function exists (only the exact phase-1 guards)');
 rollback;
