@@ -45,7 +45,7 @@ create table contentpilot_private.cp08_audit_log (
   workspace_id uuid not null,
   hub_id       uuid not null,
   actor_id     uuid,
-  action       text not null check (action ~ '^[a-z][a-z0-9_]{0,59}$'),
+  action       text not null check (action in ('stop_set', 'stop_cleared', 'send_switch_set', 'approval_decided', 'approval_consumed', 'quota_reserved', 'quota_released', 'quota_reinstated', 'late_evidence_recorded', 'route_switch_denied')),
   detail       jsonb not null default '{}'::jsonb check (contentpilot_private.cp08_detail_ok(detail)),
   at           timestamptz not null default now(),
   constraint cp08_audit_log_hub_fkey foreign key (workspace_id, hub_id) references public.hubs (workspace_id, id) on delete restrict
@@ -67,7 +67,7 @@ create table public.cp08_stops (
   scope_id     uuid generated always as (coalesce(channel_id, group_id, hub_id)) stored,
   active       boolean not null default false,
   version      integer not null default 1 check (version >= 1),
-  reason_code  text check (reason_code ~ '^[a-z][a-z0-9_]{0,39}$'),
+  reason_code  text check (reason_code in ('owner_stop', 'incident', 'maintenance', 'quota_review', 'provider_issue', 'other')),
   set_by       uuid references auth.users (id) on delete set null,
   set_at       timestamptz not null default now(),
   primary key (scope_kind, scope_id),

@@ -9,7 +9,11 @@ begin
      or exists (select 1 from contentpilot_private.cp08_audit_log) then
     raise exception 'CP08 phase 1 down refused: approval / quota / evidence / audit data exists' using errcode = 'CP409';
   end if;
-  if exists (select 1 from public.cp08_stops where active) or exists (select 1 from contentpilot_private.cp08_hub_settings where send_enabled) then
+  -- a row exists only if someone configured it; any row (or any default drift) would be silently discarded by the drop
+  if exists (select 1 from public.cp08_channel_automation) then
+    raise exception 'CP08 phase 1 down refused: channel automation configuration exists' using errcode = 'CP409';
+  end if;
+  if exists (select 1 from public.cp08_stops where active or version <> 1 or reason_code is not null) or exists (select 1 from contentpilot_private.cp08_hub_settings where send_enabled) then
     raise exception 'CP08 phase 1 down refused: an active stop or an enabled send switch exists' using errcode = 'CP409';
   end if;
 end $$;
