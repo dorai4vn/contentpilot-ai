@@ -416,7 +416,10 @@ select pg_temp.ok(exists (select 1 from public.cv_variant_revisions r where r.ki
 reset role;
 select pg_temp.as_user(:'owner');
 select pointer_seq as e2seq, active_revision as e2base from public.cv_variants where id = :'var1' \gset
-select r ->> 'revision' as e2rev, r ->> 'content_sha256' as e2sha from (select public.cp08_submit_human_edit(:'var1', :e2base, :e2seq, :'segA'::jsonb) as r) q \gset
+-- the active revision is E1's segA (E1-7 stand-in), so E2 must submit DIFFERENT text (identical text => no_change => null revision/hash)
+\set segE2 '[{"field":"body","text":"E2 human edit","break_after":false,"intent":"assert","claim_ids":[]}]'
+select coalesce(r ->> 'result', '-') as e2sub, coalesce(r ->> 'reason', '-') as e2subr, coalesce(r ->> 'revision', '') as e2rev, coalesce(r ->> 'content_sha256', '') as e2sha from (select public.cp08_submit_human_edit(:'var1', :e2base, :e2seq, :'segE2'::jsonb) as r) q \gset
+select pg_temp.ok(:'e2sub' = 'submitted' and (:'e2rev') <> '' and (:'e2sha') <> '', format('E2-0 distinct edit submitted before using its revision/hash (result=%s reason=%s)', :'e2sub', :'e2subr'));
 reset role;
 select jsonb_build_object('outcome', 'qc_text_pass', 'results', (select jsonb_agg(jsonb_build_object('rule_id', x.rule_id, 'result', 'pass')) from contentpilot_private.cv_qc_rules x
   where x.qc_code_version = (select s.qc_code_version from public.cv_selections s where s.id = :'sel1') and x.mandatory))::text as e2qc \gset

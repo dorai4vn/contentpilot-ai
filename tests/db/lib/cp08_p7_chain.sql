@@ -5,7 +5,9 @@
 reset role;
 select pg_temp.as_user(:'p7who');
 select pointer_seq as p7seq0, active_revision as p7base from public.cv_variants where id = :'var1' \gset
-select r ->> 'result' as p7sub, r ->> 'revision' as p7rev, r ->> 'content_sha256' as p7sha from (select public.cp08_submit_human_edit(:'var1', :p7base, :p7seq0, :'p7seg'::jsonb) as r) q \gset
+select coalesce(r ->> 'result', '-') as p7sub, coalesce(r ->> 'reason', '-') as p7subr, coalesce(r ->> 'revision', '') as p7rev, coalesce(r ->> 'content_sha256', '') as p7sha from (select public.cp08_submit_human_edit(:'var1', :p7base, :p7seq0, :'p7seg'::jsonb) as r) q \gset
+-- assert the RPC result BEFORE any nullable var is interpolated unquoted
+select pg_temp.ok(:'p7sub' = 'submitted' and (:'p7rev') <> '' and (:'p7sha') <> '', format('P7[%s]-0 submit returned a revision/hash (result=%s reason=%s)', :'p7tag', :'p7sub', :'p7subr'));
 select snapshot_id as p7snap from public.cv_variant_revisions where variant_id = :'var1' and revision = :p7rev \gset
 select pg_temp.ok(:'p7sub' = 'submitted' and (select author_id = :'p7who'::uuid from public.cp08_revision_authors where variant_id = :'var1' and revision = :p7rev),
   format('P7[%s]-1 submit: edit revision %s authored by the server-derived auth.uid', :'p7tag', :'p7rev'));
@@ -49,7 +51,8 @@ select pg_temp.ok((select (active_revision, pointer_seq) = (:p7rev, :p7seq1) fro
   format('P7[%s]-6 activate (manager RPC) moved the pointer to the edit; no live approval remains on an older revision (D2 same-tx revoke); old live rows=%s', :'p7tag', :'p7old_n'));
 -- approval of the exact edit revision
 select pg_temp.as_user(:'p7approver');
-select r ->> 'approval_id' as p7a, r ->> 'result' as p7req from (select public.cp08_request_approval(:'var1', :p7rev::int) as r) q \gset
+select coalesce(r ->> 'approval_id', '') as p7a, coalesce(r ->> 'result', '-') as p7req from (select public.cp08_request_approval(:'var1', :p7rev::int) as r) q \gset
+select pg_temp.ok(:'p7a' <> '', format('P7[%s]-6b approval requested for the active edit (result=%s)', :'p7tag', :'p7req'));
 select r ->> 'result' as p7ap, coalesce(r ->> 'reason', '-') as p7apr from (select public.cp08_approve(:'p7a', :p7rev::int, :'ch1', :'p7snap', :'p7sha') as r) q \gset
 reset role;
 select pg_temp.ok(:'p7ap' = 'approved'
