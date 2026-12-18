@@ -417,7 +417,7 @@ echo "ok - C-5: $ROUNDS rounds Auto->Semi/Off vs begin_send: send-first allowed 
 # with the same token, 0 attempt, 0 fence row, 0 quota event, 0 ledger, approval still approved, attempt_count 0, audit row count unchanged. The legitimate retry (same token/fence) then succeeds exactly once (a second retry is stale_lease).
 # 99zf J4 remains the separate in-transaction atomicity evidence.
 WF=$TMP/worker.fifo
-C6_N=0; C6_ROUNDS=$((ROUNDS < 20 ? ROUNDS : 20))
+C6_N=0; C6_ROUNDS=$ROUNDS
 echo "-- C-6: $C6_ROUNDS rounds, backend of an authorized-but-uncommitted begin_send terminated, then legitimate retry"
 for r in $(seq 0 $((C6_ROUNDS - 1))); do
   wipe; rm -f "$TMP"/o_* "$TMP/k.out"
@@ -456,3 +456,101 @@ for r in $(seq 0 $((C6_ROUNDS - 1))); do
   C6_N=$((C6_N + 1))
 done
 echo "ok - C-6: $C6_N rounds, authorized-but-uncommitted worker backend terminated (pid captured, gone from pg_stat_activity): no attempt/fence/event/ledger/audit/counter leak, approval still approved, lease intact; legitimate retry succeeded exactly once, 2nd retry stale_lease"
+
+# ---- C-9 / C-8 fixture: disposable groups (names c9g_<run>_*), each seeded with its stop row by the REAL cp08_stop_seed insert trigger. CH1 is the delivery channel. Membership rows of these groups are removed on exit.
+C9P="c9g_${RUN//[^0-9a-z]/}"
+gm_clean() { q -c "set session_replication_role = replica; delete from public.channel_group_members where group_id in (select id from public.channel_groups where workspace_id='$WS' and hub_id='$HUB' and name like '${C9P}%')" >/dev/null 2>&1 || true; }
+trap 'gm_clean; C5_RESTORE >/dev/null 2>&1 || true; cleanup' EXIT
+mkgrp() { local g; g=$(uuid); q -c "insert into public.channel_groups (id, workspace_id, hub_id, name) values ('$g','$WS','$HUB','${C9P}_$1_$g')" >/dev/null; echo "$g"; }
+addm() { q -c "insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) values ('$WS','$HUB','$1','$CH1')" >/dev/null; }
+gstop_active() { q -c "select active::text || ':' || version from public.cp08_stops where scope_kind='group' and scope_id='$1'"; }
+reset_gstop() { q -c "set session_replication_role = replica; update public.cp08_stops set active=false, reason_code=null, version=1 where scope_kind='group' and scope_id='$1'" >/dev/null; }
+one_delivery() { # sets D1 T1 F1 (queued -> leased, exact approved approval)
+  wipe; rm -f "$TMP"/o_*
+  D1=$(uuid); seed_d $D1 $CH1 $VAR1 $SNAP1 $AS1
+  CL=$(claim); case ",$CL" in *",$D1 "*) ;; *) fail "$1: claim did not lease $D1: $CL";; esac
+  T1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f2); F1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f3)
+}
+assert_allowed() { [ "$(st $D1)" = sending ] && [ "$(att $D1)" = 1 ] && [ "$(evn $D1)" = 4 ] && [ "$(appr $CH1)" = "consumed:$D1" ] || fail "$1: must be allowed exactly once (state $(st $D1), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1))"; for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 1 ] || fail "$1: ledger scope $s != 1"; done; }
+assert_held() { # label reason-pattern
+  [ "$(st $D1)" = held ] && [ "$(q -c "select held_reason like '$2' from public.pq_deliveries where id='$D1'")" = t ] && [ "$(att $D1)" = 0 ] && [ "$(evn $D1)" = 0 ] && [ "$(appr $CH1)" = "approved:-" ] \
+    && [ "$(q -c "select count(*) from contentpilot_private.pq_attempt_fences where delivery_id='$D1'")" = 0 ] || fail "$1: must be a committed '$2' hold, no attempt/fence/event/consume (false allow?): state $(st $D1), reason $(q -c "select held_reason from public.pq_deliveries where id='$D1'"), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1)"
+  for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 0 ] || fail "$1: ledger scope $s != 0"; done
+}
+send_ok() { [ -f "$TMP/o_s.rc" ] && [ "$(cat "$TMP/o_s.rc")" = 0 ] || fail "$1: begin_send raised (a denial is a committed hold, never an error): $(out s)"; no_deadlock "$1"; }
+G1=$(mkgrp base)
+
+# ---- C-9: group membership change / group stop vs REAL begin_send. Lock proof (no sleeps): a holder takes a stop row FOR UPDATE; begin_send has already read the group set (read 1) when it queues on that row (wait_event_type=Lock).
+#  r%4=0: a NEW group (created in the same transaction as its membership, so the seeded stop row exists) and CH1's membership in it are committed while begin_send is blocked  => read 2 differs => held membership_changed
+#  r%4=1: CH1 is removed from its stable group G1 while begin_send is blocked                                                                                             => held membership_changed
+#  r%4=2: stable member of G1; begin_send queued first, set_stop(group G1) second  (send-first)  => allowed once, the stop commits after
+#  r%4=3: stable member of G1; set_stop(group G1) queued first, begin_send second (stop-first)  => held stopped_group
+# Every outcome: no deadlock / lock timeout, no attempt/fence/consume/quota on a hold, exact ledger on an allow.
+C9_ADD=0; C9_DEL=0; C9_SEND=0; C9_STOP=0
+echo "-- C-9: $ROUNDS rounds, group membership change / group stop vs begin_send, stop row lock proof"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  gm_clean; reset_gstop "$G1"; addm "$G1"; L="C-9 round $r"
+  one_delivery "$L"
+  case $((r % 4)) in
+    0|1)
+      H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='hub' and scope_id='$HUB' for update;"; H_ready
+      bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 1
+      if [ $((r % 4)) = 0 ]; then
+        GN=$(uuid); q -c "with g as (insert into public.channel_groups (id, workspace_id, hub_id, name) values ('$GN','$WS','$HUB','${C9P}_new_$GN') returning id, workspace_id, hub_id) insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) select workspace_id, hub_id, id, '$CH1' from g" >/dev/null
+        [ "$(q -c "select count(*) from public.cp08_stops where scope_kind='group' and scope_id='$GN'")" = 1 ] || fail "$L: the new group's stop row was not seeded with the group"
+        C9_ADD=$((C9_ADD + 1))
+      else
+        q -c "delete from public.channel_group_members where group_id='$G1' and channel_id='$CH1'" >/dev/null; C9_DEL=$((C9_DEL + 1))
+      fi
+      H_send "rollback;"; H_close; wait; send_ok "$L"
+      assert_held "$L" membership_changed ;;
+    2|3)
+      V=$(q -c "select version from public.cp08_stops where scope_kind='group' and scope_id='$G1'")
+      H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='group' and scope_id='$G1' for update;"; H_ready
+      if [ $((r % 4)) = 2 ]; then
+        bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 1
+        bg t sess $OWNER ${APP}w_t "select public.cp08_set_stop('group','$G1',$V,'incident')::text;"; lockwait 2
+      else
+        bg t sess $OWNER ${APP}w_t "select public.cp08_set_stop('group','$G1',$V,'incident')::text;"; lockwait 1
+        bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 2
+      fi
+      H_send "rollback;"; H_close; wait; send_ok "$L"
+      [ -f "$TMP/o_t.rc" ] && [ "$(cat "$TMP/o_t.rc")" = 0 ] && grep -q '"result": "stopped"' "$TMP/o_t.out" || fail "$L: set_stop(group) must report stopped: $(out t)"
+      [ "$(gstop_active "$G1")" = "true:$((V + 1))" ] || fail "$L: group stop must be active at version $((V + 1)) exactly once"
+      if [ $((r % 4)) = 2 ]; then assert_allowed "$L send-first"; C9_SEND=$((C9_SEND + 1)); else assert_held "$L stop-first" stopped_group; C9_STOP=$((C9_STOP + 1)); fi ;;
+  esac
+done
+gm_clean; reset_gstop "$G1"
+if [ "$ROUNDS" -ge 4 ]; then [ "$C9_ADD" -gt 0 ] && [ "$C9_DEL" -gt 0 ] && [ "$C9_SEND" -gt 0 ] && [ "$C9_STOP" -gt 0 ] || fail "C-9: all four cases must occur (add $C9_ADD, remove $C9_DEL, send-first $C9_SEND, stop-first $C9_STOP)"; fi
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-9: server log shows a new deadlock"; fi
+echo "ok - C-9: $ROUNDS rounds: membership added (new group) $C9_ADD / removed $C9_DEL during begin_send => committed membership_changed hold; group set_stop send-first allowed $C9_SEND (1 attempt, consume, 4 events), stop-first stopped_group $C9_STOP; 0 deadlock, no leak on any hold"
+
+# ---- C-8: a NEWLY CREATED group (+ membership of CH1) vs REAL begin_send. The group's stop row is seeded by the insert trigger in the SAME transaction as the group, so there is no window where the group is visible without its stop row.
+#  even rounds (send-first): the creator transaction (group + membership + REAL set_stop(group) = active stop, all UNCOMMITTED) is open while begin_send runs: it sees none of it and is allowed once; the creator then commits.
+#  odd rounds (create-first): the creator COMMITS first; the next begin_send sees the member group with its ACTIVE stop row and must hold stopped_group (never allow, never stop_state_missing).
+#  No sleeps: send-first proves the creator tx is open (idle in transaction) before begin_send; create-first reads the committed state afterwards.
+C8_SEND=0; C8_CREATE=0
+echo "-- C-8: $ROUNDS rounds, new group+member+stop creation vs begin_send (send-first / create-first)"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  gm_clean; L="C-8 round $r"; one_delivery "$L"; GN=$(uuid)
+  CREATE_SQL="insert into public.channel_groups (id, workspace_id, hub_id, name) values ('$GN','$WS','$HUB','${C9P}_c8_$GN'); insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) values ('$WS','$HUB','$GN','$CH1'); select public.cp08_set_stop('group','$GN',1,'incident')::text;"
+  if [ $((r % 2)) = 0 ]; then
+    rm -f "$HF"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -o "$TMP/h.out" <"$HF" & HPID=$!; exec 9>"$HF"
+    { as $OWNER; echo "begin;"; echo "$CREATE_SQL"; } >&9; H_ready
+    grep -q '"result": "stopped"' "$TMP/h.out" 2>/dev/null || for _ in $(seq 150); do grep -q '"result": "stopped"' "$TMP/h.out" 2>/dev/null && break; sleep 0.2; done
+    grep -q '"result": "stopped"' "$TMP/h.out" || fail "$L: creator transaction did not create+stop the group: $(cat "$TMP/h.out" 2>/dev/null)"
+    bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; for _ in $(seq 150); do [ -f "$TMP/o_s.rc" ] && break; sleep 0.2; done
+    [ -f "$TMP/o_s.rc" ] || fail "$L: begin_send must not block on an uncommitted creator transaction"
+    H_send "commit;"; H_close; wait; send_ok "$L"; assert_allowed "$L send-first"; C8_SEND=$((C8_SEND + 1))
+  else
+    sess $OWNER ${APP}w_t "$CREATE_SQL" >"$TMP/o_t.out" 2>&1 || fail "$L: creator failed: $(cat "$TMP/o_t.out")"
+    [ "$(gstop_active "$GN")" = "true:2" ] || fail "$L: the new group's stop must be active after its creation"
+    bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; wait; send_ok "$L"
+    assert_held "$L create-first" stopped_group; C8_CREATE=$((C8_CREATE + 1))
+  fi
+  [ "$(st $D1)" != held ] || [ "$(q -c "select held_reason from public.pq_deliveries where id='$D1'")" != stop_state_missing ] || fail "$L: stop_state_missing means the new group was visible without its stop row"
+done
+gm_clean
+if [ "$ROUNDS" -ge 2 ]; then [ "$C8_SEND" -gt 0 ] && [ "$C8_CREATE" -gt 0 ] || fail "C-8: both orders must occur (send-first $C8_SEND, create-first $C8_CREATE)"; fi
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-8: server log shows a new deadlock"; fi
+echo "ok - C-8: $ROUNDS rounds new group+member+stop: send-first (uncommitted creator invisible) allowed $C8_SEND, create-first held stopped_group $C8_CREATE, never stop_state_missing, 0 deadlock, no leak"
