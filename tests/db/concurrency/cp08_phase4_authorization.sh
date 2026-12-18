@@ -459,8 +459,15 @@ echo "ok - C-6: $C6_N rounds, authorized-but-uncommitted worker backend terminat
 
 # ---- C-9 / C-8 fixture: disposable groups (names c9g_<run>_*), each seeded with its stop row by the REAL cp08_stop_seed insert trigger. CH1 is the delivery channel. Membership rows of these groups are removed on exit.
 C9P="c9g_${RUN//[^0-9a-z]/}"
-gm_clean() { q -c "set session_replication_role = replica; delete from public.channel_group_members where group_id in (select id from public.channel_groups where workspace_id='$WS' and hub_id='$HUB' and name like '${C9P}%')" >/dev/null 2>&1 || true; }
-trap 'gm_clean; C5_RESTORE >/dev/null 2>&1 || true; cleanup' EXIT
+KEEP_G=00000000-0000-0000-0000-000000000000 # G1 (C-9 base group) is kept until C-9 ends; everything else run-owned is purged
+# disposable fixture cleanup (privileged, like wipe): run-owned groups only (name prefix), memberships -> stop rows -> groups; errors are NOT swallowed (the group cap is 200)
+GM_SQL() { echo "set session_replication_role = replica;
+create temp table _g on commit drop as select id from public.channel_groups where workspace_id='$WS' and hub_id='$HUB' and name like '${C9P}%' and id <> '$KEEP_G';
+delete from public.channel_group_members where group_id in (select id from public.channel_groups where workspace_id='$WS' and hub_id='$HUB' and name like '${C9P}%');
+delete from public.cp08_stops where scope_kind='group' and scope_id in (select id from _g);
+delete from public.channel_groups where id in (select id from _g);"; }
+gm_clean() { { echo "begin;"; GM_SQL; echo "commit;"; } | q >/dev/null || fail "fixture cleanup of run-owned groups failed"; }
+trap '{ KEEP_G=00000000-0000-0000-0000-000000000000; { echo "begin;"; GM_SQL; echo "commit;"; } | q >/dev/null 2>&1; } || true; C5_RESTORE >/dev/null 2>&1 || true; cleanup' EXIT
 mkgrp() { local g; g=$(uuid); q -c "insert into public.channel_groups (id, workspace_id, hub_id, name) values ('$g','$WS','$HUB','${C9P}_$1_$g')" >/dev/null; echo "$g"; }
 addm() { q -c "insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) values ('$WS','$HUB','$1','$CH1')" >/dev/null; }
 gstop_active() { q -c "select active::text || ':' || version from public.cp08_stops where scope_kind='group' and scope_id='$1'"; }
@@ -478,7 +485,7 @@ assert_held() { # label reason-pattern
   for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 0 ] || fail "$1: ledger scope $s != 0"; done
 }
 send_ok() { [ -f "$TMP/o_s.rc" ] && [ "$(cat "$TMP/o_s.rc")" = 0 ] || fail "$1: begin_send raised (a denial is a committed hold, never an error): $(out s)"; no_deadlock "$1"; }
-G1=$(mkgrp base)
+G1=$(mkgrp base); KEEP_G=$G1
 
 # ---- C-9: group membership change / group stop vs REAL begin_send. Lock proof (no sleeps): a holder takes a stop row FOR UPDATE; begin_send has already read the group set (read 1) when it queues on that row (wait_event_type=Lock).
 #  r%4=0: a NEW group (created in the same transaction as its membership, so the seeded stop row exists) and CH1's membership in it are committed while begin_send is blocked  => read 2 differs => held membership_changed
@@ -520,7 +527,7 @@ for r in $(seq 0 $((ROUNDS - 1))); do
       if [ $((r % 4)) = 2 ]; then assert_allowed "$L send-first"; C9_SEND=$((C9_SEND + 1)); else assert_held "$L stop-first" stopped_group; C9_STOP=$((C9_STOP + 1)); fi ;;
   esac
 done
-gm_clean; reset_gstop "$G1"
+reset_gstop "$G1"; KEEP_G=00000000-0000-0000-0000-000000000000; gm_clean # C-9 over: purge G1 too
 if [ "$ROUNDS" -ge 4 ]; then [ "$C9_ADD" -gt 0 ] && [ "$C9_DEL" -gt 0 ] && [ "$C9_SEND" -gt 0 ] && [ "$C9_STOP" -gt 0 ] || fail "C-9: all four cases must occur (add $C9_ADD, remove $C9_DEL, send-first $C9_SEND, stop-first $C9_STOP)"; fi
 if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-9: server log shows a new deadlock"; fi
 echo "ok - C-9: $ROUNDS rounds: membership added (new group) $C9_ADD / removed $C9_DEL during begin_send => committed membership_changed hold; group set_stop send-first allowed $C9_SEND (1 attempt, consume, 4 events), stop-first stopped_group $C9_STOP; 0 deadlock, no leak on any hold"
