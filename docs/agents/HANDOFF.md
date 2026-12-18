@@ -295,3 +295,26 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 ### CP08 phase 3 — OD-4 caps checkpoint (PR #155)
 - Added private `contentpilot_private.cp08_quota_caps` (HUB/platform daily caps; no seed, no grant, absent = deny; effective = min(cap, FN12)); down drops it. `cp08_legacy_claims` added to the exact 99zb allowlist; phase-3 rollback filters only `cp08_quota_caps`. Advisory project-day lock still follows the G3 mode-row SHARE lock and precedes every quota write; caps are read after it.
 - 99ze D20–D28 + concurrency Q3 added. NOT run locally (only PG18 present, owner asked for CI); verify with PG17 Fast CI. Plugins: none invoked beyond ponytail guidance.
+
+## CP08 phase 4 continuation (PR #157, branch claude/issue-156-20261218-0628)
+- Done (PG18 focused only; PG17 not available on the runner): step 5 system-limit recompute (`deny:profile_limit`, UTF-16 units), exact approval content hash, gate row `FOR SHARE`, function-level `lock_timeout=3s`,
+  G2 read-only `pq_release_authorization` (shared `cp08_authorize(delivery, consume)`), real `pq_begin_send` tests (AT-1/3/5, P-1/P-2, hard gate-off), private cap read/write/missing/zero tests,
+  old suites (99v/99z/99zd + concurrency/bench scripts) now restore the EXACT installed hook definition + ACL (pg_get_functiondef) instead of a rewritten stub; 99zf no longer re-applies the migration.
+- NOT done: C-12/FQ-8 5-session race suite (>=200 rounds), rollback exact-exclusion/function fingerprints for phase 4, non-system profile limits, route re-match (design: no reselection), full `npm run test:db` (CI), PG17.
+- Next action: separate continuation on the SAME PR for tests/db/concurrency/cp08_phase4_authorization.sh. CP06/07 OFF, E/F and CP08 real send stay DENY; send_enabled never set outside disposable fixtures.
+
+## CP08 Phase 4 continuation 2 (draft #157, branch claude/issue-156-20261218-0628)
+- Added: route fail-closed on both hooks (dynamic route, destination = mode = window), schedule/min-gap for BOTH Auto sources, `99zf` G2b/G7, C-12/FQ-8 race `concurrency/cp08_phase4_authorization.sh`, `rollback/cp08_phase4_rollback.sh`, `docs/CP08_ACCEPTANCE.md`.
+- Verified locally on PG18 only (PG17 not installable; `20_content_management.sql` PG18 error-code diff 23001 vs 23503 is unrelated). Race rounds default 200 (`CP07_RACE_ROUNDS`).
+- RESOLVED in Phase 4 migration: set_sports_automation_mode now takes the automation advisory X before the destination row (same as route setter). Race suite covers all 24 orders x mode row present/absent (48 distinct pairs asserted at >=48 rounds). PG17 CI for this head unverified. C1–C11 integrated races still NOT DONE.
+- Open: C-1..C-11 integrated races with the real hook, non-system profile limits, phases 5/6. Plugins: ponytail applied (smallest change); egm/others not used.
+
+- CP08 Phase 4 checkpoint 4: C-12/FQ-8 lock-order fix inside the unmerged phase-4 migration (set_sports_automation_mode takes advisory X before the destination row lock; down restores exact 20261128150000 body). Concurrency test restored to all 24 orders. Local PG18 smoke: 48 rounds PASS, rollback PASS; 20_content_management.sql fails locally on PG18 only (23001 vs 23503, unrelated). Remaining: C1-C11 integrated races, 200-round Full in CI.
+
+## CP08 Phase 4 — C-2 + C-4/FQ-1 checkpoint (draft #157)
+- Added C-2, C-4(a) HUB cap=1, C-4(b) FN12 cap with real legacy claim row to `tests/db/concurrency/cp08_phase4_authorization.sh`; C-3 audit assertion now exact +1 delta. Only `bash -n` run locally; native PG17 CI authoritative (unverified).
+- Remaining: C-5, C-6, C-7..C-11, Full 200-round runs. Plugins: none needed beyond ponytail.
+
+## CP08 Phase 4 — C-10 + C-11 checkpoint (draft #157)
+- Added C-10 (persistent opt-in writer / persistent window end vs real `begin_send`, both orders, row-lock proof) and C-11 (real 55P03 lock_timeout on advisory lock + stop row, real 40P01 deadlock; hard error, no residue, clean retry) to `tests/db/concurrency/cp08_phase4_authorization.sh`; C-7 mapped in `docs/CP08_ACCEPTANCE.md`. Only `bash -n` run locally; native PG17 CI is the authority.
+- Window ender in C-10 is a fixture UPDATE (the window RPC refuses outside Semi). Remaining: Full 200-round runs, phases 5/6. Plugins: ponytail only.

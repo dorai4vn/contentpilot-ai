@@ -19,7 +19,7 @@ end $$;
 
 -- 1. legacy shared guard untouched; CP08 send stays DENY
 select pg_temp.ok((select p.prosrc !~* 'cp08' from pg_proc p where p.oid = 'contentpilot_private.guard_mode_route()'::regprocedure), 'guard_mode_route() has no CP08 condition (CP04.1 positive path preserved)');
-select pg_temp.ok((select p.prosrc ~ 'cp08_not_installed' from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure), 'pq_send_authorization still the exact DENY stub');
+select pg_temp.ok(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed' and not exists (select 1 from contentpilot_private.cp08_hub_settings where send_enabled), 'pq_send_authorization still hard-denies an unknown delivery and no hub has send_enabled (default closed)');
 select pg_temp.ok((select p.prosrc !~* 'cp08_hub_settings|cp08_stops' from pg_proc p where p.proname in ('claim_social_deliveries', 'finish_social_delivery') and p.pronamespace = 'public'::regnamespace limit 1), 'FN12 claim/finish do not read CP08 tables');
 
 -- 2. closed audit detail: typed keys + closed values only; canary secrets / free text / URLs / ids rejected

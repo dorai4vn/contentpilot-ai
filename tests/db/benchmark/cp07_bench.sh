@@ -20,6 +20,8 @@ OUT=${CP07_BENCH_OUT:-}
 HERE="$(cd "$(dirname "$0")" && pwd)"; LIB="$HERE/../lib"
 rm -rf "$TMP"; mkdir -m 700 "$TMP"
 q() { psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+HOOK_DEF="$(q -c "select pg_get_functiondef('contentpilot_private.pq_send_authorization(uuid)'::regprocedure)")" # the EXACT installed hook, restored (never a re-written stub) at the end
+restore_hook() { [ -n "${HOOK_DEF:-}" ] && q -c "$HOOK_DEF" >/dev/null; }
 fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
 as() { printf '%s\n' "set role authenticated;" "select set_config('request.jwt.claim.sub','$1',false) \\g /dev/null"; }
 w() { local app=$1; shift; PGAPPNAME=$app psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 <<SQL
@@ -32,7 +34,7 @@ cleanup() {
   for j in $(jobs -p); do kill "$j" 2>/dev/null || true; done
   q -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()" >/dev/null 2>&1 || true
   rm -rf "$TMP"
-  q -c "create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text language sql stable security definer set search_path = '' as \$\$ select 'deny:cp08_not_installed'::text \$\$" >/dev/null 2>&1 || true
+  restore_hook || true
   q -c "delete from contentpilot_private.pq_config where workspace_id='$WS'" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT

@@ -34,6 +34,8 @@ TMP=/tmp/c7a_$RUN; APP=c7a${RUN//[^0-9a-z]/}
 rm -rf "$TMP"; mkdir -m 700 "$TMP"
 HF=$TMP/holder.fifo
 q() { psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+HOOK_DEF="$(q -c "select pg_get_functiondef('contentpilot_private.pq_send_authorization(uuid)'::regprocedure)")" # the EXACT installed hook, restored (never a re-written stub) at the end
+restore_hook() { [ -n "${HOOK_DEF:-}" ] && q -c "$HOOK_DEF" >/dev/null; }
 fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
 as() { printf '%s\n' "set role authenticated;" "select set_config('request.jwt.claim.sub','$1',false) \\g /dev/null"; }
 w() { local app=$1; shift; PGAPPNAME=$app psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose <<SQL
@@ -87,7 +89,7 @@ cleanup() {
   for j in $(jobs -p); do kill "$j" 2>/dev/null || true; done
   q -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()" >/dev/null 2>&1 || true
   rm -rf "$TMP"
-  set_hook 'deny:cp08_not_installed' || true
+  restore_hook || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -1092,7 +1094,7 @@ T1=$(date +%s%N)
 [ "$(q -c "select count(*) from public.pq_deliveries where workspace_id='$WS' and state='sent'")" = 120 ] || fail "all 120 mock deliveries must be sent"
 [ "$(q -c "select count(*) from public.pq_delivery_attempts where workspace_id='$WS'")" = 120 ] || fail "exactly one attempt per delivery"
 echo "ok - mock benchmark: 120 deliveries claimed/begun/settled in $(( (T1 - T0) / 1000000 )) ms (informational, no provider call)"
-set_hook 'deny:cp08_not_installed'
+restore_hook
 wipe
 
 echo "-- 5f. N-8 server-log scan: the disposable PostgreSQL server log (stderr; ERROR + DETAIL + STATEMENT of every failing call of the whole run) holds no synthetic credential envelope and no synthetic variant body"
