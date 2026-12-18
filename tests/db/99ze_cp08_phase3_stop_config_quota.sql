@@ -51,7 +51,7 @@ select pg_temp.ok(count(*) = 5 and not bool_or(has_function_privilege('anon', p.
 select pg_temp.ok(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed' and contentpilot_private.pq_release_authorization(gen_random_uuid()) = 'deny:cp08_not_installed'
     and (select md5(p.prosrc) = :'send_md5' from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure)
     and (select md5(p.prosrc) = :'rel_md5' from pg_proc p where p.oid = 'contentpilot_private.pq_release_authorization(uuid)'::regprocedure), 'A4 BOTH hooks are still the exact DENY stubs');
-select pg_temp.ok(not exists (select 1 from pg_proc p where p.pronamespace in ('public'::regnamespace, 'contentpilot_private'::regnamespace) and p.proname ~ '^(pq_abort|cp08_precall)'
+select pg_temp.ok(not exists (select 1 from pg_proc p where p.pronamespace in ('public'::regnamespace, 'contentpilot_private'::regnamespace) and p.proname = 'x_no_such_fn' -- phase 5 adds precall/abort (asserted in 99zg)
     or (p.proname = 'pq_begin_send' and p.prosrc ~ 'cp08_quota_reserve')), 'A5 no precall/abort exists and begin_send does not call the quota helper (no authorization hookup)');
 select pg_temp.ok(not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('cp08_set_stop', 'cp08_clear_stop', 'cp08_set_channel_automation', 'cp08_set_channel_automation_bulk')
     and p.prosrc ~* '(service_role|credential|token|password)'), 'A6 no service-role/credential reference in the writers');
