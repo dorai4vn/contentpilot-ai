@@ -559,3 +559,105 @@ gm_clean
 if [ "$ROUNDS" -ge 2 ]; then [ "$C8_SEND" -gt 0 ] && [ "$C8_CREATE" -gt 0 ] || fail "C-8: both orders must occur (send-first $C8_SEND, create-first $C8_CREATE)"; fi
 if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-8: server log shows a new deadlock"; fi
 echo "ok - C-8: $ROUNDS rounds new group+member+stop: send-first (uncommitted creator invisible) allowed $C8_SEND, create-first held stopped_group $C8_CREATE, never stop_state_missing, 0 deadlock, no leak"
+
+# ---- C-10: persistent-Auto writers vs REAL begin_send, both orders (mode writer / absent mode row = C-5 / C-12). Fixture = C-5 Auto fixture but with a PERSISTENT window (infinity, created at run time) + channel opt-in; no timed window, no approval,
+# full-day schedule (Dubai-time independent). Lock proof (no sleeps): a holder takes the row the writer must change FOR UPDATE; begin_send's FOR SHARE read and the writer both queue behind it (wait_event_type = Lock, one at a time), FIFO decides.
+#  r%4=0 opt-in writer (REAL cp08_set_channel_automation auto_persistent_opt_in=false), send-first => allowed once as Auto (1 attempt, 4 events, ledger 1, no approval)
+#  r%4=1 opt-in writer first => committed hold auto_not_opted_in
+#  r%4=2 window end (fixture UPDATE ends_at=now on the persistent window row), send-first => allowed once;  r%4=3 window end first => committed hold auto_window_expired
+# Honest limit: the only RPC that ends a window (set_sports_auto_publish_control) refuses unless the project mode is Semi, and mode changes are C-5; the window ender here is therefore a disposable-fixture UPDATE of the same column that RPC writes.
+su() { local app=$1; shift; PGAPPNAME=$app psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -c "set session_replication_role = replica; $*"; }
+c10_held() { # label reason
+  [ "$(st $D1)" = held ] && [ "$(q -c "select held_reason from public.pq_deliveries where id='$D1'")" = "$2" ] && [ "$(att $D1)" = 0 ] && [ "$(evn $D1)" = 0 ] \
+    && [ "$(q -c "select count(*) from contentpilot_private.pq_attempt_fences where delivery_id='$D1'")" = 0 ] && [ "$(q -c "select count(*) from public.cp08_approvals where workspace_id='$WS'")" = 0 ] \
+    || fail "$1: must be a committed '$2' hold, no attempt/fence/event/approval (false allow?): state $(st $D1), reason $(q -c "select held_reason from public.pq_deliveries where id='$D1'"), attempts $(att $D1), events $(evn $D1)"
+  for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 0 ] || fail "$1: ledger scope $s != 0"; done
+}
+C5WIN=$(q -c "set session_replication_role = replica; insert into contentpilot_private.sports_auto_publish_windows (workspace_id, project_id, destination_id, starts_at, ends_at, persistent, max_per_slot, max_per_window, max_per_day) values ('$WS','$PROJ','$DEST', now() - interval '1 hour', 'infinity', true, 5, 40, 40) returning id" | head -1)
+[ -n "$C5WIN" ] || fail "C-10: persistent window fixture not created"
+[ "$(q -c "select auto_persistent_opt_in from public.cp08_channel_automation where channel_id='$CH1'")" = f ] || fail "C-10: fixture expects the channel opt-in to start false (restored afterwards)"
+C10_OPT_S=0; C10_OPT_W=0; C10_WIN_S=0; C10_WIN_W=0
+echo "-- C-10: $ROUNDS rounds, persistent opt-in writer / window end vs begin_send (both orders), row lock proof"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  wipe; rm -f "$TMP"/o_*; L="C-10 round $r"
+  q -c "set session_replication_role = replica; update contentpilot_private.sports_auto_publish_windows set ends_at = 'infinity' where id='$C5WIN'"
+  q -c "update public.cp08_channel_automation set configured_mode='auto', auto_persistent_opt_in=true, window_start_min=0, window_end_min=1440, days_mask=127, version = version + 1 where channel_id='$CH1'"
+  q -c "insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values ('$WS','$PROJ','$DEST','auto',40) on conflict (workspace_id, project_id) do update set mode = 'auto', destination_id = excluded.destination_id, daily_quota = 40"
+  [ "$(q -c "select count(*) from contentpilot_private.sports_auto_publish_windows where (workspace_id,project_id)=('$WS','$PROJ') and not persistent and starts_at <= clock_timestamp() and ends_at > clock_timestamp()")" = 0 ] || fail "$L: a timed window would mask the persistent source"
+  D1=$(uuid)
+  q <<SQL
+insert into public.pq_deliveries (id, workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key) values
+ ('$D1','$WS','$HUB','$STORY','$CH1','telegram','$VAR1',0,1,'$SNAP1','$AS1','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH1|0','UTF8')),'hex'));
+update public.pq_deliveries set state='queued' where id='$D1';
+SQL
+  CL=$(claim); case ",$CL" in *",$D1 "*) ;; *) fail "$L: claim did not lease $D1: $CL";; esac
+  T1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f2); F1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f3)
+  CV=$(q -c "select version from public.cp08_channel_automation where channel_id='$CH1'")
+  K=$((r % 4))
+  if [ $K -lt 2 ]; then HOLD="select 1 from public.cp08_channel_automation where channel_id='$CH1' for update;"; WRITER="sess $OWNER ${APP}w_t \"select public.cp08_set_channel_automation('$CH1',$CV,'{\\\"auto_persistent_opt_in\\\":false}')::text;\""
+  else HOLD="select 1 from contentpilot_private.sports_auto_publish_windows where id='$C5WIN' for update;"; WRITER="su ${APP}w_t \"update contentpilot_private.sports_auto_publish_windows set ends_at = clock_timestamp() where id='$C5WIN'\""; fi
+  H_open; H_send "begin; $HOLD"; H_ready
+  if [ $((K % 2)) = 0 ]; then
+    bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 1
+    bg t eval "$WRITER"; lockwait 2
+  else
+    bg t eval "$WRITER"; lockwait 1
+    bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 2
+  fi
+  H_send "rollback;"; H_close; wait
+  for n in s t; do [ -f "$TMP/o_$n.rc" ] || fail "$L: session $n produced no exit code"; done
+  no_deadlock "$L"
+  [ "$(cat "$TMP/o_s.rc")" = 0 ] && [ "$(cat "$TMP/o_t.rc")" = 0 ] || fail "$L: begin_send/writer raised (a denial is a committed hold, never an error): $(out s) $(out t)"
+  if [ $K -lt 2 ]; then [ "$(q -c "select auto_persistent_opt_in from public.cp08_channel_automation where channel_id='$CH1'")" = f ] || fail "$L: opt-in writer did not commit"
+  else [ "$(q -c "select ends_at < 'infinity' from contentpilot_private.sports_auto_publish_windows where id='$C5WIN'")" = t ] || fail "$L: window end did not commit"; fi
+  case $K in
+    0|2) [ "$(st $D1)" = sending ] && [ "$(att $D1)" = 1 ] && [ "$(evn $D1)" = 4 ] && [ "$(q -c "select count(*) from public.cp08_approvals where workspace_id='$WS'")" = 0 ] || fail "$L send-first: must be allowed exactly once as Auto, no approval (state $(st $D1), attempts $(att $D1), events $(evn $D1))"
+         for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 1 ] || fail "$L send-first: ledger scope $s != 1"; done
+         if [ $K = 0 ]; then C10_OPT_S=$((C10_OPT_S + 1)); else C10_WIN_S=$((C10_WIN_S + 1)); fi ;;
+    1) c10_held "$L opt-in writer first" auto_not_opted_in; C10_OPT_W=$((C10_OPT_W + 1)) ;;
+    3) c10_held "$L window-end first" auto_window_expired; C10_WIN_W=$((C10_WIN_W + 1)) ;;
+  esac
+done
+q -c "update public.cp08_channel_automation set auto_persistent_opt_in=false where channel_id='$CH1'"
+C5_RESTORE
+q -c "insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values ('$WS','$PROJ','$DEST','semi',40) on conflict (workspace_id, project_id) do update set mode = 'semi', destination_id = excluded.destination_id, daily_quota = 40"
+if [ "$ROUNDS" -ge 4 ]; then [ "$C10_OPT_S" -gt 0 ] && [ "$C10_OPT_W" -gt 0 ] && [ "$C10_WIN_S" -gt 0 ] && [ "$C10_WIN_W" -gt 0 ] || fail "C-10: all four cases must occur"; fi
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-10: server log shows a new deadlock"; fi
+echo "ok - C-10: $ROUNDS rounds persistent Auto: opt-in writer send-first allowed $C10_OPT_S / writer-first auto_not_opted_in $C10_OPT_W; window end send-first allowed $C10_WIN_S / end-first auto_window_expired $C10_WIN_W; 0 deadlock, exact state/ledger, no approval"
+
+# ---- C-11: HARD errors roll everything back (focused fault injection on the disposable fixture; 99zf E3/J4 remain the generic fault / outer-insert evidence). REAL begin_send on a Semi delivery with an exact approved approval:
+#  r%3=0 SQLSTATE 55P03 from a REAL finite lock_timeout (300 ms) on the project advisory lock held EXCLUSIVE by a holder (what a setter holds)
+#  r%3=1 SQLSTATE 55P03 from the same lock_timeout on the hub stop row held FOR UPDATE (hook step 2)
+#  r%3=2 SQLSTATE 40P01 from a REAL deadlock: begin_send holds the delivery row and waits for the hub stop row; the holder (stop row) then asks for the delivery row; begin_send (deadlock_timeout 100 ms via PGOPTIONS) is the one aborted
+# Expected: begin_send RAISES (rc != 0, exact SQLSTATE in the error) - never an allow, never a quiet hold; afterwards delivery still leased with the same token, 0 attempt/fence/event/ledger/audit change, approval still approved;
+# the legitimate retry is then allowed exactly once.
+LOG1=0; [ -n "${CP07_PG_LOG:-}" ] && LOG1=$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)
+C11_A=0; C11_S=0; C11_D=0
+echo "-- C-11: $ROUNDS rounds, 55P03 (advisory / stop row) and 40P01 injection into REAL begin_send, hard rollback + clean retry"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  L="C-11 round $r"; one_delivery "$L"
+  AUD0=$(q -c "select count(*) from contentpilot_private.cp08_audit_log where hub_id='$HUB'")
+  case $((r % 3)) in
+    0) WANT=55P03; H_open; H_send "begin; select pg_advisory_xact_lock(hashtextextended('$KEY',0));"; H_ready
+       bg s sess $DW ${APP}w_s "set lock_timeout='300ms'; select public.pq_begin_send('$D1','$T1',$F1)::text;"; SP=$!; wait $SP; C11_A=$((C11_A + 1)) ;;
+    1) WANT=55P03; H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='hub' and scope_id='$HUB' for update;"; H_ready
+       bg s sess $DW ${APP}w_s "set lock_timeout='300ms'; select public.pq_begin_send('$D1','$T1',$F1)::text;"; SP=$!; wait $SP; C11_S=$((C11_S + 1)) ;;
+    2) WANT=40P01; H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='hub' and scope_id='$HUB' for update;"; H_ready
+       PGOPTIONS='-c deadlock_timeout=100ms' bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; SP=$!; lockwait 1
+       H_send "select 1 from public.pq_deliveries where id='$D1' for update;"; wait $SP; C11_D=$((C11_D + 1)) ;;
+  esac
+  H_send "rollback;"; H_close
+  [ -f "$TMP/o_s.rc" ] && [ "$(cat "$TMP/o_s.rc")" != 0 ] && grep -q "$WANT" "$TMP/o_s.out" || fail "$L: begin_send must RAISE SQLSTATE $WANT (rc $(cat "$TMP/o_s.rc" 2>/dev/null)): $(out s)"
+  [ "$(st $D1)" = leased ] && [ "$(att $D1)" = 0 ] && [ "$(evn $D1)" = 0 ] && [ "$(appr $CH1)" = "approved:-" ] \
+    && [ "$(q -c "select count(*) from contentpilot_private.pq_attempt_fences where delivery_id='$D1'")" = 0 ] && [ "$(q -c "select attempt_count from public.pq_deliveries where id='$D1'")" = 0 ] \
+    && [ "$(q -c "select count(*) from contentpilot_private.pq_leases where delivery_id='$D1' and lease_token='$T1'")" = 1 ] \
+    && [ "$(q -c "select count(*) from contentpilot_private.cp08_audit_log where hub_id='$HUB'")" = "$AUD0" ] \
+    || fail "$L: hard $WANT error left residue (state $(st $D1), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1))"
+  for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 0 ] || fail "$L: ledger scope $s leaked after $WANT"; done
+  RT=$(sess $DW ${APP}w_r "select public.pq_begin_send('$D1','$T1',$F1)::text;") || fail "$L: legitimate retry failed: $RT"
+  echo "$RT" | grep -q '"result": "sending"' || fail "$L: retry must report sending: $RT"
+  assert_allowed "$L retry"
+done
+if [ "$ROUNDS" -ge 3 ]; then [ "$C11_A" -gt 0 ] && [ "$C11_S" -gt 0 ] && [ "$C11_D" -gt 0 ] || fail "C-11: all three injections must occur (advisory $C11_A, stop row $C11_S, deadlock $C11_D)"; fi
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$((LOG1 + C11_D))" ] || fail "C-11: server log must show exactly the $C11_D injected deadlocks"; fi
+echo "ok - C-11: $ROUNDS rounds hard errors raised by real begin_send: 55P03 lock_timeout on advisory lock $C11_A / on stop row $C11_S, 40P01 deadlock $C11_D; 0 attempt/fence/event/ledger/audit residue, approval still approved, retry allowed exactly once"

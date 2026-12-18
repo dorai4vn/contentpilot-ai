@@ -314,3 +314,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 ## CP08 Phase 4 — C-2 + C-4/FQ-1 checkpoint (draft #157)
 - Added C-2, C-4(a) HUB cap=1, C-4(b) FN12 cap with real legacy claim row to `tests/db/concurrency/cp08_phase4_authorization.sh`; C-3 audit assertion now exact +1 delta. Only `bash -n` run locally; native PG17 CI authoritative (unverified).
 - Remaining: C-5, C-6, C-7..C-11, Full 200-round runs. Plugins: none needed beyond ponytail.
+
+## CP08 Phase 4 — C-10 + C-11 checkpoint (draft #157)
+- Added C-10 (persistent opt-in writer / persistent window end vs real `begin_send`, both orders, row-lock proof) and C-11 (real 55P03 lock_timeout on advisory lock + stop row, real 40P01 deadlock; hard error, no residue, clean retry) to `tests/db/concurrency/cp08_phase4_authorization.sh`; C-7 mapped in `docs/CP08_ACCEPTANCE.md`. Only `bash -n` run locally; native PG17 CI is the authority.
+- Window ender in C-10 is a fixture UPDATE (the window RPC refuses outside Semi). Remaining: Full 200-round runs, phases 5/6. Plugins: ponytail only.
