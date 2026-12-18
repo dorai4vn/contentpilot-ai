@@ -1,7 +1,6 @@
 ---
 name: liquid-glass
 description: Use for an explicitly approved Liquid Glass control prototype or implementation on a compatible React web app.
-disable-model-invocation: true
 ---
 
 # Liquid Glass — project implementation adapter

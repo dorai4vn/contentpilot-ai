@@ -4,13 +4,13 @@ Status: project workflow only. Owner approved research tooling and documentation
 
 ## Roles and activation
 
-Project-local Claude Code skills under `.claude/skills/` (manual invocation, Markdown only; curated adapters, not full upstream packages):
+Project-local Claude Code skills under `.claude/skills/` (agent-selected when relevant or manually invoked, Markdown only; curated adapters, not full upstream packages):
 
 - `/stringers`: research and original concept selection; mobile craft and web skill discovery.
 - `/apple-design`: Apple-inspired design principles, accessibility and independent visual review.
 - `/liquid-glass`: targeted web glass component research and implementation after scope approval.
 
-Use multiple complementary skills in one task when useful. Assign one lead per stage so their rules do not fight: Stringers for research, Apple Design for principles/review, Liquid Glass only for a chosen component, unslop for existing-screen implementation/polish, Gemini for new app screens, Taste for relevant landing pages. Do not run all skills indiscriminately. A review skill may challenge the builder; resolve conflicts with the approved product design and explicit owner decisions.
+Claude should proactively select relevant skills within authorized scope; use multiple complementary skills in one task when useful. Assign one lead per stage so their rules do not fight: Stringers for research, Apple Design for principles/review, Liquid Glass only for a chosen component, unslop for existing-screen implementation/polish, Gemini for new app screens, Taste for relevant landing pages. Do not run all skills indiscriminately. A review skill may challenge the builder; resolve conflicts with the approved product design and explicit owner decisions.
 
 ## Workflow
 
@@ -32,7 +32,7 @@ Local skill adapters are intentionally scoped, not verbatim upstream installs. N
 
 ## Claude Code smoke test
 
-After merge, start a fresh cloud session on main; invoke each project-local skill (load only; no network, code, file or PR changes). Quote its first heading and identify DESIGN.md as the workflow source. Mark each VERIFIED/BLOCKED. Repeat in GitHub @claude if used. Project files require no global setup script or marketplace cache refresh. Static repository presence is not proof of runtime loading.
+After merge, start a fresh cloud session on main; load each project-local skill using the Skill tool or its slash command (load only; no network, code, file or PR changes). Quote its first heading and identify DESIGN.md as the workflow source. Mark each VERIFIED/BLOCKED. Repeat in GitHub @claude if used. Project files require no global setup script or marketplace cache refresh. Static repository presence is not proof of runtime loading.
 
 ## ContentPilot AI scope
 

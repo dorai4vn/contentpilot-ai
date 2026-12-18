@@ -1,7 +1,6 @@
 ---
 name: apple-design
 description: Use for explicit Apple-inspired UI design review and accessibility audit in the AI Design Stack.
-disable-model-invocation: true
 ---
 
 # Apple Design — project review adapter

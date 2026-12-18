@@ -1,7 +1,6 @@
 ---
 name: stringers
 description: Use for explicit AI Design Stack research, original concept selection, or mobile app benchmarking.
-disable-model-invocation: true
 ---
 
 # Stringers — project research adapter
