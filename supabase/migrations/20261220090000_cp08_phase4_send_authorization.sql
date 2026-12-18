@@ -1,0 +1,141 @@
+-- CP08 phase 4 (design docs/architecture/CP08_DESIGN.md rev. 5 §6.1-6.3, §6.4 G1-G3, §8, §15-16 phase 4): the REAL private send-authorization hook. Default OFF.
+-- Replaces ONLY contentpilot_private.pq_send_authorization (CREATE OR REPLACE: signature (uuid) returns text, owner, ACL = no API role, search_path='' preserved;
+-- STABLE sql -> VOLATILE plpgsql). pq_release_authorization (G2) and public.pq_begin_send are NOT touched (begin_send already commits recoverable denials, phase 0).
+-- Closed by default: cp08_hub_settings.send_enabled absent/false => 'deny:cp08_off' (HARD in begin_send: CP714 rollback, 0 writes, same as the CP07 stub). Nothing here
+-- sets send_enabled, adds a positive cap, calls a provider/network, or touches workflow/settings. An unknown delivery id keeps the legacy hard 'deny:cp08_not_installed'.
+-- Order (§6.2): advisory SHARED automation:<ws><project> (once, before every CP08 lock; same key as set_sports_automation_mode / set_sports_delivery_route, which take it
+--   EXCLUSIVE) -> 1 gate -> 2 stops (SHARE, id order, group set read twice) -> 3 mode/window/schedule (SHARE) -> 4 eligibility -> 6 image gate (H1 re-assert)
+--   -> 7 approval FOR UPDATE (read only) -> 8 dedup (read only) -> 9 ONE subtransaction: quota reserve (all scopes) + approval consume + audit. Steps 1-8 write nothing.
+--   Any failure in step 9 rolls the whole block back (no counter/event/approval/audit change) and returns the deny code; exactly one `return 'allow'`, at the end.
+-- Hard errors (SQL error, lock timeout, deadlock) inside step 9 => 'deny:internal' (hard: begin_send rolls back the outer tx). READ COMMITTED is required (else hard deny).
+-- Known gaps (design phase 5/other, NOT in this migration): step 5 profile-limit recompute (QC `qc_pass` + H1 only), cp08_precall_check / pq_abort_before_call / late evidence,
+--   finite lock_timeout, pq_release preflight (release hook stays the exact stub).
+-- Audit: cp08_detail_ok gains the two Auto source enums (auto_timed, auto_persistent) so the allow audit can name the source (P-8). Down restores the exact previous bodies.
+begin;
+
+create or replace function contentpilot_private.cp08_detail_ok(p_detail jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select jsonb_typeof(p_detail) = 'object' and pg_column_size(p_detail) <= 512 and not exists (
+    select 1 from jsonb_each(p_detail) e
+     where e.key not in ('code', 'scope', 'kind', 'mode', 'platform', 'from_state', 'to_state', 'count', 'version', 'ok')
+        or not ((e.key in ('count', 'version') and jsonb_typeof(e.value) = 'number' and (e.value #>> '{}') ~ '^[0-9]{1,6}$')
+             or (e.key = 'ok' and jsonb_typeof(e.value) = 'boolean')
+             or (e.key not in ('count', 'version', 'ok') and jsonb_typeof(e.value) = 'string'
+                 and (e.value #>> '{}') in ('hub', 'group', 'channel', 'project_day', 'telegram', 'discord', 'facebook', 'off', 'semi', 'auto',
+                   'held', 'queued', 'leased', 'sending', 'sent', 'dead', 'cancelled', 'outcome_unknown', 'needs_manual',
+                   'stop_set', 'stop_cleared', 'send_enabled', 'send_disabled', 'approved', 'rejected', 'revoked', 'consumed',
+                   'quota_reserved', 'quota_released', 'quota_reinstated', 'late_success', 'denied', 'auto_timed', 'auto_persistent'))))
+$$;
+
+create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  d public.pq_deliveries; v_proj uuid; v_hub_status text; c public.social_channels; ca public.cp08_channel_automation; a public.cp08_approvals;
+  v_enabled boolean; v_grp1 uuid[]; v_grp2 uuid[]; s record; v_n integer := 0; v_stop text;
+  v_pmode text; v_cmode text; v_eff text; v_src text; v_win uuid; v_now timestamp; v_min integer; v_dow integer; v_img text; v_q jsonb; v_out text;
+begin
+  if p_delivery_id is null then return 'deny:cp08_not_installed'; end if;
+  select * into d from public.pq_deliveries x where x.id = p_delivery_id;
+  if d.id is null then return 'deny:cp08_not_installed'; end if; -- unknown delivery: legacy hard deny
+  if current_setting('transaction_isolation') <> 'read committed' then return 'deny:isolation_level_invalid'; end if;
+  select h.project_id, h.status into v_proj, v_hub_status from public.hubs h where (h.workspace_id, h.id) = (d.workspace_id, d.hub_id);
+  if v_proj is null then return 'deny:internal'; end if;
+  -- G3: the shared project serialization lock, once, BEFORE any CP08 lock (CP07 variant/delivery/lease locks are already held by begin_send).
+  perform pg_advisory_xact_lock_shared(hashtextextended('automation:' || d.workspace_id::text || v_proj::text, 0));
+
+  -- 1. gate: absent/false = DENY
+  select s2.send_enabled into v_enabled from contentpilot_private.cp08_hub_settings s2 where (s2.workspace_id, s2.hub_id) = (d.workspace_id, d.hub_id);
+  if v_enabled is distinct from true then return 'deny:cp08_off'; end if;
+
+  -- 2. stops: HUB, current groups, channel; SHARE locks by id; group set read again after the locks (statement 2 = fresh snapshot)
+  select coalesce(array_agg(m.group_id order by m.group_id), '{}') into v_grp1 from public.channel_group_members m where m.channel_id = d.channel_id;
+  v_stop := null;
+  for s in select st.scope_kind, st.active from public.cp08_stops st
+            where st.workspace_id = d.workspace_id and st.hub_id = d.hub_id
+              and ((st.scope_kind = 'hub' and st.scope_id = d.hub_id) or (st.scope_kind = 'channel' and st.scope_id = d.channel_id) or (st.scope_kind = 'group' and st.scope_id = any (v_grp1)))
+            order by st.scope_id for share loop
+    v_n := v_n + 1;
+    if s.active and v_stop is null then v_stop := 'deny:stopped_' || s.scope_kind; end if;
+  end loop;
+  select coalesce(array_agg(m.group_id order by m.group_id), '{}') into v_grp2 from public.channel_group_members m where m.channel_id = d.channel_id;
+  if v_grp1 is distinct from v_grp2 then return 'deny:membership_changed'; end if;
+  if v_n <> 2 + coalesce(array_length(v_grp1, 1), 0) then return 'deny:stop_state_missing'; end if;
+  if v_stop is not null then return v_stop; end if;
+
+  -- 3. effective mode = min(project mode, channel configured mode); absent row = Off; Auto needs a timed (<= 8 h) window or a persistent window + explicit opt-in
+  select m.mode into v_pmode from contentpilot_private.sports_automation_modes m where (m.workspace_id, m.project_id) = (d.workspace_id, v_proj) for share;
+  select * into ca from public.cp08_channel_automation x where x.channel_id = d.channel_id for share;
+  v_cmode := case when ca.channel_id is not null and ca.participates then ca.configured_mode else 'off' end;
+  v_eff := case when coalesce(v_pmode, 'off') = 'off' or v_cmode = 'off' then 'off' when v_pmode = 'semi' or v_cmode = 'semi' then 'semi' else 'auto' end;
+  if v_eff = 'off' then return 'deny:mode_off'; end if;
+  if v_eff = 'auto' then
+    select w.id into v_win from contentpilot_private.sports_auto_publish_windows w
+     where (w.workspace_id, w.project_id) = (d.workspace_id, v_proj) and not w.persistent and w.starts_at <= clock_timestamp() and w.ends_at > clock_timestamp()
+       and w.ends_at <= w.starts_at + interval '8 hours' limit 1 for share;
+    if v_win is not null then v_src := 'auto_timed';
+    else
+      select w.id into v_win from contentpilot_private.sports_auto_publish_windows w
+       where (w.workspace_id, w.project_id) = (d.workspace_id, v_proj) and w.persistent and w.ends_at = 'infinity' and w.starts_at <= clock_timestamp() limit 1 for share;
+      if v_win is null then return 'deny:auto_window_expired'; end if;
+      if not ca.auto_persistent_opt_in then return 'deny:auto_not_opted_in'; end if;
+      v_src := 'auto_persistent';
+      -- persistent Auto never skips the schedule / minimum gap (Asia/Dubai local time; days_mask bit 0 = Monday)
+      v_now := clock_timestamp() at time zone 'Asia/Dubai';
+      v_min := extract(hour from v_now)::integer * 60 + extract(minute from v_now)::integer;
+      v_dow := extract(isodow from v_now)::integer - 1;
+      if ca.window_start_min is null or v_min < ca.window_start_min or v_min >= ca.window_end_min or ((ca.days_mask >> v_dow) & 1) = 0
+         or exists (select 1 from public.pq_deliveries o where o.channel_id = d.channel_id and o.id <> d.id and o.state in ('sending', 'sent', 'outcome_unknown', 'reconciled_sent', 'needs_manual')
+                      and o.updated_at > clock_timestamp() - make_interval(mins => ca.min_gap_minutes)) then
+        return 'deny:not_scheduled';
+      end if;
+    end if;
+  end if;
+
+  -- 4. eligibility again: HUB, every current group, channel enabled/active/credential/version
+  select * into c from public.social_channels x where (x.workspace_id, x.hub_id, x.id) = (d.workspace_id, d.hub_id, d.channel_id);
+  if v_hub_status is distinct from 'active' or c.id is null or c.status <> 'active' or not c.enabled or c.credential_status <> 'active' or c.credential_version <> d.credential_version
+     or exists (select 1 from public.channel_groups g where g.id = any (v_grp1) and g.status <> 'active') then
+    return 'deny:channel_ineligible';
+  end if;
+
+  -- 6. image / rights gate re-asserted (H1 semantics, not relaxed); 5 (profile limits) is a documented gap
+  v_img := contentpilot_private.pq_h1_reason(d.workspace_id, d.hub_id, d.variant_id, d.revision, d.snapshot_id, d.asset_id, d.spec_key, d.credential_version);
+  if v_img is not null then return case when v_img in ('no_valid_image', 'asset_rights') then 'deny:image_gate' when v_img = 'channel_ineligible' then 'deny:channel_ineligible' else 'deny:internal' end; end if;
+
+  -- 7. Semi: lock + read the exact approved, unconsumed approval (no write yet)
+  if v_eff = 'semi' then
+    select * into a from public.cp08_approvals x
+     where (x.workspace_id, x.hub_id, x.variant_id, x.revision, x.channel_id, x.snapshot_id, x.platform) = (d.workspace_id, d.hub_id, d.variant_id, d.revision, d.channel_id, d.snapshot_id, d.platform)
+       and x.status = 'approved' and x.consumed_by_delivery is null for update;
+    if a.id is null then return 'deny:approval_required'; end if;
+  end if;
+
+  -- 8. dedup (read only): another in-flight/successful delivery for the same logical key
+  if exists (select 1 from public.pq_deliveries o where (o.workspace_id, o.hub_id, o.story_id, o.channel_id, o.repost_epoch) = (d.workspace_id, d.hub_id, d.story_id, d.channel_id, d.repost_epoch)
+               and o.id <> d.id and o.state in ('sending', 'sent', 'outcome_unknown', 'reconciled_sent')) then
+    return 'deny:duplicate';
+  end if;
+
+  -- 9. the ONLY write block: one subtransaction = quota (all scopes) + approval consume + audit; any failure rolls all of it back
+  begin
+    v_q := contentpilot_private.cp08_quota_reserve(d.id, d.attempt_count + 1);
+    if v_q is null or v_q ->> 'result' is distinct from 'reserved' then raise exception 'cp08_quota' using errcode = 'CPQ91'; end if;
+    if v_eff = 'semi' then
+      update public.cp08_approvals set status = 'consumed', consumed_by_delivery = d.id, consumed_at = now() where id = a.id and status = 'approved' and consumed_by_delivery is null;
+      get diagnostics v_n = row_count;
+      if v_n <> 1 then raise exception 'cp08_approval' using errcode = 'CPQ92'; end if;
+    end if;
+    insert into contentpilot_private.cp08_audit_log (workspace_id, hub_id, actor_id, action, detail)
+      values (d.workspace_id, d.hub_id, (select auth.uid()), case when v_eff = 'semi' then 'approval_consumed' else 'quota_reserved' end,
+              jsonb_build_object('mode', v_eff, 'kind', case when v_eff = 'semi' then 'consumed' else v_src end));
+  exception
+    when sqlstate 'CPQ91' then v_out := 'deny:quota_exhausted';
+    when sqlstate 'CPQ92' then v_out := 'deny:approval_required';
+    when others then v_out := 'deny:internal';
+  end;
+  if v_out is not null then return v_out; end if;
+  return 'allow';
+end $$;
+revoke all on function contentpilot_private.pq_send_authorization(uuid) from public, anon, authenticated, service_role;
+
+commit;
