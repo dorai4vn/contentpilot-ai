@@ -68,9 +68,9 @@ GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAU
 - **ponytail** — simplest working change, reuse existing code, no new dependency or abstraction unless required;
   never at the cost of security, validation, tests, error handling, backups or QC.
 - **unslop** — polish existing UI (layout, typography, hierarchy, responsive); `gemini-frontend-design` for new
-  screens; one design skill per task; keep branding, design system and business logic.
+  screens; one implementation lead per stage; keep branding, design system and business logic.
 - **taste-skill** — `taste-skill:design-taste-frontend` for landing pages / new relevant frontend only; not for existing
-  screens (unslop); one design skill per task; review notes in `docs/CLAUDE_CLOUD_PLUGINS.md`.
+  screens (unslop); use complementary research/review skills as needed; review notes in `docs/CLAUDE_CLOUD_PLUGINS.md`.
 - **egm** — `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-lite` for complex features,
   architecture, large refactors, PRDs and independent review; not for small changes.
 - **humanizer** — on demand, for prose only (never code or data); keep source facts and meaning; dev tool, not
@@ -104,3 +104,7 @@ Pick only the plugins the task needs; no irrelevant calls. Architecture/design/P
 invocation, record findings). Long logs/large files → **context-mode** (filtered, non-sensitive). Any code/docs change →
 **ponytail** (smallest change). UI-only → **unslop**; prose-only → **humanizer**. Record in HANDOFF which plugin ran and the
 result, or why it was unavailable. Never claim use without actual output.
+
+## AI Design Stack
+
+Read `DESIGN.md` before any UI/design work. The three project-local skills are manual, curated adapters: `/stringers`, `/apple-design`, `/liquid-glass`. Multiple complementary design skills may be used per task, with one lead per stage and no conflicting simultaneous rewrites. Existing design system remains the baseline; selective glass is allowed on an explicitly approved design scope, never automatically on routine feature work. Preserve functionality and do not install dependencies, enable MCP, merge or deploy without separate authorization. Report skill use only from actual evidence.
