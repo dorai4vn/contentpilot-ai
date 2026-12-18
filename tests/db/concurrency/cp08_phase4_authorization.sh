@@ -186,3 +186,62 @@ echo "-- distinct (order,mode-row) pairs exercised: $NDIST"
 if [ "$ROUNDS" -ge 48 ]; then [ "$NDIST" = 48 ] || fail "expected exactly 48 distinct (order, mode-row) pairs, got $NDIST"; fi
 if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "server log shows a new deadlock"; fi
 echo "ok - C-12/FQ-8: $ROUNDS rounds, 5 sessions, $NDIST distinct (queue order, mode-row) pairs (all 24 orders x present/absent when rounds>=48): allowed $ALLOW_N, denied $DENY_N, 0 false allow, 0 deadlock, ledger/approvals exact; route setter ok=$SETR_OK refused=$SETR_REFUSED"
+
+# ---- C-3: REAL cp08_set_stop (channel scope) vs REAL pq_begin_send, both queue orders. Lock proof, no sleeps: a holder session takes the stop row FOR UPDATE; begin_send's step-2 SHARE row lock and set_stop's FOR UPDATE both
+# queue behind it (pg_stat_activity wait_event_type = Lock, one contender at a time), then the holder rolls back and FIFO decides. send-first => allowed exactly once (1 attempt, approval consumed, 4 quota events), the stop commits after;
+# stop-first => begin_send committed hold stopped_*, 0 attempt / 0 quota event / approval still approved.
+STOP_INIT=$(q -c "select active::text || ':' || version from public.cp08_stops where scope_kind='channel' and scope_id='$CH1'")
+[ -n "$STOP_INIT" ] || fail "C-3: channel stop row missing"
+reset_stop() { q -c "set session_replication_role = replica; update public.cp08_stops set active=false, reason_code=null, version=${STOP_INIT#*:} where scope_kind='channel' and scope_id='$CH1'"; }
+lockwait() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name like '${APP}w_%' and wait_event_type='Lock'")" -ge "$1" ] && return 0; sleep 0.2; done; fail "C-3: expected $1 contender(s) blocked on the stop row lock"; }
+q -c "insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values ('$WS','$PROJ','$DEST','semi',40) on conflict (workspace_id, project_id) do update set mode = 'semi', destination_id = excluded.destination_id, daily_quota = 40"
+C3_SEND=0; C3_STOP=0
+echo "-- C-3: $ROUNDS rounds, set_stop vs begin_send (alternating send-first / stop-first), stop row lock proof"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  wipe; reset_stop
+  D1=$(uuid)
+  q <<SQL
+insert into public.pq_deliveries (id, workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key) values
+ ('$D1','$WS','$HUB','$STORY','$CH1','telegram','$VAR1',0,1,'$SNAP1','$AS1','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH1|0','UTF8')),'hex'));
+update public.pq_deliveries set state='queued' where id='$D1';
+insert into public.cp08_approvals (workspace_id, hub_id, variant_id, revision, story_id, channel_id, platform, snapshot_id, content_sha256)
+  select d.workspace_id, d.hub_id, d.variant_id, d.revision, d.story_id, d.channel_id, d.platform, d.snapshot_id, v.content_sha256
+    from public.pq_deliveries d join public.cv_variant_revisions v on (v.workspace_id, v.hub_id, v.variant_id, v.revision) = (d.workspace_id, d.hub_id, d.variant_id, d.revision) where d.id='$D1';
+update public.cp08_approvals set status = 'approved', approver_id = '$OWNER', revision_author_id = '$MGR', decided_at = now() where workspace_id = '$WS';
+SQL
+  CL=$(sess $DW ${APP}w_c "select string_agg((e->>'delivery_id')||' '||(e->>'lease_token')||' '||(e->>'fence'), ',') from jsonb_array_elements(public.pq_claim_deliveries('$WS',6)) e;")
+  case ",$CL" in *",$D1 "*) ;; *) fail "C-3 round $r: claim did not lease $D1: $CL";; esac
+  T1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f2); F1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f3)
+  V=$(q -c "select version from public.cp08_stops where scope_kind='channel' and scope_id='$CH1'")
+  H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='channel' and scope_id='$CH1' for update;"; H_ready
+  if [ $((r % 2)) = 0 ]; then FIRST=send; else FIRST=stop; fi
+  rm -f "$TMP"/o_s.* "$TMP"/o_t.*
+  if [ $FIRST = send ]; then
+    bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 1
+    bg t sess $OWNER ${APP}w_t "select public.cp08_set_stop('channel','$CH1',$V,'incident')::text;"; lockwait 2
+  else
+    bg t sess $OWNER ${APP}w_t "select public.cp08_set_stop('channel','$CH1',$V,'incident')::text;"; lockwait 1
+    bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 2
+  fi
+  H_send "rollback;"; H_close; wait
+  for n in s t; do [ -f "$TMP/o_$n.rc" ] || fail "C-3 round $r: session $n produced no exit code"; done
+  if grep -qiE "deadlock|40P01|55P03|lock timeout|canceling statement" "$TMP"/o_s.out "$TMP"/o_t.out; then fail "C-3 round $r $FIRST-first: deadlock/lock-timeout: $(cat "$TMP"/o_s.out "$TMP"/o_t.out | head -5)"; fi
+  [ "$(cat "$TMP/o_s.rc")" = 0 ] && [ "$(cat "$TMP/o_t.rc")" = 0 ] || fail "C-3 round $r $FIRST-first: begin_send/set_stop raised (a denial is a committed hold, never an error): $(out s) $(out t)"
+  grep -q '"result": "stopped"' "$TMP/o_t.out" || fail "C-3 round $r $FIRST-first: set_stop must report stopped: $(out t)"
+  [ "$(q -c "select active::text || ':' || version from public.cp08_stops where scope_kind='channel' and scope_id='$CH1'")" = "true:$((V + 1))" ] || fail "C-3 round $r: stop must be active at version $((V + 1)) exactly once"
+  [ "$(q -c "select count(*) from contentpilot_private.cp08_audit_log where action='stop_set' and hub_id='$HUB' and (detail->>'version')::int = $V + 1")" -ge 1 ] || fail "C-3 round $r: stop_set audit row missing"
+  if [ $FIRST = send ]; then
+    [ "$(st $D1)" = sending ] && [ "$(att $D1)" = 1 ] && [ "$(evn $D1)" = 4 ] && [ "$(appr $CH1)" = "consumed:$D1" ] || fail "C-3 round $r send-first: must be allowed exactly once (state $(st $D1), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1))"
+    C3_SEND=$((C3_SEND + 1)); A=1
+  else
+    [ "$(st $D1)" = held ] && [ "$(q -c "select held_reason like 'stopped_%' from public.pq_deliveries where id='$D1'")" = t ] && [ "$(att $D1)" = 0 ] && [ "$(evn $D1)" = 0 ] && [ "$(appr $CH1)" = "approved:-" ] \
+      || fail "C-3 round $r stop-first: must be a committed stopped_* hold with no attempt/quota/approval consumed (false allow?): state $(st $D1), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1)"
+    C3_STOP=$((C3_STOP + 1)); A=0
+  fi
+  [ "$(q -c "select coalesce(sum(used + reserved), 0) from contentpilot_private.cp08_quota_ledger where workspace_id='$WS' and scope_kind='hub' and dubai_day=(clock_timestamp() at time zone 'Asia/Dubai')::date")" = "$A" ] || fail "C-3 round $r $FIRST-first: HUB ledger != $A"
+  [ "$(q -c "select count(*) from public.cp08_approvals where workspace_id='$WS' and status='consumed'")" = "$A" ] || fail "C-3 round $r: consumed approvals != $A"
+done
+reset_stop
+[ "$C3_SEND" -gt 0 ] && [ "$C3_STOP" -gt 0 ] || fail "C-3: both orders must occur (send-first $C3_SEND, stop-first $C3_STOP)"
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-3: server log shows a new deadlock"; fi
+echo "ok - C-3: $ROUNDS rounds set_stop vs begin_send: send-first allowed $C3_SEND (1 attempt, approval consumed, 4 events, ledger 1), stop-first held stopped_* $C3_STOP (0 attempt/event/consume), 0 deadlock, stop state reset"
