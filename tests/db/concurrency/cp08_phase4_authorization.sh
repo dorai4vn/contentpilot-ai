@@ -618,7 +618,7 @@ SQL
     3) c10_held "$L window-end first" auto_window_expired; C10_WIN_W=$((C10_WIN_W + 1)) ;;
   esac
 done
-q -c "update public.cp08_channel_automation set auto_persistent_opt_in=false where channel_id='$CH1'"
+q -c "update public.cp08_channel_automation set auto_persistent_opt_in=false, version = version + 1 where channel_id='$CH1'"
 C5_RESTORE
 q -c "insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values ('$WS','$PROJ','$DEST','semi',40) on conflict (workspace_id, project_id) do update set mode = 'semi', destination_id = excluded.destination_id, daily_quota = 40"
 if [ "$ROUNDS" -ge 4 ]; then [ "$C10_OPT_S" -gt 0 ] && [ "$C10_OPT_W" -gt 0 ] && [ "$C10_WIN_S" -gt 0 ] && [ "$C10_WIN_W" -gt 0 ] || fail "C-10: all four cases must occur"; fi
@@ -626,8 +626,8 @@ if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LO
 echo "ok - C-10: $ROUNDS rounds persistent Auto: opt-in writer send-first allowed $C10_OPT_S / writer-first auto_not_opted_in $C10_OPT_W; window end send-first allowed $C10_WIN_S / end-first auto_window_expired $C10_WIN_W; 0 deadlock, exact state/ledger, no approval"
 
 # ---- C-11: HARD errors roll everything back (focused fault injection on the disposable fixture; 99zf E3/J4 remain the generic fault / outer-insert evidence). REAL begin_send on a Semi delivery with an exact approved approval:
-#  r%3=0 SQLSTATE 55P03 from a REAL finite lock_timeout (300 ms) on the project advisory lock held EXCLUSIVE by a holder (what a setter holds)
-#  r%3=1 SQLSTATE 55P03 from the same lock_timeout on the hub stop row held FOR UPDATE (hook step 2)
+#  r%3=0 SQLSTATE 55P03 from a REAL finite lock_timeout (the authorization function's own SET lock_timeout='3s' is the effective bound; the session 300ms SET is overridden by it) on the project advisory lock held EXCLUSIVE by a holder (what a setter holds)
+#  r%3=1 SQLSTATE 55P03 from the same 3s function lock_timeout on the hub stop row held FOR UPDATE (hook step 2)
 #  r%3=2 SQLSTATE 40P01 from a REAL deadlock: begin_send holds the delivery row and waits for the hub stop row; the holder (stop row) then asks for the delivery row; begin_send (deadlock_timeout 100 ms via PGOPTIONS) is the one aborted
 # Expected: begin_send RAISES (rc != 0, exact SQLSTATE in the error) - never an allow, never a quiet hold; afterwards delivery still leased with the same token, 0 attempt/fence/event/ledger/audit change, approval still approved;
 # the legitimate retry is then allowed exactly once.
