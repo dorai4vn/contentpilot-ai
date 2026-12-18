@@ -628,12 +628,12 @@ echo "ok - C-10: $ROUNDS rounds persistent Auto: opt-in writer send-first allowe
 # ---- C-11: HARD errors roll everything back (focused fault injection on the disposable fixture; 99zf E3/J4 remain the generic fault / outer-insert evidence). REAL begin_send on a Semi delivery with an exact approved approval:
 #  r%3=0 SQLSTATE 55P03 from a REAL finite lock_timeout (the authorization function's own SET lock_timeout='3s' is the effective bound; the session 300ms SET is overridden by it) on the project advisory lock held EXCLUSIVE by a holder (what a setter holds)
 #  r%3=1 SQLSTATE 55P03 from the same 3s function lock_timeout on the hub stop row held FOR UPDATE (hook step 2)
-#  r%3=2 SQLSTATE 40P01 from a REAL deadlock: begin_send holds the delivery row and waits for the hub stop row; the holder (stop row) then asks for the delivery row; begin_send (deadlock_timeout 100 ms via PGOPTIONS) is the one aborted
+#  r%3=2 SQLSTATE 40P01 DETERMINISTIC fault injection (a disposable trigger on the outer pq_delivery_attempts insert, as 99zf J4; no real deadlock, whose victim is not a contract) after the authorization allowed
 # Expected: begin_send RAISES (rc != 0, exact SQLSTATE in the error) - never an allow, never a quiet hold; afterwards delivery still leased with the same token, 0 attempt/fence/event/ledger/audit change, approval still approved;
 # the legitimate retry is then allowed exactly once.
 LOG1=0; [ -n "${CP07_PG_LOG:-}" ] && LOG1=$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)
 C11_A=0; C11_S=0; C11_D=0
-echo "-- C-11: $ROUNDS rounds, 55P03 (advisory / stop row) and 40P01 injection into REAL begin_send, hard rollback + clean retry"
+echo "-- C-11: $ROUNDS rounds, 55P03 (advisory / stop row) and 40P01 injected-fault into REAL begin_send, hard rollback + clean retry"
 for r in $(seq 0 $((ROUNDS - 1))); do
   L="C-11 round $r"; one_delivery "$L"
   AUD0=$(q -c "select count(*) from contentpilot_private.cp08_audit_log where hub_id='$HUB'")
@@ -642,9 +642,10 @@ for r in $(seq 0 $((ROUNDS - 1))); do
        bg s sess $DW ${APP}w_s "set lock_timeout='300ms'; select public.pq_begin_send('$D1','$T1',$F1)::text;"; SP=$!; wait $SP; C11_A=$((C11_A + 1)) ;;
     1) WANT=55P03; H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='hub' and scope_id='$HUB' for update;"; H_ready
        bg s sess $DW ${APP}w_s "set lock_timeout='300ms'; select public.pq_begin_send('$D1','$T1',$F1)::text;"; SP=$!; wait $SP; C11_S=$((C11_S + 1)) ;;
-    2) WANT=40P01; H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='hub' and scope_id='$HUB' for update;"; H_ready
-       PGOPTIONS='-c deadlock_timeout=100ms' bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; SP=$!; lockwait 1
-       H_send "select 1 from public.pq_deliveries where id='$D1' for update;"; wait $SP; C11_D=$((C11_D + 1)) ;;
+    2) WANT=40P01; H_open; H_send "begin; select 1;"; H_ready
+       q -c "create function public.cp08_c11_boom() returns trigger language plpgsql as \$f\$ begin raise exception 'injected 40P01 fault' using errcode='40P01'; end \$f\$; create trigger cp08_c11_boom before insert on public.pq_delivery_attempts for each row execute function public.cp08_c11_boom()"
+       bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; SP=$!; wait $SP; C11_D=$((C11_D + 1))
+       q -c "drop trigger cp08_c11_boom on public.pq_delivery_attempts; drop function public.cp08_c11_boom()" ;;
   esac
   H_send "rollback;"; H_close
   [ -f "$TMP/o_s.rc" ] && [ "$(cat "$TMP/o_s.rc")" != 0 ] && grep -q "$WANT" "$TMP/o_s.out" || fail "$L: begin_send must RAISE SQLSTATE $WANT (rc $(cat "$TMP/o_s.rc" 2>/dev/null)): $(out s)"
@@ -658,6 +659,6 @@ for r in $(seq 0 $((ROUNDS - 1))); do
   echo "$RT" | grep -q '"result": "sending"' || fail "$L: retry must report sending: $RT"
   assert_allowed "$L retry"
 done
-if [ "$ROUNDS" -ge 3 ]; then [ "$C11_A" -gt 0 ] && [ "$C11_S" -gt 0 ] && [ "$C11_D" -gt 0 ] || fail "C-11: all three injections must occur (advisory $C11_A, stop row $C11_S, deadlock $C11_D)"; fi
-if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$((LOG1 + C11_D))" ] || fail "C-11: server log must show exactly the $C11_D injected deadlocks"; fi
-echo "ok - C-11: $ROUNDS rounds hard errors raised by real begin_send: 55P03 lock_timeout on advisory lock $C11_A / on stop row $C11_S, 40P01 deadlock $C11_D; 0 attempt/fence/event/ledger/audit residue, approval still approved, retry allowed exactly once"
+if [ "$ROUNDS" -ge 3 ]; then [ "$C11_A" -gt 0 ] && [ "$C11_S" -gt 0 ] && [ "$C11_D" -gt 0 ] || fail "C-11: all three injections must occur (advisory $C11_A, stop row $C11_S, fault $C11_D)"; fi
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG1" ] || fail "C-11: server log shows an unexpected real deadlock"; fi
+echo "ok - C-11: $ROUNDS rounds hard errors raised by real begin_send: 55P03 lock_timeout on advisory lock $C11_A / on stop row $C11_S, 40P01 injected fault $C11_D; 0 attempt/fence/event/ledger/audit residue, approval still approved, retry allowed exactly once"
