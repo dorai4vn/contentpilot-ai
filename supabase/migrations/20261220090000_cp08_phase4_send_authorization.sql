@@ -14,8 +14,9 @@
 -- Finite lock timeout: the function-level SET lock_timeout='3s' bounds every lock wait; a timeout in steps 1-8 propagates (hard, outer tx rolls back), in step 9 => deny:internal (hard).
 -- G2: pq_release_authorization becomes a READ-ONLY preflight (same checks, FOR SHARE on the approval, no quota, no consume, no audit, no write).
 --   Both hooks are thin wrappers over contentpilot_private.cp08_authorize(delivery, consume) which holds the single `return 'allow'`.
--- Known gaps (design phase 5/other, NOT in this migration): cp08_precall_check / pq_abort_before_call / late evidence; C-12/FQ-8 5-session race suite; the route is not
---   re-matched (CP08 delivers to the snapshot channel, design §3: no reselection).
+-- Route: must be dynamic with destination = mode row destination = window destination (both hooks); the route's single channel is NOT compared to the delivery channel (multi-channel snapshot).
+-- CP05 system FORMAT rules: none is machine-readable in SQL (discord no-mass-mention is adapter-enforced) -> traced as unavailable, not invented.
+-- Known gaps (design phase 5/other, NOT in this migration): cp08_precall_check / pq_abort_before_call / late evidence.
 -- Audit: cp08_detail_ok gains the two Auto source enums (auto_timed, auto_persistent) so the allow audit can name the source (P-8). Down restores the exact previous bodies.
 begin;
 
@@ -39,7 +40,7 @@ declare
   r public.cv_variant_revisions; v_plat text; v_len integer; v_lim integer;
   d public.pq_deliveries; v_proj uuid; v_hub_status text; c public.social_channels; ca public.cp08_channel_automation; a public.cp08_approvals;
   v_enabled boolean; v_grp1 uuid[]; v_grp2 uuid[]; s record; v_n integer := 0; v_stop text;
-  v_pmode text; v_cmode text; v_eff text; v_src text; v_win uuid; v_now timestamp; v_min integer; v_dow integer; v_img text; v_q jsonb; v_out text;
+  v_pmode text; v_pdest uuid; v_route text; v_rdest uuid; v_cmode text; v_eff text; v_src text; v_win uuid; v_now timestamp; v_min integer; v_dow integer; v_img text; v_q jsonb; v_out text;
 begin
   if p_delivery_id is null then return 'deny:cp08_not_installed'; end if;
   select * into d from public.pq_deliveries x where x.id = p_delivery_id;
@@ -70,31 +71,35 @@ begin
   if v_stop is not null then return v_stop; end if;
 
   -- 3. effective mode = min(project mode, channel configured mode); absent row = Off; Auto needs a timed (<= 8 h) window or a persistent window + explicit opt-in
-  select m.mode into v_pmode from contentpilot_private.sports_automation_modes m where (m.workspace_id, m.project_id) = (d.workspace_id, v_proj) for share;
+  select m.mode, m.destination_id into v_pmode, v_pdest from contentpilot_private.sports_automation_modes m where (m.workspace_id, m.project_id) = (d.workspace_id, v_proj) for share;
   select * into ca from public.cp08_channel_automation x where x.channel_id = d.channel_id for share;
   v_cmode := case when ca.channel_id is not null and ca.participates then ca.configured_mode else 'off' end;
   v_eff := case when coalesce(v_pmode, 'off') = 'off' or v_cmode = 'off' then 'off' when v_pmode = 'semi' or v_cmode = 'semi' then 'semi' else 'auto' end;
   if v_eff = 'off' then return 'deny:mode_off'; end if;
+  -- route (fail closed, both hooks): the project route must be DYNAMIC and its destination must be the mode row's destination (legacy route never releases).
+  -- The route's single channel is deliberately NOT compared to the delivery channel (multi-channel snapshot contract, owner rev5 clarification).
+  select r2.route, r2.destination_id into v_route, v_rdest from contentpilot_private.sports_delivery_routes r2 where (r2.workspace_id, r2.project_id) = (d.workspace_id, v_proj) for share;
+  if v_route is distinct from 'dynamic' or v_rdest is distinct from v_pdest then return 'deny:channel_ineligible'; end if;
   if v_eff = 'auto' then
     select w.id into v_win from contentpilot_private.sports_auto_publish_windows w
-     where (w.workspace_id, w.project_id) = (d.workspace_id, v_proj) and not w.persistent and w.starts_at <= clock_timestamp() and w.ends_at > clock_timestamp()
+     where (w.workspace_id, w.project_id) = (d.workspace_id, v_proj) and w.destination_id = v_pdest and not w.persistent and w.starts_at <= clock_timestamp() and w.ends_at > clock_timestamp()
        and w.ends_at <= w.starts_at + interval '8 hours' limit 1 for share;
     if v_win is not null then v_src := 'auto_timed';
     else
       select w.id into v_win from contentpilot_private.sports_auto_publish_windows w
-       where (w.workspace_id, w.project_id) = (d.workspace_id, v_proj) and w.persistent and w.ends_at = 'infinity' and w.starts_at <= clock_timestamp() limit 1 for share;
+       where (w.workspace_id, w.project_id) = (d.workspace_id, v_proj) and w.destination_id = v_pdest and w.persistent and w.ends_at = 'infinity' and w.starts_at <= clock_timestamp() limit 1 for share;
       if v_win is null then return 'deny:auto_window_expired'; end if;
       if not ca.auto_persistent_opt_in then return 'deny:auto_not_opted_in'; end if;
       v_src := 'auto_persistent';
-      -- persistent Auto never skips the schedule / minimum gap (Asia/Dubai local time; days_mask bit 0 = Monday)
-      v_now := clock_timestamp() at time zone 'Asia/Dubai';
-      v_min := extract(hour from v_now)::integer * 60 + extract(minute from v_now)::integer;
-      v_dow := extract(isodow from v_now)::integer - 1;
-      if ca.window_start_min is null or v_min < ca.window_start_min or v_min >= ca.window_end_min or ((ca.days_mask >> v_dow) & 1) = 0
-         or exists (select 1 from public.pq_deliveries o where o.channel_id = d.channel_id and o.id <> d.id and o.state in ('sending', 'sent', 'outcome_unknown', 'reconciled_sent', 'needs_manual')
-                      and o.updated_at > clock_timestamp() - make_interval(mins => ca.min_gap_minutes)) then
-        return 'deny:not_scheduled';
-      end if;
+    end if;
+    -- schedule / minimum gap constrain BOTH Auto sources (design §4/§19; Asia/Dubai local time, days_mask bit 0 = Monday)
+    v_now := clock_timestamp() at time zone 'Asia/Dubai';
+    v_min := extract(hour from v_now)::integer * 60 + extract(minute from v_now)::integer;
+    v_dow := extract(isodow from v_now)::integer - 1;
+    if ca.window_start_min is null or v_min < ca.window_start_min or v_min >= ca.window_end_min or ((ca.days_mask >> v_dow) & 1) = 0
+       or exists (select 1 from public.pq_deliveries o where o.channel_id = d.channel_id and o.id <> d.id and o.state in ('sending', 'sent', 'outcome_unknown', 'reconciled_sent', 'needs_manual')
+                    and o.updated_at > clock_timestamp() - make_interval(mins => ca.min_gap_minutes)) then
+      return 'deny:not_scheduled';
     end if;
   end if;
 

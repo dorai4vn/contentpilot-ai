@@ -137,6 +137,11 @@ update contentpilot_private.sports_automation_modes set mode = 'auto' where (wor
 update public.cp08_channel_automation set configured_mode = 'auto', version = version + 1 where channel_id = :'ch1';
 select pg_temp.ok(pg_temp.auth(:'dl') = 'deny:auto_window_expired', 'G2 Auto without any window => deny:auto_window_expired');
 insert into contentpilot_private.sports_auto_publish_windows (workspace_id, project_id, destination_id, starts_at, ends_at) values (:'ws', :'proj', :'dest', now() - interval '1 hour', now() + interval '2 hours');
+select pg_temp.ok(pg_temp.auth(:'dl') = 'deny:not_scheduled', 'G2b design §4/§19: a timed window does NOT skip the channel schedule (no schedule configured => deny:not_scheduled)');
+update public.cp08_channel_automation set window_start_min = 0, window_end_min = 1440, days_mask = 127, version = version + 1 where channel_id = :'ch1';
+set session_replication_role = replica;
+update public.pq_deliveries set updated_at = now() - interval '2 days' where channel_id = :'ch1' and id <> :'dl';
+set session_replication_role = origin;
 select pg_temp.auth(:'dl') as g3 \gset
 select pg_temp.ok(:'g3' = 'allow' and (select detail ->> 'kind' = 'auto_timed' from contentpilot_private.cp08_audit_log where action = 'quota_reserved' and hub_id = :'hub' order by id desc limit 1),
   'G3 (got ' || :'g3' || ') P-8: Auto with a timed (<= 8 h) window => allow, audit auto_timed (no approval)');
@@ -156,6 +161,24 @@ select pg_temp.auth(:'dl') as g6 \gset
 select pg_temp.ok(:'g6' = 'allow' and (select detail ->> 'kind' = 'auto_persistent' from contentpilot_private.cp08_audit_log where action = 'quota_reserved' and hub_id = :'hub' order by id desc limit 1),
   'G6 (got ' || :'g6' || ') P-8: opt-in + schedule => allow, audit auto_persistent');
 rollback to s_at;
+
+-- G7. route (both hooks, fail closed): dynamic route + destination = mode destination; the route's channel is NOT compared to the delivery channel
+savepoint s_route;
+set session_replication_role = replica; -- fixture-only: the route/mode guard triggers would refuse this state
+update contentpilot_private.sports_delivery_routes set route = 'legacy', channel_id = null, destination_id = null where (workspace_id, project_id) = (:'ws', :'proj');
+select pg_temp.ok(pg_temp.auth(:'dl') = 'deny:channel_ineligible' and contentpilot_private.pq_release_authorization(:'dl') = 'deny:channel_ineligible', 'G7a legacy route never releases (send AND release hooks): deny:channel_ineligible');
+rollback to s_route;
+set session_replication_role = replica;
+delete from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj');
+select pg_temp.ok(pg_temp.auth(:'dl') = 'deny:channel_ineligible' and contentpilot_private.pq_release_authorization(:'dl') = 'deny:channel_ineligible', 'G7b missing route row => deny:channel_ineligible (both hooks)');
+rollback to s_route;
+set session_replication_role = replica;
+update contentpilot_private.sports_automation_modes set destination_id = gen_random_uuid() where (workspace_id, project_id) = (:'ws', :'proj'); -- FK/guard bypassed (replica) fixture-only
+select pg_temp.ok(pg_temp.auth(:'dl') = 'deny:channel_ineligible' and contentpilot_private.pq_release_authorization(:'dl') = 'deny:channel_ineligible', 'G7c mode destination != route destination => deny:channel_ineligible (both hooks)');
+set session_replication_role = origin;
+rollback to s_route;
+select pg_temp.ok((select r.channel_id from contentpilot_private.sports_delivery_routes r where (r.workspace_id, r.project_id) = (:'ws', :'proj')) is distinct from :'ch1'::uuid and pg_temp.auth(:'dl') is distinct from 'deny:channel_ineligible',
+  'G7d the route channel differs from the delivery channel and that is NOT a deny (multi-channel snapshot, no reselect)');
 
 -- H. eligibility (N-5) and API roles (N-12)
 update public.social_channels set enabled = false where id = :'ch1';

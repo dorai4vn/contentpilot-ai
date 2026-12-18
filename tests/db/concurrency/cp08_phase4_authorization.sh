@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# CP08 phase 4 C-12 / FQ-8 race: REAL separate psql sessions on the DISPOSABLE database of scripts/test-db.sh (fixture of 99u/99v, ns c7a). The REAL installed pq_send_authorization
+# (no stub, no test double) runs inside the REAL public.pq_begin_send. No provider, no send, no network; send_enabled/caps/mode rows are disposable fixtures restored on exit.
+# Per round (CP07_RACE_ROUNDS, default 200 = full, 20 = fast), FIVE sessions:
+#   holder     = takes the EXCLUSIVE project advisory lock `automation:<ws><project>` (what a setter holds) and keeps it
+#   begin_send A, begin_send B (two deliveries / two channels of the same project, both Semi with an exact approved approval)
+#   setter M   = public.set_sports_automation_mode(.., 'off')     (EXCLUSIVE advisory lock)
+#   setter R   = public.set_sports_delivery_route(.., 'dynamic')  (EXCLUSIVE advisory lock; refused while the mode is not Off, which is fine: it must still not deadlock/false-allow)
+# The 4 contenders are started one at a time in a rotating permutation of the 12 queue orders with M before R (see below); each is seen BLOCKED on an ungranted advisory lock (pg_locks: 2 ShareLock = begin_send,
+# 2 ExclusiveLock = setters) before the holder is released. Postgres grants waiters in FIFO order, so the expectation is exact:
+#   a begin_send is allowed  <=> the round has a mode row (even rounds) AND it was queued BEFORE setter M. Odd rounds have NO mode row (absent = Off): every begin_send must be denied
+#   whichever order. Allowed => state sending, 1 attempt, approval consumed by it, 4 quota events; denied => held/mode_off, 0 attempt, approval still approved, 0 quota event.
+# Cross-checks per round: ledger (hub scope) == #allowed, consumed approvals == #allowed, reserved events == 4 x #allowed, 0 deadlock / lock timeout / hidden error, mode row = off after the setter.
+set -euo pipefail
+: "${TEST_DATABASE_URL:?}"
+WS=c7a00000-0000-0000-0000-000000000001
+OWNER=00000000-0000-0000-0000-0000000c7a01
+MGR=00000000-0000-0000-0000-0000000c7a02
+DW=00000000-0000-0000-0000-0000000c7a11
+ROUNDS=${CP07_RACE_ROUNDS:-200}
+RUN=${CP08_RUN_ID:-$$_$(date +%s)}
+TMP=/tmp/c8a_$RUN; APP=c8a${RUN//[^0-9a-z]/}
+rm -rf "$TMP"; mkdir -m 700 "$TMP"
+HF=$TMP/holder.fifo
+q() { psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
+as() { printf '%s\n' "set role authenticated;" "select set_config('request.jwt.claim.sub','$1',false) \\g /dev/null"; }
+sess() { local who=$1 app=$2; shift 2; PGAPPNAME=$app psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose <<SQL
+$(as "$who")
+set lock_timeout='20s'; set statement_timeout='60s';
+$*
+SQL
+}
+uuid() { cat /proc/sys/kernel/random/uuid; }
+HUB=$(q -c "select id from public.hubs where workspace_id='$WS' and name='C07 Hub'")
+PROJ=$(q -c "select project_id from public.hubs where id='$HUB'")
+CH1=$(q -c "select (array_agg(id order by name))[1] from public.social_channels where hub_id='$HUB'")
+CH2=$(q -c "select (array_agg(id order by name))[2] from public.social_channels where hub_id='$HUB'")
+VAR1=$(q -c "select id from public.cv_variants where channel_id='$CH1'"); VAR2=$(q -c "select id from public.cv_variants where channel_id='$CH2'")
+STORY=$(q -c "select story_id from public.cv_variants where id='$VAR1'")
+SNAP1=$(q -c "select snapshot_id from public.cv_variant_revisions where variant_id='$VAR1' and revision=1"); SNAP2=$(q -c "select snapshot_id from public.cv_variant_revisions where variant_id='$VAR2' and revision=1")
+AS1=$(q -c "select asset_id from public.cv_variant_asset_bindings where variant_id='$VAR1' and revision=1"); AS2=$(q -c "select asset_id from public.cv_variant_asset_bindings where variant_id='$VAR2' and revision=1")
+[ -n "$HUB$PROJ$CH1$CH2$VAR1$VAR2$SNAP1$SNAP2$AS1$AS2" ] || fail "99u/99v fixture not found"
+HAD_SETTINGS=$(q -c "select count(*) from contentpilot_private.cp08_hub_settings where hub_id='$HUB'")
+HAD_MODE=$(q -c "select count(*) from contentpilot_private.sports_automation_modes where (workspace_id,project_id)=('$WS','$PROJ')")
+HAD_ROUTE=$(q -c "select count(*) from contentpilot_private.sports_delivery_routes where (workspace_id,project_id)=('$WS','$PROJ')")
+HAD_CFG=$(q -c "select count(*) from public.cp08_channel_automation where channel_id in ('$CH1','$CH2')")
+HAD_CAPS=$(q -c "select count(*) from contentpilot_private.cp08_quota_caps where workspace_id='$WS'")
+HAD_INERT=$(q -c "select inert from public.hubs where id='$HUB'")
+LOG0=0; [ -n "${CP07_PG_LOG:-}" ] && LOG0=$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)
+wipe() { q <<SQL
+set session_replication_role = replica;
+delete from public.cp08_approvals where workspace_id='$WS';
+delete from contentpilot_private.cp08_quota_events where workspace_id='$WS';
+delete from contentpilot_private.cp08_quota_ledger where workspace_id='$WS';
+delete from contentpilot_private.pq_dedup_tombstones where workspace_id='$WS';
+delete from contentpilot_private.pq_channel_fair_state where workspace_id='$WS';
+delete from public.pq_dead_letters where workspace_id='$WS';
+delete from contentpilot_private.pq_attempt_fences where delivery_id in (select id from public.pq_deliveries where workspace_id='$WS');
+delete from public.pq_delivery_attempts where workspace_id='$WS';
+delete from contentpilot_private.pq_leases where delivery_id in (select id from public.pq_deliveries where workspace_id='$WS');
+delete from public.pq_deliveries where workspace_id='$WS';
+SQL
+}
+cleanup() {
+  exec 9>&- 2>/dev/null || true
+  [ -n "${HPID:-}" ] && kill "$HPID" 2>/dev/null || true
+  for j in $(jobs -p); do kill "$j" 2>/dev/null || true; done
+  q -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()" >/dev/null 2>&1 || true
+  rm -rf "$TMP"
+  wipe >/dev/null 2>&1 || true
+  q -c "set session_replication_role = replica; delete from contentpilot_private.cp08_quota_caps where workspace_id='$WS' and $HAD_CAPS = 0" >/dev/null 2>&1 || true
+  [ "$HAD_SETTINGS" = 0 ] && q -c "set session_replication_role = replica; delete from contentpilot_private.cp08_hub_settings where hub_id='$HUB'" >/dev/null 2>&1 || true
+  [ "$HAD_MODE" = 0 ] && q -c "set session_replication_role = replica; delete from contentpilot_private.sports_automation_modes where (workspace_id,project_id)=('$WS','$PROJ')" >/dev/null 2>&1 || true
+  [ "$HAD_ROUTE" = 0 ] && q -c "set session_replication_role = replica; delete from contentpilot_private.sports_delivery_routes where (workspace_id,project_id)=('$WS','$PROJ')" >/dev/null 2>&1 || true
+  [ "$HAD_CFG" = 0 ] && q -c "set session_replication_role = replica; delete from public.cp08_channel_automation where channel_id in ('$CH1','$CH2')" >/dev/null 2>&1 || true
+  q -c "update public.hubs set inert = '$HAD_INERT'::boolean where id='$HUB'" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+H_open() { rm -f "$HF"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null <"$HF" & HPID=$!; exec 9>"$HF"; }
+H_send() { printf '%s\n' "$1" >&9; }
+H_ready() { for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where application_name='${APP}h' and state='idle in transaction'")" -ge 1 ] && return 0; sleep 0.2; done; fail "holder never took its lock"; }
+H_close() { exec 9>&-; wait "$HPID"; }
+waiters() { q -c "select count(*) from pg_locks where locktype='advisory' and not granted"; }
+blocked() { for _ in $(seq 150); do [ "$(waiters)" -ge "$1" ] && return 0; sleep 0.2; done; fail "expected $1 contender(s) blocked on the advisory lock, got $(waiters)"; }
+bg() { local n=$1; shift; ( set +e; "$@" >"$TMP/o_$n.out" 2>&1; echo $? >"$TMP/o_$n.rc" ) & }
+out() { cat "$TMP/o_$1.out"; }
+st() { q -c "select state from public.pq_deliveries where id='$1'"; }
+att() { q -c "select count(*) from public.pq_delivery_attempts where delivery_id='$1'"; }
+evn() { q -c "select count(*) from contentpilot_private.cp08_quota_events where delivery_id='$1' and kind='reserved'"; }
+appr() { q -c "select status || ':' || coalesce(consumed_by_delivery::text,'-') from public.cp08_approvals where channel_id='$1' and workspace_id='$WS'"; }
+
+# ---- fixture (committed, restored on exit): Send gate ON, dynamic route, FN12 mode row (Semi), participating Semi channels, explicit caps, hub not inert
+q <<SQL
+$(as $OWNER)
+select public.set_pq_hub_enabled('$WS','$HUB',true) \g /dev/null
+select public.set_sports_delivery_route('$WS','$PROJ','dynamic','$CH2') \g /dev/null
+select public.cp08_set_channel_automation('$CH1', null, '{"participates":true,"configured_mode":"semi","daily_quota":50}') \g /dev/null
+select public.cp08_set_channel_automation('$CH2', null, '{"participates":true,"configured_mode":"semi","daily_quota":50}') \g /dev/null
+SQL
+DEST=$(q -c "select destination_id from contentpilot_private.sports_delivery_routes where (workspace_id,project_id)=('$WS','$PROJ')")
+[ -n "$DEST" ] || fail "route destination missing"
+q <<SQL
+update public.hubs set inert = false where id='$HUB';
+insert into contentpilot_private.cp08_hub_settings (workspace_id, hub_id, send_enabled) values ('$WS','$HUB',true) on conflict (workspace_id, hub_id) do update set send_enabled = true;
+insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_kind, platform, daily_cap) values ('$WS','$HUB','hub',null,50), ('$WS','$HUB','platform','telegram',50)
+  on conflict (workspace_id, hub_id, scope_kind, coalesce(platform, '')) do update set daily_cap = 50;
+SQL
+wipe
+
+# the 12 queue orders of the 4 contenders (a = begin_send A, b = begin_send B, m = setter M, r = setter R) in which M is queued BEFORE R.
+# PRE-EXISTING defect found by this suite (not phase 4): set_sports_automation_mode locks its destination row BEFORE the project advisory lock while set_sports_delivery_route
+# takes the advisory lock FIRST and the destination row after, so R granted before M deadlocks (40P01, between the two setters; begin_send/the hook are not involved).
+# Fixing it needs a new migration on the CP04.1 setters (owner decision); those 12 orders are therefore excluded here and reported, not masked.
+PERMS=(); for a in a b m r; do for b in a b m r; do [ $b = $a ] && continue; for c in a b m r; do [ $c = $a ] || [ $c = $b ] && continue; for d in a b m r; do [ $d = $a ] || [ $d = $b ] || [ $d = $c ] && continue; p="$a$b$c$d"; [[ "${p%%m*}" == *r* ]] || PERMS+=("$p"); done; done; done; done
+[ "${#PERMS[@]}" = 12 ] || fail "permutation table"
+KEY="automation:$WS$PROJ"
+ALLOW_N=0; DENY_N=0; SETR_OK=0; SETR_REFUSED=0
+echo "-- C-12 / FQ-8: $ROUNDS rounds x 5 sessions (holder + 2 begin_send + mode setter + route setter), real installed hook, real advisory locks"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  wipe
+  D1=$(uuid); D2=$(uuid)
+  q <<SQL
+insert into public.pq_deliveries (id, workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key) values
+ ('$D1','$WS','$HUB','$STORY','$CH1','telegram','$VAR1',0,1,'$SNAP1','$AS1','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH1|0','UTF8')),'hex')),
+ ('$D2','$WS','$HUB','$STORY','$CH2','telegram','$VAR2',0,1,'$SNAP2','$AS2','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH2|0','UTF8')),'hex'));
+update public.pq_deliveries set state='queued' where id in ('$D1','$D2');
+insert into public.cp08_approvals (workspace_id, hub_id, variant_id, revision, story_id, channel_id, platform, snapshot_id, content_sha256)
+  select d.workspace_id, d.hub_id, d.variant_id, d.revision, d.story_id, d.channel_id, d.platform, d.snapshot_id, v.content_sha256
+    from public.pq_deliveries d join public.cv_variant_revisions v on (v.workspace_id, v.hub_id, v.variant_id, v.revision) = (d.workspace_id, d.hub_id, d.variant_id, d.revision) where d.id in ('$D1','$D2');
+update public.cp08_approvals set status = 'approved', approver_id = '$OWNER', revision_author_id = '$MGR', decided_at = now() where workspace_id = '$WS';
+SQL
+  if [ $((r % 2)) = 0 ]; then
+    q -c "insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values ('$WS','$PROJ','$DEST','semi',40) on conflict (workspace_id, project_id) do update set mode = 'semi', destination_id = excluded.destination_id, daily_quota = 40"
+    HASMODE=1
+  else
+    q -c "set session_replication_role = replica; delete from contentpilot_private.sports_automation_modes where (workspace_id,project_id)=('$WS','$PROJ')"
+    HASMODE=0
+  fi
+  CL=$(sess $DW ${APP}w_c "select string_agg((e->>'delivery_id')||' '||(e->>'lease_token')||' '||(e->>'fence'), ',') from jsonb_array_elements(public.pq_claim_deliveries('$WS',6)) e;")
+  for id in $D1 $D2; do case ",$CL" in *",$id "*) ;; *) fail "round $r: claim did not lease $id: $CL";; esac; done
+  tok() { echo "$CL" | tr ',' '\n' | grep "^$1 " | cut -d' ' -f2; }; fen() { echo "$CL" | tr ',' '\n' | grep "^$1 " | cut -d' ' -f3; }
+  T1=$(tok $D1); F1=$(fen $D1); T2=$(tok $D2); F2=$(fen $D2)
+  ORDER=${PERMS[$(( (r / 2 + r) % 12 ))]}
+  H_open; H_send "begin; select pg_advisory_xact_lock(hashtextextended('$KEY',0));"; H_ready
+  k=0; POS_A=0; POS_B=0; POS_M=0
+  for ((i = 0; i < 4; i++)); do
+    c=${ORDER:$i:1}; k=$((k + 1))
+    case $c in
+      a) POS_A=$k; bg a sess $DW ${APP}w_a "select public.pq_begin_send('$D1','$T1',$F1)::text;" ;;
+      b) POS_B=$k; bg b sess $DW ${APP}w_b "select public.pq_begin_send('$D2','$T2',$F2)::text;" ;;
+      m) POS_M=$k; bg m sess $OWNER ${APP}w_m "select public.set_sports_automation_mode('$WS','$PROJ','$DEST','off',40)::text;" ;;
+      r) bg r sess $OWNER ${APP}w_r "select public.set_sports_delivery_route('$WS','$PROJ','dynamic','$CH2')::text;" ;;
+    esac
+    blocked $k
+  done
+  SH=$(q -c "select count(*) from pg_locks where locktype='advisory' and not granted and mode='ShareLock'")
+  EX=$(q -c "select count(*) from pg_locks where locktype='advisory' and not granted and mode='ExclusiveLock'")
+  [ "$SH" = 2 ] && [ "$EX" = 2 ] || fail "round $r order $ORDER: expected 2 SHARED (begin_send) + 2 EXCLUSIVE (setters) advisory waiters, got $SH/$EX"
+  H_send "rollback;"; H_close; wait
+  for n in a b m r; do [ -f "$TMP/o_$n.rc" ] || fail "round $r: session $n produced no exit code"; done
+  if grep -qiE "deadlock|40P01|55P03|lock timeout|canceling statement" "$TMP"/o_*.out; then fail "round $r order $ORDER: deadlock/lock-timeout: $(cat "$TMP"/o_*.out | head -5)"; fi
+  [ "$(cat "$TMP/o_a.rc")" = 0 ] && [ "$(cat "$TMP/o_b.rc")" = 0 ] || fail "round $r order $ORDER: begin_send raised (a denial must be a committed hold, never an error): $(out a) $(out b)"
+  [ "$(cat "$TMP/o_m.rc")" = 0 ] || fail "round $r order $ORDER: the mode setter must succeed: $(out m)"
+  if [ "$(cat "$TMP/o_r.rc")" = 0 ]; then SETR_OK=$((SETR_OK + 1)); else SETR_REFUSED=$((SETR_REFUSED + 1)); fi
+  A=0
+  for pair in "$D1:$POS_A:$CH1:$AS1" "$D2:$POS_B:$CH2:$AS2"; do
+    IFS=: read -r D POS CH _ <<<"$pair"
+    if [ "$HASMODE" = 1 ] && [ "$POS" -lt "$POS_M" ]; then
+      [ "$(st $D)" = sending ] && [ "$(att $D)" = 1 ] && [ "$(evn $D)" = 4 ] && [ "$(appr $CH)" = "consumed:$D" ] || fail "round $r order $ORDER: $D queued BEFORE the Off setter must be allowed exactly once (state $(st $D), attempts $(att $D), events $(evn $D), approval $(appr $CH))"
+      A=$((A + 1)); ALLOW_N=$((ALLOW_N + 1))
+    else
+      [ "$(st $D)" = held ] && [ "$(q -c "select held_reason from public.pq_deliveries where id='$D'")" = mode_off ] && [ "$(att $D)" = 0 ] && [ "$(evn $D)" = 0 ] && [ "$(appr $CH)" = "approved:-" ] \
+        || fail "round $r order $ORDER (mode row=$HASMODE): $D must be DENIED mode_off with no attempt/quota/approval change (false allow?): state $(st $D), attempts $(att $D), events $(evn $D), approval $(appr $CH)"
+      DENY_N=$((DENY_N + 1))
+    fi
+  done
+  [ "$(q -c "select coalesce(sum(used + reserved), 0) from contentpilot_private.cp08_quota_ledger where workspace_id='$WS' and scope_kind='hub' and dubai_day=(clock_timestamp() at time zone 'Asia/Dubai')::date")" = "$A" ] \
+    || fail "round $r order $ORDER: HUB ledger != $A allowed"
+  [ "$(q -c "select count(*) from public.cp08_approvals where workspace_id='$WS' and status='consumed'")" = "$A" ] || fail "round $r: consumed approvals != $A"
+  [ "$(q -c "select mode from contentpilot_private.sports_automation_modes where (workspace_id,project_id)=('$WS','$PROJ')")" = off ] || fail "round $r: mode must be off after the setter"
+  [ $((r % 40)) = 0 ] && echo "ok - round $r order $ORDER mode_row=$HASMODE allowed=$A (positions A=$POS_A B=$POS_B M=$POS_M)"
+done
+[ "$ALLOW_N" -gt 0 ] && [ "$DENY_N" -gt 0 ] || fail "both outcomes must occur (allow $ALLOW_N, deny $DENY_N)"
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "server log shows a new deadlock"; fi
+echo "ok - C-12/FQ-8: $ROUNDS rounds, 5 sessions, the 12 M-before-R queue orders incl. absent mode row: allowed $ALLOW_N, denied $DENY_N, 0 false allow, 0 deadlock, ledger/approvals exact; route setter ok=$SETR_OK refused=$SETR_REFUSED"

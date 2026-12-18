@@ -302,3 +302,9 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
   old suites (99v/99z/99zd + concurrency/bench scripts) now restore the EXACT installed hook definition + ACL (pg_get_functiondef) instead of a rewritten stub; 99zf no longer re-applies the migration.
 - NOT done: C-12/FQ-8 5-session race suite (>=200 rounds), rollback exact-exclusion/function fingerprints for phase 4, non-system profile limits, route re-match (design: no reselection), full `npm run test:db` (CI), PG17.
 - Next action: separate continuation on the SAME PR for tests/db/concurrency/cp08_phase4_authorization.sh. CP06/07 OFF, E/F and CP08 real send stay DENY; send_enabled never set outside disposable fixtures.
+
+## CP08 Phase 4 continuation 2 (draft #157, branch claude/issue-156-20261218-0628)
+- Added: route fail-closed on both hooks (dynamic route, destination = mode = window), schedule/min-gap for BOTH Auto sources, `99zf` G2b/G7, C-12/FQ-8 race `concurrency/cp08_phase4_authorization.sh`, `rollback/cp08_phase4_rollback.sh`, `docs/CP08_ACCEPTANCE.md`.
+- Verified locally on PG18 only (PG17 not installable; `20_content_management.sql` PG18 error-code diff 23001 vs 23503 is unrelated). Race rounds default 200 (`CP07_RACE_ROUNDS`).
+- Pre-existing finding: set_sports_automation_mode (dest row lock then advisory) vs set_sports_delivery_route (advisory then dest row) can deadlock; race excludes R-before-M orders. Owner decision needed.
+- Open: C-1..C-11 integrated races with the real hook, non-system profile limits, phases 5/6. Plugins: ponytail applied (smallest change); egm/others not used.
