@@ -63,7 +63,7 @@ delete from public.pq_deliveries where workspace_id='$WS';
 SQL
 }
 cleanup() {
-  exec 9>&- 2>/dev/null || true
+  exec 9>&- 2>/dev/null || true; exec 8>&- 2>/dev/null || true
   [ -n "${HPID:-}" ] && kill "$HPID" 2>/dev/null || true
   for j in $(jobs -p); do kill "$j" 2>/dev/null || true; done
   q -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()" >/dev/null 2>&1 || true
@@ -349,3 +349,110 @@ done
 q -c "update contentpilot_private.sports_automation_modes set daily_quota = 40 where (workspace_id,project_id)=('$WS','$PROJ')"
 if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-4: server log shows a new deadlock"; fi
 echo "ok - C-4/FQ-1: $ROUNDS rounds HUB cap=1 + $ROUNDS rounds FN12 cap (1 legacy + 1 CP08): exactly 1 allow / 1 committed quota_exhausted hold, approvals/events/4 ledger scopes exact, 0 deadlock, legacy row untouched"
+
+# ---- C-5: Auto -> Semi / Off (REAL set_sports_automation_mode) vs REAL pq_begin_send, both queue orders. Fixture = 99zf G3: project mode auto, channel auto, an active TIMED window (created at run time: now-1h .. now+2h, so no wall-clock
+# assumption), full-day/all-days channel schedule (0..1440 min, mask 127 = Dubai-time independent), NO approval, aged/no earlier deliveries (wipe). Lock proof as C-12: holder = project advisory X, begin_send queues SHARED, the setter
+# queues EXCLUSIVE (pg_locks ungranted ShareLock=1 / ExclusiveLock=1) before release; FIFO decides. send-first => allowed once as Auto (sending, 1 attempt, 4 events, ledger 1, NO approval created/consumed), then the setter commits.
+# setter-first => committed hold: target semi => approval_required, target off => mode_off; 0 attempt / event / ledger; mode row = target either way.
+[ -n "${LEGWIN:-}" ] && q -c "set session_replication_role = replica; delete from contentpilot_private.sports_auto_publish_deliveries where window_id='$LEGWIN'; delete from contentpilot_private.sports_auto_publish_windows where id='$LEGWIN'" && LEGWIN=""
+CFG0=$(q -c "select format('%L,%L,%L,%L', configured_mode, window_start_min, window_end_min, days_mask) from public.cp08_channel_automation where channel_id='$CH1'")
+CFGR=$(q -c "select format('configured_mode=%L, window_start_min=%s, window_end_min=%s, days_mask=%s', configured_mode, coalesce(window_start_min::text,'null'), coalesce(window_end_min::text,'null'), coalesce(days_mask::text,'null')) from public.cp08_channel_automation where channel_id='$CH1'")
+[ -n "$CFGR" ] || fail "C-5: channel config row missing"
+C5_RESTORE() { q -c "update public.cp08_channel_automation set $CFGR, version = version + 1 where channel_id='$CH1'"; [ -n "${C5WIN:-}" ] && q -c "set session_replication_role = replica; delete from contentpilot_private.sports_auto_publish_windows where id='$C5WIN'"; C5WIN=""; return 0; }
+trap 'C5_RESTORE >/dev/null 2>&1 || true; cleanup' EXIT
+C5_AUTO=0; C5_SEMI=0; C5_OFF=0
+echo "-- C-5: $ROUNDS rounds, Auto->Semi/Off setter vs begin_send (alternating send-first / setter-first, target semi / off), project advisory lock proof"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  wipe; rm -f "$TMP"/o_*
+  [ -n "${C5WIN:-}" ] && q -c "set session_replication_role = replica; delete from contentpilot_private.sports_auto_publish_windows where id='$C5WIN'"
+  C5WIN=$(q -c "set session_replication_role = replica; insert into contentpilot_private.sports_auto_publish_windows (workspace_id, project_id, destination_id, starts_at, ends_at) values ('$WS','$PROJ','$DEST', now() - interval '1 hour', now() + interval '2 hours') returning id" | head -1)
+  [ -n "$C5WIN" ] || fail "C-5 round $r: window fixture not created"
+  q -c "update public.cp08_channel_automation set configured_mode='auto', window_start_min=0, window_end_min=1440, days_mask=127, version = version + 1 where channel_id='$CH1'"
+  q -c "insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values ('$WS','$PROJ','$DEST','auto',40) on conflict (workspace_id, project_id) do update set mode = 'auto', destination_id = excluded.destination_id, daily_quota = 40"
+  D1=$(uuid)
+  q <<SQL
+insert into public.pq_deliveries (id, workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key) values
+ ('$D1','$WS','$HUB','$STORY','$CH1','telegram','$VAR1',0,1,'$SNAP1','$AS1','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$CH1|0','UTF8')),'hex'));
+update public.pq_deliveries set state='queued' where id='$D1';
+SQL
+  CL=$(claim); case ",$CL" in *",$D1 "*) ;; *) fail "C-5 round $r: claim did not lease $D1: $CL";; esac
+  T1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f2); F1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f3)
+  if [ $((r % 2)) = 0 ]; then FIRST=send; else FIRST=set; fi
+  if [ $(((r / 2) % 2)) = 0 ]; then TGT=semi; else TGT=off; fi
+  H_open; H_send "begin; select pg_advisory_xact_lock(hashtextextended('$KEY',0));"; H_ready
+  if [ $FIRST = send ]; then
+    bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; blocked 1
+    bg t sess $OWNER ${APP}w_t "select public.set_sports_automation_mode('$WS','$PROJ','$DEST','$TGT',40)::text;"; blocked 2
+  else
+    bg t sess $OWNER ${APP}w_t "select public.set_sports_automation_mode('$WS','$PROJ','$DEST','$TGT',40)::text;"; blocked 1
+    bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; blocked 2
+  fi
+  SH=$(q -c "select count(*) from pg_locks where locktype='advisory' and not granted and mode='ShareLock'"); EX=$(q -c "select count(*) from pg_locks where locktype='advisory' and not granted and mode='ExclusiveLock'")
+  [ "$SH" = 1 ] && [ "$EX" = 1 ] || fail "C-5 round $r $FIRST-first: expected 1 SHARED (begin_send) + 1 EXCLUSIVE (setter) advisory waiter, got $SH/$EX"
+  H_send "rollback;"; H_close; wait
+  for n in s t; do [ -f "$TMP/o_$n.rc" ] || fail "C-5 round $r: session $n produced no exit code"; done
+  no_deadlock "C-5 round $r"
+  [ "$(cat "$TMP/o_s.rc")" = 0 ] && [ "$(cat "$TMP/o_t.rc")" = 0 ] || fail "C-5 round $r $FIRST-first: begin_send/setter raised (a denial is a committed hold, never an error): $(out s) $(out t)"
+  [ "$(q -c "select mode from contentpilot_private.sports_automation_modes where (workspace_id,project_id)=('$WS','$PROJ')")" = "$TGT" ] || fail "C-5 round $r: mode must be $TGT after the setter"
+  [ "$(q -c "select count(*) from public.cp08_approvals where workspace_id='$WS'")" = 0 ] || fail "C-5 round $r: an Auto path must never create or consume an approval"
+  if [ $FIRST = send ]; then
+    [ "$(st $D1)" = sending ] && [ "$(att $D1)" = 1 ] && [ "$(evn $D1)" = 4 ] || fail "C-5 round $r send-first (Auto): must be allowed exactly once (state $(st $D1), attempts $(att $D1), events $(evn $D1))"
+    for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 1 ] || fail "C-5 round $r send-first: ledger scope $s != 1"; done
+    C5_AUTO=$((C5_AUTO + 1))
+  else
+    if [ $TGT = semi ]; then WANT=approval_required; C5_SEMI=$((C5_SEMI + 1)); else WANT=mode_off; C5_OFF=$((C5_OFF + 1)); fi
+    [ "$(st $D1)" = held ] && [ "$(q -c "select held_reason from public.pq_deliveries where id='$D1'")" = "$WANT" ] && [ "$(att $D1)" = 0 ] && [ "$(evn $D1)" = 0 ] \
+      || fail "C-5 round $r setter-first ($TGT): must be a committed $WANT hold, no attempt/event (false allow?): state $(st $D1), reason $(q -c "select held_reason from public.pq_deliveries where id='$D1'"), attempts $(att $D1), events $(evn $D1)"
+    for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 0 ] || fail "C-5 round $r setter-first: ledger scope $s != 0"; done
+  fi
+done
+C5_RESTORE
+q -c "insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values ('$WS','$PROJ','$DEST','semi',40) on conflict (workspace_id, project_id) do update set mode = 'semi', destination_id = excluded.destination_id, daily_quota = 40"
+[ "$C5_AUTO" -gt 0 ] && [ "$C5_SEMI" -gt 0 ] && [ "$C5_OFF" -gt 0 ] || fail "C-5: all three outcomes must occur (auto-first $C5_AUTO, semi-first $C5_SEMI, off-first $C5_OFF)"
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-5: server log shows a new deadlock"; fi
+echo "ok - C-5: $ROUNDS rounds Auto->Semi/Off vs begin_send: send-first allowed as Auto $C5_AUTO (1 attempt, 4 events, 4 ledger scopes = 1, no approval), setter-first held approval_required $C5_SEMI / mode_off $C5_OFF (0 attempt/event/ledger), 0 deadlock, channel config + window restored"
+
+# ---- C-6: worker killed after authorization, before COMMIT. Named disposable worker session (${APP}w_k): BEGIN, REAL pq_begin_send succeeds (its own returned result 'sending' + backend pid are read back), the transaction stays idle in
+# transaction (no COMMIT). A second session pg_terminate_backend()s exactly that pid and polls pg_stat_activity until it is gone (no sleep as proof). Proof: before and after the kill nothing is visible to other sessions - delivery still leased
+# with the same token, 0 attempt, 0 fence row, 0 quota event, 0 ledger, approval still approved, attempt_count 0, audit row count unchanged. The legitimate retry (same token/fence) then succeeds exactly once (a second retry is stale_lease).
+# 99zf J4 remains the separate in-transaction atomicity evidence.
+WF=$TMP/worker.fifo
+C6_N=0; C6_ROUNDS=$((ROUNDS < 20 ? ROUNDS : 20))
+echo "-- C-6: $C6_ROUNDS rounds, backend of an authorized-but-uncommitted begin_send terminated, then legitimate retry"
+for r in $(seq 0 $((C6_ROUNDS - 1))); do
+  wipe; rm -f "$TMP"/o_* "$TMP/k.out"
+  D1=$(uuid); seed_d $D1 $CH1 $VAR1 $SNAP1 $AS1
+  CL=$(claim); case ",$CL" in *",$D1 "*) ;; *) fail "C-6 round $r: claim did not lease $D1: $CL";; esac
+  T1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f2); F1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f3)
+  AUD0=$(q -c "select count(*) from contentpilot_private.cp08_audit_log where hub_id='$HUB'")
+  rm -f "$WF"; mkfifo "$WF"; PGAPPNAME=${APP}w_k psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -o "$TMP/k.out" <"$WF" & WPID=$!; exec 8>"$WF"
+  { as $DW; echo "begin;"; echo "select pg_backend_pid();"; echo "select public.pq_begin_send('$D1','$T1',$F1)::text;"; } >&8
+  for _ in $(seq 150); do grep -q '"result": "sending"' "$TMP/k.out" 2>/dev/null && break; sleep 0.2; done
+  grep -q '"result": "sending"' "$TMP/k.out" || fail "C-6 round $r: the worker's begin_send did not return sending: $(cat "$TMP/k.out" 2>/dev/null)"
+  KPID=$(head -1 "$TMP/k.out"); case "$KPID" in ''|*[!0-9]*) fail "C-6 round $r: worker backend pid not captured: $KPID";; esac
+  [ "$(q -c "select state || '/' || application_name from pg_stat_activity where pid=$KPID")" = "idle in transaction/${APP}w_k" ] || fail "C-6 round $r: worker $KPID must be idle in transaction as ${APP}w_k"
+  c6_clean() { # $1 label
+    [ "$(st $D1)" = leased ] && [ "$(att $D1)" = 0 ] && [ "$(evn $D1)" = 0 ] && [ "$(appr $CH1)" = "approved:-" ] \
+      && [ "$(q -c "select count(*) from contentpilot_private.pq_attempt_fences where delivery_id='$D1'")" = 0 ] && [ "$(q -c "select attempt_count from public.pq_deliveries where id='$D1'")" = 0 ] \
+      && [ "$(q -c "select count(*) from contentpilot_private.pq_leases where delivery_id='$D1' and lease_token='$T1'")" = 1 ] \
+      && [ "$(q -c "select count(*) from contentpilot_private.cp08_audit_log where hub_id='$HUB'")" = "$AUD0" ] \
+      || fail "C-6 round $r $1: uncommitted authorization leaked (state $(st $D1), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1))"
+    for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 0 ] || fail "C-6 round $r $1: ledger scope $s leaked"; done
+  }
+  c6_clean "before kill (uncommitted)"
+  [ "$(q -c "select pg_terminate_backend(pid) from pg_stat_activity where pid=$KPID and application_name='${APP}w_k'")" = t ] || fail "C-6 round $r: could not terminate worker $KPID"
+  for _ in $(seq 150); do [ "$(q -c "select count(*) from pg_stat_activity where pid=$KPID")" = 0 ] && break; sleep 0.2; done
+  [ "$(q -c "select count(*) from pg_stat_activity where pid=$KPID")" = 0 ] || fail "C-6 round $r: worker $KPID still alive after terminate"
+  exec 8>&-; wait "$WPID" 2>/dev/null || true
+  c6_clean "after kill"
+  RT=$(sess $DW ${APP}w_r "select public.pq_begin_send('$D1','$T1',$F1)::text;") || fail "C-6 round $r: legitimate retry failed: $RT"
+  echo "$RT" | grep -q '"result": "sending"' || fail "C-6 round $r: retry must report sending: $RT"
+  [ "$(st $D1)" = sending ] && [ "$(att $D1)" = 1 ] && [ "$(evn $D1)" = 4 ] && [ "$(appr $CH1)" = "consumed:$D1" ] \
+    && [ "$(q -c "select count(*) from contentpilot_private.pq_attempt_fences where delivery_id='$D1'")" = 1 ] && [ "$(q -c "select attempt_count from public.pq_deliveries where id='$D1'")" = 1 ] \
+    || fail "C-6 round $r: retry must produce exactly one sending/attempt/fence/consume/4 events (state $(st $D1), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1))"
+  for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 1 ] || fail "C-6 round $r: after retry ledger scope $s != 1"; done
+  RP=$(sess $DW ${APP}w_r2 "select public.pq_begin_send('$D1','$T1',$F1)::text;" 2>&1 || true)
+  echo "$RP" | grep -qE "stale_lease|CP710" || fail "C-6 round $r: a second retry must be refused stale_lease: $RP"
+  C6_N=$((C6_N + 1))
+done
+echo "ok - C-6: $C6_N rounds, authorized-but-uncommitted worker backend terminated (pid captured, gone from pg_stat_activity): no attempt/fence/event/ledger/audit/counter leak, approval still approved, lease intact; legitimate retry succeeded exactly once, 2nd retry stale_lease"
