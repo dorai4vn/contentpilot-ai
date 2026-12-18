@@ -38,12 +38,12 @@ stay independent.
 - **ponytail**: SessionStart/UserPromptSubmit hooks set "ponytail mode" (`/ponytail lite|full|ultra|off`);
   `/ponytail:ponytail-review`, `-audit`, `-debt` are on-demand. Its task ledger stays on the machine (no webhook).
 - **unslop**: skill `unslop:unslop` (audit -> passes over spacing, colour, icons, copy, type, layout, motion).
-  Choose one design skill per task: unslop for existing screens, `taste-skill:design-taste-frontend` for landing
+  Choose a lead implementation skill per stage: unslop for existing screens, `taste-skill:design-taste-frontend` for landing
   pages and new, relevant marketing/company frontend, `gemini-frontend-design` for other new app screens,
-  `frontend-design` only when none fits. Never stack two design skills on one task.
+  `frontend-design` only when none fits. Complementary research, implementation and review skills may be combined; see DESIGN.md.
 - **taste-skill**: skill `taste-skill:design-taste-frontend` (anti-slop website builder with a real-browser checker).
   Use it only for landing pages / new relevant frontend the owner asked for; it is not for existing Premium Sports
-  SaaS screens (use unslop) and must keep the product's branding, design system, Auth/RLS and business logic.
+  SaaS screens (use unslop for implementation) and must keep the product's branding, design system, Auth/RLS and business logic.
   Security review of the pin (done before enabling): no `hooks/` dir or install script runs at plugin load. The
   only executable hook is a skill-scoped `Stop` hook in the skill's frontmatter, active only after the skill is
   invoked; it runs `node scripts/gate.mjs --hook claude` and exits 0 at once unless `.taste-skill/build.json`
@@ -171,3 +171,7 @@ cloud environment. `setup.sh` and `github-prepare.sh` read `.claude/settings.jso
 - GitHub only: remove the "Prepare Claude plugins" step (and Mandarin's two Node 24 steps), the
   `plugin_marketplaces` / `plugins` inputs and the three `ctx_*` entries from `--allowedTools`.
 - Everything: revert the integration commits and remove the environment setup script.
+
+## Project-local AI Design Stack
+
+See root `DESIGN.md` for three scoped Markdown-only project skills (`/stringers`, `/apple-design`, `/liquid-glass`). They are local adapters, not marketplace plugins; existing plugin count, pins, setup script and MCP configuration stay unchanged. Verify fresh-session availability after merge using the smoke test in DESIGN.md. Multiple complementary skills may be used with one lead per stage; no unsolicited redesign.
