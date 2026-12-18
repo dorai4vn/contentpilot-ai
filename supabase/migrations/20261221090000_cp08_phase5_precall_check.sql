@@ -304,14 +304,14 @@ begin
     -- reinstate exactly the units this attempt released, on the ORIGINAL scope/day, once (UNIQUE event); a missing released_precall event adds nothing
     for e in select q.scope_kind, q.scope_ref, q.dubai_day from contentpilot_private.cp08_quota_events q
               where q.delivery_id = d.id and q.attempt_no = a.attempt_no and q.kind = 'released_precall' order by q.scope_kind, q.scope_ref loop
+      continue when not exists (select 1 from contentpilot_private.cp08_quota_ledger g -- missing ledger row: evidence + incident are kept, nothing to reinstate (never lose the evidence by raising)
+        where (g.workspace_id, g.scope_kind, g.scope_ref, g.dubai_day) = (d.workspace_id, e.scope_kind, e.scope_ref, e.dubai_day));
       insert into contentpilot_private.cp08_quota_events (workspace_id, hub_id, project_id, delivery_id, attempt_no, scope_kind, scope_ref, dubai_day, kind)
         values (d.workspace_id, d.hub_id, v_proj, d.id, a.attempt_no, e.scope_kind, e.scope_ref, e.dubai_day, 'reinstated_late_success') on conflict do nothing;
       get diagnostics v_ins = row_count;
       if v_ins = 1 then
         update contentpilot_private.cp08_quota_ledger g set used = g.used + 1, updated_at = now()
          where (g.workspace_id, g.scope_kind, g.scope_ref, g.dubai_day) = (d.workspace_id, e.scope_kind, e.scope_ref, e.dubai_day); -- may exceed the cap by this one unit: the call happened
-        get diagnostics v_upd = row_count;
-        if v_upd = 0 then raise exception 'reinstate_ledger_missing' using errcode = 'CP714'; end if;
         v_n := v_n + 1;
       end if;
     end loop;
@@ -320,7 +320,10 @@ begin
     return jsonb_build_object('result', 'late_success_after_abort', 'state', (select x.state from public.pq_deliveries x where x.id = d.id), 'incident_kind', v_kind, 'reinstated', v_n);
   end if;
   -- G4.7 (b): success of a NEWER attempt M after the delivery was already settled reconciled_sent: evidence-only (M's evidence is never discarded); no state change, no quota.
-  if d.state = 'reconciled_sent' and a.ended_at is null then
+  -- Only when an OLDER attempt N<M's late success-after-abort evidence (state actually transitioned) caused the reconcile; a plain CP07 late settle keeps CP710 below.
+  if d.state = 'reconciled_sent' and a.ended_at is null
+     and exists (select 1 from public.cp08_abort_late_evidence ev where ev.delivery_id = d.id and ev.attempt_no < a.attempt_no
+                  and ev.state_at_report in ('held', 'queued', 'leased', 'sending', 'dead', 'outcome_unknown', 'needs_manual')) then
     if p_outcome <> 'sent' then return jsonb_build_object('result', 'late_failure_ignored', 'state', d.state); end if; -- M stays open
     if p_external_id !~ '^[A-Za-z0-9_.:@=/+-]+$' then raise exception 'Invalid request' using errcode = '22023'; end if;
     select h.project_id into v_proj from public.hubs h where (h.workspace_id, h.id) = (d.workspace_id, d.hub_id);

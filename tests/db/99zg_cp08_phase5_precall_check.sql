@@ -287,7 +287,7 @@ begin
       if v ->> 'incident_kind' is distinct from r.kind or (select state from public.pq_deliveries where id = d) is distinct from r.nst
          or (select incident_kind || state_at_report from public.cp08_abort_late_evidence where delivery_id = d) is distinct from r.kind || r.st
          or (select count(*) from contentpilot_private.cp08_quota_events where delivery_id = d and kind = 'reinstated_late_success') <> 4
-         or (select fence from contentpilot_private.pq_leases where delivery_id = d) is distinct from case when r.st = 'leased' then f0 + 1 else f0 end then
+         or (select fence from contentpilot_private.pq_leases where delivery_id = d) is distinct from (case when r.st = 'leased' then f0 + 1 else f0 end) then
         raise exception 'ASSERTION FAILED: G4.7 matrix row % got % / %', r.st, v, (select state from public.pq_deliveries where id = d);
       end if;
       raise exception 'iter_rollback';
@@ -311,7 +311,7 @@ set session_replication_role = origin;
 select pg_temp.used('hub') as nh0 \gset
 select (pg_temp.late('ext_n') ->> 'incident_kind') as n2 \gset
 select pg_temp.ok(:'n2' = 'possible_duplicate_inflight' and pg_temp.st() = 'reconciled_sent/2/-'
-    and (select ended_at is null and outcome is null from public.pq_delivery_attempts where (delivery_id, attempt_no) = (pg_temp.cur(), 2))
+    and (select ended_at is null and outcome = 'unknown' from public.pq_delivery_attempts where (delivery_id, attempt_no) = (pg_temp.cur(), 2))
     and exists (select 1 from contentpilot_private.pq_audit_log where action = 'pq_unresolved_sender' and detail ->> 'delivery_id' = pg_temp.cur()::text),
   'AB-5 sending: N late success settles reconciled_sent, M stays OPEN, unresolved-sender audit');
 select pg_temp.ok(pg_temp.used('hub') = :nh0 + 1 and (select count(*) from contentpilot_private.cp08_quota_events where delivery_id = pg_temp.cur() and attempt_no = 2) = 0, 'AB-5: only attempt N units reinstated; nothing for M');
@@ -319,13 +319,35 @@ select pg_temp.writes() as nw0 \gset
 select pg_temp.ok((public.pq_finish_delivery(pg_temp.cur(), :'tokm', 777, 'connect_failed', null, 'x_fail') ->> 'result') = 'late_failure_ignored' and pg_temp.writes() = :'nw0'
     and (select ended_at is null from public.pq_delivery_attempts where (delivery_id, attempt_no) = (pg_temp.cur(), 2)), 'AB-5b: M failure after settle => ignored, M stays open, 0 writes');
 select pg_temp.denied(format('select public.pq_finish_delivery(%L, %L, 777, %L, %L)', pg_temp.cur(), gen_random_uuid(), 'sent', 'ext_x'), 'CP710', 'AB-5b: wrong token for M => stale_lease');
-select pg_temp.ok((public.pq_finish_delivery(pg_temp.cur(), :'tokm', 777, 'sent', 'ext_m') ->> 'result') = 'late_report_evidence' and pg_temp.st() = 'reconciled_sent/2/-'
+select (public.pq_finish_delivery(pg_temp.cur(), :'tokm', 777, 'sent', 'ext_m') ->> 'result') as n3 \gset
+select pg_temp.ok(:'n3' = 'late_report_evidence' and pg_temp.st() = 'reconciled_sent/2/-'
     and (select outcome = 'late_report' and ended_at is not null from public.pq_delivery_attempts where (delivery_id, attempt_no) = (pg_temp.cur(), 2))
     and (select incident_kind = 'newer_attempt_success_after_settle' from public.cp08_abort_late_evidence where (delivery_id, attempt_no) = (pg_temp.cur(), 2))
     and pg_temp.used('hub') = :nh0 + 1 and exists (select 1 from contentpilot_private.pq_audit_log where action = 'pq_possible_duplicate_send' and detail ->> 'delivery_id' = pg_temp.cur()::text),
   'AB-5b: M success after reconciled_sent => evidence-only (attempt closed late_report, incident, no state/quota change)');
 select pg_temp.denied(format('select public.pq_finish_delivery(%L, %L, 777, %L, %L)', pg_temp.cur(), :'tokm', 'sent', 'ext_m'), 'CP710', 'AB-5b: repeated M report => stale_lease (attempt closed), no second evidence');
 rollback to s_n;
+
+-- G4.7(b) negative: a plain CP07 late settle (reconciled_sent, open attempt, NO abort evidence) keeps CP710 and writes nothing
+savepoint s_p;
+select (pg_temp.sendn(95035) ->> 'result') as p0 \gset
+set session_replication_role = replica; update public.pq_deliveries set state = 'reconciled_sent', completed_at = now(), external_post_id = 'prev' where id = pg_temp.cur(); set session_replication_role = origin;
+select pg_temp.writes() as pw0 \gset
+select pg_temp.denied(format('select public.pq_finish_delivery(%L, %L, %s, %L, %L)', pg_temp.cur(), pg_temp.tk(), pg_temp.fc(), 'sent', 'ext_p'), 'CP710', 'G4.7(b): no abort evidence for an older attempt => legacy CP710');
+select pg_temp.ok(pg_temp.writes() = :'pw0' and pg_temp.evn() = 0 and (select ended_at is null from public.pq_delivery_attempts where (delivery_id, attempt_no) = (pg_temp.cur(), 1)), 'G4.7(b) negative: 0 writes, no evidence, attempt untouched');
+rollback to s_p;
+
+-- AB-6: released_precall event absent (G4.7a) => evidence + incident, zero reinstatement
+savepoint s_q;
+select (pg_temp.sendn(95036) ->> 'result') as q0 \gset
+select (pg_temp.ab('mode_off') ->> 'result') as q1 \gset
+set session_replication_role = replica; delete from contentpilot_private.cp08_quota_events where delivery_id = pg_temp.cur() and kind = 'released_precall'; set session_replication_role = origin;
+select pg_temp.used('hub') as qh0 \gset
+select (pg_temp.late('ext_q') ->> 'reinstated') as q2 \gset
+select pg_temp.ok(:'q2'::int = 0 and pg_temp.evn() = 1 and pg_temp.ev('reinstated_late_success') = 0 and pg_temp.used('hub') = :'qh0'
+    and exists (select 1 from contentpilot_private.pq_audit_log where action = 'pq_late_success_after_abort' and detail ->> 'delivery_id' = pg_temp.cur()::text),
+  'AB-6: absent released event => evidence + incident, zero reinstatement');
+rollback to s_q;
 
 -- begin_send: hard attempts_exhausted at the identity-checked point, 0 writes
 savepoint s_x;
