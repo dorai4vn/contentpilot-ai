@@ -174,4 +174,68 @@ create or replace function contentpilot_private.pq_release_authorization(p_deliv
 language plpgsql volatile security definer set search_path = '' as $$ begin return contentpilot_private.cp08_authorize(p_delivery_id, false); end $$;
 revoke all on function contentpilot_private.pq_send_authorization(uuid), contentpilot_private.pq_release_authorization(uuid) from public, anon, authenticated, service_role;
 
+-- C-12/FQ-8 lock-order fix: set_sports_automation_mode (effective def = 20261128150000) locked the destination row BEFORE the advisory X lock while set_sports_delivery_route takes the advisory lock first => 40P01 between the two setters.
+-- Only the lock order changes (auth, validation, mode semantics, signature, owner, grants unchanged; CREATE OR REPLACE keeps ACL). Down restores the exact previous body.
+create or replace function public.set_sports_automation_mode(
+  p_workspace_id uuid, p_project_id uuid, p_destination_id uuid, p_mode text, p_daily_quota integer,
+  p_scan_interval_hours integer default null, p_posts_per_scan integer default null
+) returns integer language plpgsql security definer set search_path = '' as $$
+declare v_now timestamptz; v_old text; v_version integer; v_interval integer; v_posts integer; v_updated integer;
+begin
+  if not public.has_workspace_role(p_workspace_id, array['owner','admin']::public.workspace_role[]) then
+    raise exception 'Only Owner/Admin can change automation' using errcode = '42501';
+  end if;
+  -- Phase 4 (C-12/FQ-8): the project advisory X lock is taken FIRST (same order as set_sports_delivery_route), BEFORE any destination row lock; the stored-mode read below and every validation then run under it.
+  perform pg_advisory_xact_lock(hashtextextended('automation:' || p_workspace_id || p_project_id, 0));
+  select coalesce(p_scan_interval_hours, m.scan_interval_hours, 2), coalesce(p_posts_per_scan, m.posts_per_scan, 2)
+    into v_interval, v_posts
+    from (select 1) x left join contentpilot_private.sports_automation_modes m
+      on (m.workspace_id, m.project_id) = (p_workspace_id, p_project_id);
+  if p_mode is null or p_mode not in ('off','semi','auto') or p_daily_quota is null or p_daily_quota not between 1 and 120
+     or v_interval not between 2 and 24 or v_interval % 2 <> 0 or v_posts not between 1 and 10 then
+    raise exception 'Invalid automation mode' using errcode = '22023';
+  end if;
+  perform 1 from public.content_projects p where (p.id,p.workspace_id)=(p_project_id,p_workspace_id) and p.archived_at is null;
+  if not found then raise exception 'Project unavailable' using errcode = '22023'; end if;
+  perform 1 from public.publishing_destinations d
+    where (d.id,d.workspace_id)=(p_destination_id,p_workspace_id) and d.kind='telegram' and d.status='active' for update;
+  if not found then raise exception 'Active Telegram destination required' using errcode = '22023'; end if;
+  v_now := clock_timestamp();
+  v_old := contentpilot_private.automation_mode(p_workspace_id, p_project_id);
+  v_updated := 0;
+  if p_mode = 'auto' and v_old = 'auto' then
+    update contentpilot_private.sports_auto_publish_windows w
+       set max_per_slot = v_posts, max_per_day = p_daily_quota
+     where (w.workspace_id,w.project_id,w.destination_id)=(p_workspace_id,p_project_id,p_destination_id)
+       and w.persistent and w.starts_at <= v_now and w.ends_at > v_now;
+    get diagnostics v_updated = row_count;
+  end if;
+  if v_updated = 0 then
+    update contentpilot_private.sports_auto_publish_windows w
+       set ends_at = v_now, stopped_by = (select auth.uid())
+     where (w.workspace_id,w.project_id,w.destination_id)=(p_workspace_id,p_project_id,p_destination_id)
+       and w.starts_at < v_now and w.ends_at > v_now;
+    if p_mode = 'auto' then
+      insert into contentpilot_private.sports_auto_publish_windows
+        (workspace_id,project_id,destination_id,starts_at,ends_at,persistent,max_per_slot,max_per_window,max_per_day)
+      values (p_workspace_id,p_project_id,p_destination_id,v_now,'infinity',true,v_posts,40,p_daily_quota);
+    end if;
+  end if;
+  insert into contentpilot_private.sports_automation_modes as m
+    (workspace_id,project_id,destination_id,mode,daily_quota,scan_interval_hours,posts_per_scan,updated_by,updated_at)
+  values (p_workspace_id,p_project_id,p_destination_id,p_mode,p_daily_quota,v_interval,v_posts,(select auth.uid()),v_now)
+  on conflict (workspace_id,project_id) do update
+    set destination_id=excluded.destination_id, mode=excluded.mode, daily_quota=excluded.daily_quota,
+        scan_interval_hours=excluded.scan_interval_hours, posts_per_scan=excluded.posts_per_scan,
+        scan_status=case when excluded.mode='off' then 'done' else m.scan_status end,
+        scan_retries=case when excluded.mode='off' then 0 else m.scan_retries end,
+        version=m.version+1, updated_by=excluded.updated_by, updated_at=excluded.updated_at
+  returning m.version into v_version;
+  insert into contentpilot_private.sports_automation_events
+    (workspace_id,project_id,from_mode,to_mode,daily_quota,scan_interval_hours,posts_per_scan,actor,created_at)
+  values (p_workspace_id,p_project_id,v_old,p_mode,p_daily_quota,v_interval,v_posts,(select auth.uid()),v_now);
+  return v_version;
+end
+$$;
+
 commit;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CP08 phase 4 (real private send authorization) rollback regression (DISPOSABLE databases only). Own scratch database.
 #   0. every migration older than phase 4 (CP07 + phases 0-3; hooks = the exact CP07 DENY stubs) -> catalog fingerprint F0 + data fingerprint; cp08_authorize is ABSENT
-#   1. apply phase 4: ONLY cp08_authorize is added; ONLY pq_send_authorization, pq_release_authorization and cp08_detail_ok change (every other function incl. pq_begin_send, every table/policy/trigger/ACL identical)
+#   1. apply phase 4: ONLY cp08_authorize is added; ONLY pq_send_authorization, pq_release_authorization, cp08_detail_ok and set_sports_automation_mode (lock order, C-12/FQ-8) change (every other function incl. pq_begin_send, every table/policy/trigger/ACL identical)
 #   2. down -> catalog == F0 (exact function bodies + ACL) and data identical; apply/down/apply catalog identical
 #   3. rows written through earlier-phase RPCs are RETAINED business data: down still succeeds and they remain; a re-apply keeps them
 set -euo pipefail
@@ -85,7 +85,7 @@ select 'data|' || table_schema || '.' || table_name || '|' ||
 order by 1;
 SQL
 }
-P4FN="cp08_authorize"; P4CHANGED="pq_send_authorization pq_release_authorization cp08_detail_ok"
+P4FN="cp08_authorize"; P4CHANGED="pq_send_authorization pq_release_authorization cp08_detail_ok set_sports_automation_mode"
 apply_p4() { "${PSQL[@]}" -f "$MIGRATIONS/$P4.sql"; }
 rollback_p4() { "${PSQL[@]}" -f "$ROLLBACK/${P4}_down.sql"; }
 assert_same() { # <expected> <actual> <label>
@@ -110,8 +110,8 @@ fingerprint_schema >"$WORK/schema1.txt"
 for fn in $P4FN; do grep -q "^fn|[a-z_]*\.$fn(" "$WORK/schema1.txt" || { echo "phase 4 function $fn missing after apply" >&2; exit 1; }; done
 # ONLY function lines were added: the old catalog is a subset (so no existing function/table/trigger/policy/ACL changed) and every addition is a phase-4 function
 for fn in $P4CHANGED; do [[ "$(grep "^fn|[a-z_]*\.$fn(" "$WORK/schema0.txt")" != "$(grep "^fn|[a-z_]*\.$fn(" "$WORK/schema1.txt")" ]] || { echo "phase-4 did not change $fn" >&2; exit 1; }; done
-strip() { grep -v -e "^fn|[a-z_]*\.\(cp08_authorize\|pq_send_authorization\|pq_release_authorization\|cp08_detail_ok\)(" "$1"; }
-assert_same <(strip "$WORK/schema0.txt") <(strip "$WORK/schema1.txt") "catalog unchanged by phase 4 except cp08_authorize + the 3 replaced functions"
+strip() { grep -v -e "^fn|[a-z_]*\.\(cp08_authorize\|pq_send_authorization\|pq_release_authorization\|cp08_detail_ok\|set_sports_automation_mode\)(" "$1"; }
+assert_same <(strip "$WORK/schema0.txt") <(strip "$WORK/schema1.txt") "catalog unchanged by phase 4 except cp08_authorize + the 4 replaced functions (incl. set_sports_automation_mode lock order)"
 [[ "$(grep -c '^fn|' "$WORK/schema1.txt")" == "$(( $(grep -c '^fn|' "$WORK/schema0.txt") + 1 ))" ]] || { echo "phase 4 added a number of functions other than 1" >&2; exit 1; }
 rollback_p4
 fingerprint_schema >"$WORK/schema2.txt"

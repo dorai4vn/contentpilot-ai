@@ -6,7 +6,7 @@
 #   begin_send A, begin_send B (two deliveries / two channels of the same project, both Semi with an exact approved approval)
 #   setter M   = public.set_sports_automation_mode(.., 'off')     (EXCLUSIVE advisory lock)
 #   setter R   = public.set_sports_delivery_route(.., 'dynamic')  (EXCLUSIVE advisory lock; refused while the mode is not Off, which is fine: it must still not deadlock/false-allow)
-# The 4 contenders are started one at a time in a rotating permutation of the 12 queue orders with M before R (see below); each is seen BLOCKED on an ungranted advisory lock (pg_locks: 2 ShareLock = begin_send,
+# The 4 contenders are started one at a time in a rotating permutation of all 24 queue orders (both setter orders); each is seen BLOCKED on an ungranted advisory lock (pg_locks: 2 ShareLock = begin_send,
 # 2 ExclusiveLock = setters) before the holder is released. Postgres grants waiters in FIFO order, so the expectation is exact:
 #   a begin_send is allowed  <=> the round has a mode row (even rounds) AND it was queued BEFORE setter M. Odd rounds have NO mode row (absent = Off): every begin_send must be denied
 #   whichever order. Allowed => state sending, 1 attempt, approval consumed by it, 4 quota events; denied => held/mode_off, 0 attempt, approval still approved, 0 quota event.
@@ -109,12 +109,9 @@ insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_ki
 SQL
 wipe
 
-# the 12 queue orders of the 4 contenders (a = begin_send A, b = begin_send B, m = setter M, r = setter R) in which M is queued BEFORE R.
-# PRE-EXISTING defect found by this suite (not phase 4): set_sports_automation_mode locks its destination row BEFORE the project advisory lock while set_sports_delivery_route
-# takes the advisory lock FIRST and the destination row after, so R granted before M deadlocks (40P01, between the two setters; begin_send/the hook are not involved).
-# Fixing it needs a new migration on the CP04.1 setters (owner decision); those 12 orders are therefore excluded here and reported, not masked.
-PERMS=(); for a in a b m r; do for b in a b m r; do [ $b = $a ] && continue; for c in a b m r; do [ $c = $a ] || [ $c = $b ] && continue; for d in a b m r; do [ $d = $a ] || [ $d = $b ] || [ $d = $c ] && continue; p="$a$b$c$d"; [[ "${p%%m*}" == *r* ]] || PERMS+=("$p"); done; done; done; done
-[ "${#PERMS[@]}" = 12 ] || fail "permutation table"
+# all 24 queue orders of the 4 contenders (a = begin_send A, b = begin_send B, m = setter M, r = setter R). set_sports_automation_mode now takes the advisory X lock BEFORE the destination row (phase-4 migration), the same order as set_sports_delivery_route, so neither setter order may deadlock.
+PERMS=(); for a in a b m r; do for b in a b m r; do [ $b = $a ] && continue; for c in a b m r; do [ $c = $a ] || [ $c = $b ] && continue; for d in a b m r; do [ $d = $a ] || [ $d = $b ] || [ $d = $c ] && continue; p="$a$b$c$d"; PERMS+=("$p"); done; done; done; done
+[ "${#PERMS[@]}" = 24 ] || fail "permutation table"
 KEY="automation:$WS$PROJ"
 ALLOW_N=0; DENY_N=0; SETR_OK=0; SETR_REFUSED=0
 echo "-- C-12 / FQ-8: $ROUNDS rounds x 5 sessions (holder + 2 begin_send + mode setter + route setter), real installed hook, real advisory locks"
@@ -142,7 +139,7 @@ SQL
   for id in $D1 $D2; do case ",$CL" in *",$id "*) ;; *) fail "round $r: claim did not lease $id: $CL";; esac; done
   tok() { echo "$CL" | tr ',' '\n' | grep "^$1 " | cut -d' ' -f2; }; fen() { echo "$CL" | tr ',' '\n' | grep "^$1 " | cut -d' ' -f3; }
   T1=$(tok $D1); F1=$(fen $D1); T2=$(tok $D2); F2=$(fen $D2)
-  ORDER=${PERMS[$(( (r / 2 + r) % 12 ))]}
+  ORDER=${PERMS[$(( (r / 2 + r) % 24 ))]}
   H_open; H_send "begin; select pg_advisory_xact_lock(hashtextextended('$KEY',0));"; H_ready
   k=0; POS_A=0; POS_B=0; POS_M=0
   for ((i = 0; i < 4; i++)); do
@@ -184,4 +181,4 @@ SQL
 done
 [ "$ALLOW_N" -gt 0 ] && [ "$DENY_N" -gt 0 ] || fail "both outcomes must occur (allow $ALLOW_N, deny $DENY_N)"
 if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "server log shows a new deadlock"; fi
-echo "ok - C-12/FQ-8: $ROUNDS rounds, 5 sessions, the 12 M-before-R queue orders incl. absent mode row: allowed $ALLOW_N, denied $DENY_N, 0 false allow, 0 deadlock, ledger/approvals exact; route setter ok=$SETR_OK refused=$SETR_REFUSED"
+echo "ok - C-12/FQ-8: $ROUNDS rounds, 5 sessions, all 24 queue orders (both setter orders) incl. absent mode row: allowed $ALLOW_N, denied $DENY_N, 0 false allow, 0 deadlock, ledger/approvals exact; route setter ok=$SETR_OK refused=$SETR_REFUSED"
