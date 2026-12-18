@@ -532,18 +532,23 @@ echo "ok - C-9: $ROUNDS rounds: membership added (new group) $C9_ADD / removed $
 C8_SEND=0; C8_CREATE=0
 echo "-- C-8: $ROUNDS rounds, new group+member+stop creation vs begin_send (send-first / create-first)"
 for r in $(seq 0 $((ROUNDS - 1))); do
-  gm_clean; L="C-8 round $r"; one_delivery "$L"; GN=$(uuid)
-  CREATE_SQL="insert into public.channel_groups (id, workspace_id, hub_id, name) values ('$GN','$WS','$HUB','${C9P}_c8_$GN'); insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) values ('$WS','$HUB','$GN','$CH1'); select public.cp08_set_stop('group','$GN',1,'incident')::text;"
+  gm_clean; L="C-8 round $r"; one_delivery "$L"
+  # authorized RPCs only (direct table DML is revoked): the group id is the RPC result (\\gset), membership via change_group_members, stop via cp08_set_stop; all in ONE transaction
+  CREATE_SQL="select public.create_channel_group('$WS','$HUB','${C9P}_c8_${r}_'||substr(md5(random()::text),1,12)) as gn \\gset
+select public.change_group_members('$WS','$HUB',:'gn',array['$CH1']::uuid[],'add');
+select public.cp08_set_stop('group',:'gn',1,'incident')::text;"
   if [ $((r % 2)) = 0 ]; then
-    rm -f "$HF"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -o "$TMP/h.out" <"$HF" & HPID=$!; exec 9>"$HF"
-    { as $OWNER; echo "begin;"; echo "$CREATE_SQL"; } >&9; H_ready
-    grep -q '"result": "stopped"' "$TMP/h.out" 2>/dev/null || for _ in $(seq 150); do grep -q '"result": "stopped"' "$TMP/h.out" 2>/dev/null && break; sleep 0.2; done
-    grep -q '"result": "stopped"' "$TMP/h.out" || fail "$L: creator transaction did not create+stop the group: $(cat "$TMP/h.out" 2>/dev/null)"
+    rm -f "$HF"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -o "$TMP/h.out" <"$HF" 2>"$TMP/h.err" & HPID=$!; exec 9>"$HF"
+    { as $OWNER; echo "begin;"; echo "$CREATE_SQL"; } >&9
+    for _ in $(seq 150); do grep -q '"result": "stopped"' "$TMP/h.out" 2>/dev/null && break; kill -0 "$HPID" 2>/dev/null || break; sleep 0.2; done
+    grep -q '"result": "stopped"' "$TMP/h.out" || fail "$L: creator transaction did not create+stop the group: $(cat "$TMP/h.out" "$TMP/h.err" 2>/dev/null)"
+    H_ready
     bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; for _ in $(seq 150); do [ -f "$TMP/o_s.rc" ] && break; sleep 0.2; done
     [ -f "$TMP/o_s.rc" ] || fail "$L: begin_send must not block on an uncommitted creator transaction"
     H_send "commit;"; H_close; wait; send_ok "$L"; assert_allowed "$L send-first"; C8_SEND=$((C8_SEND + 1))
   else
     sess $OWNER ${APP}w_t "$CREATE_SQL" >"$TMP/o_t.out" 2>&1 || fail "$L: creator failed: $(cat "$TMP/o_t.out")"
+    GN=$(q -c "select id from public.channel_groups where workspace_id='$WS' and hub_id='$HUB' and name like '${C9P}_c8_${r}_%'")
     [ "$(gstop_active "$GN")" = "true:2" ] || fail "$L: the new group's stop must be active after its creation"
     bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; wait; send_ok "$L"
     assert_held "$L create-first" stopped_group; C8_CREATE=$((C8_CREATE + 1))
