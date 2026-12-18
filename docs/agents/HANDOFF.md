@@ -295,3 +295,10 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 ### CP08 phase 3 — OD-4 caps checkpoint (PR #155)
 - Added private `contentpilot_private.cp08_quota_caps` (HUB/platform daily caps; no seed, no grant, absent = deny; effective = min(cap, FN12)); down drops it. `cp08_legacy_claims` added to the exact 99zb allowlist; phase-3 rollback filters only `cp08_quota_caps`. Advisory project-day lock still follows the G3 mode-row SHARE lock and precedes every quota write; caps are read after it.
 - 99ze D20–D28 + concurrency Q3 added. NOT run locally (only PG18 present, owner asked for CI); verify with PG17 Fast CI. Plugins: none invoked beyond ponytail guidance.
+
+## CP08 phase 4 continuation (PR #157, branch claude/issue-156-20261218-0628)
+- Done (PG18 focused only; PG17 not available on the runner): step 5 system-limit recompute (`deny:profile_limit`, UTF-16 units), exact approval content hash, gate row `FOR SHARE`, function-level `lock_timeout=3s`,
+  G2 read-only `pq_release_authorization` (shared `cp08_authorize(delivery, consume)`), real `pq_begin_send` tests (AT-1/3/5, P-1/P-2, hard gate-off), private cap read/write/missing/zero tests,
+  old suites (99v/99z/99zd + concurrency/bench scripts) now restore the EXACT installed hook definition + ACL (pg_get_functiondef) instead of a rewritten stub; 99zf no longer re-applies the migration.
+- NOT done: C-12/FQ-8 5-session race suite (>=200 rounds), rollback exact-exclusion/function fingerprints for phase 4, non-system profile limits, route re-match (design: no reselection), full `npm run test:db` (CI), PG17.
+- Next action: separate continuation on the SAME PR for tests/db/concurrency/cp08_phase4_authorization.sh. CP06/07 OFF, E/F and CP08 real send stay DENY; send_enabled never set outside disposable fixtures.

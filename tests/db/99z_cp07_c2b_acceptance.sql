@@ -94,6 +94,7 @@ begin
   return jsonb_array_length(cl);
 end $$;
 
+select set_config('cp08.send_def', pg_get_functiondef(p.oid), false), set_config('cp08.send_md5', md5(p.prosrc), false), set_config('cp08.send_acl', coalesce(p.proacl::text, ''), false) from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure;
 create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text language sql stable security definer set search_path = '' as $$ select 'allow'::text $$;
 set role authenticated; select pg_temp.as_user(:'owner'); select public.set_pq_hub_enabled(:'ws', :'hub', true); reset role;
 -- 99y's fixture row s1 (epoch 510) was walked by direct valid edges to `sending` WITHOUT a lease, so it occupies channel 1's in-flight slot and no sweeper can settle it.
@@ -294,7 +295,8 @@ select pg_temp.check_mode((select count(*) = 0 from canaries c where pg_temp.lea
 select pg_temp.check_mode((select count(*) = 0 from canaries c where pg_temp.leaks(c.v) > 0 and c.kind = 'body'), 'S4 no variant body text appears in any job, attempt, DLQ, generation job, audit, lease, tombstone row or RPC result');
 
 -- Z. restore the DENY hook (N-6 fail-closed) and leave no in-flight row of this file behind -------------------------------------------------------------------
-create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text language sql stable security definer set search_path = '' as $$ select 'deny:cp08_not_installed'::text $$;
-select pg_temp.check_mode(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed', 'Z0 CP08 hook restored to the DENY stub');
+do $$ begin execute current_setting('cp08.send_def'); end $$; -- restore the EXACT installed hook (not a re-written stub)
+select pg_temp.check_mode((select md5(p.prosrc) = current_setting('cp08.send_md5') and coalesce(p.proacl::text, '') = current_setting('cp08.send_acl') from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure), 'Z0 CP08 hook restored: exact installed body + ACL');
+select pg_temp.check_mode(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed', 'Z0b restored hook still denies an unknown delivery');
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries where workspace_id = :'ws' and state in ('leased', 'sending') and repost_epoch between 30001 and 30100), 'Z1 no leased/sending row of this file is left behind');
 select 'CP07 C.2b checkpoint 1 tests passed' as result;

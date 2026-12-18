@@ -8,8 +8,14 @@
 --   -> 7 approval FOR UPDATE (read only) -> 8 dedup (read only) -> 9 ONE subtransaction: quota reserve (all scopes) + approval consume + audit. Steps 1-8 write nothing.
 --   Any failure in step 9 rolls the whole block back (no counter/event/approval/audit change) and returns the deny code; exactly one `return 'allow'`, at the end.
 -- Hard errors (SQL error, lock timeout, deadlock) inside step 9 => 'deny:internal' (hard: begin_send rolls back the outer tx). READ COMMITTED is required (else hard deny).
--- Known gaps (design phase 5/other, NOT in this migration): step 5 profile-limit recompute (QC `qc_pass` + H1 only), cp08_precall_check / pq_abort_before_call / late evidence,
---   finite lock_timeout, pq_release preflight (release hook stays the exact stub).
+-- Step 5 (profile limits): the CP05 system technical limits (src/lib/content-profiles/system-rules.ts technicalLimit: telegram 4096 text / 1024 caption, discord 2000,
+--   facebook 60000, UTF-16 code units) are recomputed on the EXACT revision/snapshot being sent => deny:profile_limit. Non-system (hub/platform/brand/channel) profile text
+--   limits are not represented in SQL and are NOT recomputed here (documented gap). Semi also requires the approval content_sha256 to equal the revision's (exact hash).
+-- Finite lock timeout: the function-level SET lock_timeout='3s' bounds every lock wait; a timeout in steps 1-8 propagates (hard, outer tx rolls back), in step 9 => deny:internal (hard).
+-- G2: pq_release_authorization becomes a READ-ONLY preflight (same checks, FOR SHARE on the approval, no quota, no consume, no audit, no write).
+--   Both hooks are thin wrappers over contentpilot_private.cp08_authorize(delivery, consume) which holds the single `return 'allow'`.
+-- Known gaps (design phase 5/other, NOT in this migration): cp08_precall_check / pq_abort_before_call / late evidence; C-12/FQ-8 5-session race suite; the route is not
+--   re-matched (CP08 delivers to the snapshot channel, design §3: no reselection).
 -- Audit: cp08_detail_ok gains the two Auto source enums (auto_timed, auto_persistent) so the allow audit can name the source (P-8). Down restores the exact previous bodies.
 begin;
 
@@ -27,9 +33,10 @@ language sql immutable set search_path = '' as $$
                    'quota_reserved', 'quota_released', 'quota_reinstated', 'late_success', 'denied', 'auto_timed', 'auto_persistent'))))
 $$;
 
-create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text
-language plpgsql volatile security definer set search_path = '' as $$
+create or replace function contentpilot_private.cp08_authorize(p_delivery_id uuid, p_consume boolean) returns text
+language plpgsql volatile security definer set search_path = '' set lock_timeout = '3s' as $$
 declare
+  r public.cv_variant_revisions; v_plat text; v_len integer; v_lim integer;
   d public.pq_deliveries; v_proj uuid; v_hub_status text; c public.social_channels; ca public.cp08_channel_automation; a public.cp08_approvals;
   v_enabled boolean; v_grp1 uuid[]; v_grp2 uuid[]; s record; v_n integer := 0; v_stop text;
   v_pmode text; v_cmode text; v_eff text; v_src text; v_win uuid; v_now timestamp; v_min integer; v_dow integer; v_img text; v_q jsonb; v_out text;
@@ -44,7 +51,7 @@ begin
   perform pg_advisory_xact_lock_shared(hashtextextended('automation:' || d.workspace_id::text || v_proj::text, 0));
 
   -- 1. gate: absent/false = DENY
-  select s2.send_enabled into v_enabled from contentpilot_private.cp08_hub_settings s2 where (s2.workspace_id, s2.hub_id) = (d.workspace_id, d.hub_id);
+  select s2.send_enabled into v_enabled from contentpilot_private.cp08_hub_settings s2 where (s2.workspace_id, s2.hub_id) = (d.workspace_id, d.hub_id) for share;
   if v_enabled is distinct from true then return 'deny:cp08_off'; end if;
 
   -- 2. stops: HUB, current groups, channel; SHARE locks by id; group set read again after the locks (statement 2 = fresh snapshot)
@@ -98,15 +105,30 @@ begin
     return 'deny:channel_ineligible';
   end if;
 
-  -- 6. image / rights gate re-asserted (H1 semantics, not relaxed); 5 (profile limits) is a documented gap
+  -- 5. CP05 system limits recomputed on the exact revision against the exact snapshot platform (UTF-16 units: code points + astral characters)
+  select * into r from public.cv_variant_revisions x where (x.workspace_id, x.hub_id, x.variant_id, x.revision) = (d.workspace_id, d.hub_id, d.variant_id, d.revision);
+  select sn.platform into v_plat from public.content_profile_snapshots sn where (sn.workspace_id, sn.hub_id, sn.id, sn.channel_id) = (d.workspace_id, d.hub_id, d.snapshot_id, d.channel_id);
+  if r.variant_id is null or r.snapshot_id <> d.snapshot_id or v_plat is distinct from d.platform then return 'deny:internal'; end if;
+  v_len := char_length(r.rendered_text) + char_length(regexp_replace(r.rendered_text, '[^\U00010000-\U0010FFFF]', '', 'g'));
+  v_lim := case d.platform when 'telegram' then case when d.asset_id is not null then 1024 else 4096 end when 'discord' then 2000 when 'facebook' then 60000 end;
+  if v_lim is null then return 'deny:internal'; end if;
+  if v_len > v_lim then return 'deny:profile_limit'; end if;
+
+  -- 6. image / rights gate re-asserted (H1 semantics, not relaxed)
   v_img := contentpilot_private.pq_h1_reason(d.workspace_id, d.hub_id, d.variant_id, d.revision, d.snapshot_id, d.asset_id, d.spec_key, d.credential_version);
   if v_img is not null then return case when v_img in ('no_valid_image', 'asset_rights') then 'deny:image_gate' when v_img = 'channel_ineligible' then 'deny:channel_ineligible' else 'deny:internal' end; end if;
 
   -- 7. Semi: lock + read the exact approved, unconsumed approval (no write yet)
   if v_eff = 'semi' then
-    select * into a from public.cp08_approvals x
-     where (x.workspace_id, x.hub_id, x.variant_id, x.revision, x.channel_id, x.snapshot_id, x.platform) = (d.workspace_id, d.hub_id, d.variant_id, d.revision, d.channel_id, d.snapshot_id, d.platform)
-       and x.status = 'approved' and x.consumed_by_delivery is null for update;
+    if p_consume then
+      select * into a from public.cp08_approvals x
+       where (x.workspace_id, x.hub_id, x.variant_id, x.revision, x.channel_id, x.snapshot_id, x.platform, x.content_sha256) = (d.workspace_id, d.hub_id, d.variant_id, d.revision, d.channel_id, d.snapshot_id, d.platform, r.content_sha256)
+         and x.status = 'approved' and x.consumed_by_delivery is null for update;
+    else -- G2 preflight: share lock only, nothing written
+      select * into a from public.cp08_approvals x
+       where (x.workspace_id, x.hub_id, x.variant_id, x.revision, x.channel_id, x.snapshot_id, x.platform, x.content_sha256) = (d.workspace_id, d.hub_id, d.variant_id, d.revision, d.channel_id, d.snapshot_id, d.platform, r.content_sha256)
+         and x.status = 'approved' and x.consumed_by_delivery is null for share;
+    end if;
     if a.id is null then return 'deny:approval_required'; end if;
   end if;
 
@@ -116,6 +138,8 @@ begin
     return 'deny:duplicate';
   end if;
 
+  -- G2 preflight (p_consume = false) skips the write block entirely: no quota, no consume, no audit
+  if p_consume then
   -- 9. the ONLY write block: one subtransaction = quota (all scopes) + approval consume + audit; any failure rolls all of it back
   begin
     v_q := contentpilot_private.cp08_quota_reserve(d.id, d.attempt_count + 1);
@@ -134,8 +158,15 @@ begin
     when others then v_out := 'deny:internal';
   end;
   if v_out is not null then return v_out; end if;
+  end if;
   return 'allow';
 end $$;
-revoke all on function contentpilot_private.pq_send_authorization(uuid) from public, anon, authenticated, service_role;
+revoke all on function contentpilot_private.cp08_authorize(uuid, boolean) from public, anon, authenticated, service_role;
+
+create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text
+language plpgsql volatile security definer set search_path = '' as $$ begin return contentpilot_private.cp08_authorize(p_delivery_id, true); end $$;
+create or replace function contentpilot_private.pq_release_authorization(p_delivery_id uuid) returns text
+language plpgsql volatile security definer set search_path = '' as $$ begin return contentpilot_private.cp08_authorize(p_delivery_id, false); end $$;
+revoke all on function contentpilot_private.pq_send_authorization(uuid), contentpilot_private.pq_release_authorization(uuid) from public, anon, authenticated, service_role;
 
 commit;
