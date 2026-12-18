@@ -20,7 +20,9 @@ no activation (`send_enabled` is only ever set on disposable fixtures and restor
 | C-3 set_stop vs begin_send | `cp08_phase4_authorization.sh` C-3 section (both orders, stop-row lock proof, audit exactly +1) | Native PG17 Fast PASS (20 rounds, 10/10, 0 deadlock); Full 200 pending |
 | C-2 duplicate begin_send same approval/token | same script, C-2 section (delivery-row lock proof; 1 winner, 1 `stale_lease` loser, replay refused; 1 attempt/fence/approval/4 events, 4 ledger scopes) | WRITTEN, `bash -n` only; native CI not yet run |
 | C-4 / FQ-1 concurrent quota | same script, C-4 (a) HUB cap=1, (b) FN12 cap=2 with 1 real legacy claim row (99ze fixture insert); 1 allow + 1 committed `quota_exhausted` hold, 4 ledger scopes exact | WRITTEN, `bash -n` only; native CI not yet run |
-| C-5 Auto->Semi/Off, C-6 backend kill, C-7..C-11 | — | NOT DONE (next checkpoints) |
+| C-5 Auto->Semi/Off vs begin_send | same script, C-5 section (99zf G3 fixture: timed window created at run time, full-day schedule, no approval; project advisory X holder + 1 SHARED/1 EXCLUSIVE waiter proof; send-first => allowed as Auto, 1 attempt/4 events/ledger 1, no approval; setter-first => held `approval_required` (semi) / `mode_off` (off), 0 attempt/event/ledger) | IMPLEMENTED, NOT YET RUN in CI (pending native PG17 Fast); no PASS claimed |
+| C-6 backend kill after authorization before COMMIT | same script, C-6 section (named worker `w_k`, pid captured, `pg_terminate_backend` on that pid, polled gone; no attempt/fence/event/ledger/audit/counter leak, lease intact; retry succeeds exactly once, 2nd retry `stale_lease`; 20 rounds max). 99zf J4 stays the separate in-transaction atomicity evidence | IMPLEMENTED, NOT YET RUN in CI (pending native PG17 Fast); no PASS claimed |
+| C-7..C-11 | — | NOT DONE (next checkpoints) |
 | Precall, abort, late evidence, worker/orchestrator, UI | design phases 5/6 | DEFERRED |
 
 ## Resolved finding (C-12 lock order)
