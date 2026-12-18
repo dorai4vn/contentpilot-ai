@@ -320,3 +320,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 ## CP08 Phase 4 — C-10 + C-11 checkpoint (draft #157)
 - Added C-10 (persistent opt-in writer / persistent window end vs real `begin_send`, both orders, row-lock proof) and C-11 (real 55P03 lock_timeout on advisory lock + stop row, real 40P01 deadlock; hard error, no residue, clean retry) to `tests/db/concurrency/cp08_phase4_authorization.sh`; C-7 mapped in `docs/CP08_ACCEPTANCE.md`. Only `bash -n` run locally; native PG17 CI is the authority.
 - Window ender in C-10 is a fixture UPDATE (the window RPC refuses outside Semi). Remaining: Full 200-round runs, phases 5/6. Plugins: ponytail only.
+
+## CP08 Phase 5 — checkpoint C (INCOMPLETE, draft #160)
+- Same phase5 migration/down: `pq_finish_delivery` G4.7 branches (aborted-attempt late success: evidence+incident, matrix by state, idempotent reinstate on original scope/day; newer-attempt success after `reconciled_sent`: evidence-only), `pq_begin_send` hard attempts_exhausted, `pq_retention_due` keeps evidence/quota events, abort fail-closed on incomplete reservation + lease re-check. Down restores exact CP07/phase0 bodies and refuses when evidence exists. Focused tests appended to 99zg.
+- Local full DB run impossible (PG18 gives 23001 vs 23503 in 20_content_management); native PG17 CI is the authority. Remaining: AB-9/C-13/C-14 races, dedicated rollback script test for the new down, Full CI. Plugin: ponytail only.
