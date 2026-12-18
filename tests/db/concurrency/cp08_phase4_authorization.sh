@@ -113,7 +113,7 @@ wipe
 PERMS=(); for a in a b m r; do for b in a b m r; do [ $b = $a ] && continue; for c in a b m r; do [ $c = $a ] || [ $c = $b ] && continue; for d in a b m r; do [ $d = $a ] || [ $d = $b ] || [ $d = $c ] && continue; p="$a$b$c$d"; PERMS+=("$p"); done; done; done; done
 [ "${#PERMS[@]}" = 24 ] || fail "permutation table"
 KEY="automation:$WS$PROJ"
-ALLOW_N=0; DENY_N=0; SETR_OK=0; SETR_REFUSED=0
+SEEN=""; ALLOW_N=0; DENY_N=0; SETR_OK=0; SETR_REFUSED=0
 echo "-- C-12 / FQ-8: $ROUNDS rounds x 5 sessions (holder + 2 begin_send + mode setter + route setter), real installed hook, real advisory locks"
 for r in $(seq 0 $((ROUNDS - 1))); do
   wipe
@@ -139,8 +139,9 @@ SQL
   for id in $D1 $D2; do case ",$CL" in *",$id "*) ;; *) fail "round $r: claim did not lease $id: $CL";; esac; done
   tok() { echo "$CL" | tr ',' '\n' | grep "^$1 " | cut -d' ' -f2; }; fen() { echo "$CL" | tr ',' '\n' | grep "^$1 " | cut -d' ' -f3; }
   T1=$(tok $D1); F1=$(fen $D1); T2=$(tok $D2); F2=$(fen $D2)
-  ORDER=${PERMS[$(( (r / 2 + r) % 24 ))]}
+  ORDER=${PERMS[$(( (r / 2) % 24 ))]}
   H_open; H_send "begin; select pg_advisory_xact_lock(hashtextextended('$KEY',0));"; H_ready
+  case " $SEEN " in *" $ORDER:$HASMODE "*) ;; *) SEEN="$SEEN $ORDER:$HASMODE";; esac
   k=0; POS_A=0; POS_B=0; POS_M=0
   for ((i = 0; i < 4; i++)); do
     c=${ORDER:$i:1}; k=$((k + 1))
@@ -180,5 +181,8 @@ SQL
   [ $((r % 40)) = 0 ] && echo "ok - round $r order $ORDER mode_row=$HASMODE allowed=$A (positions A=$POS_A B=$POS_B M=$POS_M)"
 done
 [ "$ALLOW_N" -gt 0 ] && [ "$DENY_N" -gt 0 ] || fail "both outcomes must occur (allow $ALLOW_N, deny $DENY_N)"
+NDIST=$(echo $SEEN | wc -w)
+echo "-- distinct (order,mode-row) pairs exercised: $NDIST"
+if [ "$ROUNDS" -ge 48 ]; then [ "$NDIST" = 48 ] || fail "expected exactly 48 distinct (order, mode-row) pairs, got $NDIST"; fi
 if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "server log shows a new deadlock"; fi
-echo "ok - C-12/FQ-8: $ROUNDS rounds, 5 sessions, all 24 queue orders (both setter orders) incl. absent mode row: allowed $ALLOW_N, denied $DENY_N, 0 false allow, 0 deadlock, ledger/approvals exact; route setter ok=$SETR_OK refused=$SETR_REFUSED"
+echo "ok - C-12/FQ-8: $ROUNDS rounds, 5 sessions, $NDIST distinct (queue order, mode-row) pairs (all 24 orders x present/absent when rounds>=48): allowed $ALLOW_N, denied $DENY_N, 0 false allow, 0 deadlock, ledger/approvals exact; route setter ok=$SETR_OK refused=$SETR_REFUSED"

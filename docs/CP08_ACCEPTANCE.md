@@ -14,16 +14,16 @@ no activation (`send_enabled` is only ever set on disposable fixtures and restor
 | Route fail-closed on BOTH hooks: dynamic route, route destination = mode destination = window destination; route channel is NOT compared to the delivery channel | `99zf` G7a-d | PASS |
 | Schedule/min-gap constrains BOTH Auto sources (timed ≤ 8 h and persistent) | `99zf` G2b, G3, G5, G6 | PASS |
 | G2 `pq_release_authorization` read-only preflight (no quota, consume, audit) | `99zf` I | PASS |
-| C-12 / FQ-8: 5 sessions (holder X + 2 `begin_send` + mode setter + route setter), real installed hook, real shared/exclusive advisory proof via `pg_locks` (2 ShareLock + 2 ExclusiveLock waiters every round), alternating queue orders incl. absent mode row, exact ledger/approval/attempt/event accounting | `tests/db/concurrency/cp08_phase4_authorization.sh` (fast 20 rounds, full 200 via `CP07_RACE_ROUNDS`) | see PR comment for the run result |
+| C-12 / FQ-8: 5 sessions (holder X + 2 `begin_send` + mode setter + route setter), real installed hook, real shared/exclusive advisory proof via `pg_locks` (2 ShareLock + 2 ExclusiveLock waiters every round), alternating queue orders incl. absent mode row, exact ledger/approval/attempt/event accounting | `tests/db/concurrency/cp08_phase4_authorization.sh` (fast 20 rounds, full 200 via `CP07_RACE_ROUNDS`) | UNVERIFIED on PG17 (previous 12/24 limitation removed; fixed index awaits CI) |
 | Phase 4 rollback: exact catalog (function bodies + ACL) and data, apply/down/apply, retained RPC data | `tests/db/rollback/cp08_phase4_rollback.sh` | PASS (PG18, scratch DB) |
-| C-1..C-11 integrated races with the real hook | earlier-phase scripts (phase 0/2/3 + CP07) still pass; no new integrated C-1..C-11 script | NOT DONE — separate continuation |
+| C-1..C-11 integrated races with the real hook | earlier-phase scripts (phase 0/2/3 + CP07) still pass; no new integrated C-1..C-11 script | NOT DONE — C1–C6 (approve vs supersede, competing consume, stop vs send, multi-scope quota + FQ-1, Auto→Semi/Off, kill-after-authorize) and C7–C11 remain |
 | Precall, abort, late evidence, worker/orchestrator, UI | design phases 5/6 | DEFERRED |
 
-## Finding (pre-existing, outside Phase 4, not fixed)
+## Resolved finding (C-12 lock order)
 
-`set_sports_automation_mode` locks the destination row (`FOR UPDATE`) **before** the project advisory lock; `set_sports_delivery_route` takes the advisory lock **first**.
-Two concurrent setters can therefore deadlock (40P01) whenever the route setter is granted the advisory lock first. `begin_send` and the hook are not involved.
-The race suite excludes those queue orders (12 of 24 kept, M before R) and says so in its header. A fix needs a new migration on the CP04.1 setters: owner decision.
+`set_sports_automation_mode` used to lock the destination row before the project advisory lock (route setter: advisory first). The Phase 4 migration now takes the
+advisory X first in both setters; the race suite exercises all 24 queue orders. Index fixed (`(r/2)%24`): with >=48 rounds the script asserts exactly 48 distinct
+(order, mode-row present/absent) pairs and prints the count. PG17 native CI result for this head is **not yet verified**.
 
 ## Test environment limits
 

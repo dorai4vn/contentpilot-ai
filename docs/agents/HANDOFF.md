@@ -306,7 +306,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 ## CP08 Phase 4 continuation 2 (draft #157, branch claude/issue-156-20261218-0628)
 - Added: route fail-closed on both hooks (dynamic route, destination = mode = window), schedule/min-gap for BOTH Auto sources, `99zf` G2b/G7, C-12/FQ-8 race `concurrency/cp08_phase4_authorization.sh`, `rollback/cp08_phase4_rollback.sh`, `docs/CP08_ACCEPTANCE.md`.
 - Verified locally on PG18 only (PG17 not installable; `20_content_management.sql` PG18 error-code diff 23001 vs 23503 is unrelated). Race rounds default 200 (`CP07_RACE_ROUNDS`).
-- Pre-existing finding: set_sports_automation_mode (dest row lock then advisory) vs set_sports_delivery_route (advisory then dest row) can deadlock; race excludes R-before-M orders. Owner decision needed.
+- RESOLVED in Phase 4 migration: set_sports_automation_mode now takes the automation advisory X before the destination row (same as route setter). Race suite covers all 24 orders x mode row present/absent (48 distinct pairs asserted at >=48 rounds). PG17 CI for this head unverified. C1–C11 integrated races still NOT DONE.
 - Open: C-1..C-11 integrated races with the real hook, non-system profile limits, phases 5/6. Plugins: ponytail applied (smallest change); egm/others not used.
 
 - CP08 Phase 4 checkpoint 4: C-12/FQ-8 lock-order fix inside the unmerged phase-4 migration (set_sports_automation_mode takes advisory X before the destination row lock; down restores exact 20261128150000 body). Concurrency test restored to all 24 orders. Local PG18 smoke: 48 rounds PASS, rollback PASS; 20_content_management.sql fails locally on PG18 only (23001 vs 23503, unrelated). Remaining: C1-C11 integrated races, 200-round Full in CI.
