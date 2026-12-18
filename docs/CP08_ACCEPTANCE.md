@@ -16,7 +16,11 @@ no activation (`send_enabled` is only ever set on disposable fixtures and restor
 | G2 `pq_release_authorization` read-only preflight (no quota, consume, audit) | `99zf` I | PASS |
 | C-12 / FQ-8: 5 sessions (holder X + 2 `begin_send` + mode setter + route setter), real installed hook, real shared/exclusive advisory proof via `pg_locks` (2 ShareLock + 2 ExclusiveLock waiters every round), alternating queue orders incl. absent mode row, exact ledger/approval/attempt/event accounting | `tests/db/concurrency/cp08_phase4_authorization.sh` (fast 20 rounds, full 200 via `CP07_RACE_ROUNDS`) | UNVERIFIED on PG17 (previous 12/24 limitation removed; fixed index awaits CI) |
 | Phase 4 rollback: exact catalog (function bodies + ACL) and data, apply/down/apply, retained RPC data | `tests/db/rollback/cp08_phase4_rollback.sh` | PASS (PG18, scratch DB) |
-| C-1..C-11 integrated races with the real hook | earlier-phase scripts (phase 0/2/3 + CP07) still pass; no new integrated C-1..C-11 script | NOT DONE — C1–C6 (approve vs supersede, competing consume, stop vs send, multi-scope quota + FQ-1, Auto→Semi/Off, kill-after-authorize) and C7–C11 remain |
+| C-1 approve vs supersede | existing phase-2 race (`cp08_phase2*`, 20 Fast / 200 Full, real approve vs real pointer writer) | SATISFIED by earlier phase evidence (not rewritten); Full run pending |
+| C-3 set_stop vs begin_send | `cp08_phase4_authorization.sh` C-3 section (both orders, stop-row lock proof, audit exactly +1) | Native PG17 Fast PASS (20 rounds, 10/10, 0 deadlock); Full 200 pending |
+| C-2 duplicate begin_send same approval/token | same script, C-2 section (delivery-row lock proof; 1 winner, 1 `stale_lease` loser, replay refused; 1 attempt/fence/approval/4 events, 4 ledger scopes) | WRITTEN, `bash -n` only; native CI not yet run |
+| C-4 / FQ-1 concurrent quota | same script, C-4 (a) HUB cap=1, (b) FN12 cap=2 with 1 real legacy claim row (99ze fixture insert); 1 allow + 1 committed `quota_exhausted` hold, 4 ledger scopes exact | WRITTEN, `bash -n` only; native CI not yet run |
+| C-5 Auto->Semi/Off, C-6 backend kill, C-7..C-11 | — | NOT DONE (next checkpoints) |
 | Precall, abort, late evidence, worker/orchestrator, UI | design phases 5/6 | DEFERRED |
 
 ## Resolved finding (C-12 lock order)

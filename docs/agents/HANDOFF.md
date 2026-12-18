@@ -310,3 +310,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 - Open: C-1..C-11 integrated races with the real hook, non-system profile limits, phases 5/6. Plugins: ponytail applied (smallest change); egm/others not used.
 
 - CP08 Phase 4 checkpoint 4: C-12/FQ-8 lock-order fix inside the unmerged phase-4 migration (set_sports_automation_mode takes advisory X before the destination row lock; down restores exact 20261128150000 body). Concurrency test restored to all 24 orders. Local PG18 smoke: 48 rounds PASS, rollback PASS; 20_content_management.sql fails locally on PG18 only (23001 vs 23503, unrelated). Remaining: C1-C11 integrated races, 200-round Full in CI.
+
+## CP08 Phase 4 — C-2 + C-4/FQ-1 checkpoint (draft #157)
+- Added C-2, C-4(a) HUB cap=1, C-4(b) FN12 cap with real legacy claim row to `tests/db/concurrency/cp08_phase4_authorization.sh`; C-3 audit assertion now exact +1 delta. Only `bash -n` run locally; native PG17 CI authoritative (unverified).
+- Remaining: C-5, C-6, C-7..C-11, Full 200-round runs. Plugins: none needed beyond ponytail.

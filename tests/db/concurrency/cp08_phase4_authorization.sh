@@ -68,6 +68,7 @@ cleanup() {
   for j in $(jobs -p); do kill "$j" 2>/dev/null || true; done
   q -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()" >/dev/null 2>&1 || true
   rm -rf "$TMP"
+  [ -n "${LEGWIN:-}" ] && q -c "set session_replication_role = replica; delete from contentpilot_private.sports_auto_publish_deliveries where window_id='$LEGWIN'; delete from contentpilot_private.sports_auto_publish_windows where id='$LEGWIN'" >/dev/null 2>&1 || true
   wipe >/dev/null 2>&1 || true
   q -c "set session_replication_role = replica; delete from contentpilot_private.cp08_quota_caps where workspace_id='$WS' and $HAD_CAPS = 0" >/dev/null 2>&1 || true
   [ "$HAD_SETTINGS" = 0 ] && q -c "set session_replication_role = replica; delete from contentpilot_private.cp08_hub_settings where hub_id='$HUB'" >/dev/null 2>&1 || true
@@ -213,6 +214,7 @@ SQL
   case ",$CL" in *",$D1 "*) ;; *) fail "C-3 round $r: claim did not lease $D1: $CL";; esac
   T1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f2); F1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f3)
   V=$(q -c "select version from public.cp08_stops where scope_kind='channel' and scope_id='$CH1'")
+  AUD0=$(q -c "select count(*) from contentpilot_private.cp08_audit_log where action='stop_set' and hub_id='$HUB'")
   H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='channel' and scope_id='$CH1' for update;"; H_ready
   if [ $((r % 2)) = 0 ]; then FIRST=send; else FIRST=stop; fi
   rm -f "$TMP"/o_s.* "$TMP"/o_t.*
@@ -229,7 +231,7 @@ SQL
   [ "$(cat "$TMP/o_s.rc")" = 0 ] && [ "$(cat "$TMP/o_t.rc")" = 0 ] || fail "C-3 round $r $FIRST-first: begin_send/set_stop raised (a denial is a committed hold, never an error): $(out s) $(out t)"
   grep -q '"result": "stopped"' "$TMP/o_t.out" || fail "C-3 round $r $FIRST-first: set_stop must report stopped: $(out t)"
   [ "$(q -c "select active::text || ':' || version from public.cp08_stops where scope_kind='channel' and scope_id='$CH1'")" = "true:$((V + 1))" ] || fail "C-3 round $r: stop must be active at version $((V + 1)) exactly once"
-  [ "$(q -c "select count(*) from contentpilot_private.cp08_audit_log where action='stop_set' and hub_id='$HUB' and (detail->>'version')::int = $V + 1")" -ge 1 ] || fail "C-3 round $r: stop_set audit row missing"
+  [ "$(q -c "select count(*) from contentpilot_private.cp08_audit_log where action='stop_set' and hub_id='$HUB'")" = "$((AUD0 + 1))" ] || fail "C-3 round $r: exactly one new stop_set audit row expected (before $AUD0)"
   if [ $FIRST = send ]; then
     [ "$(st $D1)" = sending ] && [ "$(att $D1)" = 1 ] && [ "$(evn $D1)" = 4 ] && [ "$(appr $CH1)" = "consumed:$D1" ] || fail "C-3 round $r send-first: must be allowed exactly once (state $(st $D1), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1))"
     C3_SEND=$((C3_SEND + 1)); A=1
@@ -245,3 +247,105 @@ reset_stop
 [ "$C3_SEND" -gt 0 ] && [ "$C3_STOP" -gt 0 ] || fail "C-3: both orders must occur (send-first $C3_SEND, stop-first $C3_STOP)"
 if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-3: server log shows a new deadlock"; fi
 echo "ok - C-3: $ROUNDS rounds set_stop vs begin_send: send-first allowed $C3_SEND (1 attempt, approval consumed, 4 events, ledger 1), stop-first held stopped_* $C3_STOP (0 attempt/event/consume), 0 deadlock, stop state reset"
+
+# ---- shared seed for C-2 / C-4: one queued delivery + one exact approved approval, then a lease claim (same SQL as the C-12 / C-3 fixtures above)
+seed_d() { # delivery channel variant snapshot asset
+  q <<SQL
+insert into public.pq_deliveries (id, workspace_id, hub_id, story_id, channel_id, platform, variant_id, repost_epoch, revision, snapshot_id, asset_id, spec_key, credential_version, idempotency_key) values
+ ('$1','$WS','$HUB','$STORY','$2','telegram','$3',0,1,'$4','$5','telegram_photo',1, encode(sha256(convert_to('$WS|$HUB|$STORY|$2|0','UTF8')),'hex'));
+update public.pq_deliveries set state='queued' where id='$1';
+insert into public.cp08_approvals (workspace_id, hub_id, variant_id, revision, story_id, channel_id, platform, snapshot_id, content_sha256)
+  select d.workspace_id, d.hub_id, d.variant_id, d.revision, d.story_id, d.channel_id, d.platform, d.snapshot_id, v.content_sha256
+    from public.pq_deliveries d join public.cv_variant_revisions v on (v.workspace_id, v.hub_id, v.variant_id, v.revision) = (d.workspace_id, d.hub_id, d.variant_id, d.revision) where d.id='$1';
+update public.cp08_approvals set status = 'approved', approver_id = '$OWNER', revision_author_id = '$MGR', decided_at = now() where workspace_id = '$WS' and status = 'pending';
+SQL
+}
+claim() { sess $DW ${APP}w_c "select string_agg((e->>'delivery_id')||' '||(e->>'lease_token')||' '||(e->>'fence'), ',') from jsonb_array_elements(public.pq_claim_deliveries('$WS',6)) e;"; }
+scope_sum() { q -c "select coalesce(sum(used + reserved), 0) from contentpilot_private.cp08_quota_ledger where workspace_id='$WS' and scope_kind='$1' and dubai_day=(clock_timestamp() at time zone 'Asia/Dubai')::date"; }
+no_deadlock() { if grep -qiE "deadlock|40P01|55P03|lock timeout|canceling statement" "$TMP"/o_*.out; then fail "$1: deadlock/lock-timeout: $(cat "$TMP"/o_*.out | head -5)"; fi; }
+q -c "insert into contentpilot_private.sports_automation_modes (workspace_id, project_id, destination_id, mode, daily_quota) values ('$WS','$PROJ','$DEST','semi',40) on conflict (workspace_id, project_id) do update set mode = 'semi', destination_id = excluded.destination_id, daily_quota = 40"
+
+# ---- C-2: TWO concurrent REAL pq_begin_send calls with the SAME delivery / lease token / fence (duplicate or replaying worker) for one valid approval. Lock proof: a holder takes the delivery row FOR UPDATE; both
+# calls queue behind it (wait_event_type = Lock), the holder rolls back. begin_send serialises on that row: the first commits (sending, 1 attempt, 1 fence, approval consumed, 4 quota events); the second then sees state <> leased and
+# RAISES stale_lease (CP710, hard error, nothing written); a later sequential replay of the same token is refused the same way. Never a second attempt / consume / reservation.
+C2_N=0
+echo "-- C-2: $ROUNDS rounds, 2 concurrent begin_send on the same delivery/token/fence, delivery row lock proof"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  wipe; rm -f "$TMP"/o_*
+  D1=$(uuid); seed_d $D1 $CH1 $VAR1 $SNAP1 $AS1
+  CL=$(claim); case ",$CL" in *",$D1 "*) ;; *) fail "C-2 round $r: claim did not lease $D1: $CL";; esac
+  T1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f2); F1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f3)
+  H_open; H_send "begin; select 1 from public.pq_deliveries where id='$D1' for update;"; H_ready
+  bg p sess $DW ${APP}w_p "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 1
+  bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; lockwait 2
+  H_send "rollback;"; H_close; wait
+  for n in p s; do [ -f "$TMP/o_$n.rc" ] || fail "C-2 round $r: session $n produced no exit code"; done
+  no_deadlock "C-2 round $r"
+  OK=0; BAD=0
+  for n in p s; do
+    if [ "$(cat "$TMP/o_$n.rc")" = 0 ]; then grep -q '"result": "sending"' "$TMP/o_$n.out" || fail "C-2 round $r: the winner must report sending: $(out $n)"; OK=$((OK + 1))
+    else grep -qE "stale_lease|CP710" "$TMP/o_$n.out" || fail "C-2 round $r: the loser must fail with stale_lease (CP710): $(out $n)"; BAD=$((BAD + 1)); fi
+  done
+  [ "$OK" = 1 ] && [ "$BAD" = 1 ] || fail "C-2 round $r: exactly one winner and one stale_lease loser expected (winners $OK, losers $BAD)"
+  RP=$(sess $DW ${APP}w_r "select public.pq_begin_send('$D1','$T1',$F1)::text;" 2>&1 || true)
+  echo "$RP" | grep -qE "stale_lease|CP710" || fail "C-2 round $r: a replay of the consumed token must be refused stale_lease: $RP"
+  [ "$(st $D1)" = sending ] && [ "$(att $D1)" = 1 ] && [ "$(evn $D1)" = 4 ] && [ "$(appr $CH1)" = "consumed:$D1" ] \
+    && [ "$(q -c "select count(*) from contentpilot_private.pq_attempt_fences where delivery_id='$D1'")" = 1 ] && [ "$(q -c "select attempt_count from public.pq_deliveries where id='$D1'")" = 1 ] \
+    || fail "C-2 round $r: exactly one sending/attempt/fence/approval/4 events expected (state $(st $D1), attempts $(att $D1), events $(evn $D1), approval $(appr $CH1))"
+  for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 1 ] || fail "C-2 round $r: ledger scope $s != 1"; done
+  [ "$(q -c "select count(*) from public.cp08_approvals where workspace_id='$WS' and status='consumed'")" = 1 ] || fail "C-2 round $r: consumed approvals != 1"
+  C2_N=$((C2_N + 1))
+done
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-2: server log shows a new deadlock"; fi
+echo "ok - C-2: $C2_N rounds, 2 concurrent begin_send on one approval: 1 winner (sending, 1 attempt, 1 fence, approval consumed, 4 events, 4 ledger scopes = 1), 1 loser stale_lease (nothing written), replay refused, 0 deadlock"
+
+# ---- C-4 / FQ-1: two distinct channels / two approved deliveries race the SAME binding cap through the REAL begin_send. Lock proof as C-12 (holder = project advisory X, both begin_send queued SHARED), then released together.
+# Exactly one is allowed (sending, 1 attempt, 4 events, approval consumed), the other is a COMMITTED hold quota_exhausted (rc 0, 0 attempt / event, approval still approved); the four ledger scopes (hub, platform, channel, FN12 project-day) = 1.
+# (a) binding HUB cap = 1;  (b) binding FN12 cap: mode daily_quota 2 with ONE real legacy claim row (same disposable insert as 99ze D9) => merged usage 1 + 1.
+c4_round() { # label round
+  local L=$1 r=$2
+  wipe; rm -f "$TMP"/o_*
+  D1=$(uuid); D2=$(uuid); seed_d $D1 $CH1 $VAR1 $SNAP1 $AS1; seed_d $D2 $CH2 $VAR2 $SNAP2 $AS2
+  CL=$(claim); for id in $D1 $D2; do case ",$CL" in *",$id "*) ;; *) fail "$L round $r: claim did not lease $id: $CL";; esac; done
+  T1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f2); F1=$(echo "$CL" | tr ',' '\n' | grep "^$D1 " | cut -d' ' -f3)
+  T2=$(echo "$CL" | tr ',' '\n' | grep "^$D2 " | cut -d' ' -f2); F2=$(echo "$CL" | tr ',' '\n' | grep "^$D2 " | cut -d' ' -f3)
+  H_open; H_send "begin; select pg_advisory_xact_lock(hashtextextended('$KEY',0));"; H_ready
+  bg a sess $DW ${APP}w_a "select public.pq_begin_send('$D1','$T1',$F1)::text;"; blocked 1
+  bg b sess $DW ${APP}w_b "select public.pq_begin_send('$D2','$T2',$F2)::text;"; blocked 2
+  H_send "rollback;"; H_close; wait
+  for n in a b; do [ -f "$TMP/o_$n.rc" ] || fail "$L round $r: session $n produced no exit code"; done
+  no_deadlock "$L round $r"
+  [ "$(cat "$TMP/o_a.rc")" = 0 ] && [ "$(cat "$TMP/o_b.rc")" = 0 ] || fail "$L round $r: a quota denial must be a committed hold, never an error: $(out a) $(out b)"
+  local allowed=0 denied=0 pair D CH
+  for pair in "$D1:$CH1" "$D2:$CH2"; do
+    IFS=: read -r D CH <<<"$pair"
+    if [ "$(st $D)" = sending ]; then
+      [ "$(att $D)" = 1 ] && [ "$(evn $D)" = 4 ] && [ "$(appr $CH)" = "consumed:$D" ] || fail "$L round $r: the allowed $D must have 1 attempt, 4 events, approval consumed"
+      allowed=$((allowed + 1))
+    else
+      [ "$(st $D)" = held ] && [ "$(q -c "select held_reason from public.pq_deliveries where id='$D'")" = quota_exhausted ] && [ "$(att $D)" = 0 ] && [ "$(evn $D)" = 0 ] && [ "$(appr $CH)" = "approved:-" ] \
+        || fail "$L round $r: the loser $D must be a committed quota_exhausted hold with no attempt/event/consume (state $(st $D), attempts $(att $D), events $(evn $D), approval $(appr $CH))"
+      denied=$((denied + 1))
+    fi
+  done
+  [ "$allowed" = 1 ] && [ "$denied" = 1 ] || fail "$L round $r: exactly one allow and one quota_exhausted hold expected (allowed $allowed, denied $denied) - over-allow means a lost quota update"
+  for s in hub platform channel fn12_project_day; do [ "$(scope_sum $s)" = 1 ] || fail "$L round $r: ledger scope $s != 1 (partial write or double reservation)"; done
+  [ "$(q -c "select count(*) from public.cp08_approvals where workspace_id='$WS' and status='consumed'")" = 1 ] || fail "$L round $r: consumed approvals != 1"
+}
+q -c "update contentpilot_private.cp08_quota_caps set daily_cap = 1 where workspace_id='$WS' and hub_id='$HUB' and scope_kind='hub'"
+echo "-- C-4 (a): $ROUNDS rounds, 2 channels / 2 approved deliveries, binding HUB cap = 1"
+for r in $(seq 0 $((ROUNDS - 1))); do c4_round hub-cap $r; done
+q -c "update contentpilot_private.cp08_quota_caps set daily_cap = 50 where workspace_id='$WS' and hub_id='$HUB' and scope_kind='hub'"
+LEGWIN=$(q -c "set session_replication_role = replica; insert into contentpilot_private.sports_auto_publish_windows (workspace_id, project_id, destination_id, starts_at, ends_at) values ('$WS','$PROJ','$DEST', now(), now() + interval '1 hour') returning id" | head -1)
+[ -n "$LEGWIN" ] || fail "C-4: legacy window fixture not created"
+q -c "set session_replication_role = replica; insert into contentpilot_private.sports_auto_publish_deliveries (window_id, request_id, slot, state) values ('$LEGWIN', gen_random_uuid(), 0, 'failed')"
+q -c "update contentpilot_private.sports_automation_modes set daily_quota = 2 where (workspace_id,project_id)=('$WS','$PROJ')"
+echo "-- C-4 (b) / FQ-1: $ROUNDS rounds, binding FN12 cap 2 = 1 real legacy claim row + 1 CP08 attempt"
+for r in $(seq 0 $((ROUNDS - 1))); do
+  c4_round fn12-cap $r
+  [ "$(q -c "select contentpilot_private.cp08_fn12_used('$WS','$PROJ',(clock_timestamp() at time zone 'Asia/Dubai')::date)")" = 2 ] || fail "fn12-cap round $r: merged usage must be 1 legacy + 1 CP08 attempt = 2"
+  [ "$(q -c "select count(*) from contentpilot_private.sports_auto_publish_deliveries where window_id='$LEGWIN'")" = 1 ] || fail "fn12-cap round $r: the legacy claim row must be unchanged"
+done
+q -c "update contentpilot_private.sports_automation_modes set daily_quota = 40 where (workspace_id,project_id)=('$WS','$PROJ')"
+if [ -n "${CP07_PG_LOG:-}" ]; then [ "$(grep -c "deadlock detected" "$CP07_PG_LOG" || true)" = "$LOG0" ] || fail "C-4: server log shows a new deadlock"; fi
+echo "ok - C-4/FQ-1: $ROUNDS rounds HUB cap=1 + $ROUNDS rounds FN12 cap (1 legacy + 1 CP08): exactly 1 allow / 1 committed quota_exhausted hold, approvals/events/4 ledger scopes exact, 0 deadlock, legacy row untouched"
