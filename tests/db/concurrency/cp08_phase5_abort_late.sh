@@ -7,7 +7,7 @@
 #   6 C-14 membership writer (committed during the wait) vs precall blocked on the HUB stop row: the fresh re-read must deny:membership_changed (never allow)
 #   7 C-14 real group stop (holder updates the group stop row) vs precall already holding the group in its first read: result deny:stopped_group (never allow)
 # C-13: catalog once (VOLATILE, no write statement); then on a FRESH live sending fixture (valid identity+lease, READ COMMITTED control allows) a REPEATABLE READ caller must get the exact hard deny CP714/precall_hard_deny with zero writes (stale_lease is NEVER accepted) - once, and again before each S6/S7 round.
-# READ COMMITTED fresh snapshot (once per writer): precall already finished its earlier reads and is BLOCKED on the hub stop row; a channel-disable / hub-archive writer commits during the wait; after the release the LATER eligibility read must return deny:channel_ineligible (a stale snapshot would allow).
+# READ COMMITTED fresh snapshot (once per writer): precall already finished its earlier reads and is BLOCKED on the hub stop row; a credential-version bump / hub-archive writer commits during the wait; after the release the LATER eligibility read must return deny:channel_ineligible (a stale snapshot would allow).
 # Invariants every round: 0 deadlock, released_precall in {0,4}, reinstated in {0,4}, evidence <= 1 (=1 only with 4 released + 4 reinstated), ledger hub used == 1 - released/4 + reinstated/4 (exactly once, original scope/day).
 # Every contender's rc and result is asserted per scenario AND start order (no swallowed error, no accepted no-op).
 # NOT covered here (documented in docs/CP08_ACCEPTANCE.md): an exact commit-BETWEEN-two-statements-inside-one-function observation needs a hook inside the function (none is added to production code).
@@ -174,20 +174,20 @@ CTL=$(sess $DW ${APP}w_c "select public.cp08_precall_check('$D','$T',$F);")
 rrcheck once
 # ---- READ COMMITTED fresh snapshot (once x2 writers): precall has ALREADY completed its earlier reads (hub settings, membership) and is BLOCKED on a real stop row (holder FOR UPDATE on the hub stop). An eligibility writer
 # (not behind the automation advisory) commits meanwhile; after the release the LATER eligibility read must see it: deny:channel_ineligible, never allow, precall writes nothing.
-HAD_CH_EN=$(q -c "select enabled from public.social_channels where id='$CH1'")
+HAD_CV=$(q -c "select credential_version from public.social_channels where id='$CH1'")
 fresh() { # $1 = label, $2 = writer SQL, $3 = undo SQL
   wipe; mk
   rm -f "$TMP"/o_p.*
   H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='hub' and scope_id='$HUB' for update;"; H_ready
   bg p sess $DW "${APP}w_p" "select public.cp08_precall_check('$D','$T',$F);"; blocked 1
-  q -c "$2"; [ -f "$TMP/o_p.rc" ] && fail "fresh/$1: precall returned before the stop lock was released (writer was not committed during the wait): $(out p)"
+  q -c "$2"; [ -f "$TMP/o_p.rc" ] && { q -c "$3" >/dev/null; fail "fresh/$1: precall returned before the stop lock was released (writer was not committed during the wait): $(out p)"; }
   H_close; waitall
   RES=$(out p); [ "$RES" = "deny:channel_ineligible" ] || { q -c "$3" >/dev/null; fail "fresh/$1: precall must see the writer committed during its wait: deny:channel_ineligible, got: $RES"; }
   q -c "$3" >/dev/null
   [ "$(scal "select state from public.pq_deliveries where id='$D'")" = sending ] && [ "$(scal "select count(*) from contentpilot_private.cp08_quota_events where delivery_id='$D' and kind <> 'reserved'")" = 0 ] || fail "fresh/$1: precall wrote"
   FR=$((FR + 1)); }
 FR=0
-fresh channel_disabled "update public.social_channels set enabled = false where id='$CH1'" "update public.social_channels set enabled = '$HAD_CH_EN'::boolean where id='$CH1'"
+fresh credential_version "update public.social_channels set credential_version = credential_version + 1 where id='$CH1'" "update public.social_channels set credential_version = $HAD_CV where id='$CH1'"
 fresh hub_status "update public.hubs set status = 'archived', archived_at = now(), inert = true where id='$HUB'" "update public.hubs set status = 'active', archived_at = null, inert = '$HAD_INERT'::boolean where id='$HUB'"
 [ "$(scal "select count(*) from public.hubs where id='$HUB' and status='active'")" = 1 ] || fail "hub status not restored"
 
