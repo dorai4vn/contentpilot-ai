@@ -178,14 +178,15 @@ begin
     when '401' then public.pq_finish_delivery(d, h.tok, h.fence, 'credential_invalid', null, 'http_401')
     else public.pq_finish_delivery(d, h.tok, h.fence, 'unknown', null, 'http_5xx') end;
 end $$;
--- late report of an OLD attempt n (a worker that called the provider AFTER it reported the abort): the fake provider IS called, then the old token reports sent
+-- late REPORT of an OLD attempt n (the worker of attempt n called the provider AFTER it reported the abort): the provider call is a SEPARATE step (w_call(d, n), exactly once,
+-- response persisted in w_hist); this function NEVER invokes the fake provider, it only replays that stored response with the old token (so a repeat report cannot add a call)
 create function pg_temp.w_late(d uuid, p_n integer) returns jsonb language plpgsql security definer as $$
-declare h w_hist; resp jsonb;
+declare h w_hist;
 begin
   select * into h from w_hist where delivery_id = d and w_hist.n = p_n;
-  resp := pg_temp.fp_publish(d, (select channel_id from public.pq_deliveries where id = d), h.attempt_no);
+  if h.resp is null then raise exception 'ASSERTION FAILED: w_late needs a stored provider response for attempt % (call w_call first)', p_n; end if;
   perform pg_temp.as_worker();
-  return public.pq_finish_delivery(d, h.tok, h.fence, 'sent', resp ->> 'external_id', null);
+  return public.pq_finish_delivery(d, h.tok, h.fence, 'sent', h.resp ->> 'external_id', null);
 end $$;
 -- the whole chain for one queued delivery, stopping at the first refusal
 create function pg_temp.w_run(d uuid) returns text language plpgsql security definer as $$
@@ -425,11 +426,15 @@ rollback to s_base;
 -- AB-4: late success BEFORE any newer attempt crossed the provider boundary => exactly 1 call in total
 select pg_temp.abort_n1(:'da') as n1 \gset
 select pg_temp.ok(pg_temp.calls() = 0 and pg_temp.st(:'da') = 'held/1/stopped_channel', 'AB-4 fixture: attempt 1 aborted precall, 0 calls so far');
+-- the explicit contradictory scenario: attempt 1 DID call the provider after reporting its abort (ONE fake call, response persisted), then reports the late success
+select pg_temp.ok(pg_temp.w_call(:'da', :n1) = 'sent' and pg_temp.calls() = 1, 'AB-4: the old attempt''s single provider call (fixture step, separate from the report): calls = 1');
 select (pg_temp.w_late(:'da', :n1) ->> 'incident_kind') as k4 \gset
 select pg_temp.ok(:'k4' = 'late_success_unsent' and pg_temp.calls() = 1 and pg_temp.st(:'da') = 'reconciled_sent/1/-' and pg_temp.ev(:'da', 'reinstated_late_success') = 4 and pg_temp.hubused() = 1,
   'AB-4: late success while held => reconciled_sent, incident late_success_unsent, TOTAL fake calls = 1, original-scope quota reinstated once (4 events)');
-select pg_temp.ok((pg_temp.w_late(:'da', :n1) ->> 'result') = 'already_recorded' and pg_temp.calls() = 2 and pg_temp.ev(:'da', 'reinstated_late_success') = 4,
-  'AB-4: a repeated late report is idempotent in the DB (already_recorded, no second reinstate); the extra fake call in THIS harness is the harness repeating, recorded honestly (calls=2), not hidden');
+select (pg_temp.w_late(:'da', :n1) ->> 'result') as r4b, (select count(*) from public.cp08_abort_late_evidence where delivery_id = :'da') as e4 \gset
+select pg_temp.ok(:'r4b' = 'already_recorded' and pg_temp.calls() = 1 and :'e4' = '1' and pg_temp.ev(:'da', 'reinstated_late_success') = 4
+    and (select external_post_id = (select resp ->> 'external_id' from w_hist where delivery_id = :'da' and n = :n1) from public.cp08_abort_late_evidence where delivery_id = :'da'),
+  'AB-4: the SAME report replayed (no provider call): already_recorded, calls still 1, identical external id, one evidence row, exactly one reinstate (4 events)');
 rollback to s_base;
 
 -- J2. AB-5 / AB-10 need a fresh authorization after the abort: use timed Auto (no approval to consume), schedule fully open ------------------------------------------------
@@ -444,6 +449,7 @@ select pg_temp.ok((pg_temp.release(:'da') ->> 'result') = 'queued', 'AB-5 fixtur
 select pg_temp.w_claim(:'da') as n2 \gset
 select pg_temp.ok((pg_temp.w_begin(:'da', :n2) ->> 'result') = 'sending' and pg_temp.st(:'da') = 'sending/2/-' and pg_temp.w_guard(:'da', :n2) = 'allow' and pg_temp.calls() = 0, 'AB-5: attempt M=2 sending, precall allow, still 0 calls (before the boundary)');
 select pg_temp.ok(pg_temp.w_call(:'da', :n2) = 'sent' and pg_temp.calls() = 1, 'AB-5: M crossed the provider boundary (call #1), finish not yet reported');
+select pg_temp.ok(pg_temp.w_call(:'da', :n1) = 'sent' and pg_temp.calls() = 2, 'AB-5: the old attempt N also called the provider (call #2, distinct attempt => distinct external id)');
 select (pg_temp.w_late(:'da', :n1) ->> 'incident_kind') as k5 \gset
 select pg_temp.ok(:'k5' = 'possible_duplicate_inflight' and pg_temp.calls() = 2 and pg_temp.st(:'da') like 'reconciled_sent/2/%'
     and (select a.ended_at is null from public.pq_delivery_attempts a where (a.delivery_id, a.attempt_no) = (:'da', 2)), 'AB-5: late success of N after M crossed the boundary => possible_duplicate_inflight, calls=2 (recorded, never "1"); attempt M stays OPEN (evidence kept)');
@@ -460,16 +466,35 @@ select pg_temp.abort_n1(:'da') as n1 \gset
 select pg_temp.unstop_ch1();
 select pg_temp.release(:'da');
 select pg_temp.w_claim(:'da') as n2 \gset
-select pg_temp.w_begin(:'da', :n2), pg_temp.w_guard(:'da', :n2) as g_before \gset
+select pg_temp.w_begin(:'da', :n2);
+-- N's provider call (call #1) + its late report commit BEFORE M's one and only (final) precall decision; no earlier "allow" precall exists for M
+select pg_temp.ok(pg_temp.w_call(:'da', :n1) = 'sent' and pg_temp.calls() = 1, 'AB-10 before: N called the provider once (call #1)');
 select (pg_temp.w_late(:'da', :n1) ->> 'incident_kind') as k10 \gset
 select pg_temp.w_guard(:'da', :n2) as g_after \gset
 select pg_temp.ok(:'k10' = 'possible_duplicate_inflight' and :'g_after' like 'nocall:hard:%' and pg_temp.calls() = 1 and pg_temp.st(:'da') like 'reconciled_sent/2/%',
-  'AB-10 (before M boundary): late success first => M precall refuses (hard, no abort), TOTAL calls = 1, 0 duplicate sends; DB still flags possible_duplicate_inflight because it cannot know M did not call');
-select pg_temp.ok((pg_temp.w_pre(:'da', :n2) like 'hard:%') and pg_temp.calls() = 1, 'AB-10: M is not allowed to call the provider (a worker that ignored this would be the AB-5 duplicate case)');
+  'AB-10 (before M boundary): N report committed before M''s first precall => M''s normal guarded path refuses (hard, no abort, no call), TOTAL calls = 1; DB still flags possible_duplicate_inflight because it cannot know M did not call');
+-- the "after M's first allow" side cannot be guaranteed by any later check (S-1 gap): it is the AB-5 scenario above (calls = 2, distinct ids) and the real two-session version in concurrency/cp08_phase6_boundary_race.sh
+rollback to s_auto;
+
+-- L. persistent Auto stays schedule-denied after an abort; min-gap counts the real send, not the aborted attempt (existing fixtures: persistent window + opt-in) -------------
+select pg_temp.abort_n1(:'da') as n1 \gset
+select pg_temp.unstop_ch1();
+delete from contentpilot_private.sports_auto_publish_windows where workspace_id = :'ws' and project_id = :'proj';
+insert into contentpilot_private.sports_auto_publish_windows (workspace_id, project_id, destination_id, starts_at, ends_at, persistent) values (:'ws', :'proj', :'dest', now() - interval '1 hour', 'infinity', true);
+update public.cp08_channel_automation set auto_persistent_opt_in = true, window_start_min = 0, window_end_min = 1, days_mask = 0, version = version + 1 where channel_id = :'ch1';
+select pg_temp.ok((pg_temp.release(:'da') ->> 'reason') = 'not_scheduled' and pg_temp.st(:'da') like 'held/1/%' and pg_temp.calls() = 0,
+  'persistent Auto (opted in) after an abort: the schedule still denies the re-release (not_scheduled), the delivery stays held, 0 calls');
+update public.cp08_channel_automation set window_start_min = 0, window_end_min = 1440, days_mask = 127, min_gap_minutes = 60, version = version + 1 where channel_id = :'ch1';
+select pg_temp.release(:'da') ->> 'result' as rel_l \gset
+select pg_temp.w_run(:'da') as ra_l \gset
+select pg_temp.nd(1) as dn_l \gset
+select pg_temp.ok(:'rel_l' = 'queued' and :'ra_l' = 'done:sent' and pg_temp.calls() = 1 and (pg_temp.release(:'dn_l') ->> 'reason') = 'not_scheduled',
+  'min-gap after an abort: the aborted attempt does not start the gap (re-release queued, 1 send), the REAL send does (a second delivery inside 60 min => not_scheduled, calls stay 1)');
 rollback to s_auto;
 
 -- K. N-13 (hard 5xx/401 paths already scanned above) and N-14: zero network / model / RSS / real post ---------------------------------------------------------------
-select pg_temp.ok((select sum(n) = 0 from fp_net), 'N-14: harness counters network/llm/rss/real_post are all 0 (no harness code path increments them)');
+-- N-14 honesty: fp_net is a TEST-ONLY counter that no code path increments, so "= 0" alone proves nothing; the real evidence is the static/catalog checks below (no network extension, no pq_/cp08_ function with an HTTP/model reference)
+select pg_temp.ok((select sum(n) = 0 from fp_net), 'N-14: test-only harness counters network/llm/rss/real_post are 0 (no harness code increments them; the proof is the catalog + static checks that follow)');
 select pg_temp.ok(not exists (select 1 from pg_extension where extname in ('http', 'pg_net', 'dblink', 'postgres_fdw', 'plpython3u', 'plperlu', 'pltclu', 'file_fdw')), 'N-14: no network-capable extension is installed on the disposable database');
 select pg_temp.ok(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                                 where n.nspname in ('public', 'contentpilot_private') and p.prokind = 'f' and p.prosrc ~* '(net\.http_|http_(get|post|request)\s*\(|dblink|\mcopy\M[^;]{0,80}\mprogram\M|\mcurl\M|openai|anthropic|api\.telegram)'
