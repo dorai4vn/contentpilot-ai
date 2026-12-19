@@ -40,14 +40,63 @@ const q = (v) => `'${String(v).replace(/'/g, "''")}'`;
 const tid = (id) => `[data-testid="${id}"]`;
 const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
 
+const CANCELLED = /abort|cancel|NS_BINDING_ABORTED|ERR_ABORTED/i;
+const diag = { failed: [], responses: [], consoleErrors: [], pageErrors: [] };
+const isRsc = (u) => /[?&]_rsc=/.test(u);
+
+// WebKit prints "<url> due to access control checks"; url may be absolute or "/host:port/path". Host must equal BASE_URL's host.
+function parseAccessControlTarget(text) {
+  const m = /([^\s"']+) due to access control checks/i.exec(text);
+  if (!m) return "";
+  const base = new URL(BASE_URL);
+  const raw = m[1].replace(/^https?:/i, "").replace(/^\/+/, "");
+  const slash = raw.indexOf("/");
+  const hostPart = slash === -1 ? raw : raw.slice(0, slash);
+  if (hostPart.toLowerCase() !== base.host.toLowerCase()) return "";
+  return `${base.origin}${slash === -1 ? "/" : raw.slice(slash)}`;
+}
+
+// Excused ONLY: an exact same-origin ?_rsc= request of the same actor with a cancel/abort requestfailed and no HTTP >= 400 response.
+// Also excused: the outsider's own document navigation that got a 403/404 (console "Failed to load resource" for that exact url).
+function classify() {
+  const origin = new URL(BASE_URL).origin;
+  const cancelledRsc = (label, target) => target.startsWith(origin) && isRsc(target)
+    && diag.failed.some((f) => f.label === label && f.url === target && CANCELLED.test(f.failure))
+    && !diag.responses.some((r) => r.label === label && r.url === target && r.status >= 400);
+  for (const e of diag.pageErrors) {
+    if (!cancelledRsc(e.label, parseAccessControlTarget(e.text))) problems.push(`pageerror ${e.label}: ${e.text}`);
+  }
+  for (const e of diag.consoleErrors) {
+    const target = parseAccessControlTarget(e.text);
+    if (target && cancelledRsc(e.label, target)) continue;
+    const deniedDoc = e.label === "outsider" && /Failed to load resource/i.test(e.text) && e.url
+      && diag.responses.some((r) => r.label === "outsider" && r.url === e.url && r.nav && [403, 404].includes(r.status));
+    if (!deniedDoc) problems.push(`console ${e.label}: ${e.text}`);
+  }
+  for (const f of diag.failed) if (!CANCELLED.test(f.failure)) problems.push(`requestfailed ${f.label}: ${f.url} (${f.failure})`);
+  for (const r of diag.responses) if (r.status >= 500) problems.push(`HTTP ${r.status} ${r.label}: ${r.url}`);
+}
+
 async function signUp(browser, label, options = {}) {
   const context = await browser.newContext(options);
   contexts.push(context);
   const page = await context.newPage();
-  // Genuine failures stay fatal (no blanket suppression); only requests the browser itself cancelled (navigation/RSC prefetch aborts) are ignored.
-  page.on("pageerror", (e) => problems.push(`pageerror ${label}: ${e.message}`));
-  page.on("console", (m) => { if (m.type() === "error" && !(label === "outsider" && /Failed to load resource.*40[34]/.test(m.text()))) problems.push(`console ${label}: ${m.text()}`); });
-  page.on("requestfailed", (r) => { if (!/ERR_ABORTED|NS_BINDING_ABORTED|cancel/i.test(r.failure()?.errorText || "")) problems.push(`requestfailed ${label}: ${r.url()}`); });
+  // Quiet window before deliberate full navigations so in-flight RSC prefetches are not cancelled by our own goto.
+  const inflight = new Set();
+  let lastRsc = Date.now();
+  page.on("request", (r) => { if (isRsc(r.url())) { inflight.add(r); lastRsc = Date.now(); } });
+  page.on("requestfinished", (r) => { inflight.delete(r); lastRsc = Date.now(); });
+  page.on("requestfailed", (r) => { inflight.delete(r); lastRsc = Date.now(); });
+  const realGoto = page.goto.bind(page);
+  page.goto = async (url, opts) => {
+    const deadline = Date.now() + 8000;
+    while ((inflight.size > 0 || Date.now() - lastRsc < 700) && Date.now() < deadline) await new Promise((res) => setTimeout(res, 100));
+    return realGoto(url, opts);
+  };
+  page.on("pageerror", (e) => diag.pageErrors.push({ label, text: e.message }));
+  page.on("console", (m) => { if (m.type() === "error") diag.consoleErrors.push({ label, text: m.text(), url: m.location().url || "" }); });
+  page.on("requestfailed", (r) => diag.failed.push({ label, url: r.url(), failure: r.failure()?.errorText || "" }));
+  page.on("response", (r) => diag.responses.push({ label, url: r.url(), status: r.status(), nav: r.request().isNavigationRequest() }));
   const email = `ca-${label}-${stamp}@example.test`;
   await page.goto(`${BASE_URL}/signup`);
   await page.fill('input[name="email"]', email);
@@ -66,7 +115,7 @@ async function signUp(browser, label, options = {}) {
     const viewer = await signUp(browser, "viewer");
     const outsider = await signUp(browser, "outsider");
     const ws = await createFirstWorkspace(owner.page, `E2E CA ${stamp}`);
-    sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(ws)}, ${q(manager.id)}, 'member'), (${q(ws)}, ${q(viewer.id)}, 'member')`);
+    sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(ws)}, ${q(manager.id)}, 'admin'), (${q(ws)}, ${q(viewer.id)}, 'member')`);
     // Fixtures: one project, one HUB (inert), three channels with distinct names/platforms. No credentials, no sends.
     // CP05 triggers need auth.uid(): set the owner's JWT claims transaction-locally in the same psql -c session (DO block => no output pollution).
     const asOwner = (stmt) => sql(`do $$ begin perform set_config('request.jwt.claims', '{"sub":"${owner.id}","role":"authenticated"}', true); perform set_config('request.jwt.claim.sub', '${owner.id}', true); end $$; ${stmt}`);
@@ -128,15 +177,18 @@ async function signUp(browser, label, options = {}) {
 
     console.log("Manager / viewer / outsider");
     await manager.page.goto(url);
+    await manager.page.waitForSelector(tid("ca-list"));
     check(await manager.page.locator(tid("ca-bulk")).count() === 1, "HUB manager can configure (bulk present)");
     // The Mode *filter* legitimately lists Auto (read/filter only); only configuration controls (row selects, bulk form) must not offer it.
     check((await manager.page.locator(`[data-testid^="ca-row-"] select option[value="auto"], ${tid("ca-bulk")} option[value="auto"]`).count()) === 0, "manager is not offered Auto in configuration controls");
     await viewer.page.goto(url);
+    await viewer.page.waitForSelector(tid("ca-readonly"));
     check(await viewer.page.locator(tid("ca-readonly")).isVisible(), "HUB viewer is read-only");
     check((await viewer.page.locator(tid("ca-bulk")).count()) === 0, "viewer has no bulk controls");
     // Next App Router may stream the not-found UI with HTTP 200: assert rendered denial + URL + absence of data, not the status alone.
     await outsider.page.goto(url);
     await outsider.page.waitForLoadState("domcontentloaded");
+    await outsider.page.waitForSelector("text=/404|không tìm thấy|not found/i", { timeout: 10000 }).catch(() => {});
     const outsiderText = await outsider.page.locator("body").innerText();
     check(outsider.page.url().startsWith(`${BASE_URL}/w/${ws}/channel-automation`), "outsider stays on the requested URL (no redirect to data)");
     check(/404|không tìm thấy|not found/i.test(outsiderText), "outsider sees the rendered not-found UI");
@@ -146,6 +198,7 @@ async function signUp(browser, label, options = {}) {
     console.log("Zero side effects");
     check(sql(`select count(*) from public.cp08_approvals where workspace_id = ${q(ws)}`) === approvalsBefore, "approvals unchanged after the whole run");
     check(sql(`select count(*) from public.pq_deliveries where workspace_id = ${q(ws)}`) === deliveriesBefore, "no pq_deliveries / send evidence created");
+    classify();
     check(problems.length === 0, `no pageerror / console error / failed request (${problems.slice(0, 3).join(" | ")})`);
   } finally {
     await Promise.all(contexts.map((c) => c.close().catch(() => {})));
