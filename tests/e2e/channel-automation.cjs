@@ -68,10 +68,12 @@ async function signUp(browser, label, options = {}) {
     const ws = await createFirstWorkspace(owner.page, `E2E CA ${stamp}`);
     sql(`insert into public.workspace_members (workspace_id, user_id, role) values (${q(ws)}, ${q(manager.id)}, 'member'), (${q(ws)}, ${q(viewer.id)}, 'member')`);
     // Fixtures: one project, one HUB (inert), three channels with distinct names/platforms. No credentials, no sends.
-    const project = sql(`insert into public.content_projects (workspace_id, name) values (${q(ws)}, 'E2E CA project') returning id`).split("\n")[0];
-    const hub = sql(`insert into public.hubs (workspace_id, project_id, name, slug) values (${q(ws)}, ${q(project)}, 'E2E CA hub', 'e2e-ca-${stamp}') returning id`).split("\n")[0];
-    sql(`insert into public.hub_members (workspace_id, hub_id, user_id, role) values (${q(ws)}, ${q(hub)}, ${q(manager.id)}, 'manager'), (${q(ws)}, ${q(hub)}, ${q(viewer.id)}, 'viewer')`);
-    sql(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (${q(ws)}, ${q(hub)}, 'telegram', 'Alpha TG', '910001'), (${q(ws)}, ${q(hub)}, 'discord', 'Beta DC', '910002'), (${q(ws)}, ${q(hub)}, 'discord', 'Gamma DC', '910003')`);
+    // CP05 triggers need auth.uid(): set the owner's JWT claims transaction-locally in the same psql -c session (DO block => no output pollution).
+    const asOwner = (stmt) => sql(`do $$ begin perform set_config('request.jwt.claims', '{"sub":"${owner.id}","role":"authenticated"}', true); perform set_config('request.jwt.claim.sub', '${owner.id}', true); end $$; ${stmt}`);
+    const project = asOwner(`insert into public.content_projects (workspace_id, name) values (${q(ws)}, 'E2E CA project') returning id`).split("\n")[0];
+    const hub = asOwner(`insert into public.hubs (workspace_id, project_id, name, slug) values (${q(ws)}, ${q(project)}, 'E2E CA hub', 'e2e-ca-${stamp}') returning id`).split("\n")[0];
+    asOwner(`insert into public.hub_members (workspace_id, hub_id, user_id, role) values (${q(ws)}, ${q(hub)}, ${q(manager.id)}, 'manager'), (${q(ws)}, ${q(hub)}, ${q(viewer.id)}, 'viewer')`);
+    asOwner(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (${q(ws)}, ${q(hub)}, 'telegram', 'Alpha TG', '910001'), (${q(ws)}, ${q(hub)}, 'discord', 'Beta DC', '910002'), (${q(ws)}, ${q(hub)}, 'discord', 'Gamma DC', '910003')`);
     const url = `${BASE_URL}/w/${ws}/channel-automation?hub=${hub}`;
     const approvalsBefore = sql(`select count(*) from public.cp08_approvals where workspace_id = ${q(ws)}`);
     const deliveriesBefore = sql(`select count(*) from public.pq_deliveries where workspace_id = ${q(ws)}`);
