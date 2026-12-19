@@ -733,6 +733,9 @@ export type Database = {
         Returns: { scope: "hub" | "platform" | "brand" | "channel"; profile_id: string; revision: number; rules_hash: string; rules: Json; platform: string; brand_key: string | null }[] };
       create_content_profile_snapshot: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_policy_version: string; p_policy_hash: string }; Returns: string };
       cp08_set_channel_automation: { Args: { p_channel_id: string; p_expected_version: number | null; p_config: Json }; Returns: Json };
+      cp08_set_channel_automation_bulk: { Args: { p_items: Json }; Returns: Json };
+      cp08_set_stop: { Args: { p_scope_kind: string; p_scope_id: string; p_expected_version: number; p_reason_code?: string | null }; Returns: Json };
+      cp08_clear_stop: { Args: { p_scope_kind: string; p_scope_id: string; p_expected_version: number }; Returns: Json };
       hub_access_role: { Args: { p_workspace_id: string; p_hub_id: string }; Returns: string | null };
       create_hub: {
         Args: { p_workspace_id: string; p_name: string; p_slug: string; p_description?: string | null };

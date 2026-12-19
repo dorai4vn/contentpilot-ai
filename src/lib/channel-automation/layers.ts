@@ -2,7 +2,7 @@ import type { AutomationRow } from "./queries";
 
 /**
  * The three separate layers of a channel row (CP08 §19.4). Pure and display-only: it never decides what is sent.
- * Checkpoint A reads no project mode/quota (Checkpoint B), so a non-blocked configured mode is "not yet resolved", never "running".
+ * No existing authorized read surface exposes the project Auto mode/quota per channel (documented gap, no migration), so a non-blocked configured mode is "not yet resolved", never "running".
  */
 export type Layers = {
   config: { label: string; persistent: boolean | null };
@@ -30,7 +30,7 @@ export function describeLayers(row: Pick<AutomationRow, "config" | "stop" | "sta
   const effective: Layers["effective"] = mode === "off" ? { label: "Hiệu lực: Tắt", tone: "neutral" }
     : reasons.length > 0 ? { label: "Hiệu lực: Bị chặn", tone: "red" }
     : unknown ? { label: "Hiệu lực: Không xác định", tone: "amber" }
-    : { label: "Hiệu lực: chưa xác định (mode/quota của project chưa được đọc ở màn này)", tone: "amber" };
+    : { label: "Hiệu lực: — Không xác định (chưa có nguồn đọc an toàn cho mode/quota của project)", tone: "amber" };
   return { config, blocks: { reasons, unknown }, effective };
 }
 

@@ -7,6 +7,7 @@ import type { AutomationRow } from "@/lib/channel-automation/queries";
 
 import { Badge, buttonClass, inputClass } from "../../_components/ui";
 import { saveChannelAutomationAction, type SaveState } from "./actions";
+import { StopControl } from "./stop-control";
 
 const DAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]; // days_mask bit 0 = Monday (Asia/Dubai), as in the Phase 4/5 RPCs
 const tone = { neutral: "neutral", amber: "amber", red: "red" } as const;
@@ -43,6 +44,7 @@ export function ChannelRow({ workspaceId, hubId, row, canWrite, isOwner }: { wor
   return (
     <li className="rounded-xl border border-slate-200 bg-white p-4 shadow-card" data-testid={`ca-row-${row.id}`}>
       <div className="flex flex-wrap items-center gap-2">
+        {canWrite ? <input type="checkbox" form="ca-bulk" name="channel" value={row.id} aria-label={`Chọn ${row.name} để áp dụng hàng loạt`} className="h-5 w-5" data-testid={`ca-select-${row.id}`} /> : null}
         <h3 className="font-medium text-slate-900">{row.name}</h3>
         <Badge>{row.platform}</Badge>
         {row.status === "archived" ? <Badge tone="amber">Đã lưu trữ</Badge> : null}
@@ -56,7 +58,8 @@ export function ChannelRow({ workspaceId, hubId, row, canWrite, isOwner }: { wor
             {layers.blocks.reasons.length && layers.blocks.unknown ? <span className="ml-1">· một phần không xác định</span> : null}
           </dd></div>
       </dl>
-      <p className="mt-2 text-xs text-slate-500">Hạn mức/lịch hiện lưu: {c ? `${c.daily_quota}/ngày, cách tối thiểu ${c.min_gap_minutes} phút` : "—"}. Gỡ Stop thực hiện ở Auto Post, không phải ở dòng kênh.</p>
+      <p className="mt-2 text-xs text-slate-500">Hạn mức/lịch hiện lưu: {c ? `${c.daily_quota}/ngày, cách tối thiểu ${c.min_gap_minutes} phút` : "—"}. Stop cấp HUB/nhóm chỉ đọc tại dòng kênh.</p>
+      <div className="mt-2"><StopControl workspaceId={workspaceId} hubId={hubId} kind="channel" stop={row.channelStop} canSet={canWrite} canClear={canWrite} label="Stop kênh" /></div>
       {canWrite ? (
         <form className="mt-3 grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(e) => { e.preventDefault(); save(); }} aria-label={`Cấu hình ${row.name}`}>
           <label className={`flex items-center gap-2 text-sm ${touch}`}><input type="checkbox" className="h-5 w-5" checked={participates} onChange={(e) => { setParticipates(e.target.checked); if (!e.target.checked) { setMode("off"); setPersistent(false); } }} />Tham gia automation</label>
@@ -75,7 +78,7 @@ export function ChannelRow({ workspaceId, hubId, row, canWrite, isOwner }: { wor
                 <input type="checkbox" checked={((days >> i) & 1) === 1} onChange={(e) => setDays(e.target.checked ? days | (1 << i) : days & ~(1 << i))} />{d}</label>))}</div></fieldset>
           <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-4">
             <button type="submit" disabled={pending} className={`${buttonClass.primary} ${touch}`}>{pending ? "Đang lưu…" : "Lưu cấu hình"}</button>
-            {state ? <p role={state.ok ? "status" : "alert"} className={`text-sm ${state.ok ? "text-emerald-700" : "text-red-700"}`} data-testid={state.conflict ? "ca-conflict" : "ca-save-message"}>{state.message}</p> : null}
+            {state ? <p role={state.ok ? "status" : "alert"} className={`text-sm ${state.ok ? "text-emerald-700" : "text-red-700 dark:text-red-300"}`} data-testid={state.conflict ? "ca-conflict" : "ca-save-message"}>{state.message}</p> : null}
           </div>
         </form>
       ) : null}

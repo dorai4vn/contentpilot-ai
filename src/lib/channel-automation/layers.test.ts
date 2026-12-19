@@ -26,7 +26,7 @@ describe("describeLayers (UX-06/14)", () => {
     expect(describeLayers(row({ config: cfg({ participates: false, configured_mode: "off" }) })).effective.label).toBe("Hiệu lực: Tắt");
   });
   it("a configured, unblocked mode is not claimed as running (project mode/quota are Checkpoint B)", () => {
-    expect(describeLayers(row()).effective.label).toContain("chưa xác định");
+    expect(describeLayers(row()).effective.label).toContain("Không xác định");
   });
   it("archived / disabled channel and missing credential are parent blocks", () => {
     const l = describeLayers(row({ status: "archived", enabled: false, credentialStatus: "none" }));

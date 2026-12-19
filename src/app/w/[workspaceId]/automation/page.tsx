@@ -1,5 +1,6 @@
 import { AlertTriangle, ChartColumn, History, MonitorDot, Settings2, SlidersHorizontal, Send } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { resolveRoutedTarget } from "@/lib/sports-news/control-target";
 import { createClient } from "@/lib/supabase/server";
@@ -54,6 +55,7 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   return (
     <div className="football-page module-page">
       <ModuleHeader icon={Settings2} title="Auto Post" breadcrumbs={globalModuleCrumbs(workspace, "Auto Post")} description="Tự động đăng tin mỗi ngày trên các kênh social." />
+      <p className="text-sm"><Link className="inline-flex min-h-11 items-center font-medium text-indigo-600 hover:underline" href={`/w/${workspace.id}/channel-automation`} data-testid="auto-post-open-channel-automation">Cấu hình tự động theo kênh → Channel Automation</Link></p>
       {query.status ? <p role="status" className="football-feedback">{query.status === "mode-auto" ? "Đã chuyển sang Auto Publish. Chỉ áp dụng cho bài tạo từ bây giờ." : query.status === "mode-semi" ? "Đã chuyển sang Semi Publish. Bài mới chờ duyệt trước khi gửi." : query.status === "mode-off" ? "Đã tắt Auto Post. Không quét RSS, không gọi AI và không gửi bài." : query.status === "route-dynamic" ? "Đã chọn kênh Telegram làm tuyến gửi. Auto Post vẫn Off." : query.status === "route-legacy" ? "Đã quay về tuyến cũ. Auto Post vẫn Off." : query.status === "scoring" ? "Đã lưu tiêu chuẩn xuất bản. Áp dụng từ lượt quét tiếp theo." : "Đã lưu."}</p> : null}
       {query.error ? <p role="alert" className="football-feedback is-error">Không lưu được cấu hình. Kiểm tra quyền và giới hạn rồi thử lại.</p> : null}
       <section className="football-group" aria-labelledby="group-live-monitor">

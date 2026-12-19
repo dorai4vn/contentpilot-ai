@@ -33,3 +33,21 @@ export const saveConfigInputSchema = z.object({
   expectedVersion: z.number().int().min(1).nullable(),
   config: channelConfigSchema,
 });
+
+/** Stop control: only the HUB and the channel of the open page (group stops stay read-only here). `expectedVersion` = the stop row version the user saw. */
+export const STOP_REASONS = ["owner_stop", "incident", "maintenance", "quota_review", "provider_issue", "other"] as const;
+export const stopInputSchema = z.object({
+  hubId: uuidSchema,
+  scopeKind: z.enum(["hub", "channel"]),
+  scopeId: uuidSchema,
+  expectedVersion: z.number().int().min(1),
+  set: z.boolean(),
+  reason: z.enum(STOP_REASONS).optional(),
+});
+
+/** Current-page bulk (<= one page of 50): lowering only (off/semi); entering Auto stays a per-channel Owner act. */
+export const bulkInputSchema = z.object({
+  hubId: uuidSchema,
+  channelIds: z.array(uuidSchema).min(1).max(AUTOMATION_PAGE_SIZE).refine((a) => new Set(a).size === a.length, "Trùng kênh"),
+  target: z.enum(["off", "semi"]),
+});

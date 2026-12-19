@@ -12,7 +12,9 @@ import { uuidSchema } from "@/lib/validation/content";
 import { ModuleHeader, globalModuleCrumbs } from "../../_components/module-header";
 import { EmptyState, Notice, segmentClass } from "../../_components/ui";
 import { loadWorkspace } from "../../_lib/load";
+import { BulkBar } from "./bulk-bar";
 import { ChannelRow } from "./channel-row";
+import { StopControl } from "./stop-control";
 
 export const metadata: Metadata = { title: "Channel Automation" };
 
@@ -58,6 +60,8 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
           <EmptyState title="Chưa có kênh">Thêm kênh ở <Link className="text-indigo-600 hover:underline" href={`/w/${workspace.id}/hubs/${wanted.id}/channels`}>Channel Management</Link>.</EmptyState>
         ) : (
           <>
+            <div className="rounded-xl border border-slate-200 bg-white p-3" data-testid="ca-hub-stop"><StopControl workspaceId={workspace.id} hubId={wanted.id} kind="hub" stop={data.hubStop} canSet={canWrite} canClear={canWrite && isOwner} label="Stop HUB" /></div>
+            {canWrite ? <BulkBar workspaceId={workspace.id} hubId={wanted.id} /> : null}
             <ul className="space-y-3" aria-label="Kênh của HUB" data-testid="ca-list">
               {data.items.map((row) => <ChannelRow key={row.id} workspaceId={workspace.id} hubId={wanted.id} row={row} canWrite={canWrite} isOwner={isOwner} />)}
             </ul>
@@ -68,7 +72,10 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
             </nav>
           </>
         )}
-      <Link href={`/w/${workspace.id}/hubs/${wanted.id}/channels`} className="text-sm font-medium text-indigo-600 hover:underline" data-testid="ca-open-channel-management">Mở trong Channel Management</Link>
+      <div className="flex flex-wrap gap-4 text-sm font-medium">
+        <Link href={`/w/${workspace.id}/hubs/${wanted.id}/channels`} className="min-h-11 inline-flex items-center text-indigo-600 hover:underline" data-testid="ca-open-channel-management">Mở trong Channel Management</Link>
+        <Link href={`/w/${workspace.id}/approvals`} className="min-h-11 inline-flex items-center text-indigo-600 hover:underline" data-testid="ca-open-approvals">Bài chờ duyệt (duyệt đúng phiên bản)</Link>
+      </div>
     </div>
   );
 }

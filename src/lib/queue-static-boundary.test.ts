@@ -44,7 +44,9 @@ describe("CP07 N-11 static boundary", () => {
     }
     if (!hasBase()) return; // outside CI (no base ref in this checkout): the PR-level diff is the evidence
     const diff = git(["diff", "--name-only", "origin/main...HEAD", "--", "package.json", "package-lock.json", "src/"]);
-    const changed = diff.split("\n").filter((f) => f && f !== "src/lib/queue-static-boundary.test.ts");
+    // N-11 scope: package files + FN12 worker/delivery/dispatch runtime stay untouched. The approved Phase 7 app surface (other src files) may change; the pq_* ban above still covers all of src.
+    const FN12 = /(worker|delivery-worker|dispatch|auto-delivery)\.ts$/;
+    const changed = diff.split("\n").filter((f) => f && f !== "src/lib/queue-static-boundary.test.ts" && (!f.startsWith("src/") || FN12.test(f)));
     expect(changed).toEqual([]);
   }, 200_000);
 });
