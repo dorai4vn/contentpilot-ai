@@ -22,8 +22,11 @@ UI/IA + server wiring to Phase 1–3 objects on `main`. No migration/workflow/se
 ## Documented gap
 Effective mode/quota per channel: no Phase 1–6 read surface authorized to the viewer exposes the project mode/quota per channel; it is NOT derived from the channel schedule. UI shows `— / Không xác định`.
 
-## Not done
-Dedicated mobile sheet (rows stack as cards), e2e smoke, local `npm run check`/DB suite (shell denied in this job).
+## Not done / honest status (head after 33de7d5)
+- Built this checkpoint (unit/render tests added, **native CI on the new head pending**; `npm run check`/vitest NOT run locally — shell denied): mobile bulk sheet (UX-10/11), search + platform/status/health/mode filters (§19.6), exact-revision read-only review in the Semi list.
+- Browser E2E: harness exists (`scripts/e2e-local.sh`; earlier "no harness" claim withdrawn). `tests/e2e/channel-automation.cjs` is written but **not run**; no PASS is claimed.
+- Still not done (Owner/coordinator decision): group filter and blocked-parent filter (no authorized paginated read source; blocked-parent would need one `cp08_effective_stop` RPC per channel, which breaks stable pagination); bulk to Auto (Owner-only per-channel act); bulk patch of schedule/gap/quota (the bulk RPC takes the full config; the UI keeps stored schedule values and only changes participation/mode); effective mode/quota stays `— / Không xác định` (no safe read surface; not derived from channel schedule).
+- Last verified native CI: head 33de7d5 run #50490234794 `Lint, typecheck, test, build` PASS; Fast PG17 was still running when reported; Full/DB fail only at the draft guard.
 
 ## Final AC → evidence
 | UX | Evidence | Status |
@@ -34,7 +37,7 @@ Dedicated mobile sheet (rows stack as cards), e2e smoke, local `npm run check`/D
 | 06/14 | `layers.test.ts`, `page.test.tsx`, `queries.test.ts` (new: stopped hub/group/channel, allow, RPC error) | new tests pending CI |
 | 07/08 | RPC (Phase 3 DB tests), `actions.test.ts`, `page.test.tsx` | CI on prior head |
 | 09 | `channel-automation.test.ts`, `page.test.tsx`, `approvals.test.ts` (bulk bindings) | new pending CI |
-| 10/11 | `page.test.tsx` (incl. empty HUB stop), `loading.tsx`; dark classes added | partial; no e2e/mobile sheet |
+| 10/11 | `page.test.tsx` (sheet structure, filters, empty HUB stop), `loading.tsx`, `tests/e2e/channel-automation.cjs` (written, NOT run) | sheet + filters pending CI; browser run pending |
 | 12 | native CI on the pushed head | pending |
 | 13 | no network/send code added (review) | by review |
 

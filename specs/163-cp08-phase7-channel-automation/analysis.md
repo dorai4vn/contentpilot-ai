@@ -4,7 +4,7 @@ Run: `/speckit-analyze` skill invoked; `check-prerequisites.sh` required `SPECIF
 
 | ID | Cat | Sev | Finding |
 |---|---|---|---|
-| C1 | Coverage | MEDIUM | R7/UX-10 mobile sheet and e2e smoke have no completed task (tasks C6 open) |
+| C1 | Coverage | MEDIUM | (re-run at checkpoint 33de7d5→next) C6 sheet, C8 filters, C9 review now have tasks+tests; C10/T023 browser suite written but NOT run; group/blocked-parent filters have no task by design (documented gap) |
 | C2 | Coverage | MEDIUM | UX-12 depends on native CI of the pushed head; `npm run check`/DB suite not runnable in this bot job (C7 open) |
 | A1 | Ambiguity | LOW | Effective mode/quota intentionally `— / Không xác định` (documented gap, R4/§Documented gap) |
 | D1 | Constitution | none | no migration, service role, network, secret; Auth/RLS + exact-version approval preserved |

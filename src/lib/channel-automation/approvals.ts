@@ -10,14 +10,14 @@ import { createClient } from "@/lib/supabase/server";
  */
 export const CP08_APPROVAL_PAGE_SIZE = 50;
 
-export type PendingApproval = { id: string; hubId: string; channelName: string; platform: "telegram" | "discord" | "facebook"; revision: number; createdAt: string };
+export type PendingApproval = { id: string; hubId: string; channelName: string; platform: "telegram" | "discord" | "facebook"; revision: number; createdAt: string; /** exact-revision rendered text (read-only), null = not readable */ preview: string | null };
 export type ApprovalOutcome = { approvalId: string; result: "approved" | "rejected" | "refused" | "failed"; reason?: string; selfApproved?: boolean };
 
 /** One bounded page (+1 to know whether a next page exists), oldest first, stable (created_at, id). */
 export async function listPendingApprovals(workspaceId: string, page: number): Promise<{ items: PendingApproval[]; hasMore: boolean }> {
   const supabase = await createClient();
   const from = (page - 1) * CP08_APPROVAL_PAGE_SIZE;
-  const { data, error } = await supabase.from("cp08_approvals").select("id, hub_id, channel_id, platform, revision, created_at")
+  const { data, error } = await supabase.from("cp08_approvals").select("id, hub_id, variant_id, channel_id, platform, revision, created_at")
     .eq("workspace_id", workspaceId).eq("status", "pending").order("created_at").order("id").range(from, from + CP08_APPROVAL_PAGE_SIZE);
   if (error) throw new Error("Could not load approvals");
   const rows = data ?? [];
@@ -28,8 +28,17 @@ export async function listPendingApprovals(workspaceId: string, page: number): P
     const ch = await supabase.from("social_channels").select("id, name").eq("workspace_id", workspaceId).in("id", ids);
     for (const c of ch.data ?? []) names.set(c.id, c.name);
   }
+  // Read-only review of the EXACT revision (variant_id + revision + workspace + HUB), read as the user: cv_variant_revisions is HUB-viewer RLS (CP06).
+  // Only the rendered text is read (never content_sha256/prompt data); unreadable => null ("Không xem được nội dung"), never a guessed text.
+  const previews = new Map<string, string>();
+  const variantIds = [...new Set(pageRows.map((r) => r.variant_id))];
+  if (variantIds.length) {
+    const rv = await supabase.from("cv_variant_revisions").select("variant_id, revision, hub_id, rendered_text").eq("workspace_id", workspaceId).in("variant_id", variantIds);
+    if (!rv.error) for (const v of rv.data ?? []) previews.set(`${v.hub_id}:${v.variant_id}:${v.revision}`, v.rendered_text);
+  }
   return {
-    items: pageRows.map((r) => ({ id: r.id, hubId: r.hub_id, channelName: names.get(r.channel_id) ?? "Kênh", platform: r.platform, revision: r.revision, createdAt: r.created_at })),
+    items: pageRows.map((r) => ({ id: r.id, hubId: r.hub_id, channelName: names.get(r.channel_id) ?? "Kênh", platform: r.platform, revision: r.revision, createdAt: r.created_at,
+      preview: previews.get(`${r.hub_id}:${r.variant_id}:${r.revision}`) ?? null })),
     hasMore: rows.length > CP08_APPROVAL_PAGE_SIZE,
   };
 }

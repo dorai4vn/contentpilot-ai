@@ -63,7 +63,7 @@ describe("Channel Automation page", () => {
     mocks.authorized.mockResolvedValue([{ id: HUB, name: "Tennis", role: "viewer" }]);
     const html = await render();
     expect(html).toContain('data-testid="ca-readonly"');
-    expect(html).not.toContain("<form");
+    expect(html).not.toMatch(/<form[^>]*aria-label="(Cấu hình|Áp dụng)/); // the GET search/filter form is read-only and allowed
     expect(html).not.toContain("Lưu cấu hình");
   });
   it("manager (non-Owner) is not offered Auto; no channel CRUD/credential controls exist", async () => {
@@ -132,6 +132,34 @@ describe("Channel Automation page", () => {
     expect(html).not.toContain("Đặt Stop");
     expect(html).not.toContain('data-testid="ca-bulk"');
     expect(html).not.toContain("ca-select-");
+  });
+  it("search/filters: validated, passed to the query, preserved on pagination + HUB links; bad values ignored", async () => {
+    const html = await render({ q: "a%b", platform: "bogus", mode: "semi", page: "2" });
+    expect(mocks.rows).toHaveBeenLastCalledWith(WS, HUB, 2, expect.objectContaining({ q: "a b", mode: "semi" }));
+    expect(mocks.rows.mock.calls.at(-1)?.[3].platform).toBeUndefined();
+    expect(html).toContain('data-testid="ca-filters"');
+    expect(html).toContain("q=a+b");
+    expect(html).toContain("mode=semi");
+    expect(html).not.toContain("bogus");
+    expect(html).toContain("page=3"); // next link keeps the filters
+    expect(html).toContain("nguồn đọc được phân trang an toàn"); // group / blocked-parent filters: honest documented gap
+    expect(html).toContain('name="health"');
+  });
+  it("filtered empty page 1 says no match (not 'Chưa có kênh'); empty page>1 keeps the escape with filters", async () => {
+    mocks.rows.mockResolvedValue({ items: [], hasMore: false, hubStop });
+    expect(await render({ q: "zzz" })).toContain("Không có kênh khớp bộ lọc");
+    const p3 = await render({ q: "zzz", page: "3" });
+    expect(p3).toContain("page=2");
+    expect(p3).toContain("q=zzz");
+  });
+  it("mobile bulk sheet: one #ca-bulk form, toggle with aria-expanded/controls, >=44px, dark classes", async () => {
+    const html = await render();
+    expect(html.match(/id="ca-bulk"/g)).toHaveLength(1);
+    expect(html).toContain('data-testid="ca-bulk-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-controls="ca-bulk"');
+    expect(html).toContain("sm:hidden");
+    expect(html).toContain("dark:bg-slate-900");
   });
   it("unreadable hub stop => 'không xác định', no control", async () => {
     mocks.rows.mockResolvedValue({ items: [row], hasMore: false, hubStop: null });

@@ -6,6 +6,21 @@ import { uuidSchema } from "@/lib/validation/content";
 export const AUTOMATION_PAGE_SIZE = 50;
 export const automationPageSchema = z.coerce.number().int().min(1).max(500).catch(1);
 
+/**
+ * Server-side list filters (search + platform + lifecycle + configured mode). Bad values fall back to "no filter" (never an error page).
+ * `q` drops LIKE/PostgREST metacharacters so it is only ever a literal substring of the channel name.
+ */
+const optional = <T extends z.ZodType>(s: T) => s.optional().catch(undefined);
+export const automationFiltersSchema = z.object({
+  q: optional(z.string().transform((v) => v.replace(/[%_\\,()*"']/g, " ").replace(/\s+/g, " ").trim().slice(0, 60)).transform((v) => v || undefined)),
+  platform: optional(z.enum(["telegram", "discord", "facebook"])),
+  status: optional(z.enum(["active", "archived"])),
+  mode: optional(z.enum(["off", "semi", "auto"])),
+  // Stored channel health (social_channels.health_status, written by Channel Management health checks); filter only, never a live probe.
+  health: optional(z.enum(["unknown", "ok", "degraded", "failing"])),
+});
+export type AutomationFilters = z.infer<typeof automationFiltersSchema>;
+
 /** Mirrors the Phase 3 RPC contract (cp08_set_channel_automation); the database re-validates everything. */
 const minutes = z.number().int().min(0).max(1440);
 export const channelConfigSchema = z.object({
@@ -49,6 +64,8 @@ export const stopInputSchema = z.object({
 export const bulkInputSchema = z.object({
   hubId: uuidSchema,
   page: z.number().int().min(1).max(500),
+  // The same filters as the displayed page: the server re-derives the page (same filters, same name,id order) and refuses ids outside it.
+  filters: automationFiltersSchema.default({}),
   // expectedVersion = the configuration version the user saw on that row (null = no row yet).
   items: z.array(z.object({ channelId: uuidSchema, expectedVersion: z.number().int().min(1).nullable() })).min(1).max(AUTOMATION_PAGE_SIZE)
     .refine((a) => new Set(a.map((i) => i.channelId)).size === a.length, "Trùng kênh"),

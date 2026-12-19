@@ -318,6 +318,13 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      // CP06 immutable revision (HUB-viewer RLS select). Only the columns the Phase 7 review reads are typed here.
+      cv_variant_revisions: {
+        Row: { workspace_id: string; hub_id: string; variant_id: string; revision: number; rendered_text: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       cp08_approvals: {
         Row: { id: string; workspace_id: string; hub_id: string; variant_id: string; revision: number; story_id: string; channel_id: string; platform: "telegram" | "discord" | "facebook";
           snapshot_id: string; content_sha256: string; status: "pending" | "approved" | "rejected" | "revoked" | "consumed"; approver_id: string | null;

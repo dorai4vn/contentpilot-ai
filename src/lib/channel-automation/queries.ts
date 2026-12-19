@@ -2,7 +2,7 @@ import "server-only";
 
 import { getHubRole, type HubRole } from "@/lib/channels/queries";
 import { createClient } from "@/lib/supabase/server";
-import { AUTOMATION_PAGE_SIZE, type ChannelConfigInput } from "@/lib/validation/channel-automation";
+import { AUTOMATION_PAGE_SIZE, type AutomationFilters, type ChannelConfigInput } from "@/lib/validation/channel-automation";
 
 /**
  * CP08 Phase 7 (#163) — Channel Automation read/write layer. Runs as the signed-in user: RLS (`has_hub_access`) on the
@@ -32,12 +32,31 @@ export async function listAuthorizedHubs(workspaceId: string, hubs: { id: string
 }
 
 /** One bounded page ordered by (name, id); fetches one extra row to know whether a next page exists. No total is invented. */
-export async function listAutomationRows(workspaceId: string, hubId: string, page: number): Promise<{ items: AutomationRow[]; hasMore: boolean; hubStop: StopRow | null }> {
-  const supabase = await createClient();
+/**
+ * The single page definition shared by the list and the bulk binding (same filters, same (name,id) order, same range), so "current page" means one thing.
+ * `extra` = 1 fetches one more row to detect a next page. shortcut: the mode filter resolves ids first (HUB channel counts are small), upgrade to a SQL join if a HUB grows to thousands.
+ */
+async function channelPage(supabase: Awaited<ReturnType<typeof createClient>>, workspaceId: string, hubId: string, page: number, filters: AutomationFilters, extra: 0 | 1) {
   const from = (page - 1) * AUTOMATION_PAGE_SIZE;
-  const { data: ch, error } = await supabase.from("social_channels")
-    .select("id, name, platform, status, enabled, credential_status").eq("workspace_id", workspaceId).eq("hub_id", hubId)
-    .order("name").order("id").range(from, from + AUTOMATION_PAGE_SIZE);
+  let modeIds: string[] | null = null;
+  if (filters.mode) {
+    const m = await supabase.from("cp08_channel_automation").select("channel_id").eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("configured_mode", filters.mode);
+    if (m.error) return { data: null, error: m.error };
+    modeIds = (m.data ?? []).map((r) => r.channel_id);
+    if (modeIds.length === 0) return { data: [], error: null };
+  }
+  let q = supabase.from("social_channels").select("id, name, platform, status, enabled, credential_status").eq("workspace_id", workspaceId).eq("hub_id", hubId);
+  if (filters.q) q = q.ilike("name", `%${filters.q}%`);
+  if (filters.platform) q = q.eq("platform", filters.platform);
+  if (filters.status) q = q.eq("status", filters.status);
+  if (filters.health) q = q.eq("health_status", filters.health);
+  if (modeIds) q = q.in("id", modeIds);
+  return q.order("name").order("id").range(from, from + AUTOMATION_PAGE_SIZE - 1 + extra);
+}
+
+export async function listAutomationRows(workspaceId: string, hubId: string, page: number, filters: AutomationFilters = {}): Promise<{ items: AutomationRow[]; hasMore: boolean; hubStop: StopRow | null }> {
+  const supabase = await createClient();
+  const { data: ch, error } = await channelPage(supabase, workspaceId, hubId, page, filters, 1);
   if (error) throw new Error("Could not load channels");
   const rows = ch ?? [];
   const pageRows = rows.slice(0, AUTOMATION_PAGE_SIZE);
@@ -129,11 +148,10 @@ export type BulkItem = { channelId: string; expectedVersion: number | null };
  * others are "skipped". The version the user saw is sent as expected_version (a stale page conflicts, never silently re-based). The result is reconciled
  * to exactly one outcome per selected id in input order; missing/duplicate/unexpected RPC items never count as success.
  */
-export async function bulkLower(workspaceId: string, hubId: string, page: number, selected: BulkItem[], target: "off" | "semi"): Promise<BulkOutcome[] | null> {
+export async function bulkLower(workspaceId: string, hubId: string, page: number, selected: BulkItem[], target: "off" | "semi", filters: AutomationFilters = {}): Promise<BulkOutcome[] | null> {
   const supabase = await createClient();
-  const from = (page - 1) * AUTOMATION_PAGE_SIZE;
   const [chs, cfgs] = await Promise.all([
-    supabase.from("social_channels").select("id").eq("workspace_id", workspaceId).eq("hub_id", hubId).order("name").order("id").range(from, from + AUTOMATION_PAGE_SIZE - 1),
+    channelPage(supabase, workspaceId, hubId, page, filters, 0),
     supabase.from("cp08_channel_automation").select("*").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("channel_id", selected.map((s) => s.channelId)),
   ]);
   if (chs.error || cfgs.error) return null;

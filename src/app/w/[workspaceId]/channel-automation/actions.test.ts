@@ -69,7 +69,10 @@ describe("bulkLowerAction", () => {
     mocks.bulk.mockResolvedValueOnce([{ channelId: id, result: "updated" }, { channelId: "x", result: "refused" }]);
     const r = await bulkLowerAction("w", { hubId: id, page: 2, items: [{ channelId: id, expectedVersion: 4 }], target: "semi" });
     expect(r).toMatchObject({ ok: false, message: "Đã áp dụng 1/2 kênh." });
-    expect(mocks.bulk).toHaveBeenCalledWith("w", id, 2, [{ channelId: id, expectedVersion: 4 }], "semi"); // page + displayed version reach the query layer
+    expect(mocks.bulk).toHaveBeenCalledWith("w", id, 2, [{ channelId: id, expectedVersion: 4 }], "semi", {}); // page + displayed version reach the query layer
+    mocks.bulk.mockResolvedValueOnce([{ channelId: id, result: "updated" }]);
+    await bulkLowerAction("w", { hubId: id, page: 1, items: [{ channelId: id, expectedVersion: 1 }], target: "semi", filters: { q: "a%b,c", platform: "telegram", mode: "bogus" } });
+    expect(mocks.bulk).toHaveBeenLastCalledWith("w", id, 1, [{ channelId: id, expectedVersion: 1 }], "semi", { q: "a b c", platform: "telegram", mode: undefined }); // same sanitized filters as the page
     expect((await bulkLowerAction("w", { hubId: id, page: 0, items: [{ channelId: id, expectedVersion: 1 }], target: "semi" })).ok).toBe(false);
   });
 });

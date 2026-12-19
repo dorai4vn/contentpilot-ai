@@ -25,7 +25,28 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-import { approveBulk, approveOne, hubAutomationSummary, refusalMessage, rejectOne } from "./approvals";
+import { approveBulk, approveOne, hubAutomationSummary, listPendingApprovals, refusalMessage, rejectOne } from "./approvals";
+
+describe("CP08 exact-revision review", () => {
+  const ap = { id: "a1", hub_id: "h1", variant_id: "v1", channel_id: "c1", platform: "telegram", revision: 2, created_at: "2026-01-01" };
+  it("binds the preview to hub + variant + revision and never exposes the hash", async () => {
+    db.tables.cp08_approvals = { data: [ap], error: null };
+    db.tables.social_channels = { data: [{ id: "c1", name: "Kênh A" }], error: null };
+    db.tables.cv_variant_revisions = { data: [
+      { hub_id: "h1", variant_id: "v1", revision: 1, rendered_text: "old" },
+      { hub_id: "h1", variant_id: "v1", revision: 2, rendered_text: "exact" },
+      { hub_id: "h2", variant_id: "v1", revision: 2, rendered_text: "other hub" },
+    ], error: null };
+    const { items } = await listPendingApprovals("w", 1);
+    expect(items[0].preview).toBe("exact");
+    expect(JSON.stringify(items)).not.toContain("sha");
+  });
+  it("an unreadable revision yields null, not a guessed text", async () => {
+    db.tables.cp08_approvals = { data: [ap], error: null };
+    db.tables.cv_variant_revisions = { data: [], error: { code: "42501" } };
+    expect((await listPendingApprovals("w", 1)).items[0].preview).toBeNull();
+  });
+});
 
 const row = { id: "a1", revision: 2, channel_id: "c1", snapshot_id: "s1", content_sha256: "f".repeat(64) };
 beforeEach(() => { db.tables = {}; db.queried = []; db.rpc.mockReset(); });

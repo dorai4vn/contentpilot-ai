@@ -8,7 +8,7 @@ vi.mock("@/lib/supabase/server", () => ({
     from: (t: string) => {
       const res = db.tables[t] ?? { data: [], error: null };
       const q: Record<string, unknown> = {};
-      for (const m of ["select", "eq", "in", "order", "range", "maybeSingle"]) q[m] = () => q;
+      for (const m of ["select", "eq", "in", "ilike", "order", "range", "maybeSingle"]) q[m] = () => q;
       q.then = (ok: (v: unknown) => unknown) => Promise.resolve(res).then(ok);
       return q;
     },
@@ -20,6 +20,25 @@ import { bulkLower, listAutomationRows, parseEffectiveStop } from "./queries";
 
 const ch = (id: string) => ({ id, name: id, platform: "telegram", status: "active", enabled: true, credential_status: "active" });
 beforeEach(() => { db.tables = {}; db.rpc.mockReset(); });
+
+describe("filters (search/platform/mode)", () => {
+  it("a mode filter with no matching configuration rows yields an empty page (no leak of other channels)", async () => {
+    db.tables.cp08_channel_automation = { data: [], error: null };
+    db.tables.social_channels = { data: [ch("a")], error: null };
+    expect((await listAutomationRows("w", "h", 1, { mode: "auto" })).items).toEqual([]);
+  });
+  it("a read error while resolving the mode filter fails closed (throws, not 'all channels')", async () => {
+    db.tables.cp08_channel_automation = { data: null, error: { code: "XX000" } };
+    await expect(listAutomationRows("w", "h", 1, { mode: "semi" })).rejects.toThrow();
+  });
+  it("search/platform/status filters run without changing the page contract", async () => {
+    db.tables.social_channels = { data: [ch("a")], error: null };
+    db.tables.cp08_channel_automation = { data: [], error: null };
+    const r = await listAutomationRows("w", "h", 1, { q: "a", platform: "telegram", status: "active" });
+    expect(r.items.map((i) => i.id)).toEqual(["a"]);
+    expect(r.hasMore).toBe(false);
+  });
+});
 
 describe("parseEffectiveStop (fail-closed)", () => {
   it("RPC error or malformed payload = every scope unknown, never 'not stopped'", () => {

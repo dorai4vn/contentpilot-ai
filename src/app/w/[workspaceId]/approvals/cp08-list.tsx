@@ -47,6 +47,11 @@ export function Cp08ApprovalList({ workspaceId, items, page }: { workspaceId: st
                 <Badge>{a.platform}</Badge>
                 <span className="text-sm text-slate-600 dark:text-slate-400">Phiên bản {a.revision} · {new Date(a.createdAt).toLocaleString("vi-VN", { timeZone: "Asia/Dubai" })}</span>
               </div>
+              <details className="mt-3 rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700" data-testid={`cp08-review-${a.id}`}>
+                <summary className={`flex cursor-pointer items-center ${touch} font-medium text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 dark:text-slate-200`}>Xem nội dung phiên bản {a.revision} (chỉ đọc)</summary>
+                {a.preview !== null ? <p className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-slate-800 dark:text-slate-200">{a.preview}</p>
+                  : <p className="mt-2 text-slate-600 dark:text-slate-400">Không xem được nội dung phiên bản này. Hãy mở trong Content Studio trước khi duyệt.</p>}
+              </details>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button type="button" disabled={pending} className={`${buttonClass.primary} ${touch}`} onClick={() => run(async () => absorb(await decideCp08Action(workspaceId, a.id, "approve")))}>Duyệt đúng phiên bản này</button>
                 <button type="button" disabled={pending} className={`${buttonClass.danger} ${touch}`} onClick={() => run(async () => absorb(await decideCp08Action(workspaceId, a.id, "reject")))}>Từ chối</button>
