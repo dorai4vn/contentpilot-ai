@@ -40,6 +40,24 @@ const q = (v) => `'${String(v).replace(/'/g, "''")}'`;
 const tid = (id) => `[data-testid="${id}"]`;
 const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
 
+// A URL/load event is not proof that Next's streamed server-rendered content has arrived.
+// Wait for the exact final row set (not merely a list container or a count), with a finite timeout.
+// This also rules out a stale list from the preceding filter and does not retry any write action.
+const ROW = '[data-testid^="ca-row-"]';
+const UI_TIMEOUT = 15000;
+const ALL_CHANNELS = ["Alpha TG", "Beta DC", "Gamma DC"];
+async function waitForRows(page, expected) {
+  await page.locator(tid("ca-list")).waitFor({ state: "visible", timeout: UI_TIMEOUT });
+  await page.waitForFunction(({ selector, names }) => {
+    const rows = Array.from(document.querySelectorAll(selector));
+    const actual = rows.map((row) => row.querySelector("h3")?.textContent?.trim()).sort();
+    return actual.length === names.length && actual.every((name, i) => name === names[i]);
+  }, { selector: ROW, names: [...expected].sort() }, { polling: 100, timeout: UI_TIMEOUT });
+}
+async function waitVisible(page, selector) {
+  await page.locator(selector).waitFor({ state: "visible", timeout: UI_TIMEOUT });
+}
+
 const CANCELLED = /abort|cancel|NS_BINDING_ABORTED|ERR_ABORTED/i;
 const diag = { failed: [], responses: [], consoleErrors: [], pageErrors: [] };
 const isRsc = (u) => /[?&]_rsc=/.test(u);
@@ -130,22 +148,29 @@ async function signUp(browser, label, options = {}) {
     console.log("Owner — desktop");
     const op = owner.page;
     await op.goto(url);
-    await op.waitForSelector(tid("ca-list"));
-    check((await op.locator('[data-testid^="ca-row-"]').count()) === 3, "owner sees 3 channel rows");
+    await waitForRows(op, ALL_CHANNELS);
+    await waitVisible(op, tid("ca-bulk"));
+    check((await op.locator(ROW).count()) === 3, "owner sees 3 channel rows");
     check(await noOverflow(op), "desktop: no horizontal overflow");
     check(await op.locator(tid("ca-bulk")).isVisible(), "desktop: bulk bar inline");
     check(!(await op.locator(tid("ca-bulk-toggle")).isVisible()), "desktop: sheet toggle hidden");
     await op.fill(tid("ca-filter-q"), "Beta");
     await op.click('form[role="search"] button[type="submit"]');
     await op.waitForURL(/q=Beta/);
-    check((await op.locator('[data-testid^="ca-row-"]').count()) === 1, "search by name narrows to 1 row (server-side)");
+    await waitForRows(op, ["Beta DC"]);
+    check((await op.locator(ROW).count()) === 1, "search by name narrows to 1 row (server-side)");
     await op.goto(`${url}&platform=discord`);
-    check((await op.locator('[data-testid^="ca-row-"]').count()) === 2, "platform filter narrows to 2 rows");
+    await waitForRows(op, ["Beta DC", "Gamma DC"]);
+    check((await op.locator(ROW).count()) === 2, "platform filter narrows to 2 rows");
     await op.goto(`${url}&q=zzz-none`);
-    check(/Không có kênh khớp bộ lọc/.test(await op.locator("body").innerText()), "filtered-empty state is shown");
+    const empty = op.locator(tid("empty-state")).getByText("Không có kênh khớp bộ lọc", { exact: true });
+    await empty.waitFor({ state: "visible", timeout: UI_TIMEOUT });
+    check(await empty.isVisible() && (await op.locator(ROW).count()) === 0, "filtered-empty state is shown");
 
     console.log("Owner — current-page bulk (Semi)");
     await op.goto(url);
+    await waitForRows(op, ALL_CHANNELS);
+    await waitVisible(op, tid("ca-bulk"));
     const boxes = op.locator('input[name="channel"]');
     await boxes.nth(0).check();
     await boxes.nth(1).check();
@@ -158,7 +183,8 @@ async function signUp(browser, label, options = {}) {
     console.log("Owner — mobile 320px bulk sheet");
     await op.setViewportSize({ width: 320, height: 700 });
     await op.goto(url);
-    await op.waitForSelector(tid("ca-list"));
+    await waitForRows(op, ALL_CHANNELS);
+    await waitVisible(op, tid("ca-bulk-toggle"));
     check(await noOverflow(op), "320px: no horizontal overflow (cards)");
     const toggle = op.locator(tid("ca-bulk-toggle"));
     check(await toggle.isVisible(), "320px: sheet toggle visible");
@@ -166,9 +192,14 @@ async function signUp(browser, label, options = {}) {
     check((await toggle.getAttribute("aria-expanded")) === "false", "toggle is collapsed (aria-expanded=false)");
     check(!(await op.locator(tid("ca-bulk")).isVisible()), "sheet form hidden while collapsed");
     await toggle.click();
+    await waitVisible(op, `${tid("ca-bulk-toggle")}[aria-expanded="true"]`);
+    await waitVisible(op, tid("ca-bulk"));
     check((await toggle.getAttribute("aria-expanded")) === "true" && (await op.locator(tid("ca-bulk")).isVisible()), "toggle opens the sheet");
     check(await noOverflow(op), "320px: no horizontal overflow with sheet open");
     await op.keyboard.press("Escape");
+    await op.locator(tid("ca-bulk")).waitFor({ state: "hidden", timeout: UI_TIMEOUT });
+    await waitVisible(op, `${tid("ca-bulk-toggle")}[aria-expanded="false"]`);
+    await op.waitForFunction((selector) => document.activeElement === document.querySelector(selector), tid("ca-bulk-toggle"), { polling: 100, timeout: UI_TIMEOUT });
     check(!(await op.locator(tid("ca-bulk")).isVisible()), "Escape closes the sheet");
     check(await toggle.evaluate((el) => el === document.activeElement), "focus returns to the toggle");
     check((await op.locator("#ca-bulk").count()) === 1, "exactly one #ca-bulk form (no duplicate ids)");
@@ -177,12 +208,14 @@ async function signUp(browser, label, options = {}) {
 
     console.log("Manager / viewer / outsider");
     await manager.page.goto(url);
-    await manager.page.waitForSelector(tid("ca-list"));
+    await waitForRows(manager.page, ALL_CHANNELS);
+    await waitVisible(manager.page, tid("ca-bulk"));
     check(await manager.page.locator(tid("ca-bulk")).count() === 1, "HUB manager can configure (bulk present)");
     // The Mode *filter* legitimately lists Auto (read/filter only); only configuration controls (row selects, bulk form) must not offer it.
     check((await manager.page.locator(`[data-testid^="ca-row-"] select option[value="auto"], ${tid("ca-bulk")} option[value="auto"]`).count()) === 0, "manager is not offered Auto in configuration controls");
     await viewer.page.goto(url);
-    await viewer.page.waitForSelector(tid("ca-readonly"));
+    await waitForRows(viewer.page, ALL_CHANNELS);
+    await waitVisible(viewer.page, tid("ca-readonly"));
     check(await viewer.page.locator(tid("ca-readonly")).isVisible(), "HUB viewer is read-only");
     check((await viewer.page.locator(tid("ca-bulk")).count()) === 0, "viewer has no bulk controls");
     // Next App Router may stream the not-found UI with HTTP 200: assert rendered denial + URL + absence of data, not the status alone.
