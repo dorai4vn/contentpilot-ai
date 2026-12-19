@@ -70,7 +70,9 @@ insert into contentpilot_private.cp08_quota_caps (workspace_id, hub_id, scope_ki
   select :'ws'::uuid, :'hub'::uuid, 'hub', null::text, 50 union all select :'ws'::uuid, :'hub'::uuid, 'platform', d.platform, 50 from public.pq_deliveries d where d.id = :'dl';
 insert into public.cp08_channel_automation (workspace_id, hub_id, channel_id, participates, configured_mode, daily_quota) values (:'ws', :'hub', :'ch1', true, 'semi', 3)
   on conflict (channel_id) do update set participates = true, configured_mode = 'semi', daily_quota = 3, version = public.cp08_channel_automation.version + 1;
-select pg_temp.ok(pg_temp.auth(:'dl') = 'deny:approval_required', 'C2 N-3: Semi without an approved approval => deny:approval_required');
+-- diagnostic only (assertion unchanged): the failure message carries the actual hook return and the picked delivery
+select pg_temp.auth(:'dl') as c2 \gset
+select pg_temp.ok(:'c2' = 'deny:approval_required', 'C2 N-3: Semi without an approved approval => deny:approval_required (got ' || :'c2' || ', delivery ' || :'dl' || ')');
 
 -- D. stops (N-4)
 savepoint s_stop;
