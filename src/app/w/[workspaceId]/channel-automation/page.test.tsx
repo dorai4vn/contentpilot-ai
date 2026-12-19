@@ -1,0 +1,68 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), listHubs: vi.fn(), authorized: vi.fn(), rows: vi.fn() }));
+vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_NOT_FOUND"); } }));
+vi.mock("../../_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
+vi.mock("@/lib/hubs/queries", () => ({ listHubs: mocks.listHubs }));
+vi.mock("@/lib/channel-automation/queries", () => ({ listAuthorizedHubs: mocks.authorized, listAutomationRows: mocks.rows, saveChannelConfig: vi.fn() }));
+vi.mock("./actions", () => ({ saveChannelAutomationAction: vi.fn() }));
+
+import ChannelAutomationPage from "./page";
+
+const WS = "22222222-2222-4222-8222-222222222222";
+const HUB = "33333333-3333-4333-8333-333333333333";
+const row = { id: "44444444-4444-4444-8444-444444444444", name: "Kênh A", platform: "telegram", status: "active", enabled: true, credentialStatus: "active",
+  config: { participates: true, configured_mode: "auto", auto_persistent_opt_in: false, window_start_min: null, window_end_min: null, days_mask: 0, min_gap_minutes: 60, daily_quota: 5, version: 2 },
+  stop: { hub: true, group: false, channel: false } };
+const render = async (sp: Record<string, string> = {}) => renderToStaticMarkup(await ChannelAutomationPage({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve(sp) } as never));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.loadWorkspace.mockResolvedValue({ workspace: { id: WS, name: "W", role: "owner" } });
+  mocks.listHubs.mockResolvedValue([{ id: HUB, name: "Tennis", status: "active", inert: true }]);
+  mocks.authorized.mockResolvedValue([{ id: HUB, name: "Tennis", role: "manager" }]);
+  mocks.rows.mockResolvedValue({ items: [row], hasMore: true });
+});
+
+describe("Channel Automation page", () => {
+  it("renders the three separate layers; configured Auto + stop => Blocked, no 'running'", async () => {
+    const html = await render();
+    expect(html).toContain('data-testid="ca-layer-config"');
+    expect(html).toContain('data-testid="ca-layer-effective"');
+    expect(html).toContain('data-testid="ca-layer-blocks"');
+    expect(html).toContain("Hiệu lực: Bị chặn");
+    expect(html).toContain("Bị chặn bởi Emergency Stop HUB");
+    expect(html).toContain("Auto có thời hạn");
+    expect(html).not.toMatch(/đang chạy/i);
+    expect(html).toContain("Trang sau");
+    expect(html).toContain("Mở trong Channel Management");
+  });
+  it("viewer is read-only: no form/controls, notice shown", async () => {
+    mocks.authorized.mockResolvedValue([{ id: HUB, name: "Tennis", role: "viewer" }]);
+    const html = await render();
+    expect(html).toContain('data-testid="ca-readonly"');
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("Lưu cấu hình");
+  });
+  it("manager (non-Owner) is not offered Auto; no channel CRUD/credential controls exist", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: WS, name: "W", role: "admin" } });
+    mocks.rows.mockResolvedValue({ items: [{ ...row, config: { ...row.config, configured_mode: "semi" } }], hasMore: false });
+    const html = await render();
+    expect(html).toContain("Lưu cấu hình");
+    expect(html).not.toContain('<option value="auto">');
+    expect(html).not.toMatch(/token|credential-input|Thêm kênh/i);
+  });
+  it("empty and error states; 404 without HUB access or for an unauthorized ?hub=", async () => {
+    mocks.rows.mockResolvedValueOnce({ items: [], hasMore: false });
+    expect(await render()).toContain("Chưa có kênh");
+    mocks.rows.mockRejectedValueOnce(new Error("db detail"));
+    const err = await render();
+    expect(err).toContain('data-testid="ca-error"');
+    expect(err).not.toContain("db detail");
+    await expect(render({ hub: "55555555-5555-4555-8555-555555555555" })).rejects.toThrow("NEXT_NOT_FOUND");
+    mocks.authorized.mockResolvedValue([]);
+    await expect(render()).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+});

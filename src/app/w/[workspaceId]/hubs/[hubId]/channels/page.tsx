@@ -58,9 +58,9 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
 
   return (
     <div className="module-page" data-testid="hub-channels-page">
-      <ModuleHeader icon={Radio} title="Quản lý kênh" titleTestId="channels-title"
-        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Quản lý kênh", "channels-hub-context")}
-        description="Kết nối và quản lý các kênh social của HUB."
+      <ModuleHeader icon={Radio} title="Channel Management" titleTestId="channels-title"
+        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Channel Management", "channels-hub-context")}
+        description="Quản lý, kết nối và phân nhóm các kênh theo brand, nền tảng mạng xã hội."
         help={{ summary: "Khả năng gửi hiện tại", testId: "channels-capability-note",
           children: <p>Kênh mới ở trạng thái tắt. Hiện tại chỉ hỗ trợ gửi tự động qua Telegram; Discord và Facebook Page chưa gửi trực tiếp.</p> }} />
       <ChannelManager workspaceId={workspace.id} hubId={hub.id} channels={items} groups={groups} canManage={canManage}

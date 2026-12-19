@@ -318,6 +318,21 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      cp08_stops: {
+        Row: { workspace_id: string; hub_id: string; scope_kind: "hub" | "group" | "channel"; group_id: string | null; channel_id: string | null; scope_id: string;
+          active: boolean; version: number; reason_code: string | null; set_by: string | null; set_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      cp08_channel_automation: {
+        Row: { workspace_id: string; hub_id: string; channel_id: string; participates: boolean; configured_mode: "off" | "semi" | "auto"; auto_persistent_opt_in: boolean;
+          window_start_min: number | null; window_end_min: number | null; days_mask: number; min_gap_minutes: number; daily_quota: number; version: number;
+          updated_by: string | null; created_at: string; updated_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       content_posts: {
         Row: ContentPostRow;
         // Only these columns are granted to `authenticated` for INSERT.
@@ -717,6 +732,7 @@ export type Database = {
       get_channel_profile_ancestors: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string };
         Returns: { scope: "hub" | "platform" | "brand" | "channel"; profile_id: string; revision: number; rules_hash: string; rules: Json; platform: string; brand_key: string | null }[] };
       create_content_profile_snapshot: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_policy_version: string; p_policy_hash: string }; Returns: string };
+      cp08_set_channel_automation: { Args: { p_channel_id: string; p_expected_version: number | null; p_config: Json }; Returns: Json };
       hub_access_role: { Args: { p_workspace_id: string; p_hub_id: string }; Returns: string | null };
       create_hub: {
         Args: { p_workspace_id: string; p_name: string; p_slug: string; p_description?: string | null };

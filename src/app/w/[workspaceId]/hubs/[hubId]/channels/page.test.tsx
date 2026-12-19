@@ -33,7 +33,7 @@ describe("HUB channels page labels", () => {
     const html = await render();
     expect(html).toContain("Football HUB");
     expect(html).toMatch(/data-testid="channels-hub-context"[^>]*>Football HUB<\/a>/);
-    expect(html).toContain("Quản lý kênh");
+    expect(html).toContain("Channel Management");
   });
   it("uses the actual HUB name for a non-Football HUB (breadcrumb and context line)", async () => {
     mocks.getHub.mockResolvedValue(hub());
