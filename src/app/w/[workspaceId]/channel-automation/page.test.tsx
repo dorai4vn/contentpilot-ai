@@ -71,7 +71,11 @@ describe("Channel Automation page", () => {
     mocks.rows.mockResolvedValue({ items: [{ ...row, config: { ...row.config, configured_mode: "semi" } }], hasMore: false });
     const html = await render();
     expect(html).toContain("Lưu cấu hình");
-    expect(html).not.toContain('<option value="auto">');
+    // The read-only Mode filter legitimately lists Auto; only the editable per-channel config form must not offer it.
+    const configForms = html.match(/<form[^>]*aria-label="Cấu hình[\s\S]*?<\/form>/g) ?? [];
+    expect(configForms.length).toBeGreaterThan(0);
+    for (const f of configForms) expect(f).not.toContain('value="auto"');
+    expect(html).toContain('<option value="auto"'); // filter still lets managers view Auto rows
     expect(html).not.toMatch(/token|credential-input|Thêm kênh/i);
   });
   it("empty and error states; 404 without HUB access or for an unauthorized ?hub=", async () => {
@@ -154,7 +158,8 @@ describe("Channel Automation page", () => {
   });
   it("mobile bulk sheet: one #ca-bulk form, toggle with aria-expanded/controls, >=44px, dark classes", async () => {
     const html = await render();
-    expect(html.match(/id="ca-bulk"/g)).toHaveLength(1);
+    expect(html.match(/\sid="ca-bulk"/g)).toHaveLength(1); // real id attribute only, not data-testid="ca-bulk"
+    expect(html.match(/\saria-controls="ca-bulk"/g)).toHaveLength(1);
     expect(html).toContain('data-testid="ca-bulk-toggle"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('aria-controls="ca-bulk"');
