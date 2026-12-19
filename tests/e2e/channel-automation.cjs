@@ -73,7 +73,7 @@ async function signUp(browser, label, options = {}) {
     const project = asOwner(`insert into public.content_projects (workspace_id, name) values (${q(ws)}, 'E2E CA project') returning id`).split("\n")[0];
     const hub = asOwner(`insert into public.hubs (workspace_id, project_id, name, slug) values (${q(ws)}, ${q(project)}, 'E2E CA hub', 'e2e-ca-${stamp}') returning id`).split("\n")[0];
     asOwner(`insert into public.hub_members (workspace_id, hub_id, user_id, role) values (${q(ws)}, ${q(hub)}, ${q(manager.id)}, 'manager'), (${q(ws)}, ${q(hub)}, ${q(viewer.id)}, 'viewer')`);
-    asOwner(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (${q(ws)}, ${q(hub)}, 'telegram', 'Alpha TG', '910001'), (${q(ws)}, ${q(hub)}, 'discord', 'Beta DC', '910002'), (${q(ws)}, ${q(hub)}, 'discord', 'Gamma DC', '910003')`);
+    asOwner(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (${q(ws)}, ${q(hub)}, 'telegram', 'Alpha TG', '-100910001'), (${q(ws)}, ${q(hub)}, 'discord', 'Beta DC', '910002'), (${q(ws)}, ${q(hub)}, 'discord', 'Gamma DC', '910003')`);
     const url = `${BASE_URL}/w/${ws}/channel-automation?hub=${hub}`;
     const approvalsBefore = sql(`select count(*) from public.cp08_approvals where workspace_id = ${q(ws)}`);
     const deliveriesBefore = sql(`select count(*) from public.pq_deliveries where workspace_id = ${q(ws)}`);
