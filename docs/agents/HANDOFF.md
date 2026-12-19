@@ -341,3 +341,7 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 ## CP08 Phase 7 completion (PR #164, branch claude/issue-163-20261219-0857, base head 922a5a5)
 - Done: effective stop via cp08_effective_stop per channel (error=unknown) + HUB stop on empty page; Semi approvals on /approvals?view=cp08 (cp08_approve/reject/approve_bulk, bindings re-read from row); read-only CP08 summary in Channel Management + Auto Post; dark classes. Tests added: queries.test.ts, approvals.test.ts, page.test.tsx (empty HUB).
 - NOT RUN: npm run check / DB / e2e (shell denies npm in bot job) - native CI on pushed SHA is authoritative; fix any TS/test fallout from CI output. speckit-analyze run (needs SPECIFY_FEATURE_DIRECTORY env); speckit-converge not run. Gaps: mobile sheet, e2e, effective mode/quota stays Khong xac dinh (no authorized read surface). Plugins: taste-skill intent only, ponytail. CP06/07 OFF; E/F + real send DENY.
+
+## CP08 Phase 7 final QC (PR #164, from head a07cd00)
+- Fixed: HUB Stop controls Owner-only (OD-3); `approveBulk` fail-closed per-id reconciliation; link `/approvals?view=cp08`; added `cp08-actions.test.ts`, bulk reconcile + OD-3 + structure render tests. Converge recorded in specs/163…/analysis.md (T018–T024).
+- Prior head CI #50479593453: check PASS, Fast PG17 PASS. New head: pending native CI; `npm run check` NOT RUN (shell denied). Gaps: no browser e2e (no harness), effective mode/quota `—`. Draft; CP06/07 OFF; real send DENY.

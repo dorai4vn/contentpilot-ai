@@ -56,4 +56,29 @@ describe("CP08 approvals (exact Phase 2 bindings)", () => {
     expect(db.rpc).toHaveBeenCalledWith("cp08_approve_bulk", { p_items: [{ approval_id: "a1", revision: 2, channel_id: "c1", snapshot_id: "s1", content_sha256: row.content_sha256 }] });
     expect(out).toEqual([{ approvalId: "a1", result: "approved", selfApproved: false }, { approvalId: "zz", result: "refused", reason: "not_pending" }]);
   });
+  describe("bulk reconciliation (fail closed)", () => {
+    const row2 = { ...row, id: "a2" };
+    const run = async (items: unknown) => {
+      db.tables.cp08_approvals = { data: [row, row2], error: null };
+      db.rpc.mockResolvedValue({ data: { items }, error: null });
+      return approveBulk("w", ["a1", "a2"]);
+    };
+    it("missing item => failed, not approved", async () => {
+      expect(await run([{ approval_id: "a1", result: "approved" }])).toEqual([{ approvalId: "a1", result: "approved", selfApproved: false }, { approvalId: "a2", result: "failed" }]);
+    });
+    it("unexpected id is ignored and never counted", async () => {
+      const out = await run([{ approval_id: "zz", result: "approved" }, { approval_id: "a1", result: "approved" }]);
+      expect(out?.map((o) => o.approvalId)).toEqual(["a1", "a2"]);
+      expect(out?.[1]).toEqual({ approvalId: "a2", result: "failed" });
+    });
+    it("duplicate result for an id => failed", async () => {
+      const out = await run([{ approval_id: "a1", result: "approved" }, { approval_id: "a1", result: "approved" }, { approval_id: "a2", result: "approved" }]);
+      expect(out?.[0]).toEqual({ approvalId: "a1", result: "failed" });
+      expect(out?.[1]).toMatchObject({ approvalId: "a2", result: "approved" });
+    });
+    it("reordered RPC items come back in input order", async () => {
+      const out = await run([{ approval_id: "a2", result: "refused", reason: "qc_required" }, { approval_id: "a1", result: "approved" }]);
+      expect(out).toEqual([{ approvalId: "a1", result: "approved", selfApproved: false }, { approvalId: "a2", result: "refused", reason: "qc_required" }]);
+    });
+  });
 });

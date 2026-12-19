@@ -15,3 +15,12 @@
 - [x] C5 dark/system classes on Channel Automation rows/stop/bulk; ≥44px targets
 - [ ] C6 mobile sheet (rows are stacked cards; no separate sheet built), desktop+mobile e2e smoke (not run; no CP08 e2e fixture)
 - [ ] C7 `npm run check`, DB suite: not run in this bot job (shell blocks npm) — native CI authoritative
+
+## Phase 2: Convergence
+- [x] T018 HUB Stop set AND clear controls only for `canWrite && isOwner` (OD-3/UX-14); render regression owner/manager/viewer — `channel-automation/page.tsx`, `page.test.tsx` per UX-14 (contradicts)
+- [x] T019 `approveBulk` fail-closed reconciliation: one outcome per requested id in input order; missing/duplicate ⇒ failed, unexpected ignored — `approvals.ts`, `approvals.test.ts` per UX-09 (partial)
+- [x] T020 Channel Automation link targets `/approvals?view=cp08` — `page.tsx`, `page.test.tsx` per R9 (partial)
+- [x] T021 CP08 approval Server Action tests (validation, authorized workspace id, 1..50 unique ids, generic errors) — `approvals/cp08-actions.test.ts` per R9 (missing)
+- [x] T022 UX-10 mobile = stacked cards (no new sheet, owner-accepted); render smoke asserts list structure (no table), `min-h-11`, `dark:` — `page.test.tsx` per UX-10 (partial)
+- [ ] T023 Browser e2e desktop+mobile: NOT BUILT — no Playwright/e2e harness on main; no infra added (documented limitation) per UX-10 (missing)
+- [ ] T024 Confirm native CI on the new pushed head (npm run check / Fast PG17) per UX-12 (pending)

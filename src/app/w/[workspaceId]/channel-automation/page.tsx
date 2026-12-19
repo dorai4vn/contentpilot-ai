@@ -57,7 +57,7 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
       {!canWrite ? <Notice tone="info" testId="ca-readonly">Bạn chỉ có quyền xem. Cấu hình kênh do quản lý HUB thay đổi.</Notice> : null}
       {data ? (
         <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900" data-testid="ca-hub-stop">
-          <StopControl workspaceId={workspace.id} hubId={wanted.id} kind="hub" stop={data.hubStop} canSet={canWrite} canClear={canWrite && isOwner} label="Stop HUB" />
+          <StopControl workspaceId={workspace.id} hubId={wanted.id} kind="hub" stop={data.hubStop} canSet={canWrite && isOwner} canClear={canWrite && isOwner} label="Stop HUB" />
         </div>
       ) : null}
       {data === null ? <Notice tone="error" testId="ca-error">Không tải được danh sách kênh. Vui lòng tải lại trang.</Notice>
@@ -78,7 +78,7 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
         )}
       <div className="flex flex-wrap gap-4 text-sm font-medium">
         <Link href={`/w/${workspace.id}/hubs/${wanted.id}/channels`} className="min-h-11 inline-flex items-center text-indigo-600 hover:underline" data-testid="ca-open-channel-management">Mở trong Channel Management</Link>
-        <Link href={`/w/${workspace.id}/approvals`} className="min-h-11 inline-flex items-center text-indigo-600 hover:underline" data-testid="ca-open-approvals">Bài chờ duyệt (duyệt đúng phiên bản)</Link>
+        <Link href={`/w/${workspace.id}/approvals?view=cp08`} className="min-h-11 inline-flex items-center text-indigo-600 hover:underline" data-testid="ca-open-approvals">Bài chờ duyệt (duyệt đúng phiên bản)</Link>
       </div>
     </div>
   );

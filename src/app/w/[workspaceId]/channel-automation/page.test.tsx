@@ -88,6 +88,32 @@ describe("Channel Automation page", () => {
     expect(manager).not.toContain("Gỡ Stop");
     expect(manager).toContain("Chỉ Owner gỡ được Stop này.");
   });
+  it("OD-3: HUB Stop set/clear is Owner-only; manager/viewer see none (channel scope unaffected)", async () => {
+    const hubBlock = (h: string) => h.slice(h.indexOf('data-testid="ca-hub-stop"'), h.indexOf('data-testid="ca-hub-stop"') + 1500);
+    mocks.rows.mockResolvedValue({ items: [], hasMore: false, hubStop: { ...hubStop, active: false } });
+    expect(hubBlock(await render())).toContain("Đặt Stop");
+    mocks.rows.mockResolvedValue({ items: [], hasMore: false, hubStop });
+    expect(hubBlock(await render())).toContain("Gỡ Stop");
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: WS, name: "W", role: "editor" } });
+    mocks.rows.mockResolvedValue({ items: [], hasMore: false, hubStop: { ...hubStop, active: false } });
+    const inactive = hubBlock(await render());
+    expect(inactive).not.toContain("Đặt Stop");
+    expect(inactive).not.toContain("Gỡ Stop");
+    mocks.rows.mockResolvedValue({ items: [], hasMore: false, hubStop });
+    const active = hubBlock(await render());
+    expect(active).not.toContain("Gỡ Stop");
+    expect(active).toContain("Chỉ Owner gỡ được Stop này.");
+    mocks.rows.mockResolvedValue({ items: [row], hasMore: false, hubStop });
+    expect(await render()).toContain("Đặt Stop"); // manager keeps channel-scope control
+  });
+  it("links to the CP08 queue view; mobile/desktop structure: stacked list, >=44px targets, dark classes", async () => {
+    const html = await render();
+    expect(html).toContain("/approvals?view=cp08");
+    expect(html).toContain('data-testid="ca-list"');
+    expect(html).toContain("min-h-11");
+    expect(html).toContain("dark:");
+    expect(html).not.toMatch(/<table/);
+  });
   it("viewer: no stop/bulk/select controls (read-only)", async () => {
     mocks.authorized.mockResolvedValue([{ id: HUB, name: "Tennis", role: "viewer" }]);
     const html = await render();

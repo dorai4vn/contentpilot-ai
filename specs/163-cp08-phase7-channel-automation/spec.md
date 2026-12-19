@@ -37,3 +37,6 @@ Dedicated mobile sheet (rows stack as cards), e2e smoke, local `npm run check`/D
 | 10/11 | `page.test.tsx` (incl. empty HUB stop), `loading.tsx`; dark classes added | partial; no e2e/mobile sheet |
 | 12 | native CI on the pushed head | pending |
 | 13 | no network/send code added (review) | by review |
+
+## AC status update (final QC)
+Prior head a07cd00: native run #50479593453 `Lint, typecheck, test, build` PASS and Fast PG17 PASS; Full/DB fail only by the draft guard. New head (this commit): UX-06/09/10/14 tests added (`page.test.tsx` OD-3 + mobile/desktop structure, `approvals.test.ts` bulk reconciliation, `cp08-actions.test.ts`) — **pending native CI** (`npm run check` not runnable in this bot job). UX-10: stacked cards, ≥44px, dark classes by render smoke only; **no browser e2e** (no Playwright harness on main). Effective mode/quota stays `— / Không xác định`.

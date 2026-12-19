@@ -12,3 +12,6 @@ Run: `/speckit-analyze` skill invoked; `check-prerequisites.sh` required `SPECIF
 Coverage: R1–R10 each map to a task and a test file except mobile sheet/e2e. Critical: 0.
 
 `/speckit-converge`: NOT run in this job (turn budget); remaining unbuilt work is exactly tasks C6/C7.
+
+## Convergence (final QC checkpoint)
+`/speckit-converge` run by reading spec/plan/tasks against code (prerequisite script not executed: shell restricted). Findings: F1 HUB stop controls shown to manager (contradicts OD-3) — fixed; F2 `approveBulk` trusted RPC list (partial) — fixed; F3 approvals link missed `?view=cp08` — fixed; F4 no CP08 action tests — added; F5 mobile sheet — superseded: stacked cards accepted, smoke via render tests; F6 browser e2e — no harness on main, not built. Appended as tasks T018–T024 (Phase 2: Convergence). Critical: 0. Stale "analyze/converge not run" claims above are superseded by this section.

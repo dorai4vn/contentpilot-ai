@@ -82,7 +82,17 @@ export async function approveBulk(workspaceId: string, approvalIds: string[]): P
   const { data, error } = await supabase.rpc("cp08_approve_bulk", { p_items: b.map((x) => ({ approval_id: x.id, revision: x.revision, channel_id: x.channel_id, snapshot_id: x.snapshot_id, content_sha256: x.content_sha256 })) });
   if (error) return null;
   const list = ((data ?? {}) as { items?: { approval_id?: string; result?: string; reason?: string; self_approved?: boolean }[] }).items ?? [];
-  return [...list.map((i) => outcomeOf(String(i.approval_id), i)), ...missing];
+  // Fail closed: exactly one outcome per requested id, in input order. Duplicate / unexpected / missing RPC items are never counted as approved.
+  const sent = new Set(b.map((x) => x.id));
+  const seen = new Map<string, ApprovalOutcome | null>();
+  for (const i of Array.isArray(list) ? list : []) {
+    const id = typeof i?.approval_id === "string" ? i.approval_id : "";
+    if (!sent.has(id)) continue;
+    seen.set(id, seen.has(id) ? null : outcomeOf(id, i));
+  }
+  const notPending = new Set(missing.map((m) => m.approvalId));
+  return approvalIds.map((id): ApprovalOutcome =>
+    notPending.has(id) ? { approvalId: id, result: "refused", reason: "not_pending" } : seen.get(id) ?? { approvalId: id, result: "failed" });
 }
 
 /** Human message for a refused reason (closed set; unknown = generic). */
