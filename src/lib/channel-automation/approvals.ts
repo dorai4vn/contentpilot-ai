@@ -28,14 +28,7 @@ export async function listPendingApprovals(workspaceId: string, page: number): P
     const ch = await supabase.from("social_channels").select("id, name").eq("workspace_id", workspaceId).in("id", ids);
     for (const c of ch.data ?? []) names.set(c.id, c.name);
   }
-  // Read-only review of the EXACT revision (variant_id + revision + workspace + HUB), read as the user: cv_variant_revisions is HUB-viewer RLS (CP06).
-  // Only the rendered text is read (never content_sha256/prompt data); unreadable => null ("Không xem được nội dung"), never a guessed text.
-  const previews = new Map<string, string>();
-  const variantIds = [...new Set(pageRows.map((r) => r.variant_id))];
-  if (variantIds.length) {
-    const rv = await supabase.from("cv_variant_revisions").select("variant_id, revision, hub_id, rendered_text").eq("workspace_id", workspaceId).in("variant_id", variantIds);
-    if (!rv.error) for (const v of rv.data ?? []) previews.set(`${v.hub_id}:${v.variant_id}:${v.revision}`, v.rendered_text);
-  }
+  const previews = await readPreviews(supabase, workspaceId, pageRows);
   return {
     items: pageRows.map((r) => ({ id: r.id, hubId: r.hub_id, channelName: names.get(r.channel_id) ?? "Kênh", platform: r.platform, revision: r.revision, createdAt: r.created_at,
       preview: previews.get(`${r.hub_id}:${r.variant_id}:${r.revision}`) ?? null })),
@@ -43,12 +36,28 @@ export async function listPendingApprovals(workspaceId: string, page: number): P
   };
 }
 
-/** Exact bindings re-read from the pending rows of this workspace (RLS). Rows that are missing / not pending / not readable are simply absent. */
+/** Read-only EXACT revision text (variant_id + revision + workspace + HUB) as the user: cv_variant_revisions is HUB-viewer RLS (CP06).
+ *  Only rendered_text (never hash/prompt); unreadable => absent ("Không xem được nội dung"), never a guessed text. */
+async function readPreviews(supabase: Awaited<ReturnType<typeof createClient>>, workspaceId: string, rows: { variant_id: string }[]) {
+  const previews = new Map<string, string>();
+  const variantIds = [...new Set(rows.map((r) => r.variant_id))];
+  if (variantIds.length) {
+    const rv = await supabase.from("cv_variant_revisions").select("variant_id, revision, hub_id, rendered_text").eq("workspace_id", workspaceId).in("variant_id", variantIds);
+    if (!rv.error) for (const v of rv.data ?? []) previews.set(`${v.hub_id}:${v.variant_id}:${v.revision}`, v.rendered_text);
+  }
+  return previews;
+}
+
+/** Exact bindings re-read from the pending rows of this workspace (RLS). Rows that are missing / not pending are absent.
+ *  `readable` = the exact revision text is readable by this user; approval is refused otherwise (a crafted request cannot approve blind). */
 async function bindingsFor(workspaceId: string, ids: string[]) {
   const supabase = await createClient();
-  const { data, error } = await supabase.from("cp08_approvals").select("id, revision, channel_id, snapshot_id, content_sha256")
+  const { data, error } = await supabase.from("cp08_approvals").select("id, hub_id, variant_id, revision, channel_id, snapshot_id, content_sha256")
     .eq("workspace_id", workspaceId).eq("status", "pending").in("id", ids);
-  return error ? null : data ?? [];
+  if (error) return null;
+  const rows = data ?? [];
+  const previews = await readPreviews(supabase, workspaceId, rows);
+  return rows.map((r) => ({ ...r, readable: previews.has(`${r.hub_id}:${r.variant_id}:${r.revision}`) }));
 }
 
 const outcomeOf = (approvalId: string, r: { result?: unknown; reason?: unknown; self_approved?: unknown }): ApprovalOutcome =>
@@ -62,6 +71,7 @@ export async function approveOne(workspaceId: string, approvalId: string): Promi
   if (!b) return { approvalId, result: "failed" };
   const row = b[0];
   if (!row) return { approvalId, result: "refused", reason: "not_pending" };
+  if (!row.readable) return { approvalId, result: "refused", reason: "unreadable_revision" };
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("cp08_approve", { p_approval_id: row.id, p_revision: row.revision, p_channel_id: row.channel_id, p_snapshot_id: row.snapshot_id, p_content_sha256: row.content_sha256 });
   if (error) return { approvalId, result: error.code === "42501" ? "refused" : "failed", reason: error.code === "42501" ? "not_allowed" : undefined };
@@ -86,10 +96,13 @@ export async function approveBulk(workspaceId: string, approvalIds: string[], pa
   let onPage: Set<string>;
   try { onPage = new Set((await listPendingApprovals(workspaceId, page)).items.map((i) => i.id)); } catch { return null; }
   const eligible = approvalIds.filter((id) => onPage.has(id));
-  const b = eligible.length ? await bindingsFor(workspaceId, eligible) : [];
-  if (!b) return null;
-  const found = new Set(b.map((x) => x.id));
-  const missing = approvalIds.filter((id) => !found.has(id)).map((approvalId): ApprovalOutcome => ({ approvalId, result: "refused", reason: onPage.has(approvalId) ? "not_pending" : "out_of_page" }));
+  const all = eligible.length ? await bindingsFor(workspaceId, eligible) : [];
+  if (!all) return null;
+  const b = all.filter((x) => x.readable);
+  const unreadable = new Set(all.filter((x) => !x.readable).map((x) => x.id));
+  const sendable = new Set(b.map((x) => x.id));
+  const missing = approvalIds.filter((id) => !sendable.has(id)).map((approvalId): ApprovalOutcome => ({ approvalId, result: "refused",
+    reason: unreadable.has(approvalId) ? "unreadable_revision" : onPage.has(approvalId) ? "not_pending" : "out_of_page" }));
   if (b.length === 0) return approvalIds.map((id) => missing.find((m) => m.approvalId === id)!);
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("cp08_approve_bulk", { p_items: b.map((x) => ({ approval_id: x.id, revision: x.revision, channel_id: x.channel_id, snapshot_id: x.snapshot_id, content_sha256: x.content_sha256 })) });
@@ -116,6 +129,7 @@ export const REFUSAL_MESSAGES: Record<string, string> = {
   revision_not_active: "Phiên bản này không còn là phiên bản hiện hành (đã cũ).",
   qc_required: "Chưa đạt kiểm tra chất lượng (QC) cho đúng phiên bản này.",
   revision_author_unresolved: "Không xác định được tác giả phiên bản nên không thể duyệt.",
+  unreadable_revision: "Không xem được nội dung đúng phiên bản này nên không thể duyệt (vẫn có thể từ chối). Hãy mở Content Studio kiểm tra.",
   not_allowed: "Bạn không có quyền duyệt yêu cầu này.",
   invalid_item: "Mục không hợp lệ.",
   deadlock_detected: "Hệ thống bận, thử lại sau.",

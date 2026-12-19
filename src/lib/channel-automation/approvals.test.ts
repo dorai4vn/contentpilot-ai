@@ -48,8 +48,9 @@ describe("CP08 exact-revision review", () => {
   });
 });
 
-const row = { id: "a1", revision: 2, channel_id: "c1", snapshot_id: "s1", content_sha256: "f".repeat(64) };
-beforeEach(() => { db.tables = {}; db.queried = []; db.rpc.mockReset(); });
+const row = { id: "a1", hub_id: "h1", variant_id: "v1", revision: 2, channel_id: "c1", snapshot_id: "s1", content_sha256: "f".repeat(64) };
+const readableRev = { data: [{ hub_id: "h1", variant_id: "v1", revision: 2, rendered_text: "exact" }], error: null };
+beforeEach(() => { db.tables = { cv_variant_revisions: readableRev }; db.queried = []; db.rpc.mockReset(); });
 
 describe("CP08 approvals (exact Phase 2 bindings)", () => {
   it("approveOne passes the bindings re-read from the row, not client data", async () => {
@@ -63,6 +64,21 @@ describe("CP08 approvals (exact Phase 2 bindings)", () => {
     expect(await approveOne("w", "a1")).toMatchObject({ result: "refused", reason: "not_pending" });
     expect(await rejectOne("w", "a1")).toMatchObject({ result: "refused" });
     expect(db.rpc).not.toHaveBeenCalled();
+  });
+  it("unreadable exact revision: approve is refused without RPC, reject still works", async () => {
+    db.tables.cp08_approvals = { data: [row], error: null };
+    db.tables.cv_variant_revisions = { data: [], error: { code: "42501" } };
+    expect(await approveOne("w", "a1")).toMatchObject({ result: "refused", reason: "unreadable_revision" });
+    expect(db.rpc).not.toHaveBeenCalled();
+    db.rpc.mockResolvedValueOnce({ data: { result: "rejected" }, error: null });
+    expect((await rejectOne("w", "a1")).result).toBe("rejected");
+  });
+  it("bulk mixed rows: unreadable one is refused locally, readable one is sent", async () => {
+    db.tables.cp08_approvals = { data: [row, { ...row, id: "a2", variant_id: "v2" }], error: null };
+    db.rpc.mockResolvedValue({ data: { items: [{ approval_id: "a1", result: "approved" }] }, error: null });
+    const out = await approveBulk("w", ["a1", "a2"], 1);
+    expect(out).toEqual([{ approvalId: "a1", result: "approved", selfApproved: false }, { approvalId: "a2", result: "refused", reason: "unreadable_revision" }]);
+    expect((db.rpc.mock.calls[0][1] as { p_items: { approval_id: string }[] }).p_items.map((i) => i.approval_id)).toEqual(["a1"]);
   });
   it("surfaces stale / QC / author refusals honestly and hides DB errors", async () => {
     db.tables.cp08_approvals = { data: [row], error: null };

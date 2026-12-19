@@ -14,7 +14,9 @@ export function Cp08ApprovalList({ workspaceId, items, page }: { workspaceId: st
   const [chosen, setSelected] = useState<string[]>([]);
   // Submitted ids are always derived from the rows visible now (page change / revalidation drops stale ids).
   const visible = new Set(items.map((i) => i.id));
-  const selected = chosen.filter((id) => visible.has(id));
+  // Unreadable exact revision => never selectable for approval (reject stays); the server re-checks the same rule.
+  const readable = new Set(items.filter((i) => i.preview !== null).map((i) => i.id));
+  const selected = chosen.filter((id) => visible.has(id) && readable.has(id));
   const [results, setResults] = useState<Record<string, { ok: boolean; message: string }>>({});
   const [banner, setBanner] = useState<Cp08DecisionState | null>(null);
   const [pending, run] = useTransition();
@@ -41,7 +43,7 @@ export function Cp08ApprovalList({ workspaceId, items, page }: { workspaceId: st
             <li key={a.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-card dark:border-slate-700 dark:bg-slate-900" data-testid={`cp08-approval-${a.id}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <label className={`inline-flex items-center gap-2 ${touch}`}>
-                  <input type="checkbox" className="h-5 w-5" checked={selected.includes(a.id)} onChange={() => toggle(a.id)} aria-label={`Chọn ${a.channelName} để duyệt hàng loạt`} />
+                  <input type="checkbox" className="h-5 w-5" checked={selected.includes(a.id)} disabled={a.preview === null} onChange={() => toggle(a.id)} aria-label={`Chọn ${a.channelName} để duyệt hàng loạt`} />
                   <span className="font-medium text-slate-900 dark:text-slate-100">{a.channelName}</span>
                 </label>
                 <Badge>{a.platform}</Badge>
@@ -50,10 +52,10 @@ export function Cp08ApprovalList({ workspaceId, items, page }: { workspaceId: st
               <details className="mt-3 rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700" data-testid={`cp08-review-${a.id}`}>
                 <summary className={`flex cursor-pointer items-center ${touch} font-medium text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 dark:text-slate-200`}>Xem nội dung phiên bản {a.revision} (chỉ đọc)</summary>
                 {a.preview !== null ? <p className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-slate-800 dark:text-slate-200">{a.preview}</p>
-                  : <p className="mt-2 text-slate-600 dark:text-slate-400">Không xem được nội dung phiên bản này. Hãy mở trong Content Studio trước khi duyệt.</p>}
+                  : <p className="mt-2 text-slate-600 dark:text-slate-400">Không xem được nội dung phiên bản này. Không thể duyệt phiên bản này (vẫn có thể từ chối); hãy mở Content Studio kiểm tra.</p>}
               </details>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button type="button" disabled={pending} className={`${buttonClass.primary} ${touch}`} onClick={() => run(async () => absorb(await decideCp08Action(workspaceId, a.id, "approve")))}>Duyệt đúng phiên bản này</button>
+                <button type="button" disabled={pending || a.preview === null} data-testid={`cp08-approve-${a.id}`} className={`${buttonClass.primary} ${touch}`} onClick={() => run(async () => absorb(await decideCp08Action(workspaceId, a.id, "approve")))}>Duyệt đúng phiên bản này</button>
                 <button type="button" disabled={pending} className={`${buttonClass.danger} ${touch}`} onClick={() => run(async () => absorb(await decideCp08Action(workspaceId, a.id, "reject")))}>Từ chối</button>
               </div>
               {r ? <p role={r.ok ? "status" : "alert"} className={`mt-2 text-sm ${r.ok ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"}`} data-testid={`cp08-result-${a.id}`}>{r.message}</p> : null}

@@ -29,6 +29,8 @@ if (!["chromium", "firefox", "webkit"].includes(BROWSER)) {
 const stamp = Date.now();
 const PASSWORD = "e2e-password-123";
 let failures = 0;
+const problems = [];
+const contexts = [];
 const check = (ok, message) => {
   if (ok) console.log(`  ok - ${message}`);
   else { failures += 1; console.log(`  FAIL - ${message}`); }
@@ -40,7 +42,12 @@ const noOverflow = (page) => page.evaluate(() => document.documentElement.scroll
 
 async function signUp(browser, label, options = {}) {
   const context = await browser.newContext(options);
+  contexts.push(context);
   const page = await context.newPage();
+  // Genuine failures stay fatal (no blanket suppression); only requests the browser itself cancelled (navigation/RSC prefetch aborts) are ignored.
+  page.on("pageerror", (e) => problems.push(`pageerror ${label}: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error" && !(label === "outsider" && /Failed to load resource.*40[34]/.test(m.text()))) problems.push(`console ${label}: ${m.text()}`); });
+  page.on("requestfailed", (r) => { if (!/ERR_ABORTED|NS_BINDING_ABORTED|cancel/i.test(r.failure()?.errorText || "")) problems.push(`requestfailed ${label}: ${r.url()}`); });
   const email = `ca-${label}-${stamp}@example.test`;
   await page.goto(`${BASE_URL}/signup`);
   await page.fill('input[name="email"]', email);
@@ -67,6 +74,7 @@ async function signUp(browser, label, options = {}) {
     sql(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (${q(ws)}, ${q(hub)}, 'telegram', 'Alpha TG', '910001'), (${q(ws)}, ${q(hub)}, 'discord', 'Beta DC', '910002'), (${q(ws)}, ${q(hub)}, 'discord', 'Gamma DC', '910003')`);
     const url = `${BASE_URL}/w/${ws}/channel-automation?hub=${hub}`;
     const approvalsBefore = sql(`select count(*) from public.cp08_approvals where workspace_id = ${q(ws)}`);
+    const deliveriesBefore = sql(`select count(*) from public.pq_deliveries where workspace_id = ${q(ws)}`);
 
     console.log("Owner — desktop");
     const op = owner.page;
@@ -119,13 +127,26 @@ async function signUp(browser, label, options = {}) {
     console.log("Manager / viewer / outsider");
     await manager.page.goto(url);
     check(await manager.page.locator(tid("ca-bulk")).count() === 1, "HUB manager can configure (bulk present)");
-    check(!(await manager.page.locator('option[value="auto"]').count()), "manager is not offered Auto");
+    // The Mode *filter* legitimately lists Auto (read/filter only); only configuration controls (row selects, bulk form) must not offer it.
+    check((await manager.page.locator(`[data-testid^="ca-row-"] select option[value="auto"], ${tid("ca-bulk")} option[value="auto"]`).count()) === 0, "manager is not offered Auto in configuration controls");
     await viewer.page.goto(url);
     check(await viewer.page.locator(tid("ca-readonly")).isVisible(), "HUB viewer is read-only");
     check((await viewer.page.locator(tid("ca-bulk")).count()) === 0, "viewer has no bulk controls");
-    const res = await outsider.page.goto(url);
-    check(res.status() === 404, "outsider gets 404 for the workspace route");
+    // Next App Router may stream the not-found UI with HTTP 200: assert rendered denial + URL + absence of data, not the status alone.
+    await outsider.page.goto(url);
+    await outsider.page.waitForLoadState("domcontentloaded");
+    const outsiderText = await outsider.page.locator("body").innerText();
+    check(outsider.page.url().startsWith(`${BASE_URL}/w/${ws}/channel-automation`), "outsider stays on the requested URL (no redirect to data)");
+    check(/404|không tìm thấy|not found/i.test(outsiderText), "outsider sees the rendered not-found UI");
+    check((await outsider.page.locator(`${tid("ca-list")}, ${tid("ca-bulk")}, [data-testid^="ca-row-"]`).count()) === 0, "outsider sees no Channel Automation controls");
+    check(!/Alpha TG|Beta DC|Gamma DC|E2E CA hub/.test(outsiderText), "outsider page leaks no channel/HUB names");
+
+    console.log("Zero side effects");
+    check(sql(`select count(*) from public.cp08_approvals where workspace_id = ${q(ws)}`) === approvalsBefore, "approvals unchanged after the whole run");
+    check(sql(`select count(*) from public.pq_deliveries where workspace_id = ${q(ws)}`) === deliveriesBefore, "no pq_deliveries / send evidence created");
+    check(problems.length === 0, `no pageerror / console error / failed request (${problems.slice(0, 3).join(" | ")})`);
   } finally {
+    await Promise.all(contexts.map((c) => c.close().catch(() => {})));
     await browser.close();
   }
   if (failures > 0) { console.error(`${failures} check(s) failed`); process.exit(1); }
