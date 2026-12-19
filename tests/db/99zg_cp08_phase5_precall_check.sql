@@ -1,6 +1,7 @@
 \set ON_ERROR_STOP on
 -- CP08 phase 5 checkpoints A+B (INCOMPLETE): structural/ACL assertions + focused behavioural AO-1..AO-4/AO-6/AO-7 (precall + pq_abort_before_call). Fixture ns c7a on committed CP07 data (after 99zf).
--- Checkpoint C adds G4.7 late success (state matrix, idempotency, newer attempt), retention, begin_send attempts_exhausted, AB-2 fail-closed. NOT covered yet: AB-9/C-13/C-14 races (concurrency), dedicated rollback script for the down, stale-identity-during-gate race.
+-- Checkpoint C/D add G4.7 late success (state matrix, idempotency, newer attempt), retention, begin_send attempts_exhausted, AB-2 fail-closed, AB-6. Checkpoint E adds AO-5, AB-7/8/10, FQ-6/7 (limit noted).
+-- Races (AO-6/AB-9/C-13/C-14) live in tests/db/concurrency/cp08_phase5_abort_late.sh; the dedicated rollback test is tests/db/rollback/cp08_phase5_rollback.sh. Not covered by this file: provider call counts (Phase 6 mock worker).
 -- Disposable database only; ONE transaction ending in ROLLBACK.
 begin;
 create function pg_temp.ok(c boolean, m text) returns void language plpgsql as $$
@@ -371,6 +372,103 @@ select pg_temp.ok(pg_temp.writes() = :'yw1' and pg_temp.st() = 'sending/1/-' and
 set session_replication_role = replica; delete from contentpilot_private.cp08_quota_events where delivery_id = pg_temp.cur(); set session_replication_role = origin;
 select pg_temp.denied(format('select public.pq_abort_before_call(%L, %L, %s, %L)', pg_temp.cur(), pg_temp.tk(), pg_temp.fc(), 'mode_off'), 'CP714', 'AB-2: no reserved events at all => abort refused');
 rollback to s_y;
+
+-- checkpoint E ---------------------------------------------------------------------------------------------------------------------------------------
+-- AO-5: the worker crashes AFTER a successful precall (no abort, no finish): the sweeper settles outcome_unknown, nothing is released (N-ZB: a lapse never proves "not sent")
+savepoint s_o;
+select (pg_temp.sendn(95070) ->> 'result') as o0 \gset
+select pg_temp.ok(pg_temp.pc() = 'allow', 'AO-5: precall allowed, then the worker "crashes" (no abort / finish)');
+update contentpilot_private.pq_leases set lease_expires_at = clock_timestamp() - interval '1 second' where delivery_id = pg_temp.cur();
+select public.pq_expire_leases(:'ws') as o1 \gset
+select pg_temp.ok(pg_temp.st() = 'outcome_unknown/1/-' and (select ended_at is null from public.pq_delivery_attempts where (delivery_id, attempt_no) = (pg_temp.cur(), 1))
+    and pg_temp.ev('released_precall') = 0 and pg_temp.used('hub') = 1 and pg_temp.ev('reserved') = 4
+    and (select status = 'consumed' from public.cp08_approvals where id = :'appr')
+    and not exists (select 1 from contentpilot_private.pq_audit_log where action = 'pq_aborted_precall' and detail ->> 'delivery_id' = pg_temp.cur()::text),
+  'AO-5: sweeper => outcome_unknown, attempt stays open, quota NOT released, approval NOT refunded, no abort audit');
+select pg_temp.denied(format('select public.pq_abort_before_call(%L, %L, %s, %L)', pg_temp.cur(), pg_temp.tk(), pg_temp.fc(), 'mode_off'), 'CP710', 'AO-5: the crashed worker cannot abort afterwards (lease gone)');
+rollback to s_o;
+
+-- AB-7: TWO aborted attempts (N1 real, N2 forced: the approval is consumed and never refunded, so a second real begin_send is impossible in Semi) report late in order
+savepoint s_r;
+select (pg_temp.sendn(95080) ->> 'result') as r0 \gset
+select (pg_temp.ab('mode_off') ->> 'result') as r1 \gset
+select gen_random_uuid() as tok2 \gset
+set session_replication_role = replica;
+insert into public.pq_delivery_attempts (workspace_id, hub_id, delivery_id, attempt_no, variant_id, revision, ended_at, outcome, error_code)
+  select workspace_id, hub_id, id, 2, variant_id, revision, clock_timestamp(), 'transient_prelive', 'aborted_precall' from public.pq_deliveries where id = pg_temp.cur();
+insert into contentpilot_private.pq_attempt_fences (delivery_id, attempt_no, fence, lease_token_hash, worker_id) values (pg_temp.cur(), 2, 888, encode(sha256(convert_to(:'tok2', 'UTF8')), 'hex'), :'worker');
+insert into contentpilot_private.cp08_quota_events (workspace_id, hub_id, project_id, delivery_id, attempt_no, scope_kind, scope_ref, dubai_day, kind)
+  select e.workspace_id, e.hub_id, e.project_id, e.delivery_id, 2, e.scope_kind, e.scope_ref, e.dubai_day, k.kind from contentpilot_private.cp08_quota_events e, (values ('reserved'), ('released_precall')) k (kind)
+   where e.delivery_id = pg_temp.cur() and e.attempt_no = 1 and e.kind = 'reserved';
+update public.pq_deliveries set attempt_count = 2 where id = pg_temp.cur();
+set session_replication_role = origin;
+select (pg_temp.late('ext_n1') ->> 'incident_kind') as r2 \gset
+select pg_temp.ok(:'r2' is not null and pg_temp.st() = 'reconciled_sent/2/-' and pg_temp.used('hub') = 1 and pg_temp.ev('reinstated_late_success') = 4, 'AB-7: N1 late success first => reconciled_sent, N1 units reinstated once (4 events)');
+select (public.pq_finish_delivery(pg_temp.cur(), :'tok2', 888, 'sent', 'ext_n2') ->> 'incident_kind') as r3 \gset
+select pg_temp.ok(:'r3' = 'duplicate_after_settled' and pg_temp.evn() = 2 and pg_temp.ev('reinstated_late_success') = 8 and pg_temp.used('hub') = 2
+    and (select count(*) = 4 from contentpilot_private.cp08_quota_events where delivery_id = pg_temp.cur() and attempt_no = 2 and kind = 'reinstated_late_success')
+    and (select array_agg(attempt_no order by attempt_no) = array[1, 2] from public.cp08_abort_late_evidence where delivery_id = pg_temp.cur()),
+  'AB-7: N2 late success next => its own evidence (duplicate_after_settled) + its own 4 reinstated units; two evidence rows');
+select pg_temp.writes() as r4 \gset
+select pg_temp.ok((pg_temp.late('ext_n1') ->> 'result') = 'already_recorded' and (public.pq_finish_delivery(pg_temp.cur(), :'tok2', 888, 'sent', 'ext_n2') ->> 'result') = 'already_recorded' and pg_temp.writes() = :'r4',
+  'AB-7: both repeated reports => already_recorded, 0 writes');
+-- AB-8: evidence RLS (manager/Owner read; viewer / outsider nothing), no API write, no content/credential column or leak
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'mgr', false);
+select pg_temp.ok((select count(*) = 2 from public.cp08_abort_late_evidence where delivery_id = pg_temp.cur()), 'AB-8: HUB manager reads the evidence');
+select set_config('request.jwt.claim.sub', :'owner', false);
+select pg_temp.ok((select count(*) = 2 from public.cp08_abort_late_evidence where delivery_id = pg_temp.cur()), 'AB-8: Owner reads the evidence');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000c7a03', false);
+select pg_temp.ok((select count(*) = 0 from public.cp08_abort_late_evidence), 'AB-8: HUB viewer reads nothing');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000c7aa1', false);
+select pg_temp.ok((select count(*) = 0 from public.cp08_abort_late_evidence), 'AB-8: user outside the workspace reads nothing');
+select set_config('request.jwt.claim.sub', :'owner', false);
+select pg_temp.denied('delete from public.cp08_abort_late_evidence', '42501', 'AB-8: no API delete grant');
+select pg_temp.denied($$insert into public.cp08_abort_late_evidence select * from public.cp08_abort_late_evidence limit 1$$, '42501', 'AB-8: no API insert grant');
+reset role;
+select set_config('request.jwt.claim.sub', :'worker', false);
+select pg_temp.ok((select array_agg(column_name::text order by column_name) = array['attempt_no', 'delivery_id', 'dubai_day', 'external_post_id', 'hub_id', 'incident_kind', 'project_id', 'reported_at', 'state_at_report', 'workspace_id']
+                     from information_schema.columns where table_schema = 'public' and table_name = 'cp08_abort_late_evidence')
+    and not exists (select 1 from contentpilot_private.pq_audit_log where detail::text like '%' || :'tok2' || '%' or detail::text like '%' || pg_temp.tk()::text || '%')
+    and not exists (select 1 from contentpilot_private.cp08_audit_log where detail::text like '%ext_n%'),
+  'AB-8: evidence has no content/credential column; audits never carry a lease token or the provider id');
+rollback to s_r;
+
+-- AB-10: newer-attempt provider boundary. BEFORE M reaches the provider (N reported while held): the delivery is reconciled, the old lease can never begin_send => 0 duplicate possible.
+-- AFTER M is sending (provider boundary crossed): N's report is possible_duplicate_inflight evidence, M stays open. DB boundary only; adapter call counts belong to the Phase 6 mock worker.
+savepoint s_t;
+select (pg_temp.sendn(95090) ->> 'result') as t0 \gset
+select (pg_temp.ab('mode_off') ->> 'result') as t1 \gset
+select (pg_temp.late('ext_t') ->> 'incident_kind') as t2 \gset
+select pg_temp.writes() as tw0 \gset
+do $$ begin
+  begin perform public.pq_begin_send(pg_temp.cur(), pg_temp.tk(), pg_temp.fc()); raise exception 'ASSERTION FAILED: begin_send allowed after reconciled_sent';
+  exception when others then if sqlerrm like 'ASSERTION FAILED%' then raise; end if; if sqlstate not in ('CP710', 'CP714') then raise exception 'ASSERTION FAILED: unexpected %', sqlstate; end if; end;
+  raise notice 'ok - AB-10 before: no begin_send after the late success reconciled the delivery';
+end $$;
+select pg_temp.ok(:'t2' = 'late_success_unsent' and pg_temp.writes() = :'tw0' and (select count(*) = 1 from public.pq_delivery_attempts where delivery_id = pg_temp.cur()), 'AB-10 before: reconciled, no second attempt, begin_send refused with 0 writes (0 duplicate possible)');
+rollback to s_t;
+
+-- FQ-6: a route/mode change after the abort does not move the reinstatement; a next-day late report touches the OLD Dubai day only
+savepoint s_u;
+select (pg_temp.sendn(95100) ->> 'result') as u0 \gset
+select (pg_temp.ab('mode_off') ->> 'result') as u1 \gset
+set session_replication_role = replica;
+update contentpilot_private.cp08_quota_ledger set dubai_day = dubai_day - 1 where dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date and (workspace_id, scope_kind, scope_ref) in (select workspace_id, scope_kind, scope_ref from contentpilot_private.cp08_quota_events where delivery_id = pg_temp.cur());
+update contentpilot_private.cp08_quota_events set dubai_day = dubai_day - 1 where delivery_id = pg_temp.cur();
+update contentpilot_private.sports_delivery_routes set channel_id = :'ch1', version = version + 1 where (workspace_id, project_id) = (:'ws', :'proj'); -- route switch (fixture-only)
+set session_replication_role = origin;
+select pg_temp.ok(pg_temp.used('hub', -1) = 0 and pg_temp.used('hub') = 0, 'FQ-6 fixture: units released on yesterday; today empty');
+select (pg_temp.late('ext_u') ->> 'reinstated')::int as u2 \gset
+select pg_temp.ok(:u2 = 4 and pg_temp.used('hub', -1) = 1 and pg_temp.used('channel', -1) = 1 and pg_temp.used('platform', -1) = 1 and pg_temp.used('fn12_project_day', -1) = 1 and pg_temp.used('hub') = 0 and pg_temp.used('channel') = 0
+    and (select e.dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date - 1 from public.cp08_abort_late_evidence e where e.delivery_id = pg_temp.cur())
+    and not exists (select 1 from contentpilot_private.cp08_quota_events r join contentpilot_private.cp08_quota_events o using (delivery_id, attempt_no, scope_kind, scope_ref)
+                     where r.delivery_id = pg_temp.cur() and r.kind = 'reinstated_late_success' and o.kind = 'reserved' and r.dubai_day <> o.dubai_day),
+  'FQ-6: next-day late success reinstates the OLD day/scope only (current route/day never consulted); evidence carries the old day');
+-- FQ-7 (limit): the repo has no test clock; the Dubai-day expression itself is checked at the UTC+4 midnight edge, the quota path never reads "today" (events carry their day)
+select pg_temp.ok(((timestamptz '2026-12-18 19:59:59+00') at time zone 'Asia/Dubai')::date = date '2026-12-18' and ((timestamptz '2026-12-18 20:00:00+00') at time zone 'Asia/Dubai')::date = date '2026-12-19',
+  'FQ-7: Dubai-day boundary of the shared expression (UTC 19:59:59 vs 20:00:00); exact in-process clock pinning is NOT available (no production clock bypass added)');
+rollback to s_u;
 
 rollback to s_k;
 
