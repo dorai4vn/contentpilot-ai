@@ -12,11 +12,22 @@
 begin;
 
 -- Engine authority (design §5.2): the only grantee of fact-writing RPCs. NOLOGIN; how a runner assumes it is Owner decision D-13 (activation blocker).
-do $$ begin
-  if not exists (select 1 from pg_roles where rolname = 'contentpilot_cp06_engine') then create role contentpilot_cp06_engine nologin; end if;
+-- Fresh disposable Supabase migrates as a non-superuser: never ALTER ROLE superuser-only attributes (42501).
+-- New role: plain CREATE ROLE defaults are already nosuperuser/nocreaterole/nocreatedb/noreplication/nobypassrls.
+-- Pre-existing role: fail closed on any unsafe privilege (never silently keep or downgrade); only then pin NOINHERIT if needed.
+do $$
+declare r pg_roles;
+begin
+  select * into r from pg_roles where rolname = 'contentpilot_cp06_engine';
+  if not found then
+    create role contentpilot_cp06_engine nologin noinherit;
+  else
+    if r.rolcanlogin or r.rolsuper or r.rolcreaterole or r.rolcreatedb or r.rolreplication or r.rolbypassrls then
+      raise exception 'contentpilot_cp06_engine pre-exists with unsafe privileges; refusing to continue' using errcode = '42501';
+    end if;
+    if r.rolinherit then alter role contentpilot_cp06_engine noinherit; end if;
+  end if;
 end $$;
--- Pin safe attributes even when the role pre-existed; it must never inherit from / be inherited by API roles (asserted in tests/db).
-alter role contentpilot_cp06_engine nologin nosuperuser nocreaterole nocreatedb noinherit noreplication nobypassrls;
 grant usage on schema public to contentpilot_cp06_engine;
 
 -- The only CP05 touch (design §3.1): lets a selection channel bind (snapshot, channel, platform) together.
