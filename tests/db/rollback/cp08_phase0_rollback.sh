@@ -37,7 +37,7 @@ done
 # Every migration from the first CP07 one onwards must be listed (a new one cannot silently skip this test).
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
-  [[ "$base" == "20261217090000_cp08_phase1_schema" || "$base" == "20261218090000_cp08_phase2_approvals_release" || "$base" == "20261219090000_cp08_phase3_stop_config_quota" || "$base" == "20261220090000_cp08_phase4_send_authorization" ]] && continue # owned by cp08_phase1/2/3/4_rollback.sh (exact names only)
+  [[ "$base" == "20261217090000_cp08_phase1_schema" || "$base" == "20261218090000_cp08_phase2_approvals_release" || "$base" == "20261219090000_cp08_phase3_stop_config_quota" || "$base" == "20261220090000_cp08_phase4_send_authorization" || "$base" == "20261221090000_cp08_phase5_precall_check" ]] && continue # owned by cp08_phase1/2/3/4_rollback.sh (exact names only)
   [[ "${base%%_*}" < "$FIRST_CP07" ]] && continue
   printf '%s\n' "${CP07_MIGRATIONS[@]}" | grep -qx "$base" || { echo "Migration $base is not covered by the CP07 rollback test" >&2; exit 1; }
 done

@@ -35,7 +35,7 @@ done
 # A migration newer than phase 2 cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
-  [[ "$base" == "20261220090000_cp08_phase4_send_authorization" ]] && continue # owned by cp08_phase4_rollback.sh (exact name only)
+  [[ "$base" == "20261220090000_cp08_phase4_send_authorization" || "$base" == "20261221090000_cp08_phase5_precall_check" ]] && continue # owned by cp08_phase4_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P4%%_*}" ]] && { echo "Migration $base is newer than phase 4 and not covered by cp08_phase4_rollback.sh" >&2; exit 1; }
 done
 # representative pre-phase-4 data (real CP06/CP07 fixtures incl. PQ deliveries + attempts), same suites cp08_phase1_rollback.sh uses; committed, so every table is compared

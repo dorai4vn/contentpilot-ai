@@ -35,8 +35,8 @@ select pg_temp.ok((select not has_function_privilege('anon', p.oid, 'execute') a
     from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure), 'A2 N-12: no API role / PUBLIC can execute the hook (private)');
 select pg_temp.ok((select (length(p.prosrc) - length(replace(p.prosrc, 'return ''allow''', ''))) / length('return ''allow''') = 1 and p.prosrc ~ 'pg_advisory_xact_lock_shared\(hashtextextended\(''automation:'''
       and p.prosrc !~* '(service_role|http|net\.)' from pg_proc p where p.oid = 'contentpilot_private.cp08_authorize(uuid,boolean)'::regprocedure), 'A3 exactly ONE return allow; shared advisory automation:<ws><project>; no service_role/network');
-select pg_temp.ok((select p.prosrc !~ 'cp08_quota' from pg_proc p where p.oid = 'public.pq_begin_send(uuid,uuid,bigint)'::regprocedure) and not exists (select 1 from pg_proc p where p.proname ~ '^(pq_abort|cp08_precall)'),
-  'A4 begin_send untouched (no quota call), no precall/abort function (phase 5)');
+select pg_temp.ok((select p.prosrc !~ 'cp08_quota' from pg_proc p where p.oid = 'public.pq_begin_send(uuid,uuid,bigint)'::regprocedure) ,
+  'A4 begin_send untouched (no quota call), phase 5 precall/abort are asserted in 99zg');
 select pg_temp.ok((select p.provolatile = 'v' and p.prosecdef and p.proconfig @> array['lock_timeout=3s'] and p.proconfig @> array['search_path=""'] and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
     from pg_proc p where p.oid = 'contentpilot_private.cp08_authorize(uuid,boolean)'::regprocedure), 'A3b finite lock timeout (3s) on the shared implementation, private, VOLATILE');
 select pg_temp.ok((select p.prosrc ~ 'cp08_authorize\(p_delivery_id, true\)' and p.provolatile = 'v' and not has_function_privilege('authenticated', p.oid, 'execute') from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure)
