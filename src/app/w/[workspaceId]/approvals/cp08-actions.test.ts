@@ -36,12 +36,14 @@ describe("CP08 approval Server Actions", () => {
     expect(s.message).toBe("Không thể xử lý. Vui lòng thử lại.");
   });
   it("bulk validates 1..50 unique uuids and reports per-item outcomes", async () => {
-    for (const bad of [[], ["x"], [A, A], Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`), "a"]) expect((await approveCp08BulkAction(WS, bad)).ok).toBe(false);
+    for (const bad of [[], ["x"], [A, A], Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`), "a"]) expect((await approveCp08BulkAction(WS, bad, 1)).ok).toBe(false);
     expect(m.bulk).not.toHaveBeenCalled();
     m.bulk.mockResolvedValueOnce([{ approvalId: A, result: "failed" }]);
-    const s = await approveCp08BulkAction(WS, [A]);
+    const s = await approveCp08BulkAction(WS, [A], 1);
+    expect(m.bulk).toHaveBeenCalledWith(WS, [A], 1);
+    expect((await approveCp08BulkAction(WS, [A], 0)).ok).toBe(false); // invalid page context
     expect(s).toMatchObject({ ok: false, message: "Đã duyệt 0/1 yêu cầu." });
     m.bulk.mockResolvedValueOnce(null);
-    expect((await approveCp08BulkAction(WS, [A])).message).toBe("Không thể duyệt hàng loạt. Vui lòng thử lại.");
+    expect((await approveCp08BulkAction(WS, [A], 1)).message).toBe("Không thể duyệt hàng loạt. Vui lòng thử lại.");
   });
 });

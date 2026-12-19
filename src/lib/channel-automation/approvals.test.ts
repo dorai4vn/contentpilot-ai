@@ -15,7 +15,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-import { approveBulk, approveOne, refusalMessage, rejectOne } from "./approvals";
+import { approveBulk, approveOne, hubAutomationSummary, refusalMessage, rejectOne } from "./approvals";
 
 const row = { id: "a1", revision: 2, channel_id: "c1", snapshot_id: "s1", content_sha256: "f".repeat(64) };
 beforeEach(() => { db.tables = {}; db.rpc.mockReset(); });
@@ -49,19 +49,31 @@ describe("CP08 approvals (exact Phase 2 bindings)", () => {
     db.rpc.mockResolvedValueOnce({ data: { result: "refused", reason: "not_open" }, error: null });
     expect((await rejectOne("w", "a1")).result).toBe("refused");
   });
-  it("bulk sends one cp08_approve_bulk with per-item bindings; unknown ids are refused locally", async () => {
+  it("bulk sends one cp08_approve_bulk with per-item bindings; ids not on the current page are refused locally and never sent", async () => {
     db.tables.cp08_approvals = { data: [row], error: null };
     db.rpc.mockResolvedValue({ data: { result: "done", items: [{ approval_id: "a1", result: "approved", self_approved: false }] }, error: null });
-    const out = await approveBulk("w", ["a1", "zz"]);
+    const out = await approveBulk("w", ["a1", "zz"], 1);
     expect(db.rpc).toHaveBeenCalledWith("cp08_approve_bulk", { p_items: [{ approval_id: "a1", revision: 2, channel_id: "c1", snapshot_id: "s1", content_sha256: row.content_sha256 }] });
-    expect(out).toEqual([{ approvalId: "a1", result: "approved", selfApproved: false }, { approvalId: "zz", result: "refused", reason: "not_pending" }]);
+    expect(out).toEqual([{ approvalId: "a1", result: "approved", selfApproved: false }, { approvalId: "zz", result: "refused", reason: "out_of_page" }]);
+  });
+  it("a stale/foreign selection (nothing on the current page) sends no RPC and is never a 0/0 success", async () => {
+    db.tables.cp08_approvals = { data: [row], error: null };
+    db.rpc.mockReset();
+    const out = await approveBulk("w", ["p2-a", "p2-b"], 1);
+    expect(db.rpc).not.toHaveBeenCalled();
+    expect(out).toEqual([{ approvalId: "p2-a", result: "refused", reason: "out_of_page" }, { approvalId: "p2-b", result: "refused", reason: "out_of_page" }]);
+  });
+  it("hubAutomationSummary: pending count is unknown (null) for a viewer, exact for a manager", async () => {
+    db.tables.cp08_approvals = { data: [], error: null, count: 3 } as never;
+    expect((await hubAutomationSummary("w", "h", false)).pendingApprovals).toBeNull();
+    expect((await hubAutomationSummary("w", "h", true)).pendingApprovals).toBe(3);
   });
   describe("bulk reconciliation (fail closed)", () => {
     const row2 = { ...row, id: "a2" };
     const run = async (items: unknown) => {
       db.tables.cp08_approvals = { data: [row, row2], error: null };
       db.rpc.mockResolvedValue({ data: { items }, error: null });
-      return approveBulk("w", ["a1", "a2"]);
+      return approveBulk("w", ["a1", "a2"], 1);
     };
     it("missing item => failed, not approved", async () => {
       expect(await run([{ approval_id: "a1", result: "approved" }])).toEqual([{ approvalId: "a1", result: "approved", selfApproved: false }, { approvalId: "a2", result: "failed" }]);

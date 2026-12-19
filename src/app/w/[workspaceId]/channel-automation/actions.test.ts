@@ -62,12 +62,14 @@ describe("setStopAction", () => {
 describe("bulkLowerAction", () => {
   it("rejects >50 / duplicates / auto target and reports per-item outcomes", async () => {
     const many = Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
-    expect((await bulkLowerAction("w", { hubId: id, channelIds: many, target: "semi" })).ok).toBe(false);
-    expect((await bulkLowerAction("w", { hubId: id, channelIds: [id, id], target: "semi" })).ok).toBe(false);
-    expect((await bulkLowerAction("w", { hubId: id, channelIds: [id], target: "auto" })).ok).toBe(false);
+    expect((await bulkLowerAction("w", { hubId: id, page: 1, items: many.map((c) => ({ channelId: c, expectedVersion: 1 })), target: "semi" })).ok).toBe(false);
+    expect((await bulkLowerAction("w", { hubId: id, page: 1, items: [{ channelId: id, expectedVersion: 1 }, { channelId: id, expectedVersion: 1 }], target: "semi" })).ok).toBe(false);
+    expect((await bulkLowerAction("w", { hubId: id, page: 1, items: [{ channelId: id, expectedVersion: 1 }], target: "auto" })).ok).toBe(false);
     expect(mocks.bulk).not.toHaveBeenCalled();
     mocks.bulk.mockResolvedValueOnce([{ channelId: id, result: "updated" }, { channelId: "x", result: "refused" }]);
-    const r = await bulkLowerAction("w", { hubId: id, channelIds: [id], target: "semi" });
+    const r = await bulkLowerAction("w", { hubId: id, page: 2, items: [{ channelId: id, expectedVersion: 4 }], target: "semi" });
     expect(r).toMatchObject({ ok: false, message: "Đã áp dụng 1/2 kênh." });
+    expect(mocks.bulk).toHaveBeenCalledWith("w", id, 2, [{ channelId: id, expectedVersion: 4 }], "semi"); // page + displayed version reach the query layer
+    expect((await bulkLowerAction("w", { hubId: id, page: 0, items: [{ channelId: id, expectedVersion: 1 }], target: "semi" })).ok).toBe(false);
   });
 });

@@ -54,7 +54,7 @@ export async function bulkLowerAction(workspaceId: string, input: unknown): Prom
   const { workspace } = await loadWorkspace(workspaceId, page(workspaceId));
   const parsed = bulkInputSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: "Chọn từ 1 đến 50 kênh của trang hiện tại." };
-  const outcomes = await bulkLower(workspace.id, parsed.data.hubId, parsed.data.channelIds, parsed.data.target);
+  const outcomes = await bulkLower(workspace.id, parsed.data.hubId, parsed.data.page, parsed.data.items, parsed.data.target);
   if (!outcomes) return { ok: false, message: "Không thể áp dụng hàng loạt. Vui lòng thử lại." };
   revalidatePath(page(workspace.id));
   const ok = outcomes.filter((o) => o.result === "created" || o.result === "updated" || o.result === "unchanged").length;

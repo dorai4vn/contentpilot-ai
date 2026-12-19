@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 
-import { describeLayers, minutesToTime, timeToMinutes } from "@/lib/channel-automation/layers";
+import { describeLayers, minutesToTime, stopKey, timeToMinutes } from "@/lib/channel-automation/layers";
 import type { AutomationRow } from "@/lib/channel-automation/queries";
 
 import { Badge, buttonClass, inputClass } from "../../_components/ui";
@@ -44,7 +44,7 @@ export function ChannelRow({ workspaceId, hubId, row, canWrite, isOwner }: { wor
   return (
     <li className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 shadow-card" data-testid={`ca-row-${row.id}`}>
       <div className="flex flex-wrap items-center gap-2">
-        {canWrite ? <input type="checkbox" form="ca-bulk" name="channel" value={row.id} aria-label={`Chọn ${row.name} để áp dụng hàng loạt`} className="h-5 w-5" data-testid={`ca-select-${row.id}`} /> : null}
+        {canWrite ? <input type="checkbox" form="ca-bulk" name="channel" value={`${row.id}|${c?.version ?? 0}`} aria-label={`Chọn ${row.name} để áp dụng hàng loạt`} className="h-5 w-5" data-testid={`ca-select-${row.id}`} /> : null}
         <h3 className="font-medium text-slate-900 dark:text-slate-100">{row.name}</h3>
         <Badge>{row.platform}</Badge>
         {row.status === "archived" ? <Badge tone="amber">Đã lưu trữ</Badge> : null}
@@ -59,7 +59,7 @@ export function ChannelRow({ workspaceId, hubId, row, canWrite, isOwner }: { wor
           </dd></div>
       </dl>
       <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Hạn mức/lịch hiện lưu: {c ? `${c.daily_quota}/ngày, cách tối thiểu ${c.min_gap_minutes} phút` : "—"}. Stop cấp HUB/nhóm chỉ đọc tại dòng kênh.</p>
-      <div className="mt-2"><StopControl workspaceId={workspaceId} hubId={hubId} kind="channel" stop={row.channelStop} canSet={canWrite} canClear={canWrite} label="Stop kênh" /></div>
+      <div className="mt-2"><StopControl key={stopKey(row.channelStop)} workspaceId={workspaceId} hubId={hubId} kind="channel" stop={row.channelStop} canSet={canWrite} canClear={canWrite} label="Stop kênh" /></div>
       {canWrite ? (
         <form className="mt-3 grid gap-3 border-t border-slate-100 dark:border-slate-800 pt-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(e) => { e.preventDefault(); save(); }} aria-label={`Cấu hình ${row.name}`}>
           <label className={`flex items-center gap-2 text-sm ${touch}`}><input type="checkbox" className="h-5 w-5" checked={participates} onChange={(e) => { setParticipates(e.target.checked); if (!e.target.checked) { setMode("off"); setPersistent(false); } }} />Tham gia automation</label>

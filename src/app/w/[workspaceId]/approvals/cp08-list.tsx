@@ -10,8 +10,11 @@ import { approveCp08BulkAction, decideCp08Action, type Cp08DecisionState } from 
 const touch = "min-h-11";
 
 /** Semi pending list (current page only, <= 50). Sends approval ids only; a decision never shows content, hash or credentials. */
-export function Cp08ApprovalList({ workspaceId, items }: { workspaceId: string; items: PendingApproval[] }) {
-  const [selected, setSelected] = useState<string[]>([]);
+export function Cp08ApprovalList({ workspaceId, items, page }: { workspaceId: string; items: PendingApproval[]; page: number }) {
+  const [chosen, setSelected] = useState<string[]>([]);
+  // Submitted ids are always derived from the rows visible now (page change / revalidation drops stale ids).
+  const visible = new Set(items.map((i) => i.id));
+  const selected = chosen.filter((id) => visible.has(id));
   const [results, setResults] = useState<Record<string, { ok: boolean; message: string }>>({});
   const [banner, setBanner] = useState<Cp08DecisionState | null>(null);
   const [pending, run] = useTransition();
@@ -25,7 +28,7 @@ export function Cp08ApprovalList({ workspaceId, items }: { workspaceId: string; 
     <div className="space-y-3" data-testid="cp08-approval-list">
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900">
         <button type="button" disabled={pending || selected.length === 0} className={`${buttonClass.primary} ${touch}`} data-testid="cp08-bulk-approve"
-          onClick={() => run(async () => absorb(await approveCp08BulkAction(workspaceId, selected)))}>
+          onClick={() => run(async () => absorb(await approveCp08BulkAction(workspaceId, selected, page)))}>
           {pending ? "Đang xử lý…" : `Duyệt ${selected.length} yêu cầu đã chọn`}
         </button>
         <span className="text-slate-600 dark:text-slate-400">Chỉ các yêu cầu của trang này (tối đa 50). Mỗi mục được kiểm tra lại theo đúng phiên bản, kênh và snapshot.</span>

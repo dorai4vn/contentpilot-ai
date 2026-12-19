@@ -29,11 +29,13 @@ export async function decideCp08Action(workspaceId: string, approvalId: unknown,
   return { ok: o.result === "approved" || o.result === "rejected", message: describe(o), outcomes: [{ approvalId: o.approvalId, ok: o.result === "approved" || o.result === "rejected", message: describe(o) }] };
 }
 
-export async function approveCp08BulkAction(workspaceId: string, approvalIds: unknown): Promise<Cp08DecisionState> {
+export async function approveCp08BulkAction(workspaceId: string, approvalIds: unknown, page: unknown): Promise<Cp08DecisionState> {
   const { workspace } = await loadWorkspace(workspaceId, path(workspaceId));
   const ids = idsSchema.safeParse(approvalIds);
   if (!ids.success) return { ok: false, message: "Chọn từ 1 đến 50 yêu cầu của trang hiện tại." };
-  const outcomes = await approveBulk(workspace.id, ids.data);
+  const pg = z.number().int().min(1).max(500).safeParse(page);
+  if (!pg.success) return { ok: false, message: "Yêu cầu không hợp lệ." };
+  const outcomes = await approveBulk(workspace.id, ids.data, pg.data);
   if (!outcomes) return { ok: false, message: "Không thể duyệt hàng loạt. Vui lòng thử lại." };
   revalidatePath(path(workspace.id));
   const ok = outcomes.filter((o) => o.result === "approved").length;

@@ -17,7 +17,7 @@ export async function Cp08ApprovalsSection({ workspaceId, page }: { workspaceId:
         : data.items.length === 0 && page === 1 ? <EmptyState title="Không có yêu cầu Semi chờ duyệt">Chỉ quản lý HUB mới thấy danh sách này.</EmptyState>
         : (
           <>
-            <Cp08ApprovalList workspaceId={workspaceId} items={data.items} />
+            <Cp08ApprovalList key={page} workspaceId={workspaceId} items={data.items} page={page} />
             <nav aria-label="Phân trang Semi" className="mt-4 flex items-center gap-3 text-sm" data-testid="cp08-pagination">
               {page > 1 ? <Link className="inline-flex min-h-11 items-center text-indigo-600 hover:underline dark:text-indigo-400" href={`${base}&page=${page - 1}`}>Trang trước</Link> : null}
               <span>Trang {page}</span>

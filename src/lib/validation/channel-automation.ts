@@ -48,6 +48,9 @@ export const stopInputSchema = z.object({
 /** Current-page bulk (<= one page of 50): lowering only (off/semi); entering Auto stays a per-channel Owner act. */
 export const bulkInputSchema = z.object({
   hubId: uuidSchema,
-  channelIds: z.array(uuidSchema).min(1).max(AUTOMATION_PAGE_SIZE).refine((a) => new Set(a).size === a.length, "Trùng kênh"),
+  page: z.number().int().min(1).max(500),
+  // expectedVersion = the configuration version the user saw on that row (null = no row yet).
+  items: z.array(z.object({ channelId: uuidSchema, expectedVersion: z.number().int().min(1).nullable() })).min(1).max(AUTOMATION_PAGE_SIZE)
+    .refine((a) => new Set(a.map((i) => i.channelId)).size === a.length, "Trùng kênh"),
   target: z.enum(["off", "semi"]),
 });

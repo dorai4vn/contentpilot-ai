@@ -71,11 +71,18 @@ export async function listAutomationRows(workspaceId: string, hubId: string, pag
  * (coalesced to false by the RPC) is treated as unknown when the code says a row is missing and hub/channel are known.
  */
 export function parseEffectiveStop(res: { data: unknown; error: unknown } | undefined): StopState {
-  if (!res || res.error || !res.data || typeof res.data !== "object") return { hub: null, group: null, channel: null };
-  const d = res.data as { code?: string | null; hub?: unknown; group?: unknown; channel?: unknown };
+  const unknown: StopState = { hub: null, group: null, channel: null };
+  if (!res || res.error || !res.data || typeof res.data !== "object" || Array.isArray(res.data)) return unknown;
+  const d = res.data as { code?: unknown; hub?: unknown; group?: unknown; channel?: unknown };
   const b = (v: unknown) => (typeof v === "boolean" ? v : null);
+  const code = d.code ?? null;
+  // Phase 3 contract: code is one of these or null; `group` is coalesced to false by the RPC (a missing membership stop row reads as false).
+  const active = ({ stopped_hub: "hub", stopped_group: "group", stopped_channel: "channel" } as const)[code as "stopped_hub"];
+  if (code !== null && !active && code !== "stop_state_missing") return unknown;
   const out: StopState = { hub: b(d.hub), group: b(d.group), channel: b(d.channel) };
-  if (d.code === "stop_state_missing" && out.hub !== null && out.channel !== null && out.group === false) out.group = null;
+  if (code === null) return out.hub === false && out.group === false && out.channel === false ? out : unknown; // "no block" only when fully proven
+  if (active && out[active] !== true) return unknown; // code contradicts the payload
+  if (out.group === false) out.group = null; // with any code present, group=false may hide a missing row
   return out;
 }
 
@@ -115,28 +122,43 @@ export async function writeStop(workspaceId: string, hubId: string, kind: "hub" 
 
 export type BulkOutcome = { channelId: string; result: "created" | "updated" | "unchanged" | "conflict" | "refused" | "skipped" };
 
-/** Lowers the given channels (all of this HUB, current page) to off/semi through the per-item-authorized bulk RPC. Foreign ids are skipped, never sent. */
-export async function bulkLower(workspaceId: string, hubId: string, channelIds: string[], target: "off" | "semi"): Promise<BulkOutcome[] | null> {
+export type BulkItem = { channelId: string; expectedVersion: number | null };
+
+/**
+ * Lowers the selected channels to off/semi through the per-item-authorized bulk RPC. Only ids on the SAME bounded page (same order as the list) are sent;
+ * others are "skipped". The version the user saw is sent as expected_version (a stale page conflicts, never silently re-based). The result is reconciled
+ * to exactly one outcome per selected id in input order; missing/duplicate/unexpected RPC items never count as success.
+ */
+export async function bulkLower(workspaceId: string, hubId: string, page: number, selected: BulkItem[], target: "off" | "semi"): Promise<BulkOutcome[] | null> {
   const supabase = await createClient();
+  const from = (page - 1) * AUTOMATION_PAGE_SIZE;
   const [chs, cfgs] = await Promise.all([
-    supabase.from("social_channels").select("id").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("id", channelIds),
-    supabase.from("cp08_channel_automation").select("*").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("channel_id", channelIds),
+    supabase.from("social_channels").select("id").eq("workspace_id", workspaceId).eq("hub_id", hubId).order("name").order("id").range(from, from + AUTOMATION_PAGE_SIZE - 1),
+    supabase.from("cp08_channel_automation").select("*").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("channel_id", selected.map((s) => s.channelId)),
   ]);
   if (chs.error || cfgs.error) return null;
-  const inCtx = new Set((chs.data ?? []).map((c) => c.id));
+  const onPage = new Set((chs.data ?? []).map((c) => c.id));
   const cfgBy = new Map((cfgs.data ?? []).map((c) => [c.channel_id, c]));
-  const items = channelIds.filter((id) => inCtx.has(id)).map((id) => {
-    const c = cfgBy.get(id);
-    return { channel_id: id, expected_version: c?.version ?? null, config: {
+  const sendable = selected.filter((s) => onPage.has(s.channelId));
+  const items = sendable.map((s) => {
+    const c = cfgBy.get(s.channelId); // supplies only the untouched schedule fields; the version is the displayed one
+    return { channel_id: s.channelId, expected_version: s.expectedVersion, config: {
       participates: target !== "off", configured_mode: target, auto_persistent_opt_in: false,
       window_start_min: c?.window_start_min ?? null, window_end_min: c?.window_end_min ?? null, days_mask: c?.days_mask ?? 0, min_gap_minutes: c?.min_gap_minutes ?? 60, daily_quota: c?.daily_quota ?? 0 } };
   });
-  const skipped = channelIds.filter((id) => !inCtx.has(id)).map((channelId): BulkOutcome => ({ channelId, result: "skipped" }));
-  if (items.length === 0) return skipped;
-  const { data, error } = await supabase.rpc("cp08_set_channel_automation_bulk", { p_items: items });
-  if (error) return null;
-  const list = ((data ?? {}) as { items?: { channel_id?: string; result?: string }[] }).items ?? [];
-  const ok = ["created", "updated", "unchanged", "conflict"];
-  const out = list.map((i): BulkOutcome => ({ channelId: String(i.channel_id), result: ok.includes(String(i.result)) ? (i.result as BulkOutcome["result"]) : "refused" }));
-  return [...out, ...skipped];
+  const got = new Map<string, BulkOutcome["result"] | null>();
+  if (items.length) {
+    const { data, error } = await supabase.rpc("cp08_set_channel_automation_bulk", { p_items: items });
+    if (error) return null;
+    const list = ((data ?? {}) as { items?: unknown }).items;
+    const ok = ["created", "updated", "unchanged", "conflict"];
+    const sent = new Set(items.map((i) => i.channel_id));
+    for (const i of Array.isArray(list) ? (list as { channel_id?: unknown; result?: unknown }[]) : []) {
+      const id = typeof i?.channel_id === "string" ? i.channel_id : "";
+      if (!sent.has(id)) continue; // unexpected item
+      got.set(id, got.has(id) ? null : ok.includes(String(i.result)) ? (i.result as BulkOutcome["result"]) : "refused"); // duplicate => refused
+    }
+  }
+  const sentIds = new Set(sendable.map((s) => s.channelId));
+  return selected.map((s): BulkOutcome => ({ channelId: s.channelId, result: !sentIds.has(s.channelId) ? "skipped" : got.get(s.channelId) ?? "refused" }));
 }

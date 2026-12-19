@@ -72,12 +72,16 @@ export async function rejectOne(workspaceId: string, approvalId: string): Promis
 }
 
 /** Current page only (<= 50): one `cp08_approve_bulk` call with exact per-item bindings; per-item outcomes come back, ids not found stay "refused". */
-export async function approveBulk(workspaceId: string, approvalIds: string[]): Promise<ApprovalOutcome[] | null> {
-  const b = await bindingsFor(workspaceId, approvalIds);
+export async function approveBulk(workspaceId: string, approvalIds: string[], page: number): Promise<ApprovalOutcome[] | null> {
+  // Current-page binding: only ids on the same bounded page/ordering the user was shown are eligible; anything else is refused and never sent to the RPC.
+  let onPage: Set<string>;
+  try { onPage = new Set((await listPendingApprovals(workspaceId, page)).items.map((i) => i.id)); } catch { return null; }
+  const eligible = approvalIds.filter((id) => onPage.has(id));
+  const b = eligible.length ? await bindingsFor(workspaceId, eligible) : [];
   if (!b) return null;
   const found = new Set(b.map((x) => x.id));
-  const missing = approvalIds.filter((id) => !found.has(id)).map((approvalId): ApprovalOutcome => ({ approvalId, result: "refused", reason: "not_pending" }));
-  if (b.length === 0) return missing;
+  const missing = approvalIds.filter((id) => !found.has(id)).map((approvalId): ApprovalOutcome => ({ approvalId, result: "refused", reason: onPage.has(approvalId) ? "not_pending" : "out_of_page" }));
+  if (b.length === 0) return approvalIds.map((id) => missing.find((m) => m.approvalId === id)!);
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("cp08_approve_bulk", { p_items: b.map((x) => ({ approval_id: x.id, revision: x.revision, channel_id: x.channel_id, snapshot_id: x.snapshot_id, content_sha256: x.content_sha256 })) });
   if (error) return null;
@@ -90,15 +94,15 @@ export async function approveBulk(workspaceId: string, approvalIds: string[]): P
     if (!sent.has(id)) continue;
     seen.set(id, seen.has(id) ? null : outcomeOf(id, i));
   }
-  const notPending = new Set(missing.map((m) => m.approvalId));
-  return approvalIds.map((id): ApprovalOutcome =>
-    notPending.has(id) ? { approvalId: id, result: "refused", reason: "not_pending" } : seen.get(id) ?? { approvalId: id, result: "failed" });
+  const refused = new Map(missing.map((m) => [m.approvalId, m]));
+  return approvalIds.map((id): ApprovalOutcome => refused.get(id) ?? seen.get(id) ?? { approvalId: id, result: "failed" });
 }
 
 /** Human message for a refused reason (closed set; unknown = generic). */
 export const REFUSAL_MESSAGES: Record<string, string> = {
   not_open: "Yêu cầu đã được xử lý.",
   not_pending: "Yêu cầu không còn ở trạng thái chờ duyệt.",
+  out_of_page: "Yêu cầu không nằm trong trang hiện tại. Hãy tải lại trang.",
   binding_mismatch: "Phiên bản đã thay đổi so với lúc hiển thị (không khớp). Hãy tải lại.",
   revision_not_active: "Phiên bản này không còn là phiên bản hiện hành (đã cũ).",
   qc_required: "Chưa đạt kiểm tra chất lượng (QC) cho đúng phiên bản này.",
@@ -111,7 +115,7 @@ export const REFUSAL_MESSAGES: Record<string, string> = {
 export const refusalMessage = (reason?: string) => (reason && REFUSAL_MESSAGES[reason]) || "Yêu cầu bị từ chối. Vui lòng thử lại.";
 
 /** Read-only counts for the cross-surface summaries (real numbers from RLS-visible rows; null = unreadable, never invented). */
-export async function hubAutomationSummary(workspaceId: string, hubId: string): Promise<{ hubStopped: boolean | null; semi: number | null; auto: number | null; pendingApprovals: number | null }> {
+export async function hubAutomationSummary(workspaceId: string, hubId: string, canManage: boolean): Promise<{ hubStopped: boolean | null; semi: number | null; auto: number | null; pendingApprovals: number | null }> {
   const supabase = await createClient();
   const count = async (q: PromiseLike<{ count: number | null; error: unknown }>) => { const r = await q; return r.error ? null : r.count; };
   const base = () => supabase.from("cp08_channel_automation").select("channel_id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("participates", true);
@@ -119,7 +123,8 @@ export async function hubAutomationSummary(workspaceId: string, hubId: string): 
     supabase.from("cp08_stops").select("active").eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("scope_kind", "hub").maybeSingle(),
     count(base().eq("configured_mode", "semi")),
     count(base().eq("configured_mode", "auto")),
-    count(supabase.from("cp08_approvals").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("status", "pending")),
+    // cp08_approvals RLS is manager-only: a viewer would read 0 rows even when approvals are pending, so a viewer gets unknown (null), never a fake 0.
+    canManage ? count(supabase.from("cp08_approvals").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("status", "pending")) : Promise.resolve(null),
   ]);
   return { hubStopped: stop.error || !stop.data ? null : stop.data.active, semi, auto, pendingApprovals: pending };
 }

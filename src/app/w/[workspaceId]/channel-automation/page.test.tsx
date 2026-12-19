@@ -47,6 +47,18 @@ describe("Channel Automation page", () => {
     expect(html).toContain('data-testid="ca-hub-stop"');
     expect(html).toContain("Stop HUB");
   });
+  it("empty non-first page keeps the previous-page escape and no bulk bar", async () => {
+    mocks.rows.mockResolvedValue({ items: [], hasMore: false, hubStop });
+    const html = await render({ page: "3" });
+    expect(html).toContain('data-testid="ca-empty-page"');
+    expect(html).toContain('data-testid="ca-pagination"');
+    expect(html).toContain("page=2");
+    expect(html).not.toContain('data-testid="ca-bulk"');
+  });
+  it("bulk checkbox carries the displayed config version (stale page => RPC conflict, not a silent re-base)", async () => {
+    const html = await render();
+    expect(html).toContain(`value="${row.id}|2"`);
+  });
   it("viewer is read-only: no form/controls, notice shown", async () => {
     mocks.authorized.mockResolvedValue([{ id: HUB, name: "Tennis", role: "viewer" }]);
     const html = await render();

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { stopKey } from "@/lib/channel-automation/layers";
 import { listAuthorizedHubs, listAutomationRows } from "@/lib/channel-automation/queries";
 import { hubDisplayName } from "@/lib/hubs/display";
 import { listHubs } from "@/lib/hubs/queries";
@@ -57,17 +58,18 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
       {!canWrite ? <Notice tone="info" testId="ca-readonly">Bạn chỉ có quyền xem. Cấu hình kênh do quản lý HUB thay đổi.</Notice> : null}
       {data ? (
         <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900" data-testid="ca-hub-stop">
-          <StopControl workspaceId={workspace.id} hubId={wanted.id} kind="hub" stop={data.hubStop} canSet={canWrite && isOwner} canClear={canWrite && isOwner} label="Stop HUB" />
+          <StopControl key={stopKey(data.hubStop)} workspaceId={workspace.id} hubId={wanted.id} kind="hub" stop={data.hubStop} canSet={canWrite && isOwner} canClear={canWrite && isOwner} label="Stop HUB" />
         </div>
       ) : null}
       {data === null ? <Notice tone="error" testId="ca-error">Không tải được danh sách kênh. Vui lòng tải lại trang.</Notice>
-        : data.items.length === 0 ? (
+        : data.items.length === 0 && page === 1 ? (
           <EmptyState title="Chưa có kênh">Thêm kênh ở <Link className="text-indigo-600 hover:underline" href={`/w/${workspace.id}/hubs/${wanted.id}/channels`}>Channel Management</Link>.</EmptyState>
         ) : (
           <>
-            {canWrite ? <BulkBar workspaceId={workspace.id} hubId={wanted.id} /> : null}
+            {data.items.length === 0 ? <Notice tone="info" testId="ca-empty-page">Trang này không còn kênh nào. Hãy quay lại trang trước.</Notice> : null}
+            {canWrite && data.items.length ? <BulkBar key={`${wanted.id}:${page}`} workspaceId={workspace.id} hubId={wanted.id} page={page} /> : null}
             <ul className="space-y-3" aria-label="Kênh của HUB" data-testid="ca-list">
-              {data.items.map((row) => <ChannelRow key={row.id} workspaceId={workspace.id} hubId={wanted.id} row={row} canWrite={canWrite} isOwner={isOwner} />)}
+              {data.items.map((row) => <ChannelRow key={`${wanted.id}:${row.id}:${row.config?.version ?? 0}`} workspaceId={workspace.id} hubId={wanted.id} row={row} canWrite={canWrite} isOwner={isOwner} />)}
             </ul>
             <nav aria-label="Phân trang" className="flex items-center gap-3 text-sm" data-testid="ca-pagination">
               {page > 1 ? <Link className="min-h-11 inline-flex items-center text-indigo-600 hover:underline" href={`${base}?hub=${wanted.id}&page=${page - 1}`}>Trang trước</Link> : null}

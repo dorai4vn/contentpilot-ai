@@ -40,3 +40,7 @@ Dedicated mobile sheet (rows stack as cards), e2e smoke, local `npm run check`/D
 
 ## AC status update (final QC)
 Prior head a07cd00: native run #50479593453 `Lint, typecheck, test, build` PASS and Fast PG17 PASS; Full/DB fail only by the draft guard. New head (this commit): UX-06/09/10/14 tests added (`page.test.tsx` OD-3 + mobile/desktop structure, `approvals.test.ts` bulk reconciliation, `cp08-actions.test.ts`) — **pending native CI** (`npm run check` not runnable in this bot job). UX-10: stacked cards, ≥44px, dark classes by render smoke only; **no browser e2e** (no Playwright harness on main). Effective mode/quota stays `— / Không xác định`.
+
+## Independent QC addendum (head 784e5d8 → next commit)
+Fixed with tests: stale Stop/row state (remount keys), page-bound channel bulk + approvals bulk, version-preserving bulk, reconciled bulk outcomes, validated effective-stop parsing, empty-page escape, viewer `—` for pending approvals, HUB-labelled summaries, explicit N-11 allowlist. New-head native CI: **pending**; local `npm run check` not run (shell denied).
+Partial / deferred (Owner or coordinator decision required): §19.5 dedicated mobile bulk sheet; §19.6 search + group/health filters; bulk to Auto; effective mode/quota (`—`, no safe read surface); browser E2E (no harness); exact-revision review link from the Semi list (no existing authorized route).

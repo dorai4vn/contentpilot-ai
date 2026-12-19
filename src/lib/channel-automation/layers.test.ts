@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { describeLayers, minutesToTime, timeToMinutes } from "./layers";
+import { describeLayers, minutesToTime, stopKey, timeToMinutes } from "./layers";
+
+describe("stopKey (remount key: no stale scope/version/intent in StopControl)", () => {
+  const s = (scopeId: string, version: number, active: boolean) => ({ scopeId, active, version, reasonCode: null, setAt: "" });
+  it("differs across two HUBs with opposite stop states and the SAME version", () => {
+    expect(stopKey(s("hub-a", 3, true))).not.toBe(stopKey(s("hub-b", 3, false)));
+  });
+  it("differs after a refresh (new version or flipped flag) and for an unreadable row", () => {
+    expect(stopKey(s("hub-a", 3, true))).not.toBe(stopKey(s("hub-a", 4, true)));
+    expect(stopKey(s("hub-a", 3, true))).not.toBe(stopKey(s("hub-a", 3, false)));
+    expect(stopKey(null)).toBe("none");
+  });
+});
 
 const cfg = (o = {}) => ({ participates: true, configured_mode: "auto" as const, auto_persistent_opt_in: false, window_start_min: null, window_end_min: null, days_mask: 0, min_gap_minutes: 60, daily_quota: 5, version: 1, ...o });
 const row = (o = {}) => ({ config: cfg(), stop: { hub: false, group: false, channel: false }, status: "active" as const, enabled: true, credentialStatus: "active" as const, ...o });

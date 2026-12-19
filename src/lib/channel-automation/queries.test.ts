@@ -16,7 +16,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-import { listAutomationRows, parseEffectiveStop } from "./queries";
+import { bulkLower, listAutomationRows, parseEffectiveStop } from "./queries";
 
 const ch = (id: string) => ({ id, name: id, platform: "telegram", status: "active", enabled: true, credential_status: "active" });
 beforeEach(() => { db.tables = {}; db.rpc.mockReset(); });
@@ -34,8 +34,52 @@ describe("parseEffectiveStop (fail-closed)", () => {
     expect(parseEffectiveStop({ data: { code: null, hub: false, group: false, channel: false }, error: null })).toEqual({ hub: false, group: false, channel: false });
   });
   it("stop_state_missing keeps null scopes unknown and does not claim the group is clear", () => {
-    expect(parseEffectiveStop({ data: { code: "stop_state_missing", hub: false, group: false, channel: null }, error: null })).toEqual({ hub: false, group: false, channel: null });
+    expect(parseEffectiveStop({ data: { code: "stop_state_missing", hub: false, group: false, channel: null }, error: null })).toEqual({ hub: false, group: null, channel: null });
     expect(parseEffectiveStop({ data: { code: "stop_state_missing", hub: false, group: false, channel: false }, error: null }).group).toBeNull();
+  });
+  it("unknown code, contradicting code, or a 'no block' payload that is not fully proven stays unknown", () => {
+    const U = { hub: null, group: null, channel: null };
+    expect(parseEffectiveStop({ data: { code: "weird", hub: true, group: false, channel: false }, error: null })).toEqual(U);
+    expect(parseEffectiveStop({ data: { code: "stopped_hub", hub: false, group: false, channel: false }, error: null })).toEqual(U);
+    expect(parseEffectiveStop({ data: { code: null, hub: null, group: false, channel: false }, error: null })).toEqual(U);
+    expect(parseEffectiveStop({ data: { code: null, hub: false, group: false }, error: null })).toEqual(U);
+    expect(parseEffectiveStop({ data: [], error: null })).toEqual(U);
+  });
+  it("an active stop keeps its known value while a coalesced group=false behind it is unknown", () => {
+    expect(parseEffectiveStop({ data: { code: "stopped_hub", hub: true, group: false, channel: false }, error: null })).toEqual({ hub: true, group: null, channel: false });
+  });
+});
+
+describe("bulkLower (page-bound, reconciled)", () => {
+  const sel = (...ids: string[]) => ids.map((channelId, i) => ({ channelId, expectedVersion: i + 1 }));
+  beforeEach(() => { db.tables.social_channels = { data: [{ id: "a" }, { id: "b" }], error: null }; db.tables.cp08_channel_automation = { data: [], error: null }; });
+
+  it("skips out-of-page ids without sending them and sends the displayed version", async () => {
+    db.rpc.mockResolvedValue({ data: { items: [{ channel_id: "a", result: "updated" }] }, error: null });
+    const out = await bulkLower("w", "h", 2, sel("a", "zz"), "semi");
+    expect(out).toEqual([{ channelId: "a", result: "updated" }, { channelId: "zz", result: "skipped" }]);
+    const items = db.rpc.mock.calls[0][1].p_items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ channel_id: "a", expected_version: 1 });
+  });
+  it("no on-page id => no RPC and never a false 0/0 success", async () => {
+    const out = await bulkLower("w", "h", 1, sel("zz"), "off");
+    expect(db.rpc).not.toHaveBeenCalled();
+    expect(out).toEqual([{ channelId: "zz", result: "skipped" }]);
+  });
+  it("missing, unexpected, duplicate and reordered RPC items fail closed, one outcome per id in input order", async () => {
+    db.rpc.mockResolvedValue({ data: { items: [{ channel_id: "b", result: "updated" }, { channel_id: "x", result: "updated" }, { channel_id: "a", result: "updated" }, { channel_id: "a", result: "updated" }] }, error: null });
+    expect(await bulkLower("w", "h", 1, sel("a", "b"), "semi")).toEqual([{ channelId: "a", result: "refused" }, { channelId: "b", result: "updated" }]);
+    db.rpc.mockResolvedValue({ data: { items: [] }, error: null });
+    expect(await bulkLower("w", "h", 1, sel("a", "b"), "semi")).toEqual([{ channelId: "a", result: "refused" }, { channelId: "b", result: "refused" }]);
+    db.rpc.mockResolvedValue({ data: { items: "nope" }, error: null });
+    expect((await bulkLower("w", "h", 1, sel("a"), "semi"))?.[0].result).toBe("refused");
+  });
+  it("keeps a per-item conflict and treats an RPC error as a generic failure", async () => {
+    db.rpc.mockResolvedValue({ data: { items: [{ channel_id: "a", result: "conflict" }, { channel_id: "b", result: "boom" }] }, error: null });
+    expect(await bulkLower("w", "h", 1, sel("a", "b"), "semi")).toEqual([{ channelId: "a", result: "conflict" }, { channelId: "b", result: "refused" }]);
+    db.rpc.mockResolvedValue({ data: null, error: { code: "XX000", message: "secret" } });
+    expect(await bulkLower("w", "h", 1, sel("a"), "semi")).toBeNull();
   });
 });
 

@@ -1,4 +1,7 @@
-import type { AutomationRow } from "./queries";
+import type { AutomationRow, StopRow } from "./queries";
+
+/** Remount key for a StopControl / row: its local active+version state is seeded from props once, so scope, version and active flag must be in the key (HUB switch, revalidation, other writer). */
+export const stopKey = (s: StopRow | null) => (s ? `${s.scopeId}:${s.version}:${s.active}` : "none");
 
 /**
  * The three separate layers of a channel row (CP08 §19.4). Pure and display-only: it never decides what is sent.
