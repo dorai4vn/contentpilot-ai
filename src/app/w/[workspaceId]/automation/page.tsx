@@ -9,6 +9,9 @@ import { ModuleHeader, globalModuleCrumbs } from "../../_components/module-heade
 import { loadWorkspace } from "../../_lib/load";
 import { parseAnalytics, parseMonitor } from "@/lib/sports-news/monitor-view";
 import { readStored, summarizeSources } from "@/lib/sports-news/rss-sources";
+import { AutomationSummary } from "../channel-automation/summary";
+import { listAuthorizedHubs } from "@/lib/channel-automation/queries";
+import { listHubs } from "@/lib/hubs/queries";
 import { LiveMonitor } from "./live-monitor";
 import { PublicationAnalytics } from "./publication-analytics";
 import { emergencyStop, resetScoring, saveScoring, setAutomationMode, setDeliveryRoute } from "./actions";
@@ -51,11 +54,14 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   const when = (value: string) => new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Dubai", dateStyle: "short", timeStyle: "short" });
   const scoring = scoringResult.data;
   const canManage = workspace.role === "owner" || workspace.role === "admin";
+  // Read-only CP08 summary for the first HUB the viewer may open (RLS decides; none/error = no summary).
+  const summaryHub = await listHubs(workspace.id).then((hs) => listAuthorizedHubs(workspace.id, hs.filter((h) => h.status === "active"))).then((a) => a[0] ?? null).catch(() => null);
 
   return (
     <div className="football-page module-page">
       <ModuleHeader icon={Settings2} title="Auto Post" breadcrumbs={globalModuleCrumbs(workspace, "Auto Post")} description="Tự động đăng tin mỗi ngày trên các kênh social." />
       <p className="text-sm"><Link className="inline-flex min-h-11 items-center font-medium text-indigo-600 hover:underline" href={`/w/${workspace.id}/channel-automation`} data-testid="auto-post-open-channel-automation">Cấu hình tự động theo kênh → Channel Automation</Link></p>
+      {summaryHub ? <AutomationSummary workspaceId={workspace.id} hubId={summaryHub.id} hubName={summaryHub.name} /> : null}
       {query.status ? <p role="status" className="football-feedback">{query.status === "mode-auto" ? "Đã chuyển sang Auto Publish. Chỉ áp dụng cho bài tạo từ bây giờ." : query.status === "mode-semi" ? "Đã chuyển sang Semi Publish. Bài mới chờ duyệt trước khi gửi." : query.status === "mode-off" ? "Đã tắt Auto Post. Không quét RSS, không gọi AI và không gửi bài." : query.status === "route-dynamic" ? "Đã chọn kênh Telegram làm tuyến gửi. Auto Post vẫn Off." : query.status === "route-legacy" ? "Đã quay về tuyến cũ. Auto Post vẫn Off." : query.status === "scoring" ? "Đã lưu tiêu chuẩn xuất bản. Áp dụng từ lượt quét tiếp theo." : "Đã lưu."}</p> : null}
       {query.error ? <p role="alert" className="football-feedback is-error">Không lưu được cấu hình. Kiểm tra quyền và giới hạn rồi thử lại.</p> : null}
       <section className="football-group" aria-labelledby="group-live-monitor">

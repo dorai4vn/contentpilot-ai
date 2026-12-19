@@ -11,7 +11,7 @@ export function BulkBar({ workspaceId, hubId }: { workspaceId: string; hubId: st
   const [state, setState] = useState<BulkState | null>(null);
   const [pending, run] = useTransition();
   return (
-    <form id="ca-bulk" aria-label="Áp dụng hàng loạt cho trang hiện tại" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm" data-testid="ca-bulk"
+    <form id="ca-bulk" aria-label="Áp dụng hàng loạt cho trang hiện tại" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-sm" data-testid="ca-bulk"
       onSubmit={(e) => { e.preventDefault(); const ids = new FormData(e.currentTarget).getAll("channel").map(String);
         run(async () => setState(await bulkLowerAction(workspaceId, { hubId, channelIds: ids, target }))); }}>
       <span className="font-medium">Hàng loạt (chỉ các kênh đã chọn ở trang này, tối đa 50)</span>

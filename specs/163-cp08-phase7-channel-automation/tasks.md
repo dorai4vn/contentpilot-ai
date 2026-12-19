@@ -1,10 +1,17 @@
-# Tasks — Checkpoint A (#163)
+# Tasks — Phase 7 completion (#163)
 - [x] T1 labels + descriptions (Channel Management, Content Profile) + tests
 - [x] T2 nav item Channel Automation + order test (legacy unchanged)
 - [x] T3 zod schema + tests
 - [x] T4 queries/layers + tests
-- [x] T5 action (requireUser, zod, generic errors) + tests
+- [x] T5 action (requireUser, zod, context binding workspace+HUB+channel, generic errors) + tests
 - [x] T6 page/row/loading + render tests (layers, viewer, non-Owner no Auto, empty/error/404)
-- [x] T7 `npm run check`
-- [x] B2 Stop set/clear (HUB + channel only; OD-3 via RPC; parent stops read-only at row), B4 current-page bulk (≤50, lowering only, per-item outcome), B5 cross-links (Channel Management, Auto Post, approvals), context binding of the save action + tests
-- [ ] B1 Semi approval approve/reject UI (cp08_approve needs snapshot/content hash: existing /approvals surface linked, not duplicated), B3 effective mode/quota (no existing authorized read surface verified: shows "— Không xác định"), B6 mobile sheet polish, B7 e2e smoke, B8 speckit analyze/converge (skills not run in this bot job), AC→CI table
+- [x] B2 Stop set/clear (HUB + channel only; OD-3 via RPC; parent stops read-only at the row) + tests
+- [x] B4 current-page bulk (≤50, lowering only, per-item outcome) + tests
+- [x] B5 cross-links (Channel Management, Auto Post, approvals)
+- [x] C1 effective stop via `cp08_effective_stop(channel_id)` per visible channel (≤50), error ⇒ unknown; HUB stop loaded on an empty page — `queries.ts`, `queries.test.ts`, `page.test.tsx`
+- [x] C2 CP08 Semi approvals on the existing `/approvals` surface (`?view=cp08`): `cp08_approvals` list (RLS), `cp08_approve` / `cp08_reject_approval` / `cp08_approve_bulk` with bindings re-read from the row — `src/lib/channel-automation/approvals.ts`, `approvals/cp08-*.ts(x)`, `approvals.test.ts`
+- [x] C3 effective mode/quota: no authorized read surface in Phase 1–6 exposes the project mode/quota per channel ⇒ `— / Không xác định` (documented gap, no migration)
+- [x] C4 read-only summary (real counts, "—" when unreadable) + links in Channel Management and Auto Post — `channel-automation/summary.tsx`
+- [x] C5 dark/system classes on Channel Automation rows/stop/bulk; ≥44px targets
+- [ ] C6 mobile sheet (rows are stacked cards; no separate sheet built), desktop+mobile e2e smoke (not run; no CP08 e2e fixture)
+- [ ] C7 `npm run check`, DB suite: not run in this bot job (shell blocks npm) — native CI authoritative

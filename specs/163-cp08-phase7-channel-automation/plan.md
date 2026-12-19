@@ -1,11 +1,9 @@
-# Plan — CP08 Phase 7 Checkpoint A (#163)
+# Plan — CP08 Phase 7 (#163)
 
-Design: single `ponytail` pass; one frontend design skill (`taste-skill:design-taste-frontend` intent) reusing Design System V1.0 components (`ModuleHeader`, `Badge`, `Notice`, `EmptyState`, `buttonClass`) — no new visual system.
+Design review tool: `taste-skill:design-taste-frontend` intent only (not unslop); reuse Design System V1.0 (`ModuleHeader`, `Badge`, `Notice`, `EmptyState`, `Card`, `buttonClass`, `segmentClass`) — no new visual system.
 
-- Nav: `workspace-nav.tsx` (labels, new item, `!legacy && channelHubs.length>0`).
-- Validation: `src/lib/validation/channel-automation.ts` (zod, mirrors Phase 3 RPC contract).
-- Data (server-only, user client/RLS, no service role): `src/lib/channel-automation/queries.ts` — reads `social_channels`, `cp08_channel_automation`, `cp08_stops`, `channel_group_members` (RLS viewer); writes `cp08_set_channel_automation`. `layers.ts` pure presentation of the three layers.
-- Route: `src/app/w/[workspaceId]/channel-automation/{page,actions,channel-row,loading}`. Action = `loadWorkspace` (requireUser) → zod → RPC → generic message.
-- Types: `src/types/database.ts` gains typed `cp08_stops`, `cp08_channel_automation`, `cp08_set_channel_automation` (types only).
-- Effective mode: Checkpoint A reads no project mode/quota, so a configured, unblocked mode is labelled "chưa xác định" (never "running").
-- No DB test added: no schema change; RPC/RLS behaviour is already covered by Phase 2–3 `tests/db`.
+- Data (server-only, user client/RLS, no service role): `src/lib/channel-automation/queries.ts` (rows, `cp08_effective_stop` per visible channel, exact-version stop rows, set/clear/bulk RPC), `approvals.ts` (`cp08_approvals` list; approve/reject/bulk with bindings re-read from the row; closed refusal-message set; read-only hub summary counts).
+- Routes: `channel-automation/*` (page, actions, row, stop, bulk, summary); `approvals/page.tsx` gains `?view=cp08` + `cp08-section/list/actions`.
+- Types: `database.ts` gains `cp08_approvals` and the typed RPCs (types only).
+- Effective mode/quota: no safe authorized source ⇒ "— / Không xác định".
+- No DB test added: no schema change.

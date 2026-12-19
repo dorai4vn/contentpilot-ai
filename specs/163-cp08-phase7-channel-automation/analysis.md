@@ -1,5 +1,14 @@
-# Analysis — spec/plan/tasks consistency (#163 Checkpoint A)
-- R1–R8 each map to a task (T1–T6) and a test file; UX-07 server rules rely on the Phase 3 RPC (DB tests exist from Phase 3); UI only hides Auto for non-Owner.
-- Gap (intentional, Checkpoint B): UX-09 bulk, UX-14 stop-clear buttons, effective-mode resolution, e2e.
-- Risk: the Owner-only Auto option is a UI hint; enforcement is in the RPC (42501 ⇒ "forbidden" message).
-- No constitution conflict: no migration, no service role, no network, no secret.
+# Analysis — /speckit-analyze (#163, Phase 7 completion)
+
+Run: `/speckit-analyze` skill invoked; `check-prerequisites.sh` required `SPECIFY_FEATURE_DIRECTORY=specs/163-cp08-phase7-channel-automation` (no `.specify/feature.json`) and then returned `AVAILABLE_DOCS: ["tasks.md"]` (no data-model.md ⇒ constrained-field checks N/A). Cross-artifact pass was done by reading spec/plan/tasks; the skill is read-only.
+
+| ID | Cat | Sev | Finding |
+|---|---|---|---|
+| C1 | Coverage | MEDIUM | R7/UX-10 mobile sheet and e2e smoke have no completed task (tasks C6 open) |
+| C2 | Coverage | MEDIUM | UX-12 depends on native CI of the pushed head; `npm run check`/DB suite not runnable in this bot job (C7 open) |
+| A1 | Ambiguity | LOW | Effective mode/quota intentionally `— / Không xác định` (documented gap, R4/§Documented gap) |
+| D1 | Constitution | none | no migration, service role, network, secret; Auth/RLS + exact-version approval preserved |
+
+Coverage: R1–R10 each map to a task and a test file except mobile sheet/e2e. Critical: 0.
+
+`/speckit-converge`: NOT run in this job (turn budget); remaining unbuilt work is exactly tasks C6/C7.

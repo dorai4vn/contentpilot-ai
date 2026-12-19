@@ -318,6 +318,14 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      cp08_approvals: {
+        Row: { id: string; workspace_id: string; hub_id: string; variant_id: string; revision: number; story_id: string; channel_id: string; platform: "telegram" | "discord" | "facebook";
+          snapshot_id: string; content_sha256: string; status: "pending" | "approved" | "rejected" | "revoked" | "consumed"; approver_id: string | null;
+          revision_author_id: string | null; self_approved: boolean; consumed_by_delivery: string | null; created_at: string; decided_at: string | null; consumed_at: string | null };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       cp08_stops: {
         Row: { workspace_id: string; hub_id: string; scope_kind: "hub" | "group" | "channel"; group_id: string | null; channel_id: string | null; scope_id: string;
           active: boolean; version: number; reason_code: string | null; set_by: string | null; set_at: string };
@@ -734,6 +742,10 @@ export type Database = {
       create_content_profile_snapshot: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_policy_version: string; p_policy_hash: string }; Returns: string };
       cp08_set_channel_automation: { Args: { p_channel_id: string; p_expected_version: number | null; p_config: Json }; Returns: Json };
       cp08_set_channel_automation_bulk: { Args: { p_items: Json }; Returns: Json };
+      cp08_effective_stop: { Args: { p_channel_id: string }; Returns: Json };
+      cp08_approve: { Args: { p_approval_id: string; p_revision: number; p_channel_id: string; p_snapshot_id: string; p_content_sha256: string }; Returns: Json };
+      cp08_reject_approval: { Args: { p_approval_id: string }; Returns: Json };
+      cp08_approve_bulk: { Args: { p_items: Json }; Returns: Json };
       cp08_set_stop: { Args: { p_scope_kind: string; p_scope_id: string; p_expected_version: number; p_reason_code?: string | null }; Returns: Json };
       cp08_clear_stop: { Args: { p_scope_kind: string; p_scope_id: string; p_expected_version: number }; Returns: Json };
       hub_access_role: { Args: { p_workspace_id: string; p_hub_id: string }; Returns: string | null };

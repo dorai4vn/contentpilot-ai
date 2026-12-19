@@ -40,6 +40,13 @@ describe("Channel Automation page", () => {
     expect(html).toContain("Trang sau");
     expect(html).toContain("Mở trong Channel Management");
   });
+  it("empty HUB page still renders the HUB stop control", async () => {
+    mocks.rows.mockResolvedValue({ items: [], hasMore: false, hubStop });
+    const html = await render();
+    expect(html).toContain("Chưa có kênh");
+    expect(html).toContain('data-testid="ca-hub-stop"');
+    expect(html).toContain("Stop HUB");
+  });
   it("viewer is read-only: no form/controls, notice shown", async () => {
     mocks.authorized.mockResolvedValue([{ id: HUB, name: "Tennis", role: "viewer" }]);
     const html = await render();

@@ -1,0 +1,115 @@
+import "server-only";
+
+import { createClient } from "@/lib/supabase/server";
+
+/**
+ * CP08 Phase 7 (#163) — Semi pending approvals on the existing "Bài chờ duyệt" surface. Runs as the signed-in user: RLS on `cp08_approvals`
+ * (HUB manager read) and the Phase 2 RPCs `cp08_approve` / `cp08_reject_approval` / `cp08_approve_bulk` decide. The client only ever sends approval ids:
+ * revision / channel / snapshot / content hash are re-read from the row here and passed to the RPC, which re-validates them again. No content,
+ * hash or credential is returned to the UI, and DB errors never leave this module.
+ */
+export const CP08_APPROVAL_PAGE_SIZE = 50;
+
+export type PendingApproval = { id: string; hubId: string; channelName: string; platform: "telegram" | "discord" | "facebook"; revision: number; createdAt: string };
+export type ApprovalOutcome = { approvalId: string; result: "approved" | "rejected" | "refused" | "failed"; reason?: string; selfApproved?: boolean };
+
+/** One bounded page (+1 to know whether a next page exists), oldest first, stable (created_at, id). */
+export async function listPendingApprovals(workspaceId: string, page: number): Promise<{ items: PendingApproval[]; hasMore: boolean }> {
+  const supabase = await createClient();
+  const from = (page - 1) * CP08_APPROVAL_PAGE_SIZE;
+  const { data, error } = await supabase.from("cp08_approvals").select("id, hub_id, channel_id, platform, revision, created_at")
+    .eq("workspace_id", workspaceId).eq("status", "pending").order("created_at").order("id").range(from, from + CP08_APPROVAL_PAGE_SIZE);
+  if (error) throw new Error("Could not load approvals");
+  const rows = data ?? [];
+  const pageRows = rows.slice(0, CP08_APPROVAL_PAGE_SIZE);
+  const ids = [...new Set(pageRows.map((r) => r.channel_id))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const ch = await supabase.from("social_channels").select("id, name").eq("workspace_id", workspaceId).in("id", ids);
+    for (const c of ch.data ?? []) names.set(c.id, c.name);
+  }
+  return {
+    items: pageRows.map((r) => ({ id: r.id, hubId: r.hub_id, channelName: names.get(r.channel_id) ?? "Kênh", platform: r.platform, revision: r.revision, createdAt: r.created_at })),
+    hasMore: rows.length > CP08_APPROVAL_PAGE_SIZE,
+  };
+}
+
+/** Exact bindings re-read from the pending rows of this workspace (RLS). Rows that are missing / not pending / not readable are simply absent. */
+async function bindingsFor(workspaceId: string, ids: string[]) {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("cp08_approvals").select("id, revision, channel_id, snapshot_id, content_sha256")
+    .eq("workspace_id", workspaceId).eq("status", "pending").in("id", ids);
+  return error ? null : data ?? [];
+}
+
+const outcomeOf = (approvalId: string, r: { result?: unknown; reason?: unknown; self_approved?: unknown }): ApprovalOutcome =>
+  r.result === "approved" ? { approvalId, result: "approved", selfApproved: r.self_approved === true }
+    : r.result === "rejected" ? { approvalId, result: "rejected" }
+    : r.result === "refused" ? { approvalId, result: "refused", reason: typeof r.reason === "string" ? r.reason : "error" }
+    : { approvalId, result: "failed" };
+
+export async function approveOne(workspaceId: string, approvalId: string): Promise<ApprovalOutcome> {
+  const b = await bindingsFor(workspaceId, [approvalId]);
+  if (!b) return { approvalId, result: "failed" };
+  const row = b[0];
+  if (!row) return { approvalId, result: "refused", reason: "not_pending" };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("cp08_approve", { p_approval_id: row.id, p_revision: row.revision, p_channel_id: row.channel_id, p_snapshot_id: row.snapshot_id, p_content_sha256: row.content_sha256 });
+  if (error) return { approvalId, result: error.code === "42501" ? "refused" : "failed", reason: error.code === "42501" ? "not_allowed" : undefined };
+  return outcomeOf(approvalId, (data ?? {}) as object);
+}
+
+export async function rejectOne(workspaceId: string, approvalId: string): Promise<ApprovalOutcome> {
+  const b = await bindingsFor(workspaceId, [approvalId]);
+  if (!b) return { approvalId, result: "failed" };
+  if (!b[0]) return { approvalId, result: "refused", reason: "not_pending" };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("cp08_reject_approval", { p_approval_id: approvalId });
+  if (error) return { approvalId, result: error.code === "42501" ? "refused" : "failed", reason: error.code === "42501" ? "not_allowed" : undefined };
+  const r = (data ?? {}) as { result?: unknown; status?: unknown };
+  // cp08_approval_close reports the closed state; anything other than a clean rejection is shown as refused, never as success.
+  return r.result === "rejected" || r.status === "rejected" ? { approvalId, result: "rejected" } : { approvalId, result: "refused", reason: "not_pending" };
+}
+
+/** Current page only (<= 50): one `cp08_approve_bulk` call with exact per-item bindings; per-item outcomes come back, ids not found stay "refused". */
+export async function approveBulk(workspaceId: string, approvalIds: string[]): Promise<ApprovalOutcome[] | null> {
+  const b = await bindingsFor(workspaceId, approvalIds);
+  if (!b) return null;
+  const found = new Set(b.map((x) => x.id));
+  const missing = approvalIds.filter((id) => !found.has(id)).map((approvalId): ApprovalOutcome => ({ approvalId, result: "refused", reason: "not_pending" }));
+  if (b.length === 0) return missing;
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("cp08_approve_bulk", { p_items: b.map((x) => ({ approval_id: x.id, revision: x.revision, channel_id: x.channel_id, snapshot_id: x.snapshot_id, content_sha256: x.content_sha256 })) });
+  if (error) return null;
+  const list = ((data ?? {}) as { items?: { approval_id?: string; result?: string; reason?: string; self_approved?: boolean }[] }).items ?? [];
+  return [...list.map((i) => outcomeOf(String(i.approval_id), i)), ...missing];
+}
+
+/** Human message for a refused reason (closed set; unknown = generic). */
+export const REFUSAL_MESSAGES: Record<string, string> = {
+  not_open: "Yêu cầu đã được xử lý.",
+  not_pending: "Yêu cầu không còn ở trạng thái chờ duyệt.",
+  binding_mismatch: "Phiên bản đã thay đổi so với lúc hiển thị (không khớp). Hãy tải lại.",
+  revision_not_active: "Phiên bản này không còn là phiên bản hiện hành (đã cũ).",
+  qc_required: "Chưa đạt kiểm tra chất lượng (QC) cho đúng phiên bản này.",
+  revision_author_unresolved: "Không xác định được tác giả phiên bản nên không thể duyệt.",
+  not_allowed: "Bạn không có quyền duyệt yêu cầu này.",
+  invalid_item: "Mục không hợp lệ.",
+  deadlock_detected: "Hệ thống bận, thử lại sau.",
+  lock_unavailable: "Hệ thống bận, thử lại sau.",
+};
+export const refusalMessage = (reason?: string) => (reason && REFUSAL_MESSAGES[reason]) || "Yêu cầu bị từ chối. Vui lòng thử lại.";
+
+/** Read-only counts for the cross-surface summaries (real numbers from RLS-visible rows; null = unreadable, never invented). */
+export async function hubAutomationSummary(workspaceId: string, hubId: string): Promise<{ hubStopped: boolean | null; semi: number | null; auto: number | null; pendingApprovals: number | null }> {
+  const supabase = await createClient();
+  const count = async (q: PromiseLike<{ count: number | null; error: unknown }>) => { const r = await q; return r.error ? null : r.count; };
+  const base = () => supabase.from("cp08_channel_automation").select("channel_id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("participates", true);
+  const [stop, semi, auto, pending] = await Promise.all([
+    supabase.from("cp08_stops").select("active").eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("scope_kind", "hub").maybeSingle(),
+    count(base().eq("configured_mode", "semi")),
+    count(base().eq("configured_mode", "auto")),
+    count(supabase.from("cp08_approvals").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("status", "pending")),
+  ]);
+  return { hubStopped: stop.error || !stop.data ? null : stop.data.active, semi, auto, pendingApprovals: pending };
+}

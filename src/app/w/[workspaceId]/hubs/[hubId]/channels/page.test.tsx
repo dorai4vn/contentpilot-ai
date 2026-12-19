@@ -12,6 +12,8 @@ vi.mock("@/lib/channels/queries", () => ({
 }));
 vi.mock("@/lib/channels/crypto", () => ({ credentialKeyConfigured: () => false }));
 vi.mock("@/lib/workspaces/queries", () => ({ listWorkspaceMembers: vi.fn().mockResolvedValue([]) }));
+// The CP08 summary is an async server component (own tests in channel-automation); a static render cannot await it.
+vi.mock("../../../channel-automation/summary", () => ({ AutomationSummary: () => <aside data-testid="ca-summary" /> }));
 vi.mock("./channel-manager", () => ({ ChannelManager: () => null, AccessManager: () => null }));
 
 import HubChannelsPage from "./page";

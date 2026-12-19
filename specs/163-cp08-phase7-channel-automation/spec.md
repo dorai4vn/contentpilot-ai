@@ -1,22 +1,39 @@
-# Spec — CP08 Phase 7: Channel Automation UI/IA (Checkpoint A)
+# Spec — CP08 Phase 7: Channel Automation UI/IA (#163)
 
-Issue: #163 (parent #139). Design source: `docs/architecture/CP08_DESIGN.md` rev 5 §16 Phase 7, §19 (UX-01..14). Baseline `main` df2e8ea.
-Authoring note: written by hand to the Spec Kit artifact set (spec → plan → tasks → analysis); the `/speckit-*` skills were not run in this bot job.
+Issue: #163 (parent #139). Design: `docs/architecture/CP08_DESIGN.md` rev 5 §16 Phase 7, §19 (UX-01..14). Phase 1 `20261217090000_cp08_phase1_schema.sql`, Phase 2 `20261218090000_cp08_phase2_approvals_release.sql`, Phase 3 `20261219090000_cp08_phase3_stop_config_quota.sql`.
 
-## Scope (Checkpoint A only)
-UI/IA + server-side wiring to the Phase 1–3 objects already on `main`. No schema/migration/workflow, no mock data, no channel/credential/group CRUD, no send/runtime/provider/RSS/network path. CP06/CP07 OFF; E/F DENY; real send DENY.
+## Scope
+UI/IA + server wiring to Phase 1–3 objects on `main`. No migration/workflow/service role/network/send/provider/RSS path. CP06/CP07 OFF; E/F DENY; real send DENY.
 
 ## Requirements → UX IDs
 | Req | UX | Statement |
 |---|---|---|
-| R1 | UX-01 | Control Center labels/descriptions: "Channel Management", "Content Profile" with the approved descriptions; routes/testIds unchanged |
-| R2 | UX-02/03 | Social Automation order Newsroom / Channel Automation / Auto Post / Bài chờ duyệt; entry only with ≥1 authorized HUB; legacy (`CONTROL_CENTER_ENTRY=off`) unchanged |
-| R3 | UX-04/05 | `/w/:ws/channel-automation` reads `social_channels.id`; no channel/credential/group CRUD; link to Channel Management |
-| R4 | UX-06/14 | Three separate layers per row; persistent vs timed Auto distinct; configured Auto + stop ⇒ "Bị chặn"; never "running" |
-| R5 | UX-07/08 | Writes only via `cp08_set_channel_automation` (manager; Owner enters Auto; version; audit). Viewer sees no controls |
-| R6 | UX-09 | `?page=` stable pagination, size 50 (≤100), order `name, id`. Bulk is Checkpoint B |
-| R7 | UX-10/11 | loading / empty / error / 404 / read-only / conflict / blocked; touch ≥44px; no fake counters |
-| R8 | UX-12/13 | No regression of existing tests; no send path added |
+| R1 | UX-01 | Labels/descriptions "Channel Management", "Content Profile"; routes/testIds unchanged |
+| R2 | UX-02/03 | Order Newsroom / Channel Automation / Auto Post / Bài chờ duyệt; legacy unchanged |
+| R3 | UX-04/05 | `/w/:ws/channel-automation` on `social_channels.id`; no CRUD/credential/group |
+| R4 | UX-06/14 | Three layers; persistent vs timed Auto; configured Auto + stop ⇒ Bị chặn; never "running"; stop state from `cp08_effective_stop` (error ⇒ unknown) |
+| R5 | UX-07/08 | Writes only via RPCs (manager; Owner enters Auto/clears HUB stop); viewer read-only |
+| R6 | UX-09 | Stable pagination 50; bulk = current page only via `cp08_set_channel_automation_bulk` (lowering) and `cp08_approve_bulk` (Semi approvals) |
+| R7 | UX-10/11 | loading/empty/error/404/read-only/stopped/conflict/blocked; ≥44px; Light/Dark/System; no fake counters |
+| R8 | UX-12/13 | No regression; no send path |
+| R9 | §19 | Semi approvals on the existing `/approvals` page (`?view=cp08`), exact bindings re-read from the row |
+| R10 | §19 | Read-only summaries + links in Channel Management and Auto Post |
 
-## Out of scope (Checkpoint B)
-Semi approval queue, Stop set/clear controls, effective-mode from project mode/quota, current-page bulk (`cp08_set_channel_automation_bulk`), cross-link summaries in Channel Management/Auto Post, e2e, mobile sheet, polish.
+## Documented gap
+Effective mode/quota per channel: no Phase 1–6 read surface authorized to the viewer exposes the project mode/quota per channel; it is NOT derived from the channel schedule. UI shows `— / Không xác định`.
+
+## Not done
+Dedicated mobile sheet (rows stack as cards), e2e smoke, local `npm run check`/DB suite (shell denied in this job).
+
+## Final AC → evidence
+| UX | Evidence | Status |
+|---|---|---|
+| 01 | `channels/page.test.tsx`, `profiles/page.test.tsx`, `workspace-nav.test.tsx` | CI-verified on prior head |
+| 02/03 | `workspace-nav.test.tsx`, `rollback.test.tsx` | CI-verified on prior head |
+| 04/05 | `channel-automation/page.test.tsx` | CI-verified on prior head |
+| 06/14 | `layers.test.ts`, `page.test.tsx`, `queries.test.ts` (new: stopped hub/group/channel, allow, RPC error) | new tests pending CI |
+| 07/08 | RPC (Phase 3 DB tests), `actions.test.ts`, `page.test.tsx` | CI on prior head |
+| 09 | `channel-automation.test.ts`, `page.test.tsx`, `approvals.test.ts` (bulk bindings) | new pending CI |
+| 10/11 | `page.test.tsx` (incl. empty HUB stop), `loading.tsx`; dark classes added | partial; no e2e/mobile sheet |
+| 12 | native CI on the pushed head | pending |
+| 13 | no network/send code added (review) | by review |

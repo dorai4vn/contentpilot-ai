@@ -42,35 +42,41 @@ export async function listAutomationRows(workspaceId: string, hubId: string, pag
   const rows = ch ?? [];
   const pageRows = rows.slice(0, AUTOMATION_PAGE_SIZE);
   const ids = pageRows.map((r) => r.id);
-  if (ids.length === 0) return { items: [], hasMore: false, hubStop: null };
-  const [cfg, stops, members] = await Promise.all([
-    supabase.from("cp08_channel_automation").select("*").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("channel_id", ids),
-    supabase.from("cp08_stops").select("scope_kind, scope_id, active, version, reason_code, set_at").eq("workspace_id", workspaceId).eq("hub_id", hubId),
-    supabase.from("channel_group_members").select("channel_id, group_id").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("channel_id", ids),
+  // The HUB stop row is loaded even for an empty page (the HUB control must stay visible); channel rows only back the exact-version controls.
+  // The *effective* state per visible channel (<= 50) comes from the fail-closed Phase 3 RPC cp08_effective_stop, never from inferring absent rows.
+  const [cfg, stops, eff] = await Promise.all([
+    ids.length ? supabase.from("cp08_channel_automation").select("*").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("channel_id", ids) : Promise.resolve({ data: [], error: null }),
+    supabase.from("cp08_stops").select("scope_kind, scope_id, active, version, reason_code, set_at").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("scope_kind", ["hub", "channel"]),
+    Promise.all(ids.map((id) => supabase.rpc("cp08_effective_stop", { p_channel_id: id }))),
   ]);
   if (cfg.error) throw new Error("Could not load channel automation");
   const cfgBy = new Map((cfg.data ?? []).map((c) => [c.channel_id, c]));
-  const stopsOk = !stops.error;
-  const stopBy = new Map((stops.data ?? []).map((s) => [`${s.scope_kind}:${s.scope_id}`, s.active]));
   const stopRow = (kind: string, id: string): StopRow | null => { const s = (stops.data ?? []).find((x) => x.scope_kind === kind && x.scope_id === id); return s ? { scopeId: s.scope_id, active: s.active, version: s.version, reasonCode: s.reason_code, setAt: s.set_at } : null; };
-  const groupsOk = !members.error;
-  const groupsOf = new Map<string, string[]>();
-  for (const m of members.data ?? []) groupsOf.set(m.channel_id, [...(groupsOf.get(m.channel_id) ?? []), m.group_id]);
-  const items = pageRows.map((r): AutomationRow => {
+  const items = pageRows.map((r, i): AutomationRow => {
     const c = cfgBy.get(r.id);
-    // absent stop row = unknown, never "no stop" (design G3 stop_state_missing)
-    const known = (kind: string, id: string) => (stopsOk ? stopBy.get(`${kind}:${id}`) ?? null : null);
-    const groupStops = (groupsOf.get(r.id) ?? []).map((g) => known("group", g));
-    const group = !groupsOk || groupStops.includes(null) ? null : groupStops.some(Boolean);
     return {
       id: r.id, name: r.name, platform: r.platform, status: r.status, enabled: r.enabled, credentialStatus: r.credential_status,
       config: c ? { participates: c.participates, configured_mode: c.configured_mode, auto_persistent_opt_in: c.auto_persistent_opt_in, window_start_min: c.window_start_min,
         window_end_min: c.window_end_min, days_mask: c.days_mask, min_gap_minutes: c.min_gap_minutes, daily_quota: c.daily_quota, version: c.version } : null,
-      stop: { hub: known("hub", hubId), group, channel: known("channel", r.id) },
+      stop: parseEffectiveStop(eff[i]),
       channelStop: stopRow("channel", r.id),
     };
   });
-  return { items, hasMore: rows.length > AUTOMATION_PAGE_SIZE, hubStop: stopRow("hub", hubId) };
+  return { items, hasMore: rows.length > AUTOMATION_PAGE_SIZE, hubStop: stops.error ? null : stopRow("hub", hubId) };
+}
+
+/**
+ * Maps the fail-closed `cp08_effective_stop` payload. An RPC error / malformed payload = every scope unknown (never "not stopped").
+ * `stop_state_missing` means a scope row is absent: a scope that is not provably active stays unknown when its own value is null; the group value
+ * (coalesced to false by the RPC) is treated as unknown when the code says a row is missing and hub/channel are known.
+ */
+export function parseEffectiveStop(res: { data: unknown; error: unknown } | undefined): StopState {
+  if (!res || res.error || !res.data || typeof res.data !== "object") return { hub: null, group: null, channel: null };
+  const d = res.data as { code?: string | null; hub?: unknown; group?: unknown; channel?: unknown };
+  const b = (v: unknown) => (typeof v === "boolean" ? v : null);
+  const out: StopState = { hub: b(d.hub), group: b(d.group), channel: b(d.channel) };
+  if (d.code === "stop_state_missing" && out.hub !== null && out.channel !== null && out.group === false) out.group = null;
+  return out;
 }
 
 /** Maps the RPC outcome to a closed set; DB errors/codes never reach the client. */

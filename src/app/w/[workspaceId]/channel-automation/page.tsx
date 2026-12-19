@@ -55,12 +55,16 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
         </nav>
       ) : null}
       {!canWrite ? <Notice tone="info" testId="ca-readonly">Bạn chỉ có quyền xem. Cấu hình kênh do quản lý HUB thay đổi.</Notice> : null}
+      {data ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900" data-testid="ca-hub-stop">
+          <StopControl workspaceId={workspace.id} hubId={wanted.id} kind="hub" stop={data.hubStop} canSet={canWrite} canClear={canWrite && isOwner} label="Stop HUB" />
+        </div>
+      ) : null}
       {data === null ? <Notice tone="error" testId="ca-error">Không tải được danh sách kênh. Vui lòng tải lại trang.</Notice>
         : data.items.length === 0 ? (
           <EmptyState title="Chưa có kênh">Thêm kênh ở <Link className="text-indigo-600 hover:underline" href={`/w/${workspace.id}/hubs/${wanted.id}/channels`}>Channel Management</Link>.</EmptyState>
         ) : (
           <>
-            <div className="rounded-xl border border-slate-200 bg-white p-3" data-testid="ca-hub-stop"><StopControl workspaceId={workspace.id} hubId={wanted.id} kind="hub" stop={data.hubStop} canSet={canWrite} canClear={canWrite && isOwner} label="Stop HUB" /></div>
             {canWrite ? <BulkBar workspaceId={workspace.id} hubId={wanted.id} /> : null}
             <ul className="space-y-3" aria-label="Kênh của HUB" data-testid="ca-list">
               {data.items.map((row) => <ChannelRow key={row.id} workspaceId={workspace.id} hubId={wanted.id} row={row} canWrite={canWrite} isOwner={isOwner} />)}
