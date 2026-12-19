@@ -6,8 +6,10 @@
 #   3 AB-9 late success vs release->claim->begin_send   4 AB-9 late success vs cancel   5 AB-9 late success vs second late success (once-only reinstate)
 #   6 C-14 membership writer (committed during the wait) vs precall blocked on the HUB stop row: the fresh re-read must deny:membership_changed (never allow)
 #   7 C-14 real group stop (holder updates the group stop row) vs precall already holding the group in its first read: result deny:stopped_group (never allow)
-# C-13 (once per run, not per round): catalog (VOLATILE, no write statement) + a REPEATABLE READ caller is a HARD deny (CP714), no write.
+# C-13: catalog once (VOLATILE, no write statement); then on a FRESH live sending fixture (valid identity+lease, READ COMMITTED control allows) a REPEATABLE READ caller must get the exact hard deny CP714/precall_hard_deny with zero writes (stale_lease is NEVER accepted) - once, and again before each S6/S7 round.
+# READ COMMITTED fresh snapshot (once per writer): precall already finished its earlier reads and is BLOCKED on the hub stop row; a channel-disable / hub-archive writer commits during the wait; after the release the LATER eligibility read must return deny:channel_ineligible (a stale snapshot would allow).
 # Invariants every round: 0 deadlock, released_precall in {0,4}, reinstated in {0,4}, evidence <= 1 (=1 only with 4 released + 4 reinstated), ledger hub used == 1 - released/4 + reinstated/4 (exactly once, original scope/day).
+# Every contender's rc and result is asserted per scenario AND start order (no swallowed error, no accepted no-op).
 # NOT covered here (documented in docs/CP08_ACCEPTANCE.md): an exact commit-BETWEEN-two-statements-inside-one-function observation needs a hook inside the function (none is added to production code).
 set -euo pipefail
 : "${TEST_DATABASE_URL:?}"
@@ -139,9 +141,13 @@ SQL
 }
 abort() { sess $DW "${APP}w_$1" "select public.pq_abort_before_call('$D','$T',$F,'mode_off')::text;"; }
 late() { sess $DW "${APP}w_$1" "select public.pq_finish_delivery('$D','$T',$F,'sent','ext_race_$1')::text;"; }
-relclaim() { sess $OWNER "${APP}w_rc" "select public.pq_release('$D')::text;" || return 0
-  local CL; CL=$(sess $DW "${APP}w_rc" "select (e->>'lease_token')||' '||(e->>'fence') from jsonb_array_elements(public.pq_claim_deliveries('$WS',6)) e where e->>'delivery_id'='$D';") || return 0
-  [ -n "$CL" ] && sess $DW "${APP}w_rc" "select public.pq_begin_send('$D','${CL% *}',${CL#* })::text;" || true; }
+relclaim() { # prints one marker line per REAL operation: REL/CLAIM/BEGIN rc=<psql rc> <first line>; nothing is swallowed
+  local o rc CL
+  o=$(sess $OWNER "${APP}w_rc" "select public.pq_release('$D')::text;" 2>&1); rc=$?; echo "REL rc=$rc $(printf '%s' "$o" | head -1 | cut -c1-160)"
+  [ $rc = 0 ] || return 0
+  o=$(sess $DW "${APP}w_rc" "select coalesce((e->>'lease_token')||' '||(e->>'fence'),'') from jsonb_array_elements(public.pq_claim_deliveries('$WS',6)) e where e->>'delivery_id'='$D';" 2>&1); rc=$?; echo "CLAIM rc=$rc ${o:-none}" | cut -c1-200
+  CL=$o; [ $rc = 0 ] && [ -n "$CL" ] || return 0
+  o=$(sess $DW "${APP}w_rc" "select public.pq_begin_send('$D','${CL% *}',${CL#* })::text;" 2>&1); rc=$?; echo "BEGIN rc=$rc $(printf '%s' "$o" | head -1 | cut -c1-200)"; }
 # run N contenders (commands) in the given order while the holder SQL ($HOLD) keeps a real lock
 race() { local order=$1; shift; H_open; H_send "$HOLD"; H_ready; local k=0 c
   for c in $order; do "bg_$c"
@@ -149,7 +155,43 @@ race() { local order=$1; shift; H_open; H_send "$HOLD"; H_ready; local k=0 c
     else k=$((k + 1)); blocked $k; fi; done
   H_close; waitall; }
 
-SEEN=""; DEADLOCKS=0
+rrcheck() { # REPEATABLE READ caller on the LIVE sending fixture $D: exact hard deny CP714 precall_hard_deny, never allow, never stale_lease, no write
+  local ISO; ISO=$(PGAPPNAME=${APP}iso psql "$TEST_DATABASE_URL" -X -q -At -v VERBOSITY=verbose 2>&1 <<SQL || true
+$(as $DW)
+begin isolation level repeatable read;
+select public.cp08_precall_check('$D','$T',$F);
+rollback;
+SQL
+)
+  case "$ISO" in *CP714*precall_hard_deny*|*precall_hard_deny*CP714*) ;; *) fail "$1 C-13: REPEATABLE READ precall must be the exact hard deny CP714/precall_hard_deny, got: $ISO";; esac
+  case "$ISO" in *allow*|*stale_lease*) fail "$1 C-13: REPEATABLE READ outcome must be neither allow nor stale_lease: $ISO";; esac
+  [ "$(scal "select state from public.pq_deliveries where id='$D'")" = sending ] && [ "$(scal "select count(*) from contentpilot_private.cp08_quota_events where delivery_id='$D' and kind <> 'reserved'")" = 0 ] || fail "$1 C-13: the hard deny wrote"
+}
+# ---- C-13 (once, fresh LIVE sending fixture; identity + lease valid, so only the isolation level can deny): exact hard deny, zero writes. Control: the same call at READ COMMITTED allows.
+wipe; mk
+CTL=$(sess $DW ${APP}w_c "select public.cp08_precall_check('$D','$T',$F);")
+[ "$CTL" = allow ] || fail "C-13 control: READ COMMITTED precall on a live sending fixture must allow, got: $CTL"
+rrcheck once
+# ---- READ COMMITTED fresh snapshot (once x2 writers): precall has ALREADY completed its earlier reads (hub settings, membership) and is BLOCKED on a real stop row (holder FOR UPDATE on the hub stop). An eligibility writer
+# (not behind the automation advisory) commits meanwhile; after the release the LATER eligibility read must see it: deny:channel_ineligible, never allow, precall writes nothing.
+HAD_CH_EN=$(q -c "select enabled from public.social_channels where id='$CH1'")
+fresh() { # $1 = label, $2 = writer SQL, $3 = undo SQL
+  wipe; mk
+  rm -f "$TMP"/o_p.*
+  H_open; H_send "begin; select 1 from public.cp08_stops where scope_kind='hub' and scope_id='$HUB' for update;"; H_ready
+  bg p sess $DW "${APP}w_p" "select public.cp08_precall_check('$D','$T',$F);"; blocked 1
+  q -c "$2"; [ -f "$TMP/o_p.rc" ] && fail "fresh/$1: precall returned before the stop lock was released (writer was not committed during the wait): $(out p)"
+  H_close; waitall
+  RES=$(out p); [ "$RES" = "deny:channel_ineligible" ] || { q -c "$3" >/dev/null; fail "fresh/$1: precall must see the writer committed during its wait: deny:channel_ineligible, got: $RES"; }
+  q -c "$3" >/dev/null
+  [ "$(scal "select state from public.pq_deliveries where id='$D'")" = sending ] && [ "$(scal "select count(*) from contentpilot_private.cp08_quota_events where delivery_id='$D' and kind <> 'reserved'")" = 0 ] || fail "fresh/$1: precall wrote"
+  FR=$((FR + 1)); }
+FR=0
+fresh channel_disabled "update public.social_channels set enabled = false where id='$CH1'" "update public.social_channels set enabled = '$HAD_CH_EN'::boolean where id='$CH1'"
+fresh hub_status "update public.hubs set status = 'archived', archived_at = now(), inert = true where id='$HUB'" "update public.hubs set status = 'active', archived_at = null, inert = '$HAD_INERT'::boolean where id='$HUB'"
+[ "$(scal "select count(*) from public.hubs where id='$HUB' and status='active'")" = 1 ] || fail "hub status not restored"
+
+SEEN=""; DEADLOCKS=0; RRN=0
 echo "-- AO-6 / AB-9 / C-14: $ROUNDS rounds (8 scenarios x both start orders), real row locks, holder-gated, C-13 catalog checked"
 for r in $(seq 0 $((ROUNDS - 1))); do
   wipe
@@ -181,20 +223,41 @@ for r in $(seq 0 $((ROUNDS - 1))); do
     [ "$EV" -le 1 ] || fail "round $r/$S: $EV evidence rows"
     [ "$EV" = 0 ] || { [ "$REL" = 4 ] && [ "$REI" = 4 ]; } || fail "round $r/$S: evidence without exact release+reinstate ($REL/$REI)"
     [ "$USED" = $((1 - REL / 4 + REI / 4)) ] || fail "round $r/$S: hub used=$USED, expected $((1 - REL / 4 + REI / 4)) (rel=$REL rei=$REI)"
+    OX=$(out x); OY=$(out y); RX=$(cat "$TMP/o_x.rc"); RY=$(cat "$TMP/o_y.rc")
+    has() { case "$1" in *"$2"*) return 0;; esac; return 1; }
+    FIRST=x; [ "$ORD" = "y x" ] && FIRST=y # contenders queue behind the holder in start order (each verified BLOCKED before the next starts)
+    [ "$RY" = 0 ] || fail "round $r/$S: contender y rc=$RY: $OY"
     case $S in
-    0) if [ "$EV" = 1 ]; then [ "$ST" = reconciled_sent ] || fail "r$r/0: abort then late success => reconciled_sent, got $ST"; else [ "$ST" = sent ] && [ "$REL" = 0 ] || fail "r$r/0: finish first => sent/0 released, got $ST/$REL"; fi ;;
-    1) [ "$REL" = 0 ] || fail "r$r/1: lapsed lease must never release quota"; q -c "select 1" >/dev/null; sess $DW "${APP}w_z" "select public.pq_expire_leases('$WS');" >/dev/null
+    0) if [ "$FIRST" = x ]; then # abort first, then the live finish arrives late
+         [ "$RX" = 0 ] && has "$OX" '"result": "aborted"' && has "$OY" late_success_after_abort && [ "$EV" = 1 ] && [ "$ST" = reconciled_sent ] || fail "r$r/0 abort-first: rc=$RX x=$OX y=$OY st=$ST ev=$EV"
+       else # finish first: the abort must lose on the exact identity (CP710 stale_lease), nothing released
+         [ "$RX" != 0 ] && has "$OX" CP710 && has "$OY" '"result": "settled"' && [ "$ST" = sent ] && [ "$REL" = 0 ] && [ "$EV" = 0 ] || fail "r$r/0 finish-first: rc=$RX x=$OX y=$OY st=$ST rel=$REL ev=$EV"; fi ;;
+    1) [ "$REL" = 0 ] || fail "r$r/1: lapsed lease must never release quota"
+       [ "$RX" != 0 ] && has "$OX" CP710 && has "$OX" stale_lease || fail "r$r/1: abort must re-validate the lapsed lease after its wait (CP710 stale_lease), rc=$RX x=$OX"
+       sess $DW "${APP}w_z" "select public.pq_expire_leases('$WS');" >/dev/null
        ST=$(scal "select state from public.pq_deliveries where id='$D'"); [ "$ST" = outcome_unknown ] || fail "r$r/1: lapsed lease => outcome_unknown, got $ST" ;;
-    2) [ "$ST" = held ] || [ "$ST" = cancelled ] || [ "$ST" = sending ] || fail "r$r/2: unexpected state $ST" ;;
-    3) [ "$EV" = 1 ] && [ "$REI" = 4 ] && [ "$ST" = reconciled_sent ] || fail "r$r/3: late success vs release/claim/begin_send => 1 evidence, reinstated once, reconciled_sent (got $EV/$REI/$ST)"
-       [ "$(scal "select attempt_count from public.pq_deliveries where id='$D'")" = 1 ] || fail "r$r/3: a second attempt began after the abort+late success" ;;
-    4) [ "$EV" = 1 ] && [ "$REI" = 4 ] || fail "r$r/4: evidence/reinstate"; K=$(scal "select incident_kind from public.cp08_abort_late_evidence where delivery_id='$D'")
-       { [ "$ST" = cancelled ] && [ "$K" = late_success_after_cancel ]; } || { [ "$ST" = reconciled_sent ] && [ "$K" = late_success_unsent ]; } || fail "r$r/4: state/kind mismatch $ST/$K" ;;
+    2) [ "$RX" = 0 ] && has "$OX" '"result": "aborted"' || fail "r$r/2: abort rc=$RX $OX"
+       if [ "$FIRST" = x ]; then has "$OY" '"result": "cancelled"' && [ "$ST" = cancelled ] || fail "r$r/2 abort-first: cancel must cancel the held row: y=$OY st=$ST"
+       else has "$OY" '"result": "too_late"' && [ "$ST" = held ] || fail "r$r/2 cancel-first: cancel of a sending row must be too_late and the abort then holds it: y=$OY st=$ST"; fi
+       [ "$REL" = 4 ] || fail "r$r/2: abort releases the reservation once, got $REL" ;;
+    3) [ "$RX" = 0 ] && has "$OX" '"result": "late_success_after_abort"' && [ "$EV" = 1 ] && [ "$REI" = 4 ] && [ "$ST" = reconciled_sent ] || fail "r$r/3: late success => 1 evidence, reinstated once, reconciled_sent (rc=$RX $OX ev=$EV rei=$REI st=$ST)"
+       # contender outcomes are asserted, not swallowed: release really ran, claim really ran and found nothing, begin never got a lease
+       has "$OY" "REL rc=0" && has "$OY" "CLAIM rc=0 none" && ! has "$OY" "BEGIN" || fail "r$r/3: relclaim markers wrong: $OY"
+       if [ "$FIRST" = x ]; then has "$OY" '"result": "not_held"' || fail "r$r/3 late-first: post-reconcile release must be not_held: $OY"
+       else has "$OY" approval_required && has "$OY" '"result": "refused"' || fail "r$r/3 release-first: release under a consumed Semi approval must be refused approval_required: $OY"; fi
+       [ "$(scal "select attempt_count from public.pq_deliveries where id='$D'")" = 1 ] || fail "r$r/3: a second attempt began after the abort+late success"
+       BG=$(sess $DW "${APP}w_b" "select public.pq_begin_send('$D','$T',$F)::text;" 2>&1 || true); has "$BG" CP710 || fail "r$r/3: begin_send with the original identity after reconcile must be refused (CP710), got: $BG"
+       [ "$(scal "select attempt_count from public.pq_deliveries where id='$D'")" = 1 ] || fail "r$r/3: begin_send after reconcile created an attempt" ;;
+    4) [ "$EV" = 1 ] && [ "$REI" = 4 ] && has "$OX" '"result": "late_success_after_abort"' || fail "r$r/4: evidence/reinstate x=$OX"; K=$(scal "select incident_kind from public.cp08_abort_late_evidence where delivery_id='$D'")
+       if [ "$FIRST" = x ]; then has "$OY" '"result": "too_late"' && [ "$ST" = reconciled_sent ] && [ "$K" = late_success_unsent ] || fail "r$r/4 late-first: y=$OY st=$ST kind=$K"
+       else has "$OY" '"result": "cancelled"' && [ "$ST" = cancelled ] && [ "$K" = late_success_after_cancel ] || fail "r$r/4 cancel-first: y=$OY st=$ST kind=$K"; fi ;;
     5) [ "$EV" = 1 ] && [ "$REI" = 4 ] && [ "$ST" = reconciled_sent ] || fail "r$r/5: two late reports => ONE evidence, reinstated once"
-       [ "$(cat "$TMP"/o_*.out | grep -c late_success_after_abort)" = 1 ] || fail "r$r/5: exactly one report may win (the other already_recorded)" ;;
+       [ "$(cat "$TMP"/o_*.out | grep -c late_success_after_abort)" = 1 ] || fail "r$r/5: exactly one report may win (the other already_recorded)"
+       if [ "$FIRST" = x ]; then has "$OY" already_recorded || fail "r$r/5: second report must be already_recorded: $OY"; else has "$OX" already_recorded || fail "r$r/5: second report must be already_recorded: $OX"; fi ;;
     esac
   else
     # C-14. precall needs the sending delivery of mk. 6: membership writer commits while precall waits on the HUB stop row (holder). 7: holder flips the group stop while precall waits on it.
+    rrcheck "round $r"; RRN=$((RRN + 1))
     q -c "set session_replication_role = replica; delete from public.channel_group_members where group_id='$GRP'; update public.cp08_stops set active = false where scope_kind='group' and scope_id='$GRP'"
     if [ $S = 6 ]; then
       q -c "update public.cp08_stops set active = true, version = version + 1 where scope_kind='group' and scope_id='$GRP'"
@@ -216,20 +279,8 @@ for r in $(seq 0 $((ROUNDS - 1))); do
     [ "$(scal "select state from public.pq_deliveries where id='$D'")" = sending ] && [ "$(scal "select count(*) from contentpilot_private.cp08_quota_events where delivery_id='$D' and kind <> 'reserved'")" = 0 ] || fail "round $r C-14: precall wrote"
     q -c "set session_replication_role = replica; delete from public.channel_group_members where group_id='$GRP'; update public.cp08_stops set active = false where scope_kind='group' and scope_id='$GRP'"
   fi
-  # C-13 per round (cheap): a REPEATABLE READ caller is a hard deny
-  if [ $S = 0 ]; then
-    ISO=$(PGAPPNAME=${APP}iso psql "$TEST_DATABASE_URL" -X -q -At <<SQL 2>&1 || true
-$(as $DW)
-begin isolation level repeatable read;
-select public.cp08_precall_check('$D','$T',$F);
-rollback;
-SQL
-)
-    case "$ISO" in *precall_hard_deny*|*CP714*|*stale_lease*) ;; *) fail "round $r C-13: REPEATABLE READ precall must be a hard deny (or stale after the abort/finish), got: $ISO";; esac
-    case "$ISO" in *allow*) fail "round $r C-13: REPEATABLE READ precall must never allow";; esac
-  fi
 done
 
 [ "$S" != "" ] || fail "no round ran"
 if [ -n "${CP07_PG_LOG:-}" ]; then LOG1=$(grep -c "deadlock detected" "$CP07_PG_LOG" || true); [ "$LOG1" = "$LOG0" ] || fail "server log shows $((LOG1 - LOG0)) deadlock(s)"; fi
-echo "-- phase 5 abort/late/precall race OK: $ROUNDS rounds, scenario:order seen:$SEEN"
+echo "-- phase 5 abort/late/precall race OK: $ROUNDS rounds, C-13 catalog 1 + REPEATABLE READ hard-deny 1 + $RRN per-round (S6/S7), READ COMMITTED fresh-snapshot $FR, scenario:order seen:$SEEN"
