@@ -44,7 +44,19 @@ describe("CP07 N-11 static boundary", () => {
     }
     if (!hasBase()) return; // outside CI (no base ref in this checkout): the PR-level diff is the evidence
     const diff = git(["diff", "--name-only", "origin/main...HEAD", "--", "package.json", "package-lock.json", "src/"]);
-    const changed = diff.split("\n").filter((f) => f && f !== "src/lib/queue-static-boundary.test.ts");
+    // N-11 scope: package files stay untouched and ONLY the explicit Phase 7 (#163) surface below may change under src/ — any other runtime/adapter/worker/dispatch
+    // file is a boundary violation. The pq_* import ban above still covers all of src. Extending this list is a deliberate, reviewed act.
+    const PHASE7 = [
+      /^src\/app\/w\/\[workspaceId\]\/(channel-automation|approvals)\/(?!.*(worker|dispatch|delivery)).+\.tsx?$/,
+      /^src\/app\/w\/\[workspaceId\]\/automation\/page\.tsx$/,
+      /^src\/app\/w\/\[workspaceId\]\/hubs\/\[hubId\]\/(channels|profiles)\/page(\.test)?\.tsx$/,
+      /^src\/app\/w\/_components\/workspace-nav(\.test)?\.tsx$/,
+      /^src\/lib\/channel-automation\/[a-z-]+(\.test)?\.ts$/,
+      /^src\/lib\/validation\/channel-automation(\.test)?\.ts$/,
+      /^src\/lib\/queue-static-boundary\.test\.ts$/,
+      /^src\/types\/database\.ts$/,
+    ];
+    const changed = diff.split("\n").filter((f) => f && (!f.startsWith("src/") ? true : !PHASE7.some((re) => re.test(f))));
     expect(changed).toEqual([]);
   }, 200_000);
 });
