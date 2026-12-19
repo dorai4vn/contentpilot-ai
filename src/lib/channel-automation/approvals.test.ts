@@ -1,14 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ tables: {} as Record<string, { data: unknown; error: unknown }>, rpc: vi.fn() }));
+type Row = Record<string, unknown>;
+type Table = { data: Row[]; error: unknown; count?: number };
+const db = vi.hoisted(() => ({ tables: {} as Record<string, Table>, queried: [] as string[], rpc: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", () => ({
+  // Minimal PostgREST-like builder: eq/in filter rows (when the fixture has the column), order sorts, range slices, maybeSingle -> one row | null, head count -> { count }.
   createClient: async () => ({
     from: (t: string) => {
-      const res = db.tables[t] ?? { data: [], error: null };
+      db.queried.push(t);
+      const res: Table = db.tables[t] ?? { data: [], error: null };
+      let rows = [...res.data];
       const q: Record<string, unknown> = {};
-      for (const m of ["select", "eq", "in", "order", "range"]) q[m] = () => q;
-      q.then = (ok: (v: unknown) => unknown) => Promise.resolve(res).then(ok);
+      q.select = () => q;
+      q.eq = (c: string, v: unknown) => { rows = rows.filter((r) => !(c in r) || r[c] === v); return q; };
+      q.in = (c: string, vs: unknown[]) => { rows = rows.filter((r) => !(c in r) || vs.includes(r[c])); return q; };
+      q.order = (c: string) => { rows.sort((x, y) => String(x[c] ?? "").localeCompare(String(y[c] ?? ""))); return q; };
+      q.range = (from: number, to: number) => { rows = rows.slice(from, to + 1); return q; };
+      q.maybeSingle = () => Promise.resolve({ data: rows[0] ?? null, error: res.error });
+      q.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: res.error, count: res.count ?? rows.length }).then(ok);
       return q;
     },
     rpc: db.rpc,
@@ -18,7 +28,7 @@ vi.mock("@/lib/supabase/server", () => ({
 import { approveBulk, approveOne, hubAutomationSummary, refusalMessage, rejectOne } from "./approvals";
 
 const row = { id: "a1", revision: 2, channel_id: "c1", snapshot_id: "s1", content_sha256: "f".repeat(64) };
-beforeEach(() => { db.tables = {}; db.rpc.mockReset(); });
+beforeEach(() => { db.tables = {}; db.queried = []; db.rpc.mockReset(); });
 
 describe("CP08 approvals (exact Phase 2 bindings)", () => {
   it("approveOne passes the bindings re-read from the row, not client data", async () => {
@@ -63,10 +73,26 @@ describe("CP08 approvals (exact Phase 2 bindings)", () => {
     expect(db.rpc).not.toHaveBeenCalled();
     expect(out).toEqual([{ approvalId: "p2-a", result: "refused", reason: "out_of_page" }, { approvalId: "p2-b", result: "refused", reason: "out_of_page" }]);
   });
-  it("hubAutomationSummary: pending count is unknown (null) for a viewer, exact for a manager", async () => {
-    db.tables.cp08_approvals = { data: [], error: null, count: 3 } as never;
-    expect((await hubAutomationSummary("w", "h", false)).pendingApprovals).toBeNull();
+  it("hubAutomationSummary: viewer never queries manager-only approvals (unknown, not 0); manager gets the real count", async () => {
+    db.tables.cp08_approvals = { data: [], error: null, count: 3 };
+    db.tables.cp08_stops = { data: [{ active: true }], error: null };
+    const viewer = await hubAutomationSummary("w", "h", false);
+    expect(viewer.pendingApprovals).toBeNull();
+    expect(viewer.hubStopped).toBe(true);
+    expect(db.queried).not.toContain("cp08_approvals");
     expect((await hubAutomationSummary("w", "h", true)).pendingApprovals).toBe(3);
+    expect(db.queried).toContain("cp08_approvals");
+  });
+  it("hubAutomationSummary: no stop row => hubStopped unknown (null)", async () => {
+    expect((await hubAutomationSummary("w", "h", true)).hubStopped).toBeNull();
+  });
+  it("bulk page binding uses real order/range: a page-1 id is refused on page 2, a page-2 id is sent", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...row, id: `a${String(i).padStart(2, "0")}`, created_at: "2026-01-01" }));
+    db.tables.cp08_approvals = { data: many, error: null };
+    db.rpc.mockResolvedValue({ data: { items: [{ approval_id: "a55", result: "approved" }] }, error: null });
+    const out = await approveBulk("w", ["a00", "a55"], 2);
+    expect(out).toEqual([{ approvalId: "a00", result: "refused", reason: "out_of_page" }, { approvalId: "a55", result: "approved", selfApproved: false }]);
+    expect((db.rpc.mock.calls[0][1] as { p_items: { approval_id: string }[] }).p_items.map((i) => i.approval_id)).toEqual(["a55"]);
   });
   describe("bulk reconciliation (fail closed)", () => {
     const row2 = { ...row, id: "a2" };
