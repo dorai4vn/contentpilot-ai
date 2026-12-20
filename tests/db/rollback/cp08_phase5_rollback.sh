@@ -35,6 +35,7 @@ done
 # A migration newer than phase 5 cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
+  [[ "$base" == "20261222090000_cp08_read_effective_state" ]] && continue # owned by cp08_phase71_rollback.sh (exact name, no wildcard)
   [[ "${base%%_*}" > "${P5%%_*}" ]] && { echo "Migration $base is newer than phase 5 and not covered by cp08_phase5_rollback.sh" >&2; exit 1; }
 done
 # representative pre-phase-5 data (real CP06/CP07 fixtures incl. PQ deliveries + attempts), same suites cp08_phase1_rollback.sh uses; committed, so every table is compared
