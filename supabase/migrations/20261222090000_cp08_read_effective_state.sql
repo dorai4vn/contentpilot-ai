@@ -15,8 +15,8 @@ begin;
 create function public.cp08_read_effective_state(p_workspace_id uuid, p_hub_id uuid, p_channel_ids uuid[]) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
-  v_role text; v_wide boolean; v_ts timestamptz := clock_timestamp(); v_local timestamp := clock_timestamp() at time zone 'Asia/Dubai';
-  v_day date := (clock_timestamp() at time zone 'Asia/Dubai')::date; v_min integer; v_dow integer;
+  v_role text; v_wide boolean; v_ts timestamptz := statement_timestamp(); v_local timestamp := v_ts at time zone 'Asia/Dubai';
+  v_day date := v_local::date; v_min integer; v_dow integer;
   v_proj uuid; v_hub_status text; v_enabled boolean; v_pmode text; v_pdest uuid; v_fn12 integer; v_route text; v_rdest uuid;
   v_hubstop boolean; v_hubcap integer; v_hub_taken integer; v_proj_taken integer;
   v_out jsonb := '[]'::jsonb; v_id uuid; c public.social_channels; ca public.cp08_channel_automation;
