@@ -308,8 +308,9 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
     };
     // [name, url, canonical H1, expected breadcrumb labels (null = global module), HUB-scoped?]
     const modulePages = [
-      ["hồ sơ nội dung", url(hubA), "Thiết lập nội dung", ["Football CP05", "Thiết lập nội dung"], true],
-      ["quản lý kênh", `${BASE_URL}/w/${ws}/hubs/${hubA}/channels`, "Quản lý kênh", ["Football CP05", "Quản lý kênh"], true],
+      ["hồ sơ nội dung", url(hubA), "Content Profile", ["Football CP05", "Content Profile"], true],
+      ["quản lý kênh", `${BASE_URL}/w/${ws}/hubs/${hubA}/channels`, "Channel Management", ["Football CP05", "Channel Management"], true],
+      ["channel automation", `${BASE_URL}/w/${ws}/channel-automation`, "Channel Automation", null, false],
       ["cài đặt", `${BASE_URL}/w/${ws}/settings`, "Cài đặt", null, false],
       ["bài chờ duyệt", `${BASE_URL}/w/${ws}/approvals`, "Bài chờ duyệt", null, false],
       ["hub", `${BASE_URL}/w/${ws}/hubs/${hubA}`, "Football CP05", null, false],
@@ -384,10 +385,10 @@ const revisions = (profileId) => Number(sql(`select count(*) from public.content
     const autoPostShown = labelsOf(navGroups[1]).includes("Auto Post");
     console.log(`  [diag] sidebar groups: ${JSON.stringify(navGroups)} autoPost=${autoPostShown}`);
     check(labelsOf(navGroups[0]).join("|") === "Tổng quan", "sidebar: Tổng quan standalone");
-    check(labelsOf(navGroups[1]).join("|") === (autoPostShown ? "Newsroom|Auto Post|Bài chờ duyệt" : "Newsroom|Bài chờ duyệt"), `sidebar: Social Automation order (Auto Post ${autoPostShown ? "available" : "unavailable"})`);
+    check(labelsOf(navGroups[1]).join("|") === (autoPostShown ? "Newsroom|Channel Automation|Auto Post|Bài chờ duyệt" : "Newsroom|Channel Automation|Bài chờ duyệt"), `sidebar: Social Automation order (Auto Post ${autoPostShown ? "available" : "unavailable"})`);
     check(autoPostShown === ((await op.locator(tid("nav-automation")).count()) > 0), "sidebar: Auto Post entry matches the server feature gate (no fake entry)");
     check(labelsOf(navGroups[2]).join("|") === "Nội dung|AI Agent", "sidebar: Content Studio = Nội dung, AI Agent");
-    check(labelsOf(navGroups[3]).join("|") === "Quản lý kênh|Quản lý kênh|Thiết lập nội dung|Thiết lập nội dung", "sidebar: Control Center lists both authorized HUBs (channels then profiles)");
+    check(labelsOf(navGroups[3]).join("|") === "Channel Management|Channel Management|Content Profile|Content Profile", "sidebar: Control Center lists both authorized HUBs (channels then profiles)");
     check([hubA, hubB].every((h) => (navGroups[3] ?? []).some((l) => l.href === `/w/${ws}/hubs/${h}/channels`) && (navGroups[3] ?? []).some((l) => l.href === `/w/${ws}/hubs/${h}/profiles`)), "sidebar: Control Center links keep each HUB's channels/profiles context");
     check(labelsOf(navGroups[4]).join("|") === "Football CP05|Other CP05" && (navGroups[4] ?? []).every((l) => /\/hubs\/[0-9a-f-]{36}$/.test(l.href)), "sidebar: HUB group lists both HUBs with their detail routes");
     check(navGroups.length === 5, "sidebar: no unexpected extra groups");

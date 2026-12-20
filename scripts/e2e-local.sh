@@ -28,6 +28,8 @@ for s in "${SUITES[@]}"; do
   if [[ "$s" == "hub-management" ]]; then
     already=0; for t in "${SUITES[@]}"; do [[ "$t" == "content-profiles" ]] && already=1; done
     [[ "$already" == "1" ]] || expanded+=("content-profiles")
+    already=0; for t in "${SUITES[@]}"; do [[ "$t" == "channel-automation" ]] && already=1; done
+    [[ "$already" == "1" ]] || expanded+=("channel-automation")
   fi
 done
 SUITES=("${expanded[@]}")

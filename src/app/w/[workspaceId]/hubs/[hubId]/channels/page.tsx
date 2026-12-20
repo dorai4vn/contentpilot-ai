@@ -10,6 +10,7 @@ import { pageSchema, platformSchema } from "@/lib/validation/channels";
 import { uuidSchema } from "@/lib/validation/content";
 import { listWorkspaceMembers } from "@/lib/workspaces/queries";
 
+import { AutomationSummary } from "../../../channel-automation/summary";
 import { ModuleHeader, hubModuleCrumbs } from "../../../../_components/module-header";
 import { Card, EmptyState } from "../../../../_components/ui";
 import { loadWorkspace, routeId } from "../../../../_lib/load";
@@ -58,11 +59,13 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
 
   return (
     <div className="module-page" data-testid="hub-channels-page">
-      <ModuleHeader icon={Radio} title="Quản lý kênh" titleTestId="channels-title"
-        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Quản lý kênh", "channels-hub-context")}
-        description="Kết nối và quản lý các kênh social của HUB."
+      <ModuleHeader icon={Radio} title="Channel Management" titleTestId="channels-title"
+        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Channel Management", "channels-hub-context")}
+        description="Quản lý, kết nối và phân nhóm các kênh theo brand, nền tảng mạng xã hội."
         help={{ summary: "Khả năng gửi hiện tại", testId: "channels-capability-note",
           children: <p>Kênh mới ở trạng thái tắt. Hiện tại chỉ hỗ trợ gửi tự động qua Telegram; Discord và Facebook Page chưa gửi trực tiếp.</p> }} />
+      <p className="text-sm"><Link className="inline-flex min-h-11 items-center font-medium text-indigo-600 hover:underline" href={`/w/${workspace.id}/channel-automation?hub=${hub.id}`} data-testid="channels-open-channel-automation">Cấu hình tự động theo kênh → Channel Automation</Link></p>
+      <AutomationSummary workspaceId={workspace.id} hubId={hub.id} hubName={hub.name} />
       <ChannelManager workspaceId={workspace.id} hubId={hub.id} channels={items} groups={groups} canManage={canManage}
         keyConfigured={credentialKeyConfigured()} page={page} hasMore={hasMore}
         platform={platform.success ? platform.data : null} groupId={groupId} />

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Bot, Radio, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, SlidersHorizontal, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, Radio, CalendarClock, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, SlidersHorizontal, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { SoccerBall } from "./soccer-ball-icon";
 import { usePathname } from "next/navigation";
@@ -78,6 +78,8 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
   const newsItems: NavItem[] = [
     ...(legacy ? [{ href: base, label: "Tổng quan", icon: LayoutDashboard, testId: "nav-overview", match: (path: string) => path === base }] : []),
     { href: `${base}/news`, label: legacy ? "Luồng tin" : "Newsroom", icon: SoccerBall, testId: "nav-news", match: (path) => path.startsWith(`${base}/news`) },
+    // CP08 Phase 7: per-channel automation; same authorization as Control Center (a HUB the user may open), never a "coming soon" entry.
+    ...(!legacy && channelHubs.length > 0 ? [{ href: `${base}/channel-automation`, label: "Channel Automation", icon: CalendarClock, testId: "nav-channel-automation", match: (path: string) => path.startsWith(`${base}/channel-automation`) }] : []),
     ...(automationAvailable ? [{ href: `${base}/automation`, label: "Auto Post", icon: Settings2, testId: "nav-automation", match: (path: string) => path.startsWith(`${base}/automation`) }] : []),
     { href: `${base}/approvals`, label: legacy ? "Chờ duyệt" : "Bài chờ duyệt", icon: ClipboardCheck, testId: "nav-approvals", match: (path) => path.startsWith(`${base}/approvals`) },
   ];
@@ -88,14 +90,14 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
   });
   const channelItems: NavItem[] = channelHubs.map((h) => {
     const href = `${base}/hubs/${h.id}/channels`;
-    return { href, label: "Quản lý kênh", hint: channelHubs.length > 1 ? h.name : undefined, icon: Radio, testId: `nav-channels-${h.id}`, match: (path: string) => path.startsWith(href) };
+    return { href, label: "Channel Management", hint: channelHubs.length > 1 ? h.name : undefined, icon: Radio, testId: `nav-channels-${h.id}`, match: (path: string) => path.startsWith(href) };
   });
   // Content Profiles (CP05): same authorization as Social Channels (hub_access_role); no access => no entry (never a fake "coming soon").
   const profileItems: NavItem[] = channelHubs.map((h) => {
     const href = `${base}/hubs/${h.id}/profiles`;
-    return { href, label: "Thiết lập nội dung", hint: channelHubs.length > 1 ? h.name : undefined, icon: SlidersHorizontal, testId: `nav-profiles-${h.id}`, match: (path: string) => path.startsWith(href) };
+    return { href, label: "Content Profile", hint: channelHubs.length > 1 ? h.name : undefined, icon: SlidersHorizontal, testId: `nav-profiles-${h.id}`, match: (path: string) => path.startsWith(href) };
   });
-  // Control Center: HUB-scoped management entries (same authorization: hub_access_role). Order: Quản lý kênh, Thiết lập nội dung.
+  // Control Center: HUB-scoped management entries (same authorization: hub_access_role). Order: Channel Management, Content Profile.
   const controlItems: NavItem[] = [...channelItems, ...profileItems];
   const studioItems: NavItem[] = [
     { href: `${base}/studio`, label: "Nội dung", icon: PanelsTopLeft, testId: "nav-studio", match: (path) => path.startsWith(`${base}/studio`) || path.startsWith(`${base}/p/`) || path.startsWith(`${base}/posts/`) },
