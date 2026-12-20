@@ -184,6 +184,9 @@ async function signUp(browser, label, options = {}) {
     check(/2\/2/.test(await op.locator(tid("ca-bulk-result")).innerText()), "bulk reports per-item result 2/2");
     check(sql(`select count(*) from public.cp08_channel_automation where hub_id = ${q(hub)} and configured_mode = 'semi'`) === "2", "stored state: exactly the 2 selected channels are Semi");
     check(untouched() === cfgBefore, "bulk patch left schedule/quota/gap of every row untouched");
+    check((await boxes.nth(0).isChecked()) === false && (await op.locator(`${tid("ca-bulk")} button[type="submit"]`).isDisabled()), "bulk: selection and patch reset after a result, submit disabled (no accidental retry)");
+    check((await op.locator(tid("ca-bulk-result")).innerText()).length > 0, "bulk: per-item outcome stays visible after reset");
+    check((await op.locator(`${tid("ca-bulk-optin")} option[value="on"]`).count()) === 0, "bulk: persistent opt-in 'on' is not offered without Owner + Auto");
     check(sql(`select count(*) from public.cp08_approvals where workspace_id = ${q(ws)}`) === approvalsBefore, "no approval/send side effect from configuring");
 
     console.log("Owner — mobile 320px bulk sheet");

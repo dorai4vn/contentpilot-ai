@@ -87,6 +87,9 @@ export type BulkPatch = z.infer<typeof bulkPatchSchema>;
 /** Entering Auto or persistent Auto is an Owner act (OD-1); the action refuses before the RPC, the RPC stays authoritative per row. */
 export const patchEntersAuto = (p: BulkPatch) => p.configured_mode === "auto" || p.auto_persistent_opt_in === true;
 
+/** An Auto confirmation is valid only for this exact selection + patch: any change makes the signature differ, so the confirmation silently lapses. */
+export const bulkSignature = (selection: readonly string[], patch: Record<string, unknown>) => `${[...selection].sort().join(",")}#${JSON.stringify(patch)}`;
+
 /** Current-page bulk (<= one page of 50), explicit patch of the selected channels only. */
 export const bulkInputSchema = z.object({
   hubId: uuidSchema,

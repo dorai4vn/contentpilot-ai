@@ -90,6 +90,17 @@ describe("bulkApplyAction", () => {
     await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { days_mask: 0 }, filters: { q: "a%b,c", platform: "telegram", mode: "bogus" } });
     expect(mocks.bulk.mock.calls.at(-1)?.[5]).toEqual({ q: "a b c", platform: "telegram", mode: undefined });
   });
+  it("explicit opt-in false is kept (manager, no Auto entry); omission stays omitted; Auto itself needs no opt-in key", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "w", role: "member" } });
+    mocks.bulk.mockResolvedValue([{ channelId: id, result: "updated" }]);
+    expect((await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { auto_persistent_opt_in: false } })).ok).toBe(true);
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).toEqual({ auto_persistent_opt_in: false });
+    await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { daily_quota: 5 } });
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).not.toHaveProperty("auto_persistent_opt_in");
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "w", role: "owner" } });
+    await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { configured_mode: "auto" }, autoConfirmed: true });
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).not.toHaveProperty("auto_persistent_opt_in");
+  });
   it("Auto entry / persistent opt-in: Owner + explicit confirmation only, refused before the RPC otherwise", async () => {
     const auto = { configured_mode: "auto" };
     mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "w", role: "member" } });
