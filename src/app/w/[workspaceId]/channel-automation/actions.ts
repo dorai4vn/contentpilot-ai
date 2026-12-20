@@ -2,8 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 
-import { bulkLower, channelInContext, saveChannelConfig, writeStop, type BulkOutcome, type SaveResult, type StopResult } from "@/lib/channel-automation/queries";
-import { bulkInputSchema, saveConfigInputSchema, stopInputSchema } from "@/lib/validation/channel-automation";
+import { bulkApply, channelInContext, saveChannelConfig, writeStop, type BulkOutcome, type SaveResult, type StopResult } from "@/lib/channel-automation/queries";
+import { bulkInputSchema, patchEntersAuto, saveConfigInputSchema, stopInputSchema } from "@/lib/validation/channel-automation";
 
 import { loadWorkspace } from "../../_lib/load";
 
@@ -49,12 +49,13 @@ export async function setStopAction(workspaceId: string, input: unknown): Promis
   return { ok: r.result === "stopped" || r.result === "cleared" || r.result === "unchanged", message: STOP_MESSAGES[r.result], version: r.version, conflict: r.result === "conflict" };
 }
 
-/** Current-page bulk (<= 50), lowering only; per-item outcomes, no cross-page select-all. */
-export async function bulkLowerAction(workspaceId: string, input: unknown): Promise<BulkState> {
+/** Current-page bulk (<= 50), explicit touched-key patch; Auto entry is Owner-only + explicit confirmation; per-item outcomes, no cross-page select-all. */
+export async function bulkApplyAction(workspaceId: string, input: unknown): Promise<BulkState> {
   const { workspace } = await loadWorkspace(workspaceId, page(workspaceId));
   const parsed = bulkInputSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: "Chọn từ 1 đến 50 kênh của trang hiện tại." };
-  const outcomes = await bulkLower(workspace.id, parsed.data.hubId, parsed.data.page, parsed.data.items, parsed.data.target, parsed.data.filters);
+  if (patchEntersAuto(parsed.data.patch) && !(workspace.role === "owner" && parsed.data.autoConfirmed)) return { ok: false, message: "Bật Auto hoặc Auto liên tục chỉ dành cho Owner và cần xác nhận rõ ràng." };
+  const outcomes = await bulkApply(workspace.id, parsed.data.hubId, parsed.data.page, parsed.data.items, parsed.data.patch, parsed.data.filters);
   if (!outcomes) return { ok: false, message: "Không thể áp dụng hàng loạt. Vui lòng thử lại." };
   revalidatePath(page(workspace.id));
   const ok = outcomes.filter((o) => o.result === "created" || o.result === "updated" || o.result === "unchanged").length;

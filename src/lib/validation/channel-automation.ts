@@ -60,7 +60,34 @@ export const stopInputSchema = z.object({
   reason: z.enum(STOP_REASONS).optional(),
 });
 
-/** Current-page bulk (<= one page of 50): lowering only (off/semi); entering Auto stays a per-channel Owner act. */
+/**
+ * Bulk patch: ONLY the touched keys are sent (the RPC has patch semantics: an omitted key keeps each row's own value). Strict allowlist, no empty patch.
+ * Dependent fields are made explicit (never an implicit Auto): participates=false => mode off; mode != auto => no persistent opt-in; mode semi/auto => participates.
+ */
+const bulkPatchBase = z.strictObject({
+  participates: z.boolean(), configured_mode: z.enum(["off", "semi", "auto"]), auto_persistent_opt_in: z.boolean(),
+  window_start_min: minutes.max(1439).nullable(), window_end_min: minutes.min(1).nullable(),
+  days_mask: z.number().int().min(0).max(127), min_gap_minutes: z.number().int().min(5).max(1440), daily_quota: z.number().int().min(0).max(120),
+}).partial();
+export const bulkPatchSchema = bulkPatchBase.superRefine((p, ctx) => {
+  const bad = (m: string) => ctx.addIssue({ code: "custom", message: m });
+  if (Object.keys(p).length === 0) bad("Chưa chọn thay đổi nào.");
+  if ((p.window_start_min === undefined) !== (p.window_end_min === undefined) || (p.window_start_min === null) !== (p.window_end_min === null)) bad("Cần đặt hoặc xóa cả giờ bắt đầu và kết thúc.");
+  if (typeof p.window_start_min === "number" && typeof p.window_end_min === "number" && p.window_start_min >= p.window_end_min) bad("Giờ bắt đầu phải trước giờ kết thúc.");
+  if (p.participates === false && p.configured_mode && p.configured_mode !== "off") bad("Không tham gia thì mode phải là Off.");
+  if (p.auto_persistent_opt_in && p.configured_mode !== "auto") bad("Auto liên tục chỉ áp dụng khi chọn mode Auto.");
+}).transform((p) => {
+  const o = { ...p };
+  if (o.participates === false) o.configured_mode = "off";
+  if (o.configured_mode && o.configured_mode !== "off" && o.participates === undefined) o.participates = true;
+  if ((o.configured_mode && o.configured_mode !== "auto") || o.participates === false) o.auto_persistent_opt_in = false;
+  return o;
+});
+export type BulkPatch = z.infer<typeof bulkPatchSchema>;
+/** Entering Auto or persistent Auto is an Owner act (OD-1); the action refuses before the RPC, the RPC stays authoritative per row. */
+export const patchEntersAuto = (p: BulkPatch) => p.configured_mode === "auto" || p.auto_persistent_opt_in === true;
+
+/** Current-page bulk (<= one page of 50), explicit patch of the selected channels only. */
 export const bulkInputSchema = z.object({
   hubId: uuidSchema,
   page: z.number().int().min(1).max(500),
@@ -69,5 +96,6 @@ export const bulkInputSchema = z.object({
   // expectedVersion = the configuration version the user saw on that row (null = no row yet).
   items: z.array(z.object({ channelId: uuidSchema, expectedVersion: z.number().int().min(1).nullable() })).min(1).max(AUTOMATION_PAGE_SIZE)
     .refine((a) => new Set(a.map((i) => i.channelId)).size === a.length, "Trùng kênh"),
-  target: z.enum(["off", "semi"]),
+  patch: bulkPatchSchema,
+  autoConfirmed: z.boolean().default(false),
 });

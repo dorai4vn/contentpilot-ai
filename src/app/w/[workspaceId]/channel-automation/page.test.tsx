@@ -7,7 +7,7 @@ vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_NOT_
 vi.mock("../../_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
 vi.mock("@/lib/hubs/queries", () => ({ listHubs: mocks.listHubs }));
 vi.mock("@/lib/channel-automation/queries", () => ({ listAuthorizedHubs: mocks.authorized, listAutomationRows: mocks.rows, saveChannelConfig: vi.fn() }));
-vi.mock("./actions", () => ({ saveChannelAutomationAction: vi.fn(), setStopAction: vi.fn(), bulkLowerAction: vi.fn() }));
+vi.mock("./actions", () => ({ saveChannelAutomationAction: vi.fn(), setStopAction: vi.fn(), bulkApplyAction: vi.fn() }));
 
 import ChannelAutomationPage from "./page";
 
