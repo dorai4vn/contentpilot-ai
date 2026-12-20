@@ -34,7 +34,7 @@ export function BulkBar({ workspaceId, hubId, page, filters = {}, isOwner = fals
   const form = useRef<HTMLFormElement>(null);
   const readSelection = () => (form.current ? new FormData(form.current).getAll("channel").map(String) : []);
   // The checkboxes live in the rows (native form="ca-bulk"), outside React state: mirror them on every change event.
-  useEffect(() => { const sync = (e: Event) => { if ((e.target as HTMLInputElement | null)?.name === "channel") setSelection(readSelection()); }; document.addEventListener("change", sync); return () => document.removeEventListener("change", sync); }, []);
+  useEffect(() => { const sync = (e: Event) => { if ((e.target as HTMLInputElement | null)?.name === "channel") { setSelection(readSelection()); setConfirmedSig(""); } }; document.addEventListener("change", sync); return () => document.removeEventListener("change", sync); }, []);
   const patch: Record<string, unknown> = {};
   if (part) patch.participates = part === "1";
   if (mode) patch.configured_mode = mode;
@@ -57,10 +57,14 @@ export function BulkBar({ workspaceId, hubId, page, filters = {}, isOwner = fals
         className={`${buttonClass.secondary} min-h-11 w-full rounded-none sm:hidden`} data-testid="ca-bulk-toggle">{open ? "Đóng hàng loạt" : "Hàng loạt cho trang này"}</button>
       <form ref={form} id="ca-bulk" aria-label="Áp dụng hàng loạt cho trang hiện tại" data-testid="ca-bulk"
         className={`${open ? "flex" : "hidden"} max-h-[60vh] flex-wrap items-center gap-3 overflow-y-auto p-3 text-sm sm:flex sm:rounded-xl sm:border sm:border-slate-200 sm:bg-white sm:dark:border-slate-700 sm:dark:bg-slate-900`}
+        onChangeCapture={(e) => { if ((e.target as HTMLInputElement).dataset.testid !== "ca-bulk-confirm-auto") setConfirmedSig(""); }}
         onSubmit={(e) => { e.preventDefault(); // checkbox value = "<channelId>|<displayed config version, 0 = none>": the version the user saw is what the RPC checks.
-          const items = new FormData(e.currentTarget).getAll("channel").map(String).map((v) => { const [channelId, ver] = v.split("|"); return { channelId, expectedVersion: Number(ver) > 0 ? Number(ver) : null }; });
-          if (pending) return; // no double submit
-          run(async () => { const res = await bulkApplyAction(workspaceId, { hubId, page, items, patch, filters, autoConfirmed: confirmAuto }); setState(res); resetIntent(); }); }}>
+          const selected = new FormData(e.currentTarget).getAll("channel").map(String);
+          const items = selected.map((v) => { const [channelId, ver] = v.split("|"); return { channelId, expectedVersion: Number(ver) > 0 ? Number(ver) : null }; });
+          if (pending || !items.length || schedBad || !Object.keys(patch).length) return;
+          const confirmedNow = confirmedSig === bulkSignature(selected, patch);
+          if (entersAuto && !confirmedNow) { setSelection(selected); setConfirmedSig(""); return; }
+          run(async () => { const res = await bulkApplyAction(workspaceId, { hubId, page, items, patch, filters, autoConfirmed: confirmedNow }); setState(res); resetIntent(); }); }}>
         <span className="w-full font-medium">Hàng loạt (chỉ các kênh đã chọn ở trang này, tối đa 50)</span>
         <p className="w-full text-xs text-slate-600 dark:text-slate-400">Mặc định mọi trường là “Giữ nguyên”; chỉ trường bạn đổi mới được gửi, giá trị riêng của từng kênh được giữ. Cấu hình Auto chưa phải là đã được phép gửi; Emergency Stop cấp trên vẫn chặn.</p>
         <label className="text-sm">Tham gia<select className={`${inputClass} min-h-11 w-auto`} value={part} onChange={(e) => setPart(e.target.value)} data-testid="ca-bulk-part"><option value="">Giữ nguyên</option><option value="1">Tham gia</option><option value="0">Không tham gia</option></select></label>
