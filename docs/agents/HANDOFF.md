@@ -369,3 +369,6 @@ Plugins: no egm/context-mode claim beyond tool use for reading large files (filt
 ## CP08 Phase 7.1-A checkpoint (issue #168, base 7c06316)
 - Added `public.cp08_read_effective_state(ws, hub, channel_ids[<=50])` (migration 20261222090000, down in supabase/rollback): STABLE SECURITY DEFINER, authenticated only, SELECT-only, informational. Project-day aggregate redacted unless workspace owner/admin. UI = one batch RPC per page, parse failure => Không xác định.
 - Local PG18 `test:db` (fast): 99zi 52 assertions pass; only pre-existing PG18-vs-17 SQLSTATE failure in 20_content_management (23001 vs 23503). Plugins: ponytail only. Not run: full E2E, full PG17 gate, legacy-claim fixture (gap), min-gap-by-delivery parity.
+
+## CP08 7.1-B (issue #168) checkpoint
+Advanced bulk on existing `cp08_set_channel_automation_bulk` (no migration): touched-key patch (`bulkPatchSchema`), Owner+confirm for Auto/opt-in, `bulkApply` page-bound reconcile. Plugins: ponytail only. 7.1-C not started.

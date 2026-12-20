@@ -4,9 +4,9 @@ const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), save: vi.fn(), inCtx: 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("../../_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
-vi.mock("@/lib/channel-automation/queries", () => ({ saveChannelConfig: mocks.save, channelInContext: mocks.inCtx, writeStop: mocks.stop, bulkLower: mocks.bulk }));
+vi.mock("@/lib/channel-automation/queries", () => ({ saveChannelConfig: mocks.save, channelInContext: mocks.inCtx, writeStop: mocks.stop, bulkApply: mocks.bulk }));
 
-import { bulkLowerAction, saveChannelAutomationAction, setStopAction } from "./actions";
+import { bulkApplyAction, saveChannelAutomationAction, setStopAction } from "./actions";
 
 const id = "33333333-3333-4333-8333-333333333333";
 const config = { participates: true, configured_mode: "semi", auto_persistent_opt_in: false, window_start_min: null, window_end_min: null, days_mask: 0, min_gap_minutes: 60, daily_quota: 1 };
@@ -59,20 +59,58 @@ describe("setStopAction", () => {
   });
 });
 
-describe("bulkLowerAction", () => {
-  it("rejects >50 / duplicates / auto target and reports per-item outcomes", async () => {
+describe("bulkApplyAction", () => {
+  const it1 = [{ channelId: id, expectedVersion: 4 }];
+  const SEMI = { configured_mode: "semi" };
+  it("rejects >50 / duplicates / empty or unknown patch / bad ranges and never reaches the query layer", async () => {
     const many = Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
-    expect((await bulkLowerAction("w", { hubId: id, page: 1, items: many.map((c) => ({ channelId: c, expectedVersion: 1 })), target: "semi" })).ok).toBe(false);
-    expect((await bulkLowerAction("w", { hubId: id, page: 1, items: [{ channelId: id, expectedVersion: 1 }, { channelId: id, expectedVersion: 1 }], target: "semi" })).ok).toBe(false);
-    expect((await bulkLowerAction("w", { hubId: id, page: 1, items: [{ channelId: id, expectedVersion: 1 }], target: "auto" })).ok).toBe(false);
+    const bad = async (input: object) => expect((await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: SEMI, ...input })).ok).toBe(false);
+    await bad({ items: many.map((c) => ({ channelId: c, expectedVersion: 1 })) });
+    await bad({ items: [...it1, ...it1] });
+    await bad({ patch: {} });
+    await bad({ patch: { bogus: 1 } });
+    await bad({ patch: { daily_quota: 121 } });
+    await bad({ patch: { min_gap_minutes: 4 } });
+    await bad({ patch: { days_mask: 128 } });
+    await bad({ patch: { window_start_min: 60 } });
+    await bad({ patch: { window_start_min: 600, window_end_min: 60 } });
+    await bad({ patch: { participates: false, configured_mode: "semi" } });
+    await bad({ page: 0 });
     expect(mocks.bulk).not.toHaveBeenCalled();
-    mocks.bulk.mockResolvedValueOnce([{ channelId: id, result: "updated" }, { channelId: "x", result: "refused" }]);
-    const r = await bulkLowerAction("w", { hubId: id, page: 2, items: [{ channelId: id, expectedVersion: 4 }], target: "semi" });
+  });
+  it("sends only touched keys (zero/null/clear kept) plus explicit dependent fields, page + displayed version intact", async () => {
+    mocks.bulk.mockResolvedValue([{ channelId: id, result: "updated" }, { channelId: "x", result: "refused" }]);
+    const r = await bulkApplyAction("w", { hubId: id, page: 2, items: it1, patch: { daily_quota: 0, window_start_min: null, window_end_min: null } });
     expect(r).toMatchObject({ ok: false, message: "Đã áp dụng 1/2 kênh." });
-    expect(mocks.bulk).toHaveBeenCalledWith("w", id, 2, [{ channelId: id, expectedVersion: 4 }], "semi", {}); // page + displayed version reach the query layer
-    mocks.bulk.mockResolvedValueOnce([{ channelId: id, result: "updated" }]);
-    await bulkLowerAction("w", { hubId: id, page: 1, items: [{ channelId: id, expectedVersion: 1 }], target: "semi", filters: { q: "a%b,c", platform: "telegram", mode: "bogus" } });
-    expect(mocks.bulk).toHaveBeenLastCalledWith("w", id, 1, [{ channelId: id, expectedVersion: 1 }], "semi", { q: "a b c", platform: "telegram", mode: undefined }); // same sanitized filters as the page
-    expect((await bulkLowerAction("w", { hubId: id, page: 0, items: [{ channelId: id, expectedVersion: 1 }], target: "semi" })).ok).toBe(false);
+    expect(mocks.bulk).toHaveBeenLastCalledWith("w", id, 2, it1, { daily_quota: 0, window_start_min: null, window_end_min: null }, {});
+    await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { participates: false } });
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).toEqual({ participates: false, configured_mode: "off", auto_persistent_opt_in: false });
+    await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: SEMI });
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).toEqual({ configured_mode: "semi", participates: true, auto_persistent_opt_in: false });
+    await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { days_mask: 0 }, filters: { q: "a%b,c", platform: "telegram", mode: "bogus" } });
+    expect(mocks.bulk.mock.calls.at(-1)?.[5]).toEqual({ q: "a b c", platform: "telegram", mode: undefined });
+  });
+  it("explicit opt-in false is kept (manager, no Auto entry); omission stays omitted; Auto itself needs no opt-in key", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "w", role: "member" } });
+    mocks.bulk.mockResolvedValue([{ channelId: id, result: "updated" }]);
+    expect((await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { auto_persistent_opt_in: false } })).ok).toBe(true);
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).toEqual({ auto_persistent_opt_in: false });
+    await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { daily_quota: 5 } });
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).not.toHaveProperty("auto_persistent_opt_in");
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "w", role: "owner" } });
+    await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { configured_mode: "auto" }, autoConfirmed: true });
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).not.toHaveProperty("auto_persistent_opt_in");
+  });
+  it("Auto entry / persistent opt-in: Owner + explicit confirmation only, refused before the RPC otherwise", async () => {
+    const auto = { configured_mode: "auto" };
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "w", role: "member" } });
+    expect((await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: auto, autoConfirmed: true })).ok).toBe(false);
+    mocks.loadWorkspace.mockResolvedValue({ workspace: { id: "w", role: "owner" } });
+    expect((await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: auto })).ok).toBe(false);
+    expect((await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { auto_persistent_opt_in: true } })).ok).toBe(false); // opt-in needs mode auto in the patch
+    expect(mocks.bulk).not.toHaveBeenCalled();
+    mocks.bulk.mockResolvedValue([{ channelId: id, result: "updated" }]);
+    expect((await bulkApplyAction("w", { hubId: id, page: 1, items: it1, patch: { ...auto, auto_persistent_opt_in: true }, autoConfirmed: true })).ok).toBe(true);
+    expect(mocks.bulk.mock.calls.at(-1)?.[4]).toEqual({ configured_mode: "auto", participates: true, auto_persistent_opt_in: true });
   });
 });

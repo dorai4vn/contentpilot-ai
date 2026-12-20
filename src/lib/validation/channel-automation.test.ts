@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { AUTOMATION_PAGE_SIZE, automationFiltersSchema, automationPageSchema, channelConfigSchema, saveConfigInputSchema } from "./channel-automation";
+import { AUTOMATION_PAGE_SIZE, automationFiltersSchema, automationPageSchema, bulkSignature, channelConfigSchema, saveConfigInputSchema } from "./channel-automation";
 
 const ok = { participates: true, configured_mode: "semi", auto_persistent_opt_in: false, window_start_min: 60, window_end_min: 120, days_mask: 31, min_gap_minutes: 60, daily_quota: 10 };
 
@@ -27,5 +27,17 @@ describe("channel automation validation", () => {
     const id = "33333333-3333-4333-8333-333333333333";
     expect(saveConfigInputSchema.safeParse({ hubId: id, channelId: id, expectedVersion: null, config: ok }).success).toBe(true);
     expect(saveConfigInputSchema.safeParse({ hubId: id, channelId: "x", expectedVersion: 0, config: ok }).success).toBe(false);
+  });
+});
+
+describe("bulkSignature (Auto confirmation binding)", () => {
+  const patch = { configured_mode: "auto" };
+  it("is order-independent for the same selection + patch", () => expect(bulkSignature(["b|1", "a|2"], patch)).toBe(bulkSignature(["a|2", "b|1"], patch)));
+  it("changes when a target, its displayed version, or the patch changes (confirmation lapses)", () => {
+    const base = bulkSignature(["a|2"], patch);
+    expect(bulkSignature(["a|2", "b|1"], patch)).not.toBe(base);
+    expect(bulkSignature(["a|3"], patch)).not.toBe(base);
+    expect(bulkSignature(["a|2"], { ...patch, auto_persistent_opt_in: true })).not.toBe(base);
+    expect(bulkSignature([], {})).not.toBe(""); // an empty stored confirmation never matches
   });
 });

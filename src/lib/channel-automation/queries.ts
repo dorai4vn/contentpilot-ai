@@ -2,7 +2,7 @@ import "server-only";
 
 import { getHubRole, type HubRole } from "@/lib/channels/queries";
 import { createClient } from "@/lib/supabase/server";
-import { AUTOMATION_PAGE_SIZE, type AutomationFilters, type ChannelConfigInput } from "@/lib/validation/channel-automation";
+import { AUTOMATION_PAGE_SIZE, type AutomationFilters, type BulkPatch, type ChannelConfigInput } from "@/lib/validation/channel-automation";
 
 /**
  * CP08 Phase 7 (#163) — Channel Automation read/write layer. Runs as the signed-in user: RLS (`has_hub_access`) on the
@@ -173,26 +173,17 @@ export type BulkOutcome = { channelId: string; result: "created" | "updated" | "
 export type BulkItem = { channelId: string; expectedVersion: number | null };
 
 /**
- * Lowers the selected channels to off/semi through the per-item-authorized bulk RPC. Only ids on the SAME bounded page (same order as the list) are sent;
- * others are "skipped". The version the user saw is sent as expected_version (a stale page conflicts, never silently re-based). The result is reconciled
- * to exactly one outcome per selected id in input order; missing/duplicate/unexpected RPC items never count as success.
+ * Applies a validated patch to the selected channels through the per-item-authorized bulk RPC. Only ids on the SAME bounded page (same order as the list) are sent;
+ * others are "skipped". Only the touched keys are sent (the RPC keeps every omitted value per row) with the version the user saw (a stale page conflicts, never re-based).
+ * The result is reconciled to exactly one outcome per selected id in input order; missing/duplicate/unexpected RPC items never count as success.
  */
-export async function bulkLower(workspaceId: string, hubId: string, page: number, selected: BulkItem[], target: "off" | "semi", filters: AutomationFilters = {}): Promise<BulkOutcome[] | null> {
+export async function bulkApply(workspaceId: string, hubId: string, page: number, selected: BulkItem[], patch: BulkPatch, filters: AutomationFilters = {}): Promise<BulkOutcome[] | null> {
   const supabase = await createClient();
-  const [chs, cfgs] = await Promise.all([
-    channelPage(supabase, workspaceId, hubId, page, filters, 0),
-    supabase.from("cp08_channel_automation").select("*").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("channel_id", selected.map((s) => s.channelId)),
-  ]);
-  if (chs.error || cfgs.error) return null;
+  const chs = await channelPage(supabase, workspaceId, hubId, page, filters, 0);
+  if (chs.error) return null;
   const onPage = new Set((chs.data ?? []).map((c) => c.id));
-  const cfgBy = new Map((cfgs.data ?? []).map((c) => [c.channel_id, c]));
   const sendable = selected.filter((s) => onPage.has(s.channelId));
-  const items = sendable.map((s) => {
-    const c = cfgBy.get(s.channelId); // supplies only the untouched schedule fields; the version is the displayed one
-    return { channel_id: s.channelId, expected_version: s.expectedVersion, config: {
-      participates: target !== "off", configured_mode: target, auto_persistent_opt_in: false,
-      window_start_min: c?.window_start_min ?? null, window_end_min: c?.window_end_min ?? null, days_mask: c?.days_mask ?? 0, min_gap_minutes: c?.min_gap_minutes ?? 60, daily_quota: c?.daily_quota ?? 0 } };
-  });
+  const items = sendable.map((s) => ({ channel_id: s.channelId, expected_version: s.expectedVersion, config: patch }));
   const got = new Map<string, BulkOutcome["result"] | null>();
   if (items.length) {
     const { data, error } = await supabase.rpc("cp08_set_channel_automation_bulk", { p_items: items });

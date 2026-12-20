@@ -91,7 +91,7 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
         ) : (
           <>
             {data.items.length === 0 ? <Notice tone="info" testId="ca-empty-page">Trang này không còn kênh nào. Hãy quay lại trang trước.</Notice> : null}
-            {canWrite && data.items.length ? <BulkBar key={`${wanted.id}:${page}:${href(wanted.id)}`} workspaceId={workspace.id} hubId={wanted.id} page={page} filters={filters} /> : null}
+            {canWrite && data.items.length ? <BulkBar key={`${wanted.id}:${page}:${href(wanted.id)}`} workspaceId={workspace.id} hubId={wanted.id} page={page} filters={filters} isOwner={isOwner} /> : null}
             <ul className="space-y-3" aria-label="Kênh của HUB" data-testid="ca-list">
               {data.items.map((row) => <ChannelRow key={`${wanted.id}:${row.id}:${row.config?.version ?? 0}`} workspaceId={workspace.id} hubId={wanted.id} row={row} canWrite={canWrite} isOwner={isOwner} />)}
             </ul>
