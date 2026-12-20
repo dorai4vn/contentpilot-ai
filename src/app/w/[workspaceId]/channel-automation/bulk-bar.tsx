@@ -57,7 +57,7 @@ export function BulkBar({ workspaceId, hubId, page, filters = {}, isOwner = fals
         className={`${buttonClass.secondary} min-h-11 w-full rounded-none sm:hidden`} data-testid="ca-bulk-toggle">{open ? "Đóng hàng loạt" : "Hàng loạt cho trang này"}</button>
       <form ref={form} id="ca-bulk" aria-label="Áp dụng hàng loạt cho trang hiện tại" data-testid="ca-bulk"
         className={`${open ? "flex" : "hidden"} max-h-[60vh] flex-wrap items-center gap-3 overflow-y-auto p-3 text-sm sm:flex sm:rounded-xl sm:border sm:border-slate-200 sm:bg-white sm:dark:border-slate-700 sm:dark:bg-slate-900`}
-        onChangeCapture={(e) => { if ((e.target as HTMLInputElement).dataset.testid !== "ca-bulk-confirm-auto") setConfirmedSig(""); }}
+        onChangeCapture={(e) => { if (!(e.target instanceof HTMLElement) || e.target.dataset.testid !== "ca-bulk-confirm-auto") setConfirmedSig(""); }}
         onSubmit={(e) => { e.preventDefault(); // checkbox value = "<channelId>|<displayed config version, 0 = none>": the version the user saw is what the RPC checks.
           const selected = new FormData(e.currentTarget).getAll("channel").map(String);
           const items = selected.map((v) => { const [channelId, ver] = v.split("|"); return { channelId, expectedVersion: Number(ver) > 0 ? Number(ver) : null }; });
