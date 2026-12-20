@@ -22,6 +22,12 @@ export type AutomationRow = {
   stop: StopState;
   /** The channel-scope stop row (the only scope controllable from a channel row); null = unreadable/absent. */
   channelStop: StopRow | null;
+  /** Authoritative effective state from cp08_read_effective_state (informational snapshot, never a send authorization); null = unreadable => "Không xác định". */
+  effective: EffectiveState | null;
+};
+export type EffectiveState = {
+  status: "blocked" | "no_known_blocker"; blocker: string | null; effectiveMode: "off" | "semi" | "auto"; projectMode: "off" | "semi" | "auto"; autoSource: "auto_timed" | "auto_persistent" | null;
+  quota: { status: "known" | "partial" | "exhausted" | "cap_missing"; remaining: number | null; partial: boolean };
 };
 export type SaveResult = { result: "created" | "updated" | "unchanged" | "conflict" | "forbidden" | "invalid" | "failed"; version?: number | null };
 
@@ -63,11 +69,14 @@ export async function listAutomationRows(workspaceId: string, hubId: string, pag
   const ids = pageRows.map((r) => r.id);
   // The HUB stop row is loaded even for an empty page (the HUB control must stay visible); channel rows only back the exact-version controls.
   // The *effective* state per visible channel (<= 50) comes from the fail-closed Phase 3 RPC cp08_effective_stop, never from inferring absent rows.
-  const [cfg, stops, eff] = await Promise.all([
+  // ONE batch call for the whole visible page (<= 50). A missing RPC / error / malformed payload degrades every row to unknown (rollout/rollback safe).
+  const [cfg, stops, eff, es] = await Promise.all([
     ids.length ? supabase.from("cp08_channel_automation").select("*").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("channel_id", ids) : Promise.resolve({ data: [], error: null }),
     supabase.from("cp08_stops").select("scope_kind, scope_id, active, version, reason_code, set_at").eq("workspace_id", workspaceId).eq("hub_id", hubId).in("scope_kind", ["hub", "channel"]),
     Promise.all(ids.map((id) => supabase.rpc("cp08_effective_stop", { p_channel_id: id }))),
+    ids.length ? supabase.rpc("cp08_read_effective_state", { p_workspace_id: workspaceId, p_hub_id: hubId, p_channel_ids: ids }) : Promise.resolve(undefined),
   ]);
+  const effBy = parseEffectiveState(es);
   if (cfg.error) throw new Error("Could not load channel automation");
   const cfgBy = new Map((cfg.data ?? []).map((c) => [c.channel_id, c]));
   const stopRow = (kind: string, id: string): StopRow | null => { const s = (stops.data ?? []).find((x) => x.scope_kind === kind && x.scope_id === id); return s ? { scopeId: s.scope_id, active: s.active, version: s.version, reasonCode: s.reason_code, setAt: s.set_at } : null; };
@@ -79,6 +88,7 @@ export async function listAutomationRows(workspaceId: string, hubId: string, pag
         window_end_min: c.window_end_min, days_mask: c.days_mask, min_gap_minutes: c.min_gap_minutes, daily_quota: c.daily_quota, version: c.version } : null,
       stop: parseEffectiveStop(eff[i]),
       channelStop: stopRow("channel", r.id),
+      effective: effBy.get(r.id) ?? null,
     };
   });
   return { items, hasMore: rows.length > AUTOMATION_PAGE_SIZE, hubStop: stops.error ? null : stopRow("hub", hubId) };
@@ -102,6 +112,25 @@ export function parseEffectiveStop(res: { data: unknown; error: unknown } | unde
   if (code === null) return out.hub === false && out.group === false && out.channel === false ? out : unknown; // "no block" only when fully proven
   if (active && out[active] !== true) return unknown; // code contradicts the payload
   if (out.group === false) out.group = null; // with any code present, group=false may hide a missing row
+  return out;
+}
+
+/** Strict parser of cp08_read_effective_state: anything not exactly the documented shape is dropped (=> that row is unknown). Never infers a value. */
+export function parseEffectiveState(res: { data: unknown; error: unknown } | undefined): Map<string, EffectiveState> {
+  const out = new Map<string, EffectiveState>();
+  const items = res && !res.error && res.data && typeof res.data === "object" ? (res.data as { items?: unknown }).items : null;
+  if (!Array.isArray(items)) return out;
+  const modes = ["off", "semi", "auto"], qs = ["known", "partial", "exhausted", "cap_missing"];
+  for (const i of items as Record<string, unknown>[]) {
+    const q = (i?.quota ?? {}) as Record<string, unknown>;
+    const ok = typeof i?.channel_id === "string" && !out.has(i.channel_id) && (i.status === "blocked" || i.status === "no_known_blocker") && (i.status === "blocked") === (typeof i.blocker === "string")
+      && modes.includes(String(i.effective_mode)) && modes.includes(String(i.project_mode)) && qs.includes(String(q.status))
+      && (q.remaining === null || (typeof q.remaining === "number" && Number.isInteger(q.remaining) && q.remaining >= 0)) && typeof q.partial === "boolean";
+    if (!ok) continue;
+    out.set(i.channel_id as string, { status: i.status as EffectiveState["status"], blocker: (i.blocker as string | null) ?? null, effectiveMode: i.effective_mode as EffectiveState["effectiveMode"],
+      projectMode: i.project_mode as EffectiveState["projectMode"], autoSource: i.auto_source === "auto_timed" || i.auto_source === "auto_persistent" ? i.auto_source : null,
+      quota: { status: q.status as EffectiveState["quota"]["status"], remaining: q.remaining as number | null, partial: q.partial as boolean } });
+  }
   return out;
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { describeLayers, minutesToTime, stopKey, timeToMinutes } from "./layers";
+import { describeLayers, describeQuota, minutesToTime, stopKey, timeToMinutes } from "./layers";
 
 describe("stopKey (remount key: no stale scope/version/intent in StopControl)", () => {
   const s = (scopeId: string, version: number, active: boolean) => ({ scopeId, active, version, reasonCode: null, setAt: "" });
@@ -45,4 +45,31 @@ describe("describeLayers (UX-06/14)", () => {
     expect(l.blocks.reasons).toHaveLength(3);
   });
   it("time helpers round-trip", () => { expect(minutesToTime(605)).toBe("10:05"); expect(timeToMinutes("10:05")).toBe(605); expect(timeToMinutes("")).toBeNull(); });
+});
+
+describe("describeLayers with the authoritative effective snapshot (7.1-A)", () => {
+  const eff = (o = {}) => ({ status: "no_known_blocker" as const, blocker: null, effectiveMode: "semi" as const, projectMode: "semi" as const, autoSource: null, quota: { status: "known" as const, remaining: 3, partial: false }, ...o });
+  it("parent block wins and names the real blocker; configured stays separate", () => {
+    const l = describeLayers(row({ effective: eff({ status: "blocked", blocker: "stopped_hub", effectiveMode: "auto" }) }));
+    expect(l.effective.tone).toBe("red");
+    expect(l.blocks.reasons).toContain("Emergency Stop HUB");
+    expect(l.config.label).toContain("Cấu hình");
+  });
+  it("no known blocker is informational: never 'running' or 'allowed'", () => {
+    const l = describeLayers(row({ effective: eff() }));
+    expect(l.effective.label).toContain("không phải cho phép gửi");
+    expect(JSON.stringify(l)).not.toMatch(/đang chạy|được phép gửi/i);
+  });
+  it("project Off => effective Tắt even when the channel is configured Auto", () => {
+    expect(describeLayers(row({ effective: eff({ effectiveMode: "off", projectMode: "off" }) })).effective.label).toBe("Hiệu lực: Tắt");
+  });
+  it("no snapshot (unreadable) keeps the explicit unknown", () => {
+    expect(describeLayers(row({ effective: null })).effective.label).toContain("Không xác định");
+  });
+  it("quota text: unknown / missing cap / partial / exhausted are explicit, never a synthesized number", () => {
+    expect(describeQuota(null)).toContain("Không xác định");
+    expect(describeQuota(eff({ quota: { status: "cap_missing", remaining: null, partial: false } }))).toContain("thiếu hạn mức");
+    expect(describeQuota(eff({ quota: { status: "partial", remaining: 2, partial: true } }))).toContain("một phần");
+    expect(describeQuota(eff({ quota: { status: "exhausted", remaining: 0, partial: false } }))).toContain("đã hết");
+  });
 });

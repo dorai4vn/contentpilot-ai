@@ -16,7 +16,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-import { bulkLower, listAutomationRows, parseEffectiveStop } from "./queries";
+import { bulkLower, listAutomationRows, parseEffectiveState, parseEffectiveStop } from "./queries";
 
 const ch = (id: string) => ({ id, name: id, platform: "telegram", status: "active", enabled: true, credential_status: "active" });
 beforeEach(() => { db.tables = {}; db.rpc.mockReset(); });
@@ -116,9 +116,31 @@ describe("listAutomationRows", () => {
     db.rpc.mockImplementation(async (_fn: string, args: { p_channel_id: string }) =>
       args.p_channel_id === "a" ? { data: { code: "stopped_hub", hub: true, group: false, channel: false }, error: null } : { data: null, error: { code: "XX000" } });
     const r = await listAutomationRows("w", "h", 1);
-    expect(db.rpc).toHaveBeenCalledTimes(2);
+    expect(db.rpc).toHaveBeenCalledTimes(3); // 2 per-channel stops + ONE batch effective-state read for the page
     expect(db.rpc).toHaveBeenCalledWith("cp08_effective_stop", { p_channel_id: "a" });
+    expect(db.rpc).toHaveBeenCalledWith("cp08_read_effective_state", { p_workspace_id: "w", p_hub_id: "h", p_channel_ids: ["a", "b"] });
+    expect(r.items.map((i) => i.effective)).toEqual([null, null]); // batch RPC error => every row unknown
     expect(r.items[0].stop.hub).toBe(true);
     expect(r.items[1].stop).toEqual({ hub: null, group: null, channel: null });
+  });
+});
+
+describe("parseEffectiveState (strict, fail-unknown)", () => {
+  const item = (o = {}) => ({ channel_id: "a", status: "no_known_blocker", blocker: null, effective_mode: "semi", project_mode: "semi", auto_source: null, quota: { status: "known", remaining: 3, partial: false }, ...o });
+  it("maps a valid item and keeps blocked + blocker together", () => {
+    const m = parseEffectiveState({ data: { items: [item(), item({ channel_id: "b", status: "blocked", blocker: "stopped_hub" })] }, error: null });
+    expect(m.get("a")).toMatchObject({ status: "no_known_blocker", effectiveMode: "semi", quota: { remaining: 3 } });
+    expect(m.get("b")).toMatchObject({ status: "blocked", blocker: "stopped_hub" });
+  });
+  it("error / missing RPC / malformed / unknown-status items yield no entry (=> Không xác định)", () => {
+    expect(parseEffectiveState(undefined).size).toBe(0);
+    expect(parseEffectiveState({ data: null, error: { code: "42883" } }).size).toBe(0);
+    expect(parseEffectiveState({ data: { items: "x" }, error: null }).size).toBe(0);
+    const bad = [item({ status: "unknown" }), item({ channel_id: "c", status: "blocked", blocker: null }), item({ channel_id: "d", effective_mode: "running" }), item({ channel_id: "e", quota: { status: "known", remaining: -1, partial: false } }), item({ channel_id: "f", quota: { status: "known", remaining: 1.5, partial: false } })];
+    expect(parseEffectiveState({ data: { items: bad }, error: null }).size).toBe(0);
+  });
+  it("duplicate channel ids keep only the first and quota remaining null stays null (never a number)", () => {
+    const m = parseEffectiveState({ data: { items: [item({ quota: { status: "cap_missing", remaining: null, partial: false } }), item({ quota: { status: "known", remaining: 9, partial: false } })] }, error: null });
+    expect(m.get("a")?.quota.remaining).toBeNull();
   });
 });
