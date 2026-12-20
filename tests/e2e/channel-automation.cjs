@@ -218,6 +218,11 @@ async function signUp(browser, label, options = {}) {
     await waitVisible(viewer.page, tid("ca-readonly"));
     check(await viewer.page.locator(tid("ca-readonly")).isVisible(), "HUB viewer is read-only");
     check((await viewer.page.locator(tid("ca-bulk")).count()) === 0, "viewer has no bulk controls");
+    // 7.1-A: every row shows an effective-mode layer and an effective-quota line from the read-only snapshot; fixtures are inert (send OFF) so nothing may read as running/allowed.
+    const effTexts = await viewer.page.locator('[data-testid="ca-layer-effective"] dd').allInnerTexts();
+    check(effTexts.length > 0 && effTexts.every((t) => /Tắt|bị chặn|Không xác định|chưa phát hiện chặn/.test(t)), "viewer: effective layer is Tắt / bị chặn / Không xác định (never running)");
+    check((await viewer.page.locator('[data-testid="ca-quota-effective"]').count()) === effTexts.length, "viewer: one effective-quota line per row");
+    check(!/đang chạy|được phép gửi/i.test(await viewer.page.locator("body").innerText()), "viewer: no running/allowed claim");
     // Next App Router may stream the not-found UI with HTTP 200: assert rendered denial + URL + absence of data, not the status alone.
     await outsider.page.goto(url);
     await outsider.page.waitForLoadState("domcontentloaded");

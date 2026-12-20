@@ -15,7 +15,7 @@ const WS = "22222222-2222-4222-8222-222222222222";
 const HUB = "33333333-3333-4333-8333-333333333333";
 const row = { id: "44444444-4444-4444-8444-444444444444", name: "Kênh A", platform: "telegram", status: "active", enabled: true, credentialStatus: "active",
   config: { participates: true, configured_mode: "auto", auto_persistent_opt_in: false, window_start_min: null, window_end_min: null, days_mask: 0, min_gap_minutes: 60, daily_quota: 5, version: 2 },
-  stop: { hub: true, group: false, channel: false }, channelStop: { scopeId: "44444444-4444-4444-8444-444444444444", active: false, version: 1, reasonCode: null, setAt: "2026-12-19T00:00:00Z" } };
+  stop: { hub: true, group: false, channel: false }, effective: null, channelStop: { scopeId: "44444444-4444-4444-8444-444444444444", active: false, version: 1, reasonCode: null, setAt: "2026-12-19T00:00:00Z" } };
 const hubStop = { scopeId: "33333333-3333-4333-8333-333333333333", active: true, version: 2, reasonCode: "incident", setAt: "2026-12-19T00:00:00Z" };
 const render = async (sp: Record<string, string> = {}) => renderToStaticMarkup(await ChannelAutomationPage({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve(sp) } as never));
 

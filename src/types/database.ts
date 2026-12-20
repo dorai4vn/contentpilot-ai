@@ -750,6 +750,7 @@ export type Database = {
       cp08_set_channel_automation: { Args: { p_channel_id: string; p_expected_version: number | null; p_config: Json }; Returns: Json };
       cp08_set_channel_automation_bulk: { Args: { p_items: Json }; Returns: Json };
       cp08_effective_stop: { Args: { p_channel_id: string }; Returns: Json };
+      cp08_read_effective_state: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_ids: string[] }; Returns: Json };
       cp08_approve: { Args: { p_approval_id: string; p_revision: number; p_channel_id: string; p_snapshot_id: string; p_content_sha256: string }; Returns: Json };
       cp08_reject_approval: { Args: { p_approval_id: string }; Returns: Json };
       cp08_approve_bulk: { Args: { p_items: Json }; Returns: Json };

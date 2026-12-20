@@ -1,0 +1,77 @@
+name: Focused Rollback QC (PG17)
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rollback-focused-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rollback:
+    if: >-
+      github.event.label.name == 'rollback-focused-pg17' &&
+      github.event.sender.id == 359064900 &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact SHA and rollback script syntax
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          shopt -s nullglob
+          scripts=(tests/db/rollback/*.sh)
+          (( ${#scripts[@]} > 0 ))
+          for f in "${scripts[@]}"; do bash -n "$f"; done
+      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.' && /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
+      - name: Run all rollback regressions on disposable PG17
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          scripts=(tests/db/rollback/*.sh)
+          (( ${#scripts[@]} > 0 ))
+          cluster="$(mktemp -d)"
+          cleanup() {
+            pg_ctl -D "$cluster/data" -m immediate stop >/dev/null 2>&1 || true
+            rm -rf "$cluster"
+          }
+          trap cleanup EXIT
+          initdb -D "$cluster/data" -U postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null
+          pg_ctl -D "$cluster/data" -l "$cluster/pg.log" -o "-p 54329 -k $cluster -c listen_addresses=''" -w start >/dev/null
+          export TEST_DATABASE_URL="postgresql://postgres@/postgres?host=$cluster&port=54329"
+          failures=0
+          for f in "${scripts[@]}"; do
+            echo "==> Running rollback regression $f"
+            # Each script uses its own throwaway database; report every failure, then fail this job.
+            set +e
+            (set -euo pipefail; bash "$f") 
+            rc=$?
+            set -e
+            if (( rc != 0 )); then
+              echo "::error file=$f::Rollback regression failed (exit $rc)"
+              failures=$((failures + 1))
+              printf -- '- FAIL: %s (exit %s)\n' "$f" "$rc" >> "$GITHUB_STEP_SUMMARY"
+            else
+              printf -- '- PASS: %s\n' "$f" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          test "$failures" -eq 0

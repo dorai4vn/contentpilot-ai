@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 
-import { describeLayers, minutesToTime, stopKey, timeToMinutes } from "@/lib/channel-automation/layers";
+import { describeLayers, describeQuota, minutesToTime, stopKey, timeToMinutes } from "@/lib/channel-automation/layers";
 import type { AutomationRow } from "@/lib/channel-automation/queries";
 
 import { Badge, buttonClass, inputClass } from "../../_components/ui";
@@ -58,7 +58,7 @@ export function ChannelRow({ workspaceId, hubId, row, canWrite, isOwner }: { wor
             {layers.blocks.reasons.length && layers.blocks.unknown ? <span className="ml-1 text-slate-600 dark:text-slate-400">· một phần không xác định</span> : null}
           </dd></div>
       </dl>
-      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Hạn mức/lịch hiện lưu: {c ? `${c.daily_quota}/ngày, cách tối thiểu ${c.min_gap_minutes} phút` : "—"}. Stop cấp HUB/nhóm chỉ đọc tại dòng kênh.</p>
+      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Hạn mức/lịch hiện lưu (cấu hình): {c ? `${c.daily_quota}/ngày, cách tối thiểu ${c.min_gap_minutes} phút` : "—"}. <span data-testid="ca-quota-effective">{describeQuota(row.effective)}.</span> Stop cấp HUB/nhóm chỉ đọc tại dòng kênh.</p>
       <div className="mt-2"><StopControl key={stopKey(row.channelStop)} workspaceId={workspaceId} hubId={hubId} kind="channel" stop={row.channelStop} canSet={canWrite} canClear={canWrite} label="Stop kênh" /></div>
       {canWrite ? (
         <form className="mt-3 grid gap-3 border-t border-slate-100 dark:border-slate-800 pt-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(e) => { e.preventDefault(); save(); }} aria-label={`Cấu hình ${row.name}`}>
