@@ -15,14 +15,25 @@ for b in initdb pg_ctl psql; do [[ -x "$BIN/$b" ]] || { echo "UNRUN: $BIN/$b not
 "$BIN/initdb" --version | grep -q " $MAJOR\." || { echo "UNRUN: $BIN/initdb is not PG$MAJOR" >&2; exit 2; }
 [[ "$MAJOR" == "17" ]] || echo "NOTE: running on PG$MAJOR - this is NOT PG17 evidence"
 
-DIR=""; STARTED=0
-cleanup() { # only our own mktemp dir: pg_ctl stop when we started it, then rm that exact path
+DIR=""
+cleanup() { # never remove a cluster directory unless its own server has stopped
+  local rc=$? status=0
   if [[ -n "$DIR" && -d "$DIR" && "$DIR" == "${TMPDIR:-/tmp}"/eqg-l2.* ]]; then
-    [[ "$STARTED" == 1 ]] && "$BIN/pg_ctl" -D "$DIR/data" -m immediate stop >/dev/null 2>&1 || true
+    if [[ -f "$DIR/data/postmaster.pid" ]]; then
+      "$BIN/pg_ctl" -D "$DIR/data" -m immediate -w -t "$T" stop >/dev/null 2>&1 || true
+      "$BIN/pg_ctl" -D "$DIR/data" status >/dev/null 2>&1 || status=$?
+      if [[ "$status" != 3 ]]; then
+        echo "FAIL: private cluster stop not confirmed; retaining its directory for safe cleanup" >&2
+        return 1
+      fi
+    fi
     rm -rf -- "$DIR"
   fi
+  return "$rc"
 }
-trap cleanup EXIT
+trap 'cleanup || exit $?' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 DIR="$(mktemp -d "${TMPDIR:-/tmp}/eqg-l2.XXXXXX")"
 DB="eqg_preflight_$(date +%s)_$$"
 USERNAME=eqg_l2
@@ -30,7 +41,9 @@ USERNAME=eqg_l2
 started=""
 for _ in 1 2 3 4 5; do # random ephemeral loopback port; retry on collision, no fixed port
   PORT=$((20000 + RANDOM % 30000))
-  if timeout "$T" "$BIN/pg_ctl" -D "$DIR/data" -l "$DIR/pg.log" -o "-p $PORT -h 127.0.0.1 -k $DIR" -w start >/dev/null 2>&1; then started=1; STARTED=1; break; fi
+  if "$BIN/pg_ctl" -D "$DIR/data" -l "$DIR/pg.log" -o "-p $PORT -h 127.0.0.1 -k $DIR" -w -t "$T" start >/dev/null 2>&1; then started=1; break; fi
+  # A timed-out startup can have a live postmaster. Never retry on its data directory.
+  if [[ -f "$DIR/data/postmaster.pid" ]]; then echo "UNRUN: private cluster startup incomplete; stopping it" >&2; exit 2; fi
 done
 [[ -n "$started" ]] || { echo "UNRUN: could not start a private cluster on a free loopback port" >&2; exit 2; }
 P=(timeout "$T" "$BIN/psql" -X -q -h 127.0.0.1 -p "$PORT" -U "$USERNAME" -v ON_ERROR_STOP=1)
