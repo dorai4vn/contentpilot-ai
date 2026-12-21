@@ -11,6 +11,8 @@ while IFS= read -r v; do unset "$v"; done < <(env | sed -n 's/^\(PG[A-Za-z0-9_]*
 [[ "$(id -u)" != "0" ]] || { echo "UNRUN: refusing to run as root (initdb/postgres need an unprivileged user)" >&2; exit 2; }
 MAJOR="${EQG_PG_MAJOR:-17}"; [[ "$MAJOR" =~ ^[0-9]{2}$ ]] || { echo "UNRUN: EQG_PG_MAJOR must be 2 digits" >&2; exit 2; }
 BIN="${EQG_PG_BIN:-/usr/lib/postgresql/$MAJOR/bin}"; T="${EQG_TIMEOUT:-120}"
+[[ "$T" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "UNRUN: EQG_TIMEOUT must be 1–999 seconds" >&2; exit 2; }
+[[ "${TMPDIR:-/tmp}" =~ ^/[A-Za-z0-9_./-]+$ ]] || { echo "UNRUN: unsafe temporary directory path" >&2; exit 2; }
 for b in initdb pg_ctl psql; do [[ -x "$BIN/$b" ]] || { echo "UNRUN: $BIN/$b not found (PG$MAJOR not installed)" >&2; exit 2; }; done
 "$BIN/initdb" --version | grep -q " $MAJOR\." || { echo "UNRUN: $BIN/initdb is not PG$MAJOR" >&2; exit 2; }
 [[ "$MAJOR" == "17" ]] || echo "NOTE: running on PG$MAJOR - this is NOT PG17 evidence"
@@ -27,7 +29,7 @@ cleanup() { # never remove a cluster directory unless its own server has stopped
         return 1
       fi
     fi
-    rm -rf -- "$DIR"
+    rm -rf -- "$DIR" || return 1
   fi
   return "$rc"
 }
