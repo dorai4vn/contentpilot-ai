@@ -98,6 +98,10 @@ Read `docs/agents/HANDOFF.md` first (rolling state, next action, permissions), t
 - Next milestone only on green integrated `main`. Separate identity/principal ≠ separate repo. Merge ≠ deploy ≠ activation.
 - Never push to `main`; never merge without explicit owner approval.
 
+### Engineering Quality Gate
+
+Tiers T0–T3, schema-aware fixture preflight (`scripts/eqg-fixture-lint.mjs`, `scripts/eqg-fixture-preflight.cjs`) and the PR evidence checklist: `docs/ops/ENGINEERING_QUALITY_GATE.md`. Advisory only; required CI is unchanged.
+
 ### Plugin selection and evidence (mandatory per task)
 
 Pick only the plugins the task needs; no irrelevant calls. Architecture/design/PRD review → **egm** agents (real `Agent`
