@@ -23,6 +23,13 @@ describe("channel automation validation", () => {
     expect(automationFiltersSchema.parse({ q: "x".repeat(200) }).q).toHaveLength(60);
     expect(automationFiltersSchema.parse({})).toEqual({});
   });
+  it("group and parent filters are strict: valid kept, malformed => 'invalid' (never silently dropped)", () => {
+    const g = "11111111-1111-4111-8111-111111111111";
+    expect(automationFiltersSchema.parse({ group: g, parent: "not_blocked" })).toMatchObject({ group: g, parent: "not_blocked" });
+    expect(automationFiltersSchema.parse({ group: "x", parent: "y" })).toMatchObject({ group: "invalid", parent: "invalid" });
+    expect(automationFiltersSchema.parse({ group: "", parent: "" })).toEqual({});
+    expect(automationFiltersSchema.parse({ group: ["a"] }).group).toBeUndefined();
+  });
   it("save input needs uuids and a null/positive expected version", () => {
     const id = "33333333-3333-4333-8333-333333333333";
     expect(saveConfigInputSchema.safeParse({ hubId: id, channelId: id, expectedVersion: null, config: ok }).success).toBe(true);

@@ -37,6 +37,7 @@ for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "$base" == "20261219090000_cp08_phase3_stop_config_quota" || "$base" == "20261220090000_cp08_phase4_send_authorization" || "$base" == "20261221090000_cp08_phase5_precall_check" ]] && continue # owned by cp08_phase3/4_rollback.sh (exact names only)
   [[ "$base" == "20261222090000_cp08_read_effective_state" ]] && continue # owned by cp08_phase71_rollback.sh (exact name only)
+  [[ "$base" == "20261223090000_cp08_list_channel_page" ]] && continue # owned by cp08_phase71c_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P2%%_*}" ]] && { echo "Migration $base is newer than phase 2 and not covered by cp08_phase2_rollback.sh" >&2; exit 1; }
 done
 # representative pre-phase-2 data (real CP06/CP07 fixtures incl. PQ deliveries + attempts), same suites cp08_phase1_rollback.sh uses; committed, so every table is compared

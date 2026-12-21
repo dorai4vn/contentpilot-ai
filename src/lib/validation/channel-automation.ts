@@ -18,6 +18,10 @@ export const automationFiltersSchema = z.object({
   mode: optional(z.enum(["off", "semi", "auto"])),
   // Stored channel health (social_channels.health_status, written by Channel Management health checks); filter only, never a live probe.
   health: optional(z.enum(["unknown", "ok", "degraded", "failing"])),
+  // Security-sensitive filters never degrade to "no filter": a malformed value becomes "invalid", which the page query refuses (explicit error, no broadened list).
+  group: z.string().optional().catch(undefined).transform((v): string | undefined => (!v ? undefined : uuidSchema.safeParse(v).success ? v : "invalid")).optional(),
+  // Parent stop = HUB / group Emergency Stop only (a channel-only stop is not part of it).
+  parent: z.string().optional().catch(undefined).transform((v): "blocked" | "not_blocked" | "unknown" | "invalid" | undefined => (!v ? undefined : v === "blocked" || v === "not_blocked" || v === "unknown" ? v : "invalid")).optional(),
 });
 export type AutomationFilters = z.infer<typeof automationFiltersSchema>;
 

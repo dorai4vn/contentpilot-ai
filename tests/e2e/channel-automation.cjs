@@ -162,6 +162,21 @@ async function signUp(browser, label, options = {}) {
     await op.goto(`${url}&platform=discord`);
     await waitForRows(op, ["Beta DC", "Gamma DC"]);
     check((await op.locator(ROW).count()) === 2, "platform filter narrows to 2 rows");
+    // 7.1-C: group + parent-stop filters (DB-side). Inert fixture: one group holding only Gamma; group/HUB stops stay inactive (no send path exists on this page).
+    const grp = asOwner(`insert into public.channel_groups (workspace_id, hub_id, name) values (${q(ws)}, ${q(hub)}, 'E2E CA group') returning id`).split("\n")[0];
+    asOwner(`insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) select ${q(ws)}, ${q(hub)}, ${q(grp)}, id from public.social_channels where hub_id = ${q(hub)} and name = 'Gamma DC'`);
+    await op.goto(`${url}&group=${grp}`);
+    await waitForRows(op, ["Gamma DC"]);
+    check((await op.locator(ROW).count()) === 1, "group filter narrows to the member (server-side)");
+    await op.goto(`${url}&parent=not_blocked`);
+    await waitForRows(op, ALL_CHANNELS);
+    check((await op.locator(ROW).count()) === 3, "parent filter not_blocked: HUB and group stops known inactive => all 3");
+    await op.goto(`${url}&parent=blocked`);
+    await op.locator(tid("empty-state")).waitFor({ state: "visible", timeout: UI_TIMEOUT });
+    check((await op.locator(ROW).count()) === 0, "parent filter blocked: nothing is blocked, empty (not unfiltered)");
+    await op.goto(`${url}&group=not-a-uuid`);
+    await op.locator(tid("ca-error")).waitFor({ state: "visible", timeout: UI_TIMEOUT });
+    check((await op.locator(ROW).count()) === 0, "invalid group filter is an explicit error, never a broadened list");
     await op.goto(`${url}&q=zzz-none`);
     const empty = op.locator(tid("empty-state")).getByText("Không có kênh khớp bộ lọc", { exact: true });
     await empty.waitFor({ state: "visible", timeout: UI_TIMEOUT });

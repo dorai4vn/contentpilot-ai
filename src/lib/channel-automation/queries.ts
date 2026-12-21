@@ -37,32 +37,24 @@ export async function listAuthorizedHubs(workspaceId: string, hubs: { id: string
   return roles.flatMap((h) => (h.role ? [{ id: h.id, name: h.name, role: h.role }] : []));
 }
 
-/** One bounded page ordered by (name, id); fetches one extra row to know whether a next page exists. No total is invented. */
 /**
- * The single page definition shared by the list and the bulk binding (same filters, same (name,id) order, same range), so "current page" means one thing.
- * `extra` = 1 fetches one more row to detect a next page. shortcut: the mode filter resolves ids first (HUB channel counts are small), upgrade to a SQL join if a HUB grows to thousands.
+ * The single page definition shared by the list and the bulk binding: ONE read-only RPC (cp08_list_channel_page, SECURITY INVOKER) applies every filter
+ * (search, platform, status, health, configured mode, group, parent stop) in the database BEFORE the stable (name,id) order and the 50-row page. It always
+ * returns up to 51 rows: the 51st is only the "has more" lookahead and is dropped here, so bulk never includes it. An error never falls back to an unfiltered list.
  */
-async function channelPage(supabase: Awaited<ReturnType<typeof createClient>>, workspaceId: string, hubId: string, page: number, filters: AutomationFilters, extra: 0 | 1) {
-  const from = (page - 1) * AUTOMATION_PAGE_SIZE;
-  let modeIds: string[] | null = null;
-  if (filters.mode) {
-    const m = await supabase.from("cp08_channel_automation").select("channel_id").eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("configured_mode", filters.mode);
-    if (m.error) return { data: null, error: m.error };
-    modeIds = (m.data ?? []).map((r) => r.channel_id);
-    if (modeIds.length === 0) return { data: [], error: null };
-  }
-  let q = supabase.from("social_channels").select("id, name, platform, status, enabled, credential_status").eq("workspace_id", workspaceId).eq("hub_id", hubId);
-  if (filters.q) q = q.ilike("name", `%${filters.q}%`);
-  if (filters.platform) q = q.eq("platform", filters.platform);
-  if (filters.status) q = q.eq("status", filters.status);
-  if (filters.health) q = q.eq("health_status", filters.health);
-  if (modeIds) q = q.in("id", modeIds);
-  return q.order("name").order("id").range(from, from + AUTOMATION_PAGE_SIZE - 1 + extra);
+async function channelPage(supabase: Awaited<ReturnType<typeof createClient>>, workspaceId: string, hubId: string, page: number, filters: AutomationFilters) {
+  if (filters.group === "invalid" || filters.parent === "invalid") return { data: null, error: { code: "22023" } };
+  const { data, error } = await supabase.rpc("cp08_list_channel_page", {
+    p_workspace_id: workspaceId, p_hub_id: hubId, p_page: page, p_q: filters.q ?? null, p_platform: filters.platform ?? null, p_status: filters.status ?? null,
+    p_health: filters.health ?? null, p_mode: filters.mode ?? null, p_group_id: filters.group ?? null, p_parent_stop: filters.parent ?? null,
+  });
+  if (error || !Array.isArray(data) || data.length > AUTOMATION_PAGE_SIZE + 1) return { data: null, error: error ?? { code: "malformed" } };
+  return { data, error: null };
 }
 
 export async function listAutomationRows(workspaceId: string, hubId: string, page: number, filters: AutomationFilters = {}): Promise<{ items: AutomationRow[]; hasMore: boolean; hubStop: StopRow | null }> {
   const supabase = await createClient();
-  const { data: ch, error } = await channelPage(supabase, workspaceId, hubId, page, filters, 1);
+  const { data: ch, error } = await channelPage(supabase, workspaceId, hubId, page, filters);
   if (error) throw new Error("Could not load channels");
   const rows = ch ?? [];
   const pageRows = rows.slice(0, AUTOMATION_PAGE_SIZE);
@@ -179,9 +171,9 @@ export type BulkItem = { channelId: string; expectedVersion: number | null };
  */
 export async function bulkApply(workspaceId: string, hubId: string, page: number, selected: BulkItem[], patch: BulkPatch, filters: AutomationFilters = {}): Promise<BulkOutcome[] | null> {
   const supabase = await createClient();
-  const chs = await channelPage(supabase, workspaceId, hubId, page, filters, 0);
+  const chs = await channelPage(supabase, workspaceId, hubId, page, filters);
   if (chs.error) return null;
-  const onPage = new Set((chs.data ?? []).map((c) => c.id));
+  const onPage = new Set((chs.data ?? []).slice(0, AUTOMATION_PAGE_SIZE).map((c) => c.id)); // never the lookahead row
   const sendable = selected.filter((s) => onPage.has(s.channelId));
   const items = sendable.map((s) => ({ channel_id: s.channelId, expected_version: s.expectedVersion, config: patch }));
   const got = new Map<string, BulkOutcome["result"] | null>();
@@ -199,4 +191,14 @@ export async function bulkApply(workspaceId: string, hubId: string, page: number
   }
   const sentIds = new Set(sendable.map((s) => s.channelId));
   return selected.map((s): BulkOutcome => ({ channelId: s.channelId, result: !sentIds.has(s.channelId) ? "skipped" : got.get(s.channelId) ?? "refused" }));
+}
+
+export const GROUP_OPTIONS_MAX = 100;
+
+/** Group choices of ONE HUB (RLS: HUB viewers). Bounded: reads MAX+1 rows so a longer list is reported as truncated (never silently cut); null = unreadable. */
+export async function listGroupOptions(workspaceId: string, hubId: string): Promise<{ options: { id: string; name: string }[]; truncated: boolean } | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("channel_groups").select("id, name").eq("workspace_id", workspaceId).eq("hub_id", hubId).order("name").order("id").limit(GROUP_OPTIONS_MAX + 1);
+  if (error || !data) return null;
+  return { options: data.slice(0, GROUP_OPTIONS_MAX), truncated: data.length > GROUP_OPTIONS_MAX };
 }
