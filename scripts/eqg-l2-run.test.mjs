@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -26,8 +26,9 @@ test("positive: shared fixture passes on a private cluster despite hostile PG* e
   assert.equal(leftovers(), before);
 });
 
-test("negative: controlled mutation of the shared fixture (2nd HUB reuses a project) fails early on hubs_workspace_project_key, cleanup still runs", { skip: !havePg && `UNRUN: PG${MAJOR} not installed` }, () => {
+test("negative: controlled mutation of the shared fixture (2nd HUB reuses a project) fails early on hubs_workspace_project_key, cleanup still runs", { skip: !havePg && `UNRUN: PG${MAJOR} not installed` }, (t) => {
   const tmp = mkdtempSync(path.join(tmpdir(), "eqg-mut-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
   cpSync(path.join(ROOT, "scripts"), path.join(tmp, "scripts"), { recursive: true });
   mkdirSync(path.join(tmp, "tests/e2e"), { recursive: true });
   cpSync(path.join(ROOT, "tests/e2e/lib"), path.join(tmp, "tests/e2e/lib"), { recursive: true });
@@ -45,8 +46,9 @@ test("negative: controlled mutation of the shared fixture (2nd HUB reuses a proj
   assert.equal(leftovers(), before);
 });
 
-test("L0 diff: over-limit => exit 2 REVIEW (no silent truncation); odd filenames are NUL-safe", () => {
+test("L0 diff: over-limit => exit 2 REVIEW (no silent truncation); odd filenames are NUL-safe", (t) => {
   const d = mkdtempSync(path.join(tmpdir(), "eqg-l0-"));
+  t.after(() => rmSync(d, { recursive: true, force: true }));
   const g = (...a) => execFileSync("git", a, { cwd: d, encoding: "utf8" }).trim();
   g("init", "-q"); g("config", "user.email", "t@example.test"); g("config", "user.name", "t");
   writeFileSync(path.join(d, "x"), "1"); g("add", "."); g("commit", "-qm", "b");
@@ -64,4 +66,7 @@ test("L0 diff: over-limit => exit 2 REVIEW (no silent truncation); odd filenames
   assert.match(r.stderr, /REVIEW.*REQUIRES L2/);
   r = spawnSync("bash", [path.join(ROOT, "scripts/eqg-l0-diff.sh"), "--evil", "x"], { cwd: d, encoding: "utf8" });
   assert.equal(r.status, 2);
+  r = spawnSync("bash", [path.join(ROOT, "scripts/eqg-l0-diff.sh"), "a".repeat(40), g("rev-parse", "HEAD")], { cwd: d, encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /UNRUN: git diff failed/);
 });
