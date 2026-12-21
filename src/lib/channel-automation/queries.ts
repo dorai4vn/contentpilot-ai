@@ -48,7 +48,8 @@ async function channelPage(supabase: Awaited<ReturnType<typeof createClient>>, w
     p_workspace_id: workspaceId, p_hub_id: hubId, p_page: page, p_q: filters.q ?? null, p_platform: filters.platform ?? null, p_status: filters.status ?? null,
     p_health: filters.health ?? null, p_mode: filters.mode ?? null, p_group_id: filters.group ?? null, p_parent_stop: filters.parent ?? null,
   });
-  if (error || !Array.isArray(data) || data.length > AUTOMATION_PAGE_SIZE + 1) return { data: null, error: error ?? { code: "malformed" } };
+  // fail closed: wrong size or any row without a string id (never ids.push(undefined) into the bulk binding)
+  if (error || !Array.isArray(data) || data.length > AUTOMATION_PAGE_SIZE + 1 || data.some((r) => !r || typeof r.id !== "string")) return { data: null, error: error ?? { code: "malformed" } };
   return { data, error: null };
 }
 
@@ -195,10 +196,22 @@ export async function bulkApply(workspaceId: string, hubId: string, page: number
 
 export const GROUP_OPTIONS_MAX = 100;
 
-/** Group choices of ONE HUB (RLS: HUB viewers). Bounded: reads MAX+1 rows so a longer list is reported as truncated (never silently cut); null = unreadable. */
-export async function listGroupOptions(workspaceId: string, hubId: string): Promise<{ options: { id: string; name: string }[]; truncated: boolean } | null> {
+/**
+ * Group choices of ONE HUB (RLS: HUB viewers). Bounded: reads MAX+1 rows so a longer list is reported as truncated (never silently cut); null = unreadable.
+ * A group beyond the first MAX stays reachable: `search` is a literal case-insensitive name substring (<= 60 chars) applied in the database, and the currently
+ * selected group (`selectedId`) is always resolved by id so its name is shown even when it is outside the listed window.
+ */
+export async function listGroupOptions(workspaceId: string, hubId: string, search?: string, selectedId?: string): Promise<{ options: { id: string; name: string }[]; truncated: boolean } | null> {
   const supabase = await createClient();
-  const { data, error } = await supabase.from("channel_groups").select("id, name").eq("workspace_id", workspaceId).eq("hub_id", hubId).order("name").order("id").limit(GROUP_OPTIONS_MAX + 1);
+  let query = supabase.from("channel_groups").select("id, name").eq("workspace_id", workspaceId).eq("hub_id", hubId);
+  const term = (search ?? "").trim().slice(0, 60);
+  if (term) query = query.ilike("name", `%${term.replace(/[\\%_]/g, "\\$&")}%`);
+  const { data, error } = await query.order("name").order("id").limit(GROUP_OPTIONS_MAX + 1);
   if (error || !data) return null;
-  return { options: data.slice(0, GROUP_OPTIONS_MAX), truncated: data.length > GROUP_OPTIONS_MAX };
+  const options = data.slice(0, GROUP_OPTIONS_MAX);
+  if (selectedId && !options.some((g) => g.id === selectedId)) {
+    const { data: sel } = await supabase.from("channel_groups").select("id, name").eq("workspace_id", workspaceId).eq("hub_id", hubId).eq("id", selectedId).maybeSingle();
+    if (sel) options.unshift(sel);
+  }
+  return { options, truncated: data.length > GROUP_OPTIONS_MAX };
 }

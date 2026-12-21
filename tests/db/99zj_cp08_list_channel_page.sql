@@ -135,4 +135,27 @@ select pg_temp.as_user(:'viewer'); set role authenticated;
 select pg_temp.ok(pg_temp.n(1, 'Zq', null, null, null, null, :'g2', 'blocked') = 11 and pg_temp.n(3, 'Zq') = 22, 'F1 viewer reads the same authorized page');
 reset role;
 select pg_temp.ok((select count(*) from public.cp08_stops where scope_kind = 'group' and scope_id in (:'g1', :'g2', :'g3')) = 2, 'F2 reading wrote nothing (still exactly the 2 fixture group stops)');
+-- G. beyond the PostgREST max_rows (1000) window: 1000 more inert channels "Zr 0000".."Zr 0999" (hub now holds >= 1122 channels); matches live ONLY past any unfiltered first page / 1000-row window ----
+insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref)
+  select :'ws'::uuid, :'hub'::uuid, 'telegram', 'Zr ' || lpad(i::text, 4, '0'), '-100' || lpad((8810000 + i)::text, 10, '0') from generate_series(0, 999) i;
+create temp table zr as select id, name, row_number() over (order by name, id) as rn from public.social_channels where hub_id = :'hub' and name like 'Zr %';
+grant select on zr to authenticated, anon;
+select pg_temp.ok((select count(*) = 1000 from zr) and (select count(*) >= 1122 from public.social_channels where hub_id = :'hub'), 'G0 fixture: 1000 extra channels, hub holds >= 1122 (> PostgREST max_rows)');
+insert into public.channel_groups (workspace_id, hub_id, name) values (:'ws', :'hub', 'C08 7.1C g4') returning id as g4 \gset
+insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) select :'ws'::uuid, :'hub'::uuid, :'g4'::uuid, id from zr where rn > 990;
+insert into public.cp08_channel_automation (workspace_id, hub_id, channel_id, participates, configured_mode, daily_quota)
+  select :'ws'::uuid, :'hub'::uuid, id, true, 'semi', 1 from zr where rn > 900;
+select pg_temp.as_user(:'mgr'); set role authenticated;
+select pg_temp.ok(pg_temp.n(1, 'Zr') = 51 and pg_temp.n(20, 'Zr') = 50 and pg_temp.n(21, 'Zr') = 0 and pg_temp.n(19, 'Zr') = 51, 'G1 1000 matches: full pages return 50 + lookahead, last page (20) exactly 50, page 21 empty');
+select pg_temp.ok((select array_agg(id order by name, id) from (select id, name from pg_temp.pg(20, 'Zr') order by name, id limit 50) a) = (select array_agg(id order by rn) from zr where rn > 950),
+  'G2 page 20 = the last 50 by (name,id): stable order past row 1000');
+select pg_temp.ok(pg_temp.n(1, 'Zr', null, null, null, 'semi') = 51 and pg_temp.n(2, 'Zr', null, null, null, 'semi') = 50 and pg_temp.n(3, 'Zr', null, null, null, 'semi') = 0,
+  'G3 mode semi = 100 members, all beyond the first 900 rows: page 1 = 51 (50+1), page 2 = 50, no truncation');
+select pg_temp.ok(pg_temp.n(1, null, null, null, null, null, :'g4') = 10 and pg_temp.n(2, null, null, null, null, null, :'g4') = 0
+    and (select array_agg(id order by name, id) from pg_temp.pg(1, null, null, null, null, null, :'g4')) = (select array_agg(id order by rn) from zr where rn > 990), 'G4 group of the 10 LAST channels returns exactly those 10');
+select pg_temp.ok(pg_temp.n(1, 'Zr', null, null, null, 'semi', :'g4', 'not_blocked') = 10 and pg_temp.n(1, 'Zr', 'telegram', 'active', 'unknown', 'semi', :'g4', 'blocked') = 0 and pg_temp.n(1, 'Zr', null, null, null, 'off', :'g4') = 0,
+  'G5 combined q + mode + group + parent filters count exactly (10 / 0 / 0)');
+select pg_temp.ok(pg_temp.n(1, 'Zr', null, null, null, null, null, 'not_blocked') = 51 and pg_temp.n(20, 'Zr', null, null, null, null, null, 'not_blocked') = 50 and pg_temp.n(1, 'Zr', null, null, null, null, null, 'unknown') = 0,
+  'G6 parent filter not_blocked spans all 1000 (HUB + every group known inactive); unknown = 0');
+reset role;
 rollback;

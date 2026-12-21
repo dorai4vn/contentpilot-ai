@@ -8,7 +8,7 @@ vi.mock("@/lib/supabase/server", () => ({
     from: (t: string) => {
       const res = db.tables[t] ?? { data: [], error: null };
       const q: Record<string, unknown> = {};
-      for (const m of ["select", "eq", "in", "ilike", "order", "range", "maybeSingle"]) q[m] = () => q;
+      for (const m of ["select", "eq", "in", "ilike", "order", "limit", "range", "maybeSingle"]) q[m] = () => q;
       q.then = (ok: (v: unknown) => unknown) => Promise.resolve(res).then(ok);
       return q;
     },
@@ -17,7 +17,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-import { bulkApply, listAutomationRows, parseEffectiveState, parseEffectiveStop } from "./queries";
+import { bulkApply, listAutomationRows, listGroupOptions, parseEffectiveState, parseEffectiveStop } from "./queries";
 
 const ch = (id: string) => ({ id, name: id, platform: "telegram", status: "active", enabled: true, credential_status: "active" });
 beforeEach(() => { db.tables = {}; db.rpc.mockReset(); db.page = { data: [], error: null }; db.pageCalls = []; });
@@ -33,6 +33,20 @@ describe("filters (all applied in the database page RPC)", () => {
     await expect(listAutomationRows("w", "h", 1, {})).rejects.toThrow();
     db.page = { data: Array.from({ length: 52 }, (_, i) => ch(`c${i}`)), error: null };
     await expect(listAutomationRows("w", "h", 1, {})).rejects.toThrow();
+    for (const bad of [[null], [{ name: "no id" }], [{ id: 7 }]]) {
+      db.page = { data: bad, error: null };
+      await expect(listAutomationRows("w", "h", 1, {})).rejects.toThrow();
+    }
+  });
+  it("group picker: >100 groups are reported truncated, a name search stays reachable, the selected group is always resolved", async () => {
+    db.tables.channel_groups = { data: Array.from({ length: 101 }, (_, i) => ({ id: `g${i}`, name: `G ${i}` })), error: null };
+    const r = await listGroupOptions("w", "h", "G 1%_");
+    expect(r?.truncated).toBe(true);
+    expect(r?.options).toHaveLength(100);
+    db.tables.channel_groups = { data: [{ id: "g9", name: "G 9" }], error: null };
+    expect(await listGroupOptions("w", "h", "G 9")).toEqual({ options: [{ id: "g9", name: "G 9" }], truncated: false });
+    db.tables.channel_groups = { data: [], error: { code: "XX000" } };
+    expect(await listGroupOptions("w", "h")).toBeNull();
   });
   it("sends EVERY filter (incl. group and parent stop) with the page to the single RPC", async () => {
     db.page = { data: [ch("a")], error: null };

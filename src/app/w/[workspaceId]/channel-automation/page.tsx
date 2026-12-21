@@ -51,7 +51,7 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
 
   let data: Awaited<ReturnType<typeof listAutomationRows>> | null = null;
   try { data = await listAutomationRows(workspace.id, wanted.id, page, filters); } catch { data = null; }
-  const groups = await listGroupOptions(workspace.id, wanted.id);
+  const groups = await listGroupOptions(workspace.id, wanted.id, first(sp.gq), filters.group === "invalid" ? undefined : filters.group);
 
   return (
     <div className="module-page" data-testid="channel-automation-page">
@@ -75,6 +75,8 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
           <select name="mode" defaultValue={filters.mode ?? ""} className={`${inputClass} min-h-11`}><option value="">Tất cả</option><option value="off">Off</option><option value="semi">Semi</option><option value="auto">Auto</option></select></label>
         <label className="grid gap-1 font-medium">Sức khỏe đã lưu
           <select name="health" defaultValue={filters.health ?? ""} className={`${inputClass} min-h-11`}><option value="">Tất cả</option><option value="ok">Tốt</option><option value="degraded">Suy giảm</option><option value="failing">Lỗi</option><option value="unknown">Chưa kiểm tra</option></select></label>
+        <label className="grid gap-1 font-medium">Tìm nhóm theo tên
+          <input type="search" name="gq" maxLength={60} defaultValue={(first(sp.gq) ?? "").slice(0, 60)} className={`${inputClass} min-h-11`} data-testid="ca-filter-group-q" /></label>
         <label className="grid gap-1 font-medium">Nhóm
           <select name="group" defaultValue={filters.group ?? ""} className={`${inputClass} min-h-11`} data-testid="ca-filter-group"><option value="">Tất cả</option>
             {(groups?.options ?? []).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
@@ -83,7 +85,7 @@ export default async function ChannelAutomationPage({ params, searchParams }: Pa
           <select name="parent" defaultValue={filters.parent ?? ""} className={`${inputClass} min-h-11`} data-testid="ca-filter-parent"><option value="">Tất cả</option><option value="blocked">Bị chặn (HUB/nhóm)</option><option value="not_blocked">Không bị chặn</option><option value="unknown">Không xác định</option></select></label>
         <button type="submit" className={`${buttonClass.secondary} min-h-11`}>Lọc</button>
         {filtered ? <Link href={`${base}?hub=${wanted.id}`} className="inline-flex min-h-11 items-center text-indigo-600 hover:underline dark:text-indigo-400" data-testid="ca-filter-reset">Xóa bộ lọc</Link> : null}
-        <p className="w-full text-xs text-slate-600 dark:text-slate-400">Lọc mode chỉ khớp kênh đã có cấu hình lưu. Sức khỏe là giá trị đã lưu từ Channel Management, không kiểm tra trực tiếp. Chặn do cấp trên chỉ tính Emergency Stop của HUB và nhóm (không tính stop riêng của kênh); thiếu dữ liệu stop là “Không xác định”, không bao giờ là “không bị chặn”. Bộ lọc áp dụng cho toàn bộ HUB trước khi chia trang.{groups === null ? " Không đọc được danh sách nhóm." : groups.truncated ? ` Chỉ liệt kê ${GROUP_OPTIONS_MAX} nhóm đầu.` : ""}</p>
+        <p className="w-full text-xs text-slate-600 dark:text-slate-400">Lọc mode chỉ khớp kênh đã có cấu hình lưu. Sức khỏe là giá trị đã lưu từ Channel Management, không kiểm tra trực tiếp. Chặn do cấp trên chỉ tính Emergency Stop của HUB và nhóm (không tính stop riêng của kênh); thiếu dữ liệu stop là “Không xác định”, không bao giờ là “không bị chặn”. Bộ lọc áp dụng cho toàn bộ HUB trước khi chia trang.{groups === null ? " Không đọc được danh sách nhóm." : groups.truncated ? ` Chỉ liệt kê ${GROUP_OPTIONS_MAX} nhóm đầu; nhập tên nhóm vào ô “Tìm nhóm theo tên” rồi bấm Lọc để thu hẹp.` : ""}</p>
       </form>
       {!canWrite ? <Notice tone="info" testId="ca-readonly">Bạn chỉ có quyền xem. Cấu hình kênh do quản lý HUB thay đổi.</Notice> : null}
       {data ? (
