@@ -233,7 +233,9 @@ async function signUp(browser, label, options = {}) {
     console.log("Owner — 7.1-C large inert HUB (isolated 2nd HUB, 120 channels > one page)");
     // Separate HUB so the three-channel fixture above stays untouched. 120 inert channels "Bulk 001".."Bulk 120" (pages: 1-50 / 51-100 / 101-120); group holds 061-063 + 111-115 only (all beyond what an unfiltered page 1 shows).
     await op.setViewportSize({ width: 1280, height: 900 });
-    const hub2 = asOwner(`insert into public.hubs (workspace_id, project_id, name, slug) values (${q(ws)}, ${q(project)}, 'E2E CA big hub', 'e2e-ca-big-${stamp}') returning id`).split("\n")[0];
+    // A workspace/project pair can own only one HUB (hubs_workspace_project_key).
+    const project2 = asOwner(`insert into public.content_projects (workspace_id, name) values (${q(ws)}, 'E2E CA big project') returning id`).split("\n")[0];
+    const hub2 = asOwner(`insert into public.hubs (workspace_id, project_id, name, slug) values (${q(ws)}, ${q(project2)}, 'E2E CA big hub', 'e2e-ca-big-${stamp}') returning id`).split("\n")[0];
     asOwner(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) select ${q(ws)}, ${q(hub2)}, 'telegram', 'Bulk ' || lpad(i::text, 3, '0'), '-100' || lpad((9200000 + i)::text, 10, '0') from generate_series(1, 120) i`);
     const grp2 = asOwner(`insert into public.channel_groups (workspace_id, hub_id, name) values (${q(ws)}, ${q(hub2)}, 'E2E big group') returning id`).split("\n")[0];
     asOwner(`insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) select ${q(ws)}, ${q(hub2)}, ${q(grp2)}, id from public.social_channels where hub_id = ${q(hub2)} and (name between 'Bulk 061' and 'Bulk 063' or name between 'Bulk 111' and 'Bulk 115')`);
