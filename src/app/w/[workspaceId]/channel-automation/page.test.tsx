@@ -1,17 +1,18 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), listHubs: vi.fn(), authorized: vi.fn(), rows: vi.fn() }));
+const mocks = vi.hoisted(() => ({ loadWorkspace: vi.fn(), listHubs: vi.fn(), authorized: vi.fn(), rows: vi.fn(), groups: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_NOT_FOUND"); } }));
 vi.mock("../../_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
 vi.mock("@/lib/hubs/queries", () => ({ listHubs: mocks.listHubs }));
-vi.mock("@/lib/channel-automation/queries", () => ({ listAuthorizedHubs: mocks.authorized, listAutomationRows: mocks.rows, saveChannelConfig: vi.fn() }));
+vi.mock("@/lib/channel-automation/queries", () => ({ listAuthorizedHubs: mocks.authorized, listAutomationRows: mocks.rows, listGroupOptions: mocks.groups, GROUP_OPTIONS_MAX: 100, saveChannelConfig: vi.fn() }));
 vi.mock("./actions", () => ({ saveChannelAutomationAction: vi.fn(), setStopAction: vi.fn(), bulkApplyAction: vi.fn() }));
 
 import ChannelAutomationPage from "./page";
 
 const WS = "22222222-2222-4222-8222-222222222222";
+const G = "55555555-5555-4555-8555-555555555555";
 const HUB = "33333333-3333-4333-8333-333333333333";
 const row = { id: "44444444-4444-4444-8444-444444444444", name: "Kênh A", platform: "telegram", status: "active", enabled: true, credentialStatus: "active",
   config: { participates: true, configured_mode: "auto", auto_persistent_opt_in: false, window_start_min: null, window_end_min: null, days_mask: 0, min_gap_minutes: 60, daily_quota: 5, version: 2 },
@@ -25,6 +26,7 @@ beforeEach(() => {
   mocks.listHubs.mockResolvedValue([{ id: HUB, name: "Tennis", status: "active", inert: true }]);
   mocks.authorized.mockResolvedValue([{ id: HUB, name: "Tennis", role: "manager" }]);
   mocks.rows.mockResolvedValue({ items: [row], hasMore: true, hubStop });
+  mocks.groups.mockResolvedValue({ options: [{ id: G, name: "Nhóm Một" }], truncated: false });
 });
 
 describe("Channel Automation page", () => {
@@ -39,6 +41,24 @@ describe("Channel Automation page", () => {
     expect(html).not.toMatch(/đang chạy/i);
     expect(html).toContain("Trang sau");
     expect(html).toContain("Mở trong Channel Management");
+  });
+  it("group + parent-stop filters: controls render, reach the page query, and survive pagination links", async () => {
+    const html = await render({ group: G, parent: "blocked", q: "kenh" });
+    expect(html).toContain('data-testid="ca-filter-group"');
+    expect(html).toContain("Nhóm Một");
+    expect(html).toContain('data-testid="ca-filter-parent"');
+    expect(mocks.rows).toHaveBeenCalledWith(WS, HUB, 1, expect.objectContaining({ group: G, parent: "blocked", q: "kenh" }));
+    expect(html).toContain(`group=${G}`);
+    expect(html).toContain("parent=blocked");
+  });
+  it("an invalid group/parent value is passed on as 'invalid' (the query refuses it) and an unreadable group list says so", async () => {
+    mocks.rows.mockRejectedValue(new Error("Could not load channels"));
+    mocks.groups.mockResolvedValue(null);
+    const html = await render({ group: "not-a-uuid", parent: "x" });
+    expect(mocks.rows).toHaveBeenCalledWith(WS, HUB, 1, expect.objectContaining({ group: "invalid", parent: "invalid" }));
+    expect(html).toContain('data-testid="ca-error"');
+    expect(html).toContain("Không đọc được danh sách nhóm");
+    expect(html).not.toContain('data-testid="ca-bulk"');
   });
   it("empty HUB page still renders the HUB stop control", async () => {
     mocks.rows.mockResolvedValue({ items: [], hasMore: false, hubStop });
@@ -146,7 +166,7 @@ describe("Channel Automation page", () => {
     expect(html).toContain("mode=semi");
     expect(html).not.toContain("bogus");
     expect(html).toContain("page=3"); // next link keeps the filters
-    expect(html).toContain("nguồn đọc được phân trang an toàn"); // group / blocked-parent filters: honest documented gap
+    expect(html).toContain("không bao giờ là “không bị chặn”"); // parent-stop semantics are explained (unknown is never not-blocked)
     expect(html).toContain('name="health"');
   });
   it("filtered empty page 1 says no match (not 'Chưa có kênh'); empty page>1 keeps the escape with filters", async () => {

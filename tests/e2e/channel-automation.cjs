@@ -162,6 +162,21 @@ async function signUp(browser, label, options = {}) {
     await op.goto(`${url}&platform=discord`);
     await waitForRows(op, ["Beta DC", "Gamma DC"]);
     check((await op.locator(ROW).count()) === 2, "platform filter narrows to 2 rows");
+    // 7.1-C: group + parent-stop filters (DB-side). Inert fixture: one group holding only Gamma; group/HUB stops stay inactive (no send path exists on this page).
+    const grp = asOwner(`insert into public.channel_groups (workspace_id, hub_id, name) values (${q(ws)}, ${q(hub)}, 'E2E CA group') returning id`).split("\n")[0];
+    asOwner(`insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) select ${q(ws)}, ${q(hub)}, ${q(grp)}, id from public.social_channels where hub_id = ${q(hub)} and name = 'Gamma DC'`);
+    await op.goto(`${url}&group=${grp}`);
+    await waitForRows(op, ["Gamma DC"]);
+    check((await op.locator(ROW).count()) === 1, "group filter narrows to the member (server-side)");
+    await op.goto(`${url}&parent=not_blocked`);
+    await waitForRows(op, ALL_CHANNELS);
+    check((await op.locator(ROW).count()) === 3, "parent filter not_blocked: HUB and group stops known inactive => all 3");
+    await op.goto(`${url}&parent=blocked`);
+    await op.locator(tid("empty-state")).waitFor({ state: "visible", timeout: UI_TIMEOUT });
+    check((await op.locator(ROW).count()) === 0, "parent filter blocked: nothing is blocked, empty (not unfiltered)");
+    await op.goto(`${url}&group=not-a-uuid`);
+    await op.locator(tid("ca-error")).waitFor({ state: "visible", timeout: UI_TIMEOUT });
+    check((await op.locator(ROW).count()) === 0, "invalid group filter is an explicit error, never a broadened list");
     await op.goto(`${url}&q=zzz-none`);
     const empty = op.locator(tid("empty-state")).getByText("Không có kênh khớp bộ lọc", { exact: true });
     await empty.waitFor({ state: "visible", timeout: UI_TIMEOUT });
@@ -214,6 +229,47 @@ async function signUp(browser, label, options = {}) {
     check((await op.locator("#ca-bulk").count()) === 1, "exactly one #ca-bulk form (no duplicate ids)");
     await op.emulateMedia({ colorScheme: "dark" });
     check(await noOverflow(op), "dark scheme: no horizontal overflow");
+
+    console.log("Owner — 7.1-C large inert HUB (isolated 2nd HUB, 120 channels > one page)");
+    // Separate HUB so the three-channel fixture above stays untouched. 120 inert channels "Bulk 001".."Bulk 120" (pages: 1-50 / 51-100 / 101-120); group holds 061-063 + 111-115 only (all beyond what an unfiltered page 1 shows).
+    await op.setViewportSize({ width: 1280, height: 900 });
+    // A workspace/project pair can own only one HUB (hubs_workspace_project_key).
+    const project2 = asOwner(`insert into public.content_projects (workspace_id, name) values (${q(ws)}, 'E2E CA big project') returning id`).split("\n")[0];
+    const hub2 = asOwner(`insert into public.hubs (workspace_id, project_id, name, slug) values (${q(ws)}, ${q(project2)}, 'E2E CA big hub', 'e2e-ca-big-${stamp}') returning id`).split("\n")[0];
+    asOwner(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) select ${q(ws)}, ${q(hub2)}, 'telegram', 'Bulk ' || lpad(i::text, 3, '0'), '-100' || lpad((9200000 + i)::text, 10, '0') from generate_series(1, 120) i`);
+    const grp2 = asOwner(`insert into public.channel_groups (workspace_id, hub_id, name) values (${q(ws)}, ${q(hub2)}, 'E2E big group') returning id`).split("\n")[0];
+    asOwner(`insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) select ${q(ws)}, ${q(hub2)}, ${q(grp2)}, id from public.social_channels where hub_id = ${q(hub2)} and (name between 'Bulk 061' and 'Bulk 063' or name between 'Bulk 111' and 'Bulk 115')`);
+    const names = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `Bulk ${String(from + i).padStart(3, "0")}`);
+    const url2 = `${BASE_URL}/w/${ws}/channel-automation?hub=${hub2}`;
+    await op.goto(url2);
+    await waitForRows(op, names(1, 50));
+    check((await op.locator(ROW).count()) === 50, "big HUB page 1: exactly 50 rows (lookahead row never rendered)");
+    await op.goto(`${url2}&page=3`);
+    await waitForRows(op, names(101, 120));
+    await op.goto(`${url2}&group=${grp2}`);
+    await waitForRows(op, [...names(61, 63), ...names(111, 115)]);
+    check((await op.locator(ROW).count()) === 8, "group filter: 8 members that sit beyond page 1 are all listed");
+    await op.goto(`${url2}&group=${grp2}&q=Bulk%2011&parent=not_blocked&platform=telegram`);
+    await waitForRows(op, names(111, 115));
+    check((await op.locator(ROW).count()) === 5, "combined group + search + parent + platform filters narrow exactly");
+    await op.goto(`${url2}&parent=not_blocked`);
+    await waitForRows(op, names(1, 50));
+    await op.locator('input[name="channel"]').nth(0).check();
+    await op.getByRole("link", { name: "Trang sau" }).click();
+    await waitForRows(op, names(51, 100));
+    check((await op.locator('input[name="channel"]:checked').count()) === 0, "page navigation resets the selection");
+    check((await op.getByRole("link", { name: "Trang sau" }).count()) === 1, "filtered pagination keeps the next link on a full page with more results");
+    // exact filtered bulk binding: check one on-page row, forge an OFF-page id (Bulk 001, filter excludes it) and a second outside-filter id (Bulk 120); only the on-page row may change.
+    await op.goto(`${url2}&group=${grp2}`);
+    await waitForRows(op, [...names(61, 63), ...names(111, 115)]);
+    const idOf = (n) => sql(`select id from public.social_channels where hub_id = ${q(hub2)} and name = ${q(n)}`);
+    await op.locator('input[name="channel"]').nth(0).check();
+    await op.evaluate((forged) => { for (const v of forged) { const i = document.createElement("input"); i.type = "checkbox"; i.name = "channel"; i.value = `${v}|0`; i.checked = true; i.setAttribute("form", "ca-bulk"); document.body.appendChild(i); } }, [idOf("Bulk 001"), idOf("Bulk 120")]);
+    await op.selectOption(tid("ca-bulk-target"), "semi");
+    await op.click(`${tid("ca-bulk")} button[type="submit"]`);
+    await op.waitForSelector(tid("ca-bulk-result"));
+    check(sql(`select count(*) from public.cp08_channel_automation where hub_id = ${q(hub2)}`) === "1", "bulk binding: only the 1 on-page selection was written; forged off-page ids were refused");
+    check(sql(`select count(*) from public.cp08_channel_automation where hub_id = ${q(hub2)} and channel_id in (${q(idOf("Bulk 001"))}, ${q(idOf("Bulk 120"))})`) === "0", "off-page / outside-filter channels have no stored config");
 
     console.log("Manager / viewer / outsider");
     await manager.page.goto(url);
