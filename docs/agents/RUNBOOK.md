@@ -35,3 +35,6 @@
 - Choose per task: design/architecture review → `egm:egm-design` (+ `egm:egm-codebase-details` for code facts); big output → `ctx_execute` with `intent`; simplicity → ponytail; UI → unslop; prose → humanizer.
 - Read-only EGM agents return findings in chat (no artifact file unless the skill writes one to `docs/egm`); copy ranked findings into HANDOFF/PR comment.
 - Evidence = plugin, input scope, actual result (or unavailable reason). `ctx_doctor` WARN on version is not a failure; do not upgrade in-task.
+
+## EQG fixture preflight (verified locally on PG18)
+- Fresh DB: `psql … -f tests/db/00_supabase_shim.sql` then each `supabase/migrations/*.sql` (~4 s), then `EQG_PREFLIGHT_DB_URL=postgresql:///<db>?host=<dir>&port=<p>&user=postgres node scripts/eqg-fixture-preflight.cjs` (~1 s). One run per fresh DB.

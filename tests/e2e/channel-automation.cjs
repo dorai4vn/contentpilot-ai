@@ -12,6 +12,7 @@
 const { execFileSync } = require("node:child_process");
 const playwright = require("playwright");
 const { createFirstWorkspace } = require("./lib/workspace.cjs");
+const fx = require("./lib/ca-fixture.cjs");
 
 const BASE_URL = (process.env.BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const DB_URL = process.env.LOCAL_DB_URL || "";
@@ -137,10 +138,7 @@ async function signUp(browser, label, options = {}) {
     // Fixtures: one project, one HUB (inert), three channels with distinct names/platforms. No credentials, no sends.
     // CP05 triggers need auth.uid(): set the owner's JWT claims transaction-locally in the same psql -c session (DO block => no output pollution).
     const asOwner = (stmt) => sql(`do $$ begin perform set_config('request.jwt.claims', '{"sub":"${owner.id}","role":"authenticated"}', true); perform set_config('request.jwt.claim.sub', '${owner.id}', true); end $$; ${stmt}`);
-    const project = asOwner(`insert into public.content_projects (workspace_id, name) values (${q(ws)}, 'E2E CA project') returning id`).split("\n")[0];
-    const hub = asOwner(`insert into public.hubs (workspace_id, project_id, name, slug) values (${q(ws)}, ${q(project)}, 'E2E CA hub', 'e2e-ca-${stamp}') returning id`).split("\n")[0];
-    asOwner(`insert into public.hub_members (workspace_id, hub_id, user_id, role) values (${q(ws)}, ${q(hub)}, ${q(manager.id)}, 'manager'), (${q(ws)}, ${q(hub)}, ${q(viewer.id)}, 'viewer')`);
-    asOwner(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (${q(ws)}, ${q(hub)}, 'telegram', 'Alpha TG', '-100910001'), (${q(ws)}, ${q(hub)}, 'discord', 'Beta DC', '910002'), (${q(ws)}, ${q(hub)}, 'discord', 'Gamma DC', '910003')`);
+    const { hubId: hub } = fx.baseHub(asOwner, { ws, manager: manager.id, viewer: viewer.id, stamp });
     const url = `${BASE_URL}/w/${ws}/channel-automation?hub=${hub}`;
     const approvalsBefore = sql(`select count(*) from public.cp08_approvals where workspace_id = ${q(ws)}`);
     const deliveriesBefore = sql(`select count(*) from public.pq_deliveries where workspace_id = ${q(ws)}`);
@@ -163,8 +161,7 @@ async function signUp(browser, label, options = {}) {
     await waitForRows(op, ["Beta DC", "Gamma DC"]);
     check((await op.locator(ROW).count()) === 2, "platform filter narrows to 2 rows");
     // 7.1-C: group + parent-stop filters (DB-side). Inert fixture: one group holding only Gamma; group/HUB stops stay inactive (no send path exists on this page).
-    const grp = asOwner(`insert into public.channel_groups (workspace_id, hub_id, name) values (${q(ws)}, ${q(hub)}, 'E2E CA group') returning id`).split("\n")[0];
-    asOwner(`insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) select ${q(ws)}, ${q(hub)}, ${q(grp)}, id from public.social_channels where hub_id = ${q(hub)} and name = 'Gamma DC'`);
+    const grp = fx.baseGroup(asOwner, { ws, hubId: hub });
     await op.goto(`${url}&group=${grp}`);
     await waitForRows(op, ["Gamma DC"]);
     check((await op.locator(ROW).count()) === 1, "group filter narrows to the member (server-side)");
@@ -234,11 +231,8 @@ async function signUp(browser, label, options = {}) {
     // Separate HUB so the three-channel fixture above stays untouched. 120 inert channels "Bulk 001".."Bulk 120" (pages: 1-50 / 51-100 / 101-120); group holds 061-063 + 111-115 only (all beyond what an unfiltered page 1 shows).
     await op.setViewportSize({ width: 1280, height: 900 });
     // A workspace/project pair can own only one HUB (hubs_workspace_project_key).
-    const project2 = asOwner(`insert into public.content_projects (workspace_id, name) values (${q(ws)}, 'E2E CA big project') returning id`).split("\n")[0];
-    const hub2 = asOwner(`insert into public.hubs (workspace_id, project_id, name, slug) values (${q(ws)}, ${q(project2)}, 'E2E CA big hub', 'e2e-ca-big-${stamp}') returning id`).split("\n")[0];
-    asOwner(`insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) select ${q(ws)}, ${q(hub2)}, 'telegram', 'Bulk ' || lpad(i::text, 3, '0'), '-100' || lpad((9200000 + i)::text, 10, '0') from generate_series(1, 120) i`);
-    const grp2 = asOwner(`insert into public.channel_groups (workspace_id, hub_id, name) values (${q(ws)}, ${q(hub2)}, 'E2E big group') returning id`).split("\n")[0];
-    asOwner(`insert into public.channel_group_members (workspace_id, hub_id, group_id, channel_id) select ${q(ws)}, ${q(hub2)}, ${q(grp2)}, id from public.social_channels where hub_id = ${q(hub2)} and (name between 'Bulk 061' and 'Bulk 063' or name between 'Bulk 111' and 'Bulk 115')`);
+    const { hubId: hub2 } = fx.bigHub(asOwner, { ws, stamp });
+    const grp2 = fx.bigGroup(asOwner, { ws, hubId: hub2 });
     const names = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `Bulk ${String(from + i).padStart(3, "0")}`);
     const url2 = `${BASE_URL}/w/${ws}/channel-automation?hub=${hub2}`;
     await op.goto(url2);
