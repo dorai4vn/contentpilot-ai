@@ -1,6 +1,6 @@
 # Engineering Quality Gate (EQG) v1.0 — Stage 2A
 
-Status: **documentation + advisory scripts only.** No workflow, branch-protection, runtime or dependency change. Stage 2B (workflow wiring)
+Status: **documentation + advisory scripts only; nothing here is wired into CI or `npm run check`** (scripts are run by hand). No workflow, branch-protection, runtime or dependency change. Stage 2B (workflow wiring)
 is a separate, owner-approved PR. Required checks (`Lint, typecheck, test, build`, `Migrations + RLS tests`, `Full gate`) are unchanged
 and remain the only merge gate. Design basis: issue #174 (Stage 1 design + coordinator review).
 
@@ -14,13 +14,13 @@ flowchart TD
   A[Task / issue] --> B{Risk tier}
   B -->|T0 docs, copy| C[Checklist only]
   B -->|T1 UI/app code, no schema| D[L0 lint + npm run check]
-  B -->|T2 fixtures, E2E, SQL tests| E[L0 lint + L2 fixture preflight + focused E2E]
-  B -->|T3 migration / RLS / RPC / security| F[Design review first + L2 + test:db + rollback script + focused E2E]
+  B -->|T2 fixtures, E2E, SQL tests| E[Design review if nontrivial, then L0 lint + L2 fixture preflight + existing Fast / Focused E2E]
+  B -->|T3 migration / RLS / RPC / security| F[Design review first + L2 + test:db + rollback script + existing Fast / Focused E2E]
   C --> G[Draft PR + evidence block]
   D --> G
   E --> G
   F --> G
-  G --> H{Required full CI on exact head SHA}
+  G --> H{Existing sequence: Fast gate, Focused E2E, then required Full gate on exact head SHA}
   H -->|green| I[Owner review / merge decision]
   H -->|red| J[Diagnose exact step log -> narrow fix -> rerun on NEW SHA]
   J --> G
@@ -30,7 +30,7 @@ flowchart TD
 |---|---|---|---|---|
 | T0 | docs, comments | one-line scope | `git diff --check` | required CI |
 | T1 | UI/app code, no DB | scope + risk | `npm run check` | required CI |
-| T2 | E2E/SQL fixtures, test-only | actual constraints of touched tables | L0 lint, **L2 fixture preflight**, `npm run check` | required CI; focused E2E on changed slice |
+| T2 | E2E/SQL fixtures, test-only | actual constraints of touched tables; design review + Mermaid/matrix when nontrivial (new schema deps, many tables, auth/RLS) | L0 lint, **L2 fixture preflight**, `npm run check` | required CI; focused E2E on changed slice |
 | T3 | migration, RLS/ACL, RPC, auth, security | **design-first**: Mermaid flow/role map, schema deps, test matrix, reviewer sign-off | T2 + `npm run test:db` (disposable PG17) + rollback script | full gate; owner scope approval |
 
 ## Design-first (T3, and T2 when non-trivial)
@@ -61,23 +61,29 @@ residual risk; rollback. Evidence from another SHA is not proof. A browser prefl
 ## Staged QC (existing tools only)
 | Level | Command | Notes |
 |---|---|---|
-| L0 lint (advisory, <1 s) | `node scripts/eqg-fixture-lint.mjs <files>` | exit 1 only on `FAIL` (see below); `REVIEW` => run L2 |
+| L0 lint (advisory, <1 s) | `node scripts/eqg-fixture-lint.mjs <files>` | named files only; exit 1 only on `FAIL` (see below); `REVIEW` => run L2 |
+| L0/L2 self-tests | `node --test scripts/eqg-fixture-lint.test.mjs` | not in `npm run check`; run by hand |
 | L1 static | `E2E_PREFLIGHT_ONLY=1 bash scripts/e2e-local.sh <suite>` | allow-list + `node --check` |
 | L1 app | `npm run check` | lint + typecheck + unit + build |
-| L2 fixture | `EQG_PREFLIGHT_DB_URL=… node scripts/eqg-fixture-preflight.cjs` | real constraints + real `authenticated` role, no app/browser |
+| L2 fixture | `EQG_PREFLIGHT_DISPOSABLE=1 EQG_PREFLIGHT_DB_URL=… node scripts/eqg-fixture-preflight.cjs` | real constraints + real `authenticated` role, no app/browser |
 | L3 DB | `npm run test:db` (PG17) + `tests/db/rollback/*` | only when schema/RLS/RPC is relevant |
 | L4 focused E2E | `npm run test:e2e:local -- <suite>` | changed slice only; required full gate before merge |
 
 ### L0 contract (`scripts/eqg-fixture-lint.mjs`)
-Not a SQL parser. **FAIL** only when two `insert into [public.]hubs` statements in one text have identical `workspace_id` and `project_id`
-expressions with no `delete/truncate/rollback/commit/begin/drop/savepoint` or reassignment of that variable in between. **REVIEW / REQUIRES L2**
-for dynamic, `select`-based, column-less, reset/reassigned, or >1 MB input. **NO_FINDING** = this one rule found nothing; never "valid".
+Narrow heuristic, not a SQL parser. **FAIL** only for the provable case: two consecutive `insert into [public.]hubs` whose `workspace_id` and `project_id` are the **same plain
+SQL string literals** with no reset (`delete from/truncate/rollback/commit/begin/drop/savepoint`), comment, branch/function keyword, `ON CONFLICT` or `NOT EXISTS` in or between them.
+Identical **dynamic** expressions (e.g. the original `${q(project)}` case) are **REVIEW / REQUIRES L2**: the same text does not prove the same runtime value
+(reassignment, function calls, branches, separate lifecycles). `REVIEW` also covers `select`-based, column-less or >1 MB input. **NO_FINDING** = this one rule found nothing; never "valid".
 
 ### L2 pilot (`scripts/eqg-fixture-preflight.cjs`)
-Runs the single-source fixture `tests/e2e/lib/ca-fixture.cjs` (also used by `tests/e2e/channel-automation.cjs`) on a **fresh, already-migrated, local** DB
-(refuses non-local hosts and any DB that already has a workspace). Users go straight into the shim's `auth.users`, so no app/signup is needed; the
-DB job already provisions the schema, so provisioning is reused, not repeated. Proves: valid fixture, three intentionally invalid inserts with exact SQLSTATE,
-RLS under `set local role authenticated` (JWT claims alone would not prove RLS). Local URL form: `postgresql:///<db>?host=<socket dir>&port=<p>&user=postgres`.
+Runs the single-source fixture `tests/e2e/lib/ca-fixture.cjs` (also used by `tests/e2e/channel-automation.cjs`, same SQL) on a **freshly created, already-migrated** disposable DB
+(shim + migrations only; not on a DB that already ran `tests/db` tests). **One run per fresh DB**: a rerun is refused (the first run leaves a workspace). The script never creates or drops a DB.
+Safety gates, all before any write: `EQG_PREFLIGHT_DISPOSABLE=1`; URI exactly `postgresql://[user[:pass]@]127.0.0.1|localhost|[::1][:port]/eqg_preflight_<name>` (no query string,
+no `%`-encoding, no multi-host/socket/`hostaddr`/`service`/`dbname`); inherited `PG*` env scrubbed before `psql` (host/port/db/user/password come only from the validated URI);
+server-reported `current_database()`, `inet_server_addr()` (loopback or none) and `current_user` must match; zero workspaces and zero non-fixture `auth.users`. Errors never print the URL or password.
+Users are inserted into the **shim** `auth.users` (not claimed identical to real Supabase Auth), so no app/signup is needed. Proves: valid fixture; three invalid inserts, each required to fail with the
+**exact** `SQLSTATE:constraint` (`23505:hubs_workspace_project_key`, `23503:hubs_project_fkey`, `23514:social_channels_platform_check`; any other failure or UNKNOWN = FAIL) and to leave no row; a
+mutation (shared `fx.hub()` reusing a project) rejected by the real constraint; RLS under `set local role authenticated` (JWT claims alone would not prove RLS).
 
 ## Failure handling
 Diagnose the exact failing step/log (`gh run view … --log | grep`), fix the narrow cause, rerun the relevant check on the **new** SHA. Never reuse another SHA as proof,

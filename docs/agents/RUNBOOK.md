@@ -37,4 +37,4 @@
 - Evidence = plugin, input scope, actual result (or unavailable reason). `ctx_doctor` WARN on version is not a failure; do not upgrade in-task.
 
 ## EQG fixture preflight (verified locally on PG18)
-- Fresh DB: `psql … -f tests/db/00_supabase_shim.sql` then each `supabase/migrations/*.sql` (~4 s), then `EQG_PREFLIGHT_DB_URL=postgresql:///<db>?host=<dir>&port=<p>&user=postgres node scripts/eqg-fixture-preflight.cjs` (~1 s). One run per fresh DB.
+- Fresh DB: `psql … -f tests/db/00_supabase_shim.sql` then each `supabase/migrations/*.sql` (~4 s), then `EQG_PREFLIGHT_DISPOSABLE=1 EQG_PREFLIGHT_DB_URL=postgresql://postgres@127.0.0.1:<p>/eqg_preflight_<name> node scripts/eqg-fixture-preflight.cjs` (~1 s). DB name must be `eqg_preflight_*`, loopback TCP, no query string. One run per fresh DB (shim + migrations only; no `tests/db` hooks/tests, no data).
