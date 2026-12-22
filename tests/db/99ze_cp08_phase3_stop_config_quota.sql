@@ -156,6 +156,11 @@ select pg_temp.denied($q$select public.cp08_set_channel_automation_bulk('{}'::js
 select pg_temp.denied($q$select public.cp08_set_channel_automation_bulk('[]'::jsonb)$q$, '22023', 'C31 bulk needs 1..50 items');
 select pg_temp.denied($q$select public.cp08_set_channel_automation_bulk('[{"channel_id":"not-a-uuid"}]'::jsonb)$q$, '22023', 'C32 malformed item => generic 22023');
 select pg_temp.denied(format($q$select public.cp08_set_channel_automation_bulk((select jsonb_agg(jsonb_build_object('channel_id', %L, 'config', '{}'::jsonb)) from generate_series(1, 51)))$q$, :'ch1'), '22023', 'C33 more than 50 items refused');
+-- UX-09: audit baseline (DB owner) before the first valid bulk, then back to the same manager
+reset role;
+select count(*) filter (where detail ->> 'channel_id' = :'chx') as a0x, count(*) filter (where detail ->> 'channel_id' = :'ch1') as a0c, count(*) as a0t
+  from contentpilot_private.pq_audit_log where action = 'cp08_channel_config_set' and hub_id = :'hub' \gset
+select pg_temp.as_user(:'mgr'); set role authenticated;
 select public.cp08_set_channel_automation_bulk(jsonb_build_array(
     jsonb_build_object('channel_id', :'chx', 'expected_version', null, 'config', '{"participates":true,"configured_mode":"semi","daily_quota":3}'::jsonb),
     jsonb_build_object('channel_id', :'chx', 'expected_version', null, 'config', '{"participates":true,"configured_mode":"semi","daily_quota":3}'::jsonb),
@@ -169,12 +174,34 @@ select pg_temp.ok((select count(*) filter (where i ->> 'result' = 'created' and 
   'C35 per-target outcomes: created, version conflict, unknown channel = not_allowed, duplicate/no-id item = invalid_item; no all-or-nothing leak');
 select pg_temp.ok((select configured_mode = 'semi' and version = 1 from public.cp08_channel_automation where channel_id = :'chx')
     and (select version = 7 and daily_quota = 6 from public.cp08_channel_automation where channel_id = :'ch1'), 'C36 the conflicting/refused items changed nothing');
+-- UX-09: audit delta of the first bulk (read as DB owner)
+reset role;
+select count(*) filter (where detail ->> 'channel_id' = :'chx') as a1x, count(*) filter (where detail ->> 'channel_id' = :'ch1') as a1c, count(*) as a1t
+  from contentpilot_private.pq_audit_log where action = 'cp08_channel_config_set' and hub_id = :'hub' \gset
+select pg_temp.ok(:'a1x'::int - :'a0x'::int = 1 and :'a1c'::int - :'a0c'::int = 0 and :'a1t'::int - :'a0t'::int = 1
+    and (select actor_id = :'mgr'::uuid and detail ->> 'version' = '1' and not (detail::text ~* '(token|secret|password|http|content)') from contentpilot_private.pq_audit_log
+         where action = 'cp08_channel_config_set' and hub_id = :'hub' and detail ->> 'channel_id' = :'chx' order by id desc limit 1),
+  'C36a UX-09: first bulk audits exactly the one created target (chx, actor = manager); duplicate, conflict, unknown and invalid items have no audit');
+select pg_temp.as_user(:'mgr'); set role authenticated;
+-- UX-09: baseline (DB owner) before the second bulk, then back to the same manager
+reset role;
+select count(*) filter (where detail ->> 'channel_id' = :'chx') as a1x, count(*) filter (where detail ->> 'channel_id' = :'ch1') as a1c, count(*) as a1t
+  from contentpilot_private.pq_audit_log where action = 'cp08_channel_config_set' and hub_id = :'hub' \gset
+select pg_temp.as_user(:'mgr'); set role authenticated;
 select public.cp08_set_channel_automation_bulk(jsonb_build_array(
     jsonb_build_object('channel_id', :'chx', 'expected_version', 1, 'config', '{"configured_mode":"auto"}'::jsonb),
     jsonb_build_object('channel_id', :'ch1', 'expected_version', 7, 'config', '{"daily_quota":9}'::jsonb))) as bres2 \gset
 select pg_temp.ok((select count(*) filter (where i ->> 'reason' = 'not_allowed' and i ->> 'channel_id' = :'chx') = 1 and count(*) filter (where i ->> 'result' = 'updated' and i ->> 'channel_id' = :'ch1') = 1
     from jsonb_array_elements(:'bres2'::jsonb -> 'items') i) and (select configured_mode = 'semi' from public.cp08_channel_automation where channel_id = :'chx'),
   'C36b per-target authorization: a manager cannot move one target to Auto while the other target in the same bulk still applies');
+-- UX-09: audit delta of the second bulk (read as DB owner; same actor restored below)
+reset role;
+select count(*) filter (where detail ->> 'channel_id' = :'chx') as b2x, count(*) filter (where detail ->> 'channel_id' = :'ch1') as b2c, count(*) as b2t
+  from contentpilot_private.pq_audit_log where action = 'cp08_channel_config_set' and hub_id = :'hub' \gset
+select pg_temp.ok(:'b2x'::int - :'a1x'::int = 0 and :'b2c'::int - :'a1c'::int = 1 and :'b2t'::int - :'a1t'::int = 1
+    and (select actor_id = :'mgr'::uuid and detail ->> 'version' = '8' and detail ->> 'mode' = 'off' from contentpilot_private.pq_audit_log
+         where action = 'cp08_channel_config_set' and hub_id = :'hub' and detail ->> 'channel_id' = :'ch1' order by id desc limit 1),
+  'C36c UX-09: second bulk audits exactly the one accepted target (ch1, actor = manager, safe detail); the refused Auto target has no audit');
 reset role;
 -- no channel/credential/CRUD surface and no duplicate channel table
 select pg_temp.ok(not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'cp08_channel_automation' and column_name ~* '(token|secret|credential|name|target)'), 'C37 config table carries no channel metadata or credential columns');
