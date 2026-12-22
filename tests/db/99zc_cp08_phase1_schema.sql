@@ -54,6 +54,11 @@ select pg_temp.ok((select count(*) from public.cp08_stops where scope_kind = 'gr
 select pg_temp.ok((select count(*) from public.cp08_stops where scope_kind = 'channel') = (select count(*) from public.social_channels), 'one channel stop per channel');
 select pg_temp.ok(not exists (select 1 from public.cp08_stops where active or version <> 1), 'all backfilled stops inactive at version 1');
 select pg_temp.ok(not exists (select 1 from contentpilot_private.cp08_hub_settings where send_enabled), 'no HUB has send_enabled');
+-- UX-05: the CP08 config tables hold ONLY automation state keyed to the existing channel; identity/name/platform/status/credential live solely in social_channels (no duplicate column or table)
+select pg_temp.ok(not exists (select 1 from information_schema.columns where table_name in ('cp08_channel_automation', 'cp08_hub_settings', 'cp08_stops') and table_schema in ('public', 'contentpilot_private')
+  and column_name ~ '^(name|title|platform|kind|status|target_ref|credential.*|.*token.*|.*secret.*|.*ciphertext.*)$'), 'UX-05: CP08 config tables carry no duplicated channel name/platform/status/credential column');
+select pg_temp.ok(not exists (select 1 from pg_tables where schemaname in ('public', 'contentpilot_private') and tablename ~ '^cp08_.*(channels?|credentials?|platforms?)$' and tablename <> 'cp08_channel_automation'), 'UX-05: no second CP08 channel/credential/platform table');
+select pg_temp.ok(exists (select 1 from pg_constraint where conname = 'cp08_channel_automation_channel_fkey' and contype = 'f' and confrelid = 'public.social_channels'::regclass and conrelid = 'public.cp08_channel_automation'::regclass), 'UX-05: channel automation references the existing social_channels row (real FK)');
 select pg_temp.denied($$delete from public.cp08_stops where scope_kind = 'hub'$$, '42501', 'stop rows cannot be deleted');
 select pg_temp.denied($$update public.cp08_stops set version = version + 2 where scope_kind = 'hub'$$, '23514', 'stop version must advance by exactly one');
 select pg_temp.denied($$update public.cp08_stops set scope_kind = 'group' where scope_kind = 'hub'$$, '23514', 'stop scope immutable');
@@ -262,6 +267,11 @@ reset role;
 select pg_temp.ok((select count(*) = 1 from public.cp08_stops where hub_id = :'hubb' and scope_kind = 'group' and group_id = :'grpb' and not active and version = 1), 'new channel group gets one inactive stop at creation');
 select pg_temp.ok((select count(*) = 1 from public.cp08_stops where hub_id = :'hubb' and scope_kind = 'hub' and not active and version = 1)
   and (select count(*) = 1 from public.cp08_stops where hub_id = :'hubb' and scope_kind = 'channel' and not active and version = 1), 'new HUB and new channel get one inactive stop each at creation');
+-- N-15: a NEW HUB/channel inherits nothing: no config row (absent = Off / not participating), no send-switch row (absent = send denied), no credential, no Auto from any other object
+select pg_temp.ok(not exists (select 1 from public.cp08_channel_automation where hub_id = :'hubb') and not exists (select 1 from contentpilot_private.cp08_hub_settings where hub_id = :'hubb'), 'N-15: new HUB/channel have no automation config or send-switch row');
+select pg_temp.ok((select credential_status = 'none' and credential_version = 0 from public.social_channels where id = :'chb') and not exists (select 1 from public.channel_credentials where channel_id = :'chb'), 'N-15: new channel has no credential');
+insert into contentpilot_private.cp08_hub_settings (workspace_id, hub_id) values (:'ws', :'hubb');
+select pg_temp.ok((select not send_enabled from contentpilot_private.cp08_hub_settings where hub_id = :'hubb'), 'N-15: a new HUB send switch defaults to send_enabled = false');
 insert into public.cp08_channel_automation (workspace_id, hub_id, channel_id) values (:'ws', :'hubb', :'chb');
 select pg_temp.ok((select not participates and configured_mode = 'off' and not auto_persistent_opt_in and daily_quota = 0 and version = 1 and window_start_min is null from public.cp08_channel_automation where channel_id = :'chb'), 'channel automation defaults: Off, not participating, no opt-in, quota 0, version 1');
 select pg_temp.denied(format($$update public.cp08_channel_automation set configured_mode = 'auto', version = 2 where channel_id = %L$$, :'chb'), '23514', 'channel config: Auto without participation refused');
