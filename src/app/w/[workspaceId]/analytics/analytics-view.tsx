@@ -11,7 +11,7 @@ const STATE_LABELS: Record<(typeof DELIVERY_STATES)[number], string> = {
 const COVERAGE = {
   no_data: { tone: "warning" as const, text: "Không có dữ liệu: chưa quan sát được delivery nào trong phạm vi đã chọn. Mọi số bên dưới là “chưa biết”, không phải 0 đã đo." },
   partial: { tone: "warning" as const, text: "Một phần: khoảng ngày bắt đầu trước dòng delivery sớm nhất quan sát được, hoặc kéo dài tới tương lai. Số liệu chỉ đếm các dòng đã quan sát." },
-  unverified: { tone: "info" as const, text: "Chưa xác minh: có dòng quan sát trong khoảng này nhưng hệ thống không chứng minh được telemetry liên tục hay runtime thật (không phải mock)." },
+  unverified: { tone: "info" as const, text: "Chưa xác minh: đã quan sát delivery trong phạm vi lọc, nhưng không chứng minh được độ phủ của khoảng ngày, telemetry liên tục hay runtime thật (không phải mock)." },
 };
 const UNAVAILABLE_LABELS: Record<string, string> = {
   success_rate: "Tỷ lệ thành công", monetary_cost: "Chi phí tiền tệ", image_ai_calls: "Số lần gọi AI tạo ảnh", delivery_mode: "Mode theo từng delivery",

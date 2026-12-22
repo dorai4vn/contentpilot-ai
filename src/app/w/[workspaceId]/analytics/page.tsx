@@ -3,11 +3,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getDeliveryAnalytics } from "@/lib/analytics/queries";
+import { getAnalyticsRequestDay, getDeliveryAnalytics } from "@/lib/analytics/queries";
 import { listAuthorizedHubs } from "@/lib/channel-automation/queries";
 import { hubDisplayName } from "@/lib/hubs/display";
 import { listHubs } from "@/lib/hubs/queries";
-import { dubaiDate } from "@/lib/sports-news/publication-day";
 import { parseAnalyticsFilters } from "@/lib/validation/analytics";
 import { uuidSchema } from "@/lib/validation/content";
 
@@ -34,7 +33,7 @@ export default async function AnalyticsPage({ params, searchParams }: PageProps<
   const hubParam = first(sp.hub);
   const wanted = hubParam === undefined ? allowed[0] : allowed.find((h) => uuidSchema.safeParse(hubParam).success && h.id === hubParam);
   if (!wanted) notFound();
-  const { filters, invalid } = parseAnalyticsFilters({ from: first(sp.from), to: first(sp.to), platform: first(sp.platform), channel: first(sp.channel), page: first(sp.page) }, dubaiDate(Date.now()));
+  const { filters, invalid } = parseAnalyticsFilters({ from: first(sp.from), to: first(sp.to), platform: first(sp.platform), channel: first(sp.channel), page: first(sp.page) }, getAnalyticsRequestDay());
   const basePath = `/w/${workspace.id}/analytics`;
   // Every link is rebuilt from validated values only.
   const href = (patch: Record<string, string | null> = {}, hubId = wanted.id) => {

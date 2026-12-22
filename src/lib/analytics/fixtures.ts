@@ -14,6 +14,6 @@ export const payload = (over: Record<string, unknown> = {}) => ({
   by_platform: [{ platform: "telegram", confirmed: 3, attempts: 5 }],
   by_brand: { basis: "snapshot_at_delivery", has_more: false, rows: [{ brand_key: null, confirmed: 3, attempts: 5 }] },
   by_channel: { page: 1, has_more: false, rows: [{ channel_id: CH, name: "A", platform: "telegram", sent: 2, reconciled_sent: 1, attempts: 5 }] },
-  unavailable: { success_rate: "no_proven_cohort" },
+  unavailable: { success_rate: "no_proven_cohort", monetary_cost: "no_price_source", image_ai_calls: "not_instrumented", delivery_mode: "no_per_delivery_provenance" },
   ...over,
 });

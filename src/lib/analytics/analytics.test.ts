@@ -4,13 +4,25 @@ const rpc = vi.hoisted(() => vi.fn());
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc }) }));
 
-import { parseAnalyticsFilters, deliveryAnalyticsSchema, DELIVERY_STATES } from "@/lib/validation/analytics";
+import { parseAnalyticsFilters, deliveryAnalyticsSchema } from "@/lib/validation/analytics";
 
-import { getDeliveryAnalytics } from "./queries";
+import { getAnalyticsRequestDay, getDeliveryAnalytics } from "./queries";
 
 import { CH, HUB, WS, payload } from "./fixtures";
 
 const TODAY = "2026-12-22";
+
+describe("getAnalyticsRequestDay", () => {
+  it("uses the Dubai date at the server boundary, including midnight", () => {
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(Date.parse("2026-12-22T19:59:59Z"));
+      expect(getAnalyticsRequestDay()).toBe("2026-12-22");
+      now.mockReturnValue(Date.parse("2026-12-22T20:00:00Z"));
+      expect(getAnalyticsRequestDay()).toBe("2026-12-23");
+    } finally { now.mockRestore(); }
+  });
+});
 
 describe("parseAnalyticsFilters", () => {
   it("defaults to the last 7 Dubai days", () => {

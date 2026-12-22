@@ -7,7 +7,7 @@ vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_NOT_
 vi.mock("../../_lib/load", () => ({ loadWorkspace: mocks.loadWorkspace }));
 vi.mock("@/lib/hubs/queries", () => ({ listHubs: mocks.listHubs }));
 vi.mock("@/lib/channel-automation/queries", () => ({ listAuthorizedHubs: mocks.authorized }));
-vi.mock("@/lib/analytics/queries", () => ({ getDeliveryAnalytics: mocks.get }));
+vi.mock("@/lib/analytics/queries", () => ({ getDeliveryAnalytics: mocks.get, getAnalyticsRequestDay: () => "2026-12-22" }));
 
 import { CH, HUB, WS, payload } from "@/lib/analytics/fixtures";
 import { deliveryAnalyticsSchema } from "@/lib/validation/analytics";

@@ -1,7 +1,13 @@
 import "server-only";
 
+import { dubaiDate } from "@/lib/sports-news/publication-day";
 import { createClient } from "@/lib/supabase/server";
 import { type AnalyticsFilters, type DeliveryAnalytics, deliveryAnalyticsSchema } from "@/lib/validation/analytics";
+
+/** Request-time Dubai calendar day, read at the server data boundary (after the authenticated workspace is loaded). */
+export function getAnalyticsRequestDay(): string {
+  return dubaiDate(Date.now());
+}
 
 /**
  * CP09 (#183) read layer: ONE call to the SELECT-only RPC cp09_delivery_analytics as the signed-in user (no service role, no fan-out).
