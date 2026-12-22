@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -137,6 +139,16 @@ describe("WorkspaceNav Social Channels (CP04.1)", () => {
     expect(i('data-testid="nav-automation"')).toBeLessThan(i('data-testid="nav-approvals"'));
     expect(html).toContain("Bài chờ duyệt");
   });
+  it("UX-03: Social Automation has four same-level items in the design order Newsroom → Channel Automation → Auto Post → Bài chờ duyệt", () => {
+    const html = renderWith(channelHubs);
+    const order = ["nav-news", "nav-channel-automation", "nav-automation", "nav-approvals"].map((id) => html.indexOf(`data-testid="${id}"`));
+    expect(order.every((i) => i > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html).toContain('href="/w/ws1/channel-automation"');
+    // no entry without an authorized HUB or in the legacy shell (never a "coming soon" item)
+    expect(renderWith([])).not.toContain("nav-channel-automation");
+    expect(renderWith(channelHubs, true)).not.toContain("nav-channel-automation");
+  });
   it("renders nothing for Social Channels without an authorized HUB, and in legacy mode", () => {
     expect(renderWith([])).not.toContain("nav-control-center");
     expect(renderWith(channelHubs, true)).not.toContain("nav-control-center");
@@ -159,5 +171,13 @@ describe("WorkspaceNav HUB group (CP03)", () => {
   it("renders no HUB group without new HUBs or in legacy mode", () => {
     expect(render("/w/ws1")).not.toContain('data-testid="nav-hubs"');
     expect(withHubs(true)).not.toContain('data-testid="nav-hubs"');
+  });
+});
+
+describe("UX-01 Owner description copy (static source check)", () => {
+  const read = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
+  it("Channel Management and Content Profile pages carry the Owner's verbatim descriptions", () => {
+    expect(read("src/app/w/[workspaceId]/hubs/[hubId]/channels/page.tsx")).toContain("Quản lý, kết nối và phân nhóm các kênh theo brand, nền tảng mạng xã hội.");
+    expect(read("src/app/w/[workspaceId]/hubs/[hubId]/profiles/page.tsx")).toContain("Cài đặt nội dung theo từng profile, tùy biến văn phong, giọng điệu, độ dài, emoji, hashtag, CTA...");
   });
 });
