@@ -1,81 +1,106 @@
 # CP08 — Final offline acceptance audit, Phase 0–7.1 (issue #179, no activation)
 
-Audit-only, docs-only. No code, schema, workflow, issue or other doc was changed; no test was re-run; no live request, publish, migration or deploy.
-Audited base: `main` = `5006e308e829899c5fe58a4bc6474f49dc4af98c` (PR #178). This session's branch contains it (ancestry checked with `git merge-base --is-ancestor`).
+Docs-only audit (PR #180). No code, schema, test, workflow or issue was changed; no test or CI was run or dispatched; no live request, publish, migration or deploy.
+Audited base: `main` = `5006e308e829899c5fe58a4bc6474f49dc4af98c` (PR #178); this branch contains it. Design: `docs/architecture/CP08_DESIGN.md` rev. 5 (§15 AC table, §16 phases, §19.7 UX AC).
+Labels: **[C]** = evidence checked by the coordinator (not re-checked by me). **[A]** = checked by me in this session by reading source/tests or `gh run view --log`.
 
-## 1. Evidence used and its limits
+## 1. Evidence and its limits
 
 | Item | Evidence | Status |
 |---|---|---|
-| Full CI on audited main | Run 51077713396 (CI #540), head = `5006e308…`. Read with `gh run view`: Classify, Lint/typecheck/test/build, Migrations + RLS tests, DB shard A `cp08p4`, B `cp07q`, C `rest` (all PG17 FULL), Full gate = success; the two Fast jobs are advisory and skipped. | VERIFIED (job-level) |
-| "33 units / 4,144 assertion markers / 200 race rounds" | Issue #179 figures. 200-round lines were seen in shard B's log (`C-1/C-9`, `C-4`, `C-6`, `C-2` at 200 rounds). The 33 and 4,144 figures were **not** recounted. | UNVERIFIED (count) |
-| Per-phase PR CI | Merged PRs #146 #150 #152 #155 #157 #160 #162 #164 #170 #172 #173 (all MERGED, `gh pr view`). Only #173 head `88ffb5f98` was inspected: Full-gate, Lint, Migrations+RLS and Firefox e2e = pass (`gh pr checks 173`). | #173 VERIFIED; the other PRs' exact-head runs UNVERIFIED here |
-| Source/test trace | Static grep of design AC IDs against `tests/db`, `tests/db/concurrency`, `src`, `e2e`, `supabase/migrations`. | A grep hit means the ID is named in a test. It does not prove the assertion is meaningful. |
+| Full CI on main | Run 51077713396 (CI #540), head `5006e308…`: Classify, Lint/typecheck/test/build, Migrations+RLS, DB shards A `cp08p4` / B `cp07q` / C `rest` (PG17 FULL), Full gate = success [A, job level]. | VERIFIED |
+| #540 counts | [C] per shard: shim + 82 migrations + 5 hooks + 56 numbered SQL; 33 unique unit IDs (A=1, B=1, C=31); raw `ok -` A=3088 / B=3918 / C=3284; shared prefix 3073 each (two duplicated prefixes removed) → effective **4144**; aggregator `gate ok: 33 units`; all three records `rounds=200`, head/checkout `5006e308…`. #539 vs #534: normalized per-unit multiset match (only UUID/durations/valid race result differ) — PR #178 comment 7953679235. Main acceptance: issue #176 comment 7957689675. I did not recount. | VERIFIED [C] |
+| Phase 6 boundary race + PG log scan | [A] `gh run view 51077713396 --log`, job "DB shard C rest (PG17, FULL)" completion line: `phase 6 boundary race OK: 200 rounds (BEFORE=100: M never invoked, calls=1; AFTER=100: calls=2, distinct ids, 2 evidence rows); S-1 gap documented, no second precall used; server log scanned (746 lines, canary absent, control present)`. Source: `tests/db/concurrency/cp08_phase6_boundary_race.sh:202-211` (control marker, canary absent, no `deadlock detected`). | VERIFIED [A]. It is a mock shell worker, not a TS worker. |
+| Per-phase exact-head CI | [C] job-level, merged heads: #146 `9ed9e5a6e` CI #405 · #150 `904c279f0` #419 · #152 `548aa8f99` #440 · #155 `dd93f97ac` #447 · #157 `749a6b18c` #466 · #160 `6ea4b7a02` #475 · #162 `898799849` #479 · #164 `40397f98e` CI #500 + E2E on-demand #31 · #170 `340fbaa58` CI #513 + Focused Rollback QC (PG17) #2 · #172 `c036b109c` CI #521 + E2E #41, #40 · #173 `88ffb5f98` CI #526 + E2E #45. Run URLs are in the PR #180 trigger comment. | VERIFIED [C] |
+| #170 E2E | [C] the E2E for #170 ran on an earlier SHA, not the final head. It needs a separate trace and scope diff; it is **not** claimed as exact-head. | OPEN (trace) |
+| What runs where [A] | DB, RACE and UNIT tests run in required CI (`npm run check`, `test:db`). `tests/e2e/channel-automation.cjs` is **not** in `ci.yml`; it runs only via `.github/workflows/e2e-on-demand.yml` (suite `channel-automation`, Firefox). So E2E rows below are on-demand evidence, not required-gate evidence. | — |
 
-Merged ≠ specific assertion coverage. A green job proves the files ran, not that each AC is asserted.
+Merged ≠ AC asserted. A green job proves the files ran, not that each AC is asserted. The AC table in §3 is based on reading test bodies/source, not on `grep` of IDs.
 
-## 2. Phase matrix (design `CP08_DESIGN.md` rev. 5 §16)
+## 2. Phase matrix (corrected paths)
 
-Types: DB = SQL tests on PG17, RACE = multi-session shell, UNIT = vitest, E2E = browser, MOCK = mock-only harness (no real worker).
+Types: DB = SQL on PG17 (CI), RACE = multi-session shell (CI), UNIT = vitest (CI), E2E = browser (on-demand only), MOCK = mock-only (no real worker), STATIC = read by me, no test.
 
-| Phase | PR | Implementation | Test files (AC IDs found by grep) | Type | Status | Residual gap |
-|---|---|---|---|---|---|---|
-| 0 DR-5 | #146 | `20261216090000_cp08_phase0_dr5_begin_send.sql` | `99zb_cp08_phase0_dr5.sql`, `cp08_phase0_dr5.sh`, `cp08_phase0_rollback.sh`; DR-1..DR-6 | DB, RACE | PASS (offline) | issue #145 still OPEN (stale) |
-| 1 Schema/RLS | #150 | `20261217090000_cp08_phase1_schema.sql` | `99zc_cp08_phase1_schema.sql`; C-12, FQ-1/2/3, FQ-8, UX-05(schema) | DB | PASS (offline) | UX-05 is not named in a test (see §3) |
-| 2 Approvals/release | #152 | `20261218090000_cp08_phase2_approvals_release.sql` | `99zd_…`, `cp08_phase2_approvals.sh`; P-3, P-4, P-7, N-3, AB-3, C-1 | DB, RACE | PASS (offline) | issue #151 stale OPEN |
-| 3 Stop/config/quota | #155 | `20261219090000_cp08_phase3_stop_config_quota.sql` | `99ze_…`, `cp08_phase3_stop_quota.sh`; C-4/7/8, FQ-1/2/4, N-4/7/12/13/16/17, P-6/8, UX-06/14 | DB, RACE | PASS (offline) | FQ-5 and N-15 are not tied to a CP08 test (§3) |
-| 4 Send authorization | #157 | `20261220090000_cp08_phase4_send_authorization.sql` | `99zf_…`, `cp08_phase4_authorization.sh`, `cp08_phase4_rollback.sh`; C-2..C-12, N-1/2/5/7/10, P-1/2/5/6/8, FQ-1/4/8 | DB, RACE | PASS (offline) | `send_enabled` stays closed by default |
-| 5 Precall/abort/late | #160 | `20261221090000_cp08_phase5_precall_check.sql` | `99zg_…`, `cp08_phase5_abort_late.sh`; AO-1,3..7, AB-1..AB-10, C-13/14, FQ-6/7 | DB, RACE | PASS (offline) | AO-2 is not named in a CP08 test (§3). AO-8/AB-12 are range references in §16, not table rows. |
-| 6 Mock integration | #162 | `99zh_cp08_phase6_mock_integration.sql`, `cp08_phase6_boundary_race.sh` (test-only; no migration) | P-5, N-1, N-9, N-13, N-14, DR-1, AO-1, AB-4/5/10, S-1 | **MOCK** | PASS as mock-only | Not a TS worker. Real worker, hosting and adapter are not proven. |
-| 7 UI/IA | #164 | `src/app/w/[workspaceId]/channel-automation/*`, `…/approvals/*`, `src/lib/channel-automation/*` | `page.test.tsx`, `actions.test.ts`, `cp08-actions.test.ts`, `layers.test.ts`, `queries.test.ts`, `approvals.test.ts`, `workspace-nav.test.tsx`, `rollback.test.tsx`; `e2e/channel-automation.cjs` | UNIT, E2E | PARTIAL | See UX rows in §3. The Phase 7 Firefox e2e was not traced to its exact head here. |
-| 7.1-A effective state | #170 | `20261222090000_cp08_read_effective_state.sql` | `99zi_cp08_read_effective_state.sql`, `queries.test.ts` | DB, UNIT | PASS (offline) | Exact-head run UNVERIFIED |
-| 7.1-B advanced bulk | #172 | touched-key patch in `actions.ts`, `bulk-bar.tsx`; `validation/channel-automation.ts` | `actions.test.ts`, `channel-automation.test.ts` | UNIT | PARTIAL | UX-09 has no explicit ID. Per-channel permission is in Phase 3 DB tests. |
-| 7.1-C filters | #173 | `20261223090000_cp08_list_channel_page.sql` | `99zj_cp08_list_channel_page.sql`, `page.test.tsx`; exact head `88ffb5f98`: Full + Firefox e2e pass | DB, UNIT, E2E | PASS (exact-head) | e2e job id differs from the DB job id (different run); it was not read |
+| Phase | PR | Implementation | Tests | Type | Status |
+|---|---|---|---|---|---|
+| 0 DR-5 | #146 | `20261216090000_cp08_phase0_dr5_begin_send.sql` | `tests/db/99zb_cp08_phase0_dr5.sql`, `tests/db/concurrency/cp08_phase0_dr5.sh` (`cp08_phase0_rollback.sh` not re-located) | DB, RACE | PASS offline |
+| 1 Schema/RLS | #150 | `20261217090000_cp08_phase1_schema.sql` | `99zc_cp08_phase1_schema.sql` | DB | PASS offline; UX-05 test gap (§3) |
+| 2 Approvals | #152 | `20261218090000_cp08_phase2_approvals_release.sql` | `99zd_…`, `concurrency/cp08_phase2_approvals.sh` | DB, RACE | PASS offline |
+| 3 Stop/config/quota | #155 | `20261219090000_cp08_phase3_stop_config_quota.sql` | `99ze_…`, `concurrency/cp08_phase3_stop_quota.sh` (Q1–Q3) | DB, RACE | PASS offline |
+| 4 Authorization | #157 | `20261220090000_cp08_phase4_send_authorization.sql` | `99zf_…`, `concurrency/cp08_phase4_authorization.sh` (C-2..C-12) | DB, RACE | PASS offline |
+| 5 Precall/abort/late | #160 | `20261221090000_cp08_phase5_precall_check.sql` | `99zg_…`, `concurrency/cp08_phase5_abort_late.sh`, `tests/db/rollback/cp08_phase5_rollback.sh` (named in 99zg header) | DB, RACE | PASS offline; FQ-7 PARTIAL |
+| 6 Mock integration | #162 | no migration | `99zh_cp08_phase6_mock_integration.sql`, `concurrency/cp08_phase6_boundary_race.sh` | **MOCK** | PASS as mock-only. Not a TS worker/hosting/adapter. |
+| 7 UI/IA | #164 | `src/app/w/[workspaceId]/channel-automation/*`, `…/approvals/*`, `src/lib/channel-automation/*` | `…/channel-automation/page.test.tsx`, `actions.test.ts`; `…/approvals/cp08-actions.test.ts`; `src/lib/channel-automation/{layers,queries,approvals}.test.ts`; `src/app/w/_components/workspace-nav.test.tsx`; `src/app/w/rollback.test.tsx`; `tests/e2e/channel-automation.cjs` (on-demand) | UNIT, E2E | **PARTIAL** (UX-03/04/05/10, §3) |
+| 7.1-A state | #170 | `20261222090000_cp08_read_effective_state.sql` | `99zi_…`, `queries.test.ts`, `layers.test.ts` | DB, UNIT | PASS offline (E2E exact-head OPEN) |
+| 7.1-B bulk | #172 | `actions.ts`, `bulk-bar.tsx`, `src/lib/validation/channel-automation.ts` | `actions.test.ts`, `src/lib/validation/channel-automation.test.ts` | UNIT | PASS (UX-09 limit/page-bound) |
+| 7.1-C filters | #173 | `20261223090000_cp08_list_channel_page.sql` | `99zj_…`, `page.test.tsx`, `queries.test.ts` | DB, UNIT, E2E | PASS (exact head [C]) |
 
-Not traced to any test by ID: UX-01, 02, 04, 08, 10, 12, 13; FQ-5; N-15. Grep found other-file hits for N-2, UX-03, UX-07, UX-09, UX-11 but not necessarily CP08 assertions. Treat all of these as **PARTIAL / UNVERIFIED by ID** until the coordinator maps them by reading the test bodies. I did not do that. I do not mark any of them PASS.
+## 3. AC-level matrix (semantic; read from test bodies)
 
-## 3. Safety properties
+Verdict key: PASS = an assertion checks the requirement. PASS-sem = checked, but the test does not carry the ID. PARTIAL = part asserted. GAP = no assertion.
+
+| AC | Where asserted (path:line, test) | Verdict |
+|---|---|---|
+| UX-01 labels | `workspace-nav.test.tsx:105,111,123` (Channel Management / Content Profile link labels, HUB context; no "Sắp có") | PASS for labels. Owner's verbatim *descriptions* not asserted → PARTIAL |
+| UX-02 permissions | `workspace-nav.test.tsx:105` (authorized HUBs only); `page.test.tsx:101` (404 without HUB access / bad `?hub=`); on-demand e2e `tests/e2e/channel-automation.cjs:268-293` (manager/viewer/outsider 404) | PASS (unit) + on-demand e2e |
+| UX-03 nav order/legacy | `workspace-nav.test.tsx:132` asserts `nav-news` < `nav-automation` < `nav-approvals` (3 items); `src/app/w/rollback.test.tsx:39` legacy shell restored. The 4th item "Channel Automation" (`workspace-nav.tsx:82`) position is not asserted. | PARTIAL |
+| UX-04 no CRUD/dup route | `page.test.tsx:89` no channel CRUD/credential controls rendered; `actions.test.ts:34` refuses a channel outside workspace+HUB. "No duplicate write route" is review-only (STATIC: channel-automation dir has only RPC actions). | PARTIAL (no route test) |
+| UX-05 same `social_channels.id` | STATIC [A]: `cp08_channel_automation.channel_id` PK, no name/platform/status columns; `cp08_stops` FK → `social_channels(workspace_id,hub_id,id)` (`20261217090000…:123-140,76`). No DB test asserts the absence of copied columns. | **GAP (test)**; static review OK |
+| UX-06 three layers | `page.test.tsx:33` (config/effective/blocks, "Bị chặn", no "đang chạy"); `layers.test.ts:25` | PASS |
+| UX-14 timed vs persistent, stop scope | `layers.test.ts:21`; `page.test.tsx:127` (OD-3 HUB stop Owner-only); `99ze:91` (B20 inherited HUB stop still denies) | PASS |
+| UX-07 no escape of ceiling | `99ze:135-142` (C20 manager cannot opt in persistent Auto; C21/C22 opt-in needs Auto; C23 timed Auto without opt-in; C24 Owner explicit opt-in); `actions.test.ts:104`. ≤8h window is the legacy FN12 constraint, not re-asserted by CP08 tests. | PASS (opt-in); ≤8h inherited |
+| UX-08 viewer read-only | `99ze:61-64` (B1 viewer, B2 stranger → 42501, B3 no existence oracle); `page.test.tsx:82,153` | PASS |
+| UX-09 pagination/bulk | `99ze:155-158` (C30–C32 bulk 1..50, 51 refused); `actions.test.ts:65`; `queries.test.ts:109,117,126` (out-of-page ids skipped, lookahead never sent). Per-channel permission and audit of bulk: not re-read by me. | PASS (limit/page-bound); permission/audit part UNVERIFIED by me |
+| UX-10 states + theme | `page.test.tsx:101` (empty/error/404), `:189` (unknown), `:172`, `:179` (mobile sheet, ≥44px), `:145` (`dark:` classes); conflict → `actions.test.ts:22`; `loading.tsx` exists, untested; Light/Dark in on-demand e2e only. "System" theme not asserted. | PARTIAL |
+| UX-11 no fake numbers | `queries.test.ts:191` (quota remaining null stays null, never a number); `layers.test.ts:69` (unknown/partial/exhausted explicit, never synthesized). Shows "Không xác định", not "—". | PASS-sem |
+| UX-12 regression | #540 CP04/05/07/legacy files run in shards B/C [A job level] | PASS |
+| UX-13 send stays off | `99zc:22,56` (no HUB `send_enabled`; deny `cp08_not_installed`), `99zf:54` (`send_enabled=false` ⇒ `deny:cp08_off`); schema default false | PASS |
+| N-2 Auto→Semi after claim ⇒ held `approval_required` | `concurrency/cp08_phase4_authorization.sh:353-413` (C-5: setter-first ⇒ committed hold `approval_required`, send-first allowed as Auto; no stale mode used) | PASS-sem (race) |
+| AO-2 only owning worker/fence/lease aborts | `99zg:155-165`: wrong token ⇒ CP710, wrong/old fence ⇒ CP710, wrong principal ⇒ 42501, expired lease ⇒ CP710, then "0 writes, still sending, quota untouched" | PASS-sem (ID not in test name) |
+| N-15 new HUB/channel disabled, no inherited Auto/credential | `99zc:262-264` (new HUB/channel get one *inactive stop*); `99zf:59` (no mode row/channel config ⇒ `mode_off`); schema defaults `participates=false`, `configured_mode='off'`, `send_enabled=false`. No assertion on a newly created channel's `cp08_channel_automation` defaults or credential non-inheritance. | PARTIAL |
+| FQ-5 legacy in-flight claim vs route setter, ≥200 rounds | None in CP08 tests (no `FQ-5`, no legacy-claim-vs-setter race). Nearest: `concurrency/route_claim.sh` (CP04.1, claim vs route switch, no 200-round loop) and `cp08_phase4_authorization.sh:159` (SHARED begin_send vs EXCLUSIVE setters; FQ-1 uses a legacy claim row only for quota). | **GAP** |
+| FQ-7 Dubai midnight | `99zg:468-470`: only the expression `(ts at time zone 'Asia/Dubai')::date` on fixed UTC literals 19:59:59 / 20:00:00 ⇒ 18th / 19th; the file states "no test clock … exact in-process clock pinning is NOT available". Not asserted: setter/`begin_send` at 00:00:01 vs event at 23:59:59 under lock, guard on both sides. Related: FQ-6 (`99zg:452-467`) aborts after shifting `dubai_day − 1` and checks the old day. | **PARTIAL (documented limit; no clock-driven crossing)** |
+| AO-8 | §15 table row (design line 323, type *review*): no "chặn/chắc chắn không gửi" wording; S-1 boundary documented. No automated test claims absolute zero (Phase 6: calls=1 in BEFORE-abort rounds is the documented boundary). | STATIC (review) — my earlier "range reference" was wrong; it is a real row |
+| AB-12 | Not a row. §15 lists AB-1..AB-10, and AB-5/AB-6 appear twice with different meanings (design lines 309-316). `AB-1..AB-12` in the design Phase 5 text (line 180) is a stale range. Design doc defect, not a test gap. | n/a — design correction needed |
+
+Previously stated "UX-01/02/04/08/10/12/13, N-15, AO-2 untraced" is superseded by the table above.
+
+## 4. Safety properties
 
 | Property | Evidence | Verdict |
 |---|---|---|
-| Auth/RLS, least privilege | New tables and RPCs per phase; Phase 3 per-channel permission; Phase 7 pages use the real RPCs | PASS offline (DB files above) |
-| Approval exact revision, consumed once | Phase 2, P-3/P-4/P-7, Phase 6 P-5 | PASS offline |
-| Quota/stop | Phase 3/4/5 DB + race; Phase 6 quota = min(project, channel) | PASS offline |
-| Concurrency/rollback | 200-round races seen in shard B log; `cp08_phase*_rollback.sh` | PASS offline |
-| Fail-closed (mode/quota/filters/pagination/bulk) | Phase 4 default-closed `send_enabled`, 7.1 SELECT-only RPCs, bulk limits | PASS offline for server paths; UX-09 ID untraced |
-| CP04–07 legacy regression | CP07 queue and C2b files run in shards B/C of #540 | PASS (job-level) |
-| Mock worker boundary, no live calls | Phase 6 is `pg_temp` mock only. A grep for `fetch(`, `http`, `dblink` in the CP08 migrations returned nothing. N-14 asserts 0 network. | PASS offline |
+| Auth/RLS, least privilege | `99zc:42-47` (no grants to API roles, RLS on all `cp08_*`), `99ze` B1–B3 | PASS offline |
+| Approval exact revision, consumed once | `99zf` C2/F3/I4, `99zh:249` P-5 | PASS offline |
+| Quota/stop | Q1–Q3 races, C-4/FQ-1, `99ze` B20 | PASS offline |
+| Concurrency (200 rounds) | #540 records `rounds=200` [C]; Phase 6 line above [A] | PASS offline |
+| CP04–07 legacy regression | #540 shards B/C | PASS (job level) |
+| Mock boundary / no live calls | Phase 6 is a shell fake provider; canary absent from PG log [A]. No TS worker, hosting, real adapter, HTTP DLQ proof. | PASS as mock-only |
+| S-1 | A stop after precall allow does not recall the call (by design; 1 call, not 0). | Boundary, not defect |
 
-## 4. Known limitations (stated, not hidden)
+## 5. Verdict
 
-- **FQ-7 (Dubai midnight):** covered by a DB/race row in Phase 5; fake-clock assertions at exact 23:59:59 and 00:00:01 were not independently re-read. PARTIAL.
-- **S-1 (irreversible call boundary):** a stop after precall allow does not recall the call. This is by design. Phase 6 documents 1 call, not zero. It is a boundary, not a defect.
-- **Profile format / non-system limits:** CP05 profile limits are not enforced as a CP08 safety guarantee. DEFERRED.
-- **Mock harness ≠ real TS worker/hosting:** per `CP08_ACCEPTANCE.md`, Phase 6 "NOT proven": real multi-session Phase 6 chain interleavings, canary absence in the PG server log and via HTTP DLQ, and the real adapter.
-- **PG18 note:** older local acceptance notes were PG18. Authority is PG17 CI (#540).
-- **`docs/CP08_ACCEPTANCE.md` is stale:** its header still says "Phase 4 checkpoint".
+- **Offline acceptance: CONDITIONAL GO — not a phase-wide PASS.** The migrations/RLS/approvals/quota/stop/race core is green on exact CI (#540 [A]+[C]; per-PR heads [C]). Individual gaps remain:
+  - **GAP**: FQ-5 (legacy claim vs setter race), UX-05 (no schema assertion).
+  - **PARTIAL**: FQ-7 (no clock-driven midnight crossing), N-15, UX-03 (4th nav item order), UX-04 (route), UX-10 (System theme, `loading.tsx`), UX-01 (descriptions), UX-09 (bulk per-channel permission/audit not re-read).
+  - Phase 7 stays PARTIAL until these are closed or the Owner explicitly accepts them as documented residuals.
+- **Live activation: NO-GO.** Unchanged: #118 CP06 blockers; CP07 runtime/real worker/hosting/`PublisherAdapter`; E/F provider evidence, rate limits, credentials; Owner gates CP06 → CP07 → `send_enabled` → per HUB/channel. This audit enables nothing.
+- Docs-only housekeeping (§7) is not a product blocker.
 
-## 5. Stale items (no mutation done)
+## 6. Proposed narrow follow-ups (NOT done here; this PR does not edit tests)
 
-- Issues #145, #151, #161, #168 are OPEN (confirmed with `gh issue view`), but their PRs #146, #152, #162, #170/#172/#173 are MERGED. **Recommend closing**, with a link to the merge PR and run #540. Phase 5/7 implementation issues were not checked. Owner/coordinator to close.
-- `docs/agents/HANDOFF.md` (lines 6–12) still says "DESIGN ONLY", baseline `38efd8b`, Phase 5/7 "INCOMPLETE — do not mark Ready". It is stale against main `5006e30`. Update in a separate reviewed PR.
-- Open PRs #158, #153, #88, #40 are docs only and unrelated to CP08. #118 (CP06 activation) is OPEN.
+1. **FQ-5**: one race section in a CP08 race script (reuse `route_claim.sh` / `cp08_phase4_authorization.sh` lock proof): real `claim_sports_auto_publish` (SHARED) vs `set_sports_delivery_route`/`set_sports_automation_mode`, both orders, `ROUNDS` ≥200, one outcome, no deadlock.
+2. **FQ-7**: a test that pins the instant (e.g. a fixture-only event timestamp on both sides of 20:00:00 UTC, setter vs `begin_send`) without adding a production clock bypass; otherwise record as an Owner-accepted limit.
+3. **UX-05**: in `99zc`, assert `information_schema.columns` of `cp08_channel_automation`/`cp08_stops` have no name/platform/status/credential column and `channel_id` references `social_channels`.
+4. **N-15**: in `99zc`/`99ze`, create a channel/HUB and assert default `participates=false`, `configured_mode='off'`, `send_enabled=false`, no credential reference.
+5. **UX-03/UX-10**: extend `workspace-nav.test.tsx` to the 4th item order; assert `loading.tsx` and System theme class handling.
+6. Design doc: fix `AB-1..AB-12` range and duplicate AB-5/AB-6 IDs (docs).
 
-## 6. Gaps by blocker class and proposed follow-ups (dependency order)
+## 7. Housekeeping (docs only, links to this audit)
 
-| # | Class | Gap | Smallest follow-up |
-|---|---|---|---|
-| 1 | Blocks offline acceptance | AC IDs with no traced test (UX-01/02/04/08/10/12/13, FQ-5, N-15, AO-2) | Coordinator reads those test bodies and maps each ID, or adds the ID to the test name. Docs/test-name only. |
-| 2 | Blocks offline acceptance | #540 counts (33 units, 4,144 markers) unrecounted | Coordinator spot-checks logs. No re-run needed. |
-| 3 | Blocks offline acceptance (housekeeping) | Stale HANDOFF, `CP08_ACCEPTANCE.md` header, issues #145/#151/#161/#168 | One docs PR plus Owner-approved issue closures |
-| 4 | Blocks live activation | #118 CP06 activation blockers (D-8, D-13, reuse rights, Humanizer bound, human review, TLS peer, PG partial call-cap) | Separate CP06 task |
-| 5 | Blocks live activation | CP07 runtime and a real worker: identity provisioning, hosting, real `PublisherAdapter`, TS orchestrator | New design plus issue after Owner GO |
-| 6 | Blocks live activation | E/F provider evidence, official platform rate limits, credentials and credential-read path, real-infra benchmark | Owner/provider task |
-| 7 | Blocks live activation | Owner rollout gates: CP06 → CP07 → `send_enabled` → per HUB/channel, each an Owner GO | Owner |
-| 8 | Deferred, non-blocking | FQ-7 fake-clock re-read, profile non-system limits, canary-in-PG-log scan | Backlog |
+- `docs/agents/HANDOFF.md` current-state intro/next action and `docs/CP08_ACCEPTANCE.md` header status now point here; historical evidence in both files was left unchanged.
+- **Issue closure recommendations (not closed by me):** #145 (PR #146), #151 (PR #152), #161 (PR #162), #168 (PRs #170/#172/#173) — confirmed OPEN with merged PRs. Phase 5/7 implementation issues (#159, #163) were not checked here. Keep #179 open until the Owner decides on §5.
+- Open PRs #158, #153, #88, #40 are docs-only and unrelated; #118 (CP06 activation) stays open.
 
-## 7. Decision
+## 8. Not done
 
-- **Offline acceptance: CONDITIONAL GO.** Migrations, RLS, approval exact-revision, quota/stop, races (200 rounds), rollback and legacy regression are backed by green PG17 CI on exact main #540, with source and test files present for every phase. The condition is item 1–3 in §6: map or confirm the untraced AC IDs and refresh the stale docs and issues. No FAIL was found.
-- **Live activation: NO-GO**, pending the Owner and the evidence in §6 items 4–7. This audit does not enable CP06/07/08, change E/F, or authorize any publish.
-- Verification not done: test bodies were not read, CI was not re-run, and the Phase 7 and other PR exact-head runs were not opened. These are marked UNVERIFIED above.
+Tests and CI were not re-run or dispatched. Test bodies were read only for the ACs in §3. `cp08_phase0_rollback.sh`/`cp08_phase4_rollback.sh` locations and Phase 7 e2e exact-head SHA (beyond [C] runs) were not re-traced. No claim about live, TS worker, hosting or provider behaviour.

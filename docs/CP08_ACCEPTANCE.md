@@ -1,5 +1,7 @@
 # CP08 acceptance matrix — Phase 4 checkpoint (private send authorization)
 
+> **Status (docs-only note):** historical Phase 4–6 checkpoint matrix; stale as a current status. Canonical final audit: [`CP08_FINAL_ACCEPTANCE.md`](CP08_FINAL_ACCEPTANCE.md). Content below is unchanged.
+
 Source: `docs/architecture/CP08_DESIGN.md` rev. 5. Draft PR #157, closes #156. CP06/CP07 OFF, Phase E/F and CP08 real send DENY. No provider, no RSS, no real send,
 no activation (`send_enabled` is only ever set on disposable fixtures and restored). Only evidence that was actually executed is marked **PASS**.
 
