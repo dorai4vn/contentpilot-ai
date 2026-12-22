@@ -75,6 +75,8 @@ insert into public.cp08_approvals (workspace_id, hub_id, variant_id, revision, s
                                    consumed_by_delivery, decided_at, consumed_at)
   select d.workspace_id, d.hub_id, d.variant_id, d.revision, d.story_id, d.channel_id, d.platform, d.snapshot_id, repeat('a', 64), 'consumed', :'owner', :'owner', true, d.id,
          '2031-03-12 20:00:00+04', '2031-03-12 23:00:00+04' from public.pq_deliveries d join fx on fx.id = d.id where fx.k = 'd5';
+-- model "observed since the past": every HUB delivery created long before the fixture events (still inside this rolled-back transaction, guard disabled above)
+update public.pq_deliveries set created_at = '2026-01-01 00:00:00+04' where hub_id = :'hub';
 create temp table before_fp as select count(*) n, md5(string_agg(t::text, '|' order by t.id)) h from public.pq_deliveries t;
 grant select on before_fp to authenticated;
 
@@ -85,6 +87,8 @@ select pg_temp.ok((select p.prosecdef and p.provolatile = 's' and p.proconfig = 
     from pg_proc p where p.proname = 'cp09_delivery_analytics'), 'A1 SECURITY DEFINER (needed: no table grant) STABLE, search_path pinned, authenticated only (no anon/PUBLIC/service_role)');
 select pg_temp.ok((select p.prosrc !~* '(insert |update |delete |set_config|service_role|for update|ciphertext|credential_version|external_post_id|lease_token|worker_id|approver_id|pg_sleep)' from pg_proc p where p.proname = 'cp09_delivery_analytics'),
   'A2 body: no write / lock / credential / post id / user id / worker reference');
+select pg_temp.ok((select p.prosrc !~* 'channel_brand_assignments' and p.prosrc ~ 'content_profile_snapshots' from pg_proc p where p.proname = 'cp09_delivery_analytics'),
+  'A4 brand is the HISTORICAL snapshot brand (content_profile_snapshots via the delivery FK), never the current channel_brand_assignments');
 select pg_temp.ok(not has_table_privilege('authenticated', 'public.pq_deliveries', 'select'), 'A3 premise: authenticated still has NO direct grant on pq_deliveries (no grant added)');
 
 -- B. negative permission / shape ----------------------------------------------------------------------------------------------------------
@@ -133,16 +137,33 @@ select pg_temp.ok((:'j'::jsonb #>> '{snapshot,by_state,needs_manual}')::int >= 1
 select pg_temp.ok(:'j'::jsonb #>> '{window,dead_letters,total}' = '1' and :'j'::jsonb #>> '{window,dead_letters,by_reason,fx_reason}' = '1' and not (:'j'::jsonb #> '{window,dead_letters,by_reason}') ? 'fx_old',
   'C7 dead letters by dead_at inside the window only; a requeued dead delivery (completed_at null) is never confirmed');
 select pg_temp.ok(:'j'::jsonb #>> '{mode,semi_authorized}' = '1' and :'j'::jsonb #>> '{mode,unprovable}' = '3', 'C8 manager: semi_authorized = confirmed with a consumed approval (1); the rest is unprovable (3), NOT Auto');
-select pg_temp.ok(:'j'::jsonb #>> '{coverage,status}' = 'ok' and :'j'::jsonb #>> '{coverage,real_runtime}' = 'unknown' and :'j'::jsonb #>> '{timezone}' = 'Asia/Dubai' and :'j'::jsonb #>> '{source}' = 'cp07_queue',
-  'C9 coverage ok (window after the first observed delivery); real vs mock runtime is unknown; source + timezone labelled');
-select pg_temp.ok(:'j'::jsonb #>> '{unavailable,success_rate}' = 'no_proven_cohort' and :'j'::jsonb #>> '{unavailable,brand}' = 'no_taxonomy' and :'j'::jsonb #>> '{unavailable,monetary_cost}' = 'no_price_source'
+select pg_temp.ok(:'j'::jsonb #>> '{coverage,status}' = 'partial' and :'j'::jsonb #>> '{coverage,continuity}' = 'unproven' and :'j'::jsonb #>> '{coverage,real_runtime}' = 'unknown' and :'j'::jsonb #>> '{basis}' = 'observed_rows'
+  and :'j'::jsonb #>> '{coverage,scope,platform}' is null and :'j'::jsonb #>> '{coverage,scope,hub_id}' = :'hub' and :'j'::jsonb #>> '{timezone}' = 'Asia/Dubai' and :'j'::jsonb #>> '{source}' = 'cp07_queue',
+  'C9 a window that ends in the future is only partial (never ok); continuity unproven, runtime unknown, counts labelled observed_rows; scope, source, timezone exposed');
+select pg_temp.ok(:'j'::jsonb #>> '{unavailable,success_rate}' = 'no_proven_cohort' and not (:'j'::jsonb #> '{unavailable}') ? 'brand' and :'j'::jsonb #>> '{unavailable,monetary_cost}' = 'no_price_source'
   and :'j'::jsonb #>> '{unavailable,image_ai_calls}' = 'not_instrumented' and :'j'::jsonb #>> '{unavailable,delivery_mode}' = 'no_per_delivery_provenance' and not (:'j'::jsonb ? 'success_rate'),
   'C10 unavailable metrics are explicit (unknown, never 0) and no success-rate field exists');
 select pg_temp.ok((select sum((e ->> 'confirmed')::int) = 4 and sum((e ->> 'attempts')::int) = 5 from jsonb_array_elements(:'j'::jsonb -> 'by_platform') e), 'C11 by_platform totals equal the HUB totals');
 select pg_temp.ok((select (e ->> 'sent')::int = 2 and (e ->> 'reconciled_sent')::int = 1 and (e ->> 'attempts')::int = 4 from jsonb_array_elements(:'j'::jsonb #> '{by_channel,rows}') e where e ->> 'channel_id' = :'cha')
   and (select (e ->> 'sent')::int = 1 and (e ->> 'attempts')::int = 1 from jsonb_array_elements(:'j'::jsonb #> '{by_channel,rows}') e where e ->> 'channel_id' = :'chb'), 'C12 per-channel confirmed (sent/reconciled) and attempts are separate fields');
+select pg_temp.ok(:'j'::jsonb #>> '{by_brand,basis}' = 'snapshot_at_delivery' and (select sum((e ->> 'confirmed')::int) = 4 and sum((e ->> 'attempts')::int) = 5 from jsonb_array_elements(:'j'::jsonb #> '{by_brand,rows}') e)
+  and (select array_agg(k order by k) from jsonb_object_keys(:'j'::jsonb #> '{by_brand,rows,0}') k) = array['attempts', 'brand_key', 'confirmed'],
+  'C13 by_brand = snapshot brand at delivery time (null = none), partitions confirmed (4) and attempts (5) exactly');
 -- a window before any delivery of the HUB is partial; the filters narrow, never broaden
 select pg_temp.as_user(:'mgr'); set role authenticated;
+-- negative evidence: past empty range, future window, other-channel-only data, infinite / invalid dates
+select pg_temp.ok(pg_temp.r('2026-02-01', '2026-02-03') #>> '{coverage,status}' = 'unverified' and pg_temp.r('2026-02-01', '2026-02-03') #>> '{window,confirmed,total}' = '0'
+  and pg_temp.r('2026-02-01', '2026-02-03') #>> '{coverage,observed_from}' is not null, 'D0 empty range after observed_from: counts 0 observed rows, status unverified (never ok, never a measured zero)');
+select pg_temp.ok(pg_temp.r('2099-01-01', '2099-01-03') #>> '{coverage,status}' = 'partial', 'D0b future window = partial');
+select pg_temp.denied($q$select pg_temp.r('infinity', '2031-03-12')$q$, '22023', 'D0c infinite from');
+select pg_temp.denied($q$select pg_temp.r('2031-03-10', 'infinity')$q$, '22023', 'D0d infinite to');
+select pg_temp.denied($q$select pg_temp.r('-infinity', '2031-03-12')$q$, '22023', 'D0e -infinite from');
+select pg_temp.denied($q$select pg_temp.r('2031-02-30', '2031-03-12')$q$, '22008', 'D0f invalid calendar date');
+reset role;
+insert into public.social_channels (workspace_id, hub_id, platform, name, target_ref) values (:'ws'::uuid, :'hub'::uuid, 'telegram', 'C09 empty channel', '-1009990000001') returning id as emptych \gset
+select pg_temp.as_user(:'mgr'); set role authenticated;
+select pg_temp.ok((select r #>> '{coverage,status}' = 'no_data' and r #>> '{coverage,observed_from}' is null and r #>> '{coverage,scope,channel_id}' = :'emptych' and r #>> '{window,confirmed,total}' = '0'
+    from (select pg_temp.r('2031-03-10', '2031-03-12', null, :'emptych') r) x), 'D0g a channel without deliveries is no_data although the HUB has data (other channels never leak into or vouch for the scope)');
 select pg_temp.ok(pg_temp.r('2020-01-01', '2020-01-03') #>> '{coverage,status}' = 'partial' and pg_temp.r('2020-01-01', '2020-01-03') #>> '{window,confirmed,total}' = '0', 'D1 window before observed_from = partial (a 0 there is not an observed zero)');
 select pg_temp.ok(pg_temp.r('2031-03-10', '2031-03-12', null, :'cha') #>> '{window,confirmed,total}' = '3' and jsonb_array_length(pg_temp.r('2031-03-10', '2031-03-12', null, :'cha') #> '{by_channel,rows}') = 1, 'D2 channel filter = that channel only');
 select pg_temp.ok((select (r #>> '{window,confirmed,total}')::int from (select pg_temp.r('2031-03-10', '2031-03-12', 'discord') r) x) = 0 and (select (r #>> '{window,confirmed,total}')::int from (select pg_temp.r('2031-03-10', '2031-03-12', 'telegram') r) x) <= 4,
@@ -165,7 +186,7 @@ select pg_temp.ok(:'v'::jsonb #>> '{window,confirmed,total}' = '4' and :'v'::jso
 -- F. payload allowlist ---------------------------------------------------------------------------------------------------------------------
 select pg_temp.ok((select not (
     :'j'::jsonb::text ~* '(token|credential|secret|lease_token|worker|fence|external_post|content|approver|self_approved|user_id|email|password|fx-)') ), 'F1 payload carries no token/credential/lease/worker/post id/content/user identifier');
-select pg_temp.ok((select array_agg(k order by k) from jsonb_object_keys(:'j'::jsonb) k) = array['by_channel', 'by_platform', 'coverage', 'from', 'mode', 'schema', 'snapshot', 'source', 'timezone', 'to', 'unavailable', 'window'],
+select pg_temp.ok((select array_agg(k order by k) from jsonb_object_keys(:'j'::jsonb) k) = array['basis', 'by_brand', 'by_channel', 'by_platform', 'coverage', 'from', 'mode', 'schema', 'snapshot', 'source', 'timezone', 'to', 'unavailable', 'window'],
   'F2 top-level key allowlist');
 select pg_temp.ok((select array_agg(k order by k) from jsonb_object_keys(:'j'::jsonb #> '{by_channel,rows,0}') k) = array['attempts', 'channel_id', 'name', 'platform', 'reconciled_sent', 'sent'], 'F3 per-channel row key allowlist');
 

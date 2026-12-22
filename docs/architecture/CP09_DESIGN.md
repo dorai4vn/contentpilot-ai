@@ -18,8 +18,8 @@ Owner GO 2026-12-23: SELECT-only aggregate RPC, migration additive + down, ACL E
 | Tỉ lệ thành công | **Không phát** (`unavailable.success_rate = 'no_proven_cohort'`): chưa chứng minh được cohort cùng thời gian + tính chung cuộc. Chỉ đếm theo trạng thái. |
 | Mode Auto/Semi | Không có cột mode, không audit theo delivery (phase4 audit chỉ có detail mode/kind). `mode.semi_authorized` = số delivery confirmed có approval `consumed` (`cp08_approvals.consumed_by_delivery`, unique) — chứng minh *một* ủy quyền Semi, **không** chứng minh mọi attempt/attempt thành công. Phần còn lại = `unprovable` (**không** phải Auto). Không thêm cột mode. |
 | FN12 legacy | `sports_auto_publish_*` / `get_sports_publication_analytics` là nguồn riêng; không cộng chéo với CP07 khi chưa chứng minh tương đương + dedup. RPC này chỉ nguồn `cp07_queue`. |
-| Unknown vs 0 | `coverage.status`: `no_data` (HUB chưa có delivery), `partial` (cửa sổ bắt đầu trước `observed_from` = `min(created_at)` delivery của HUB), `ok`. 0 chỉ có nghĩa khi cửa sổ đã được quan sát. `unavailable.*` = không có nguồn ⇒ UI hiển thị "unknown", không 0. |
-| Brand | Không có taxonomy ⇒ `unavailable.brand`. Không alias `channel_groups` thành brand. |
+| Unknown vs 0 | Mọi số đếm là **dòng quan sát được** (`basis = 'observed_rows'`), không phải "đã đo bằng 0". `coverage` chỉ là bằng chứng, **không có `ok`**: `no_data` (không có delivery trong **scope đã lọc** platform/kênh), `partial` (cửa sổ bắt đầu trước `observed_from` của scope, hoặc kết thúc ở tương lai), `unverified` (có dòng quan sát bao trùm cửa sổ nhưng `continuity = 'unproven'`, `real_runtime = 'unknown'`). Trả `observed_from/observed_to` (min/max `created_at` trong scope) và `scope {hub_id, platform, channel_id}`. Một delivery sớm nhất ở HUB **không** chứng minh telemetry liên tục hay runtime thật; dữ liệu kênh khác không bảo chứng cho kênh đã lọc. Snapshot có thể đếm dòng rỗng thật. `unavailable.*` = không có nguồn ⇒ UI hiển thị "unknown", không 0. |
+| Brand | **Có taxonomy** (đã đọc schema CP05: `channel_brand_assignments(channel_id PK, brand_key)`, `content_profile_snapshots.brand_key`, RPC `assign_channel_brand`; kết luận `no_taxonomy` trước đó là sai). RPC trả `by_brand` (`basis = 'snapshot_at_delivery'`): brand **lịch sử** = `content_profile_snapshots.brand_key` của snapshot mà delivery dùng (FK `pq_deliveries_snapshot_fkey`, `null` = không brand lúc snapshot). Gán brand **hiện tại** (`channel_brand_assignments`) **không** dùng vì có thể đổi sau khi gửi. Tối đa 50 dòng + `has_more`. Không alias `channel_groups` thành brand. |
 | Chi phí | Tiền tệ không có (`monetary_cost`). Token (`cv_budget_*`, `usage_source`, `ambiguous_tokens`) thuộc RPC manager riêng ở checkpoint C (chưa thêm). |
 | `image_ai_calls` (CR16) | Không tồn tại trong `supabase/` và `src/` ⇒ `unavailable.image_ai_calls = 'not_instrumented'`. AC16 **residual**, không PASS giả; đề xuất đo (không thêm lời gọi AI) = owner decision GAP-2. |
 | Real vs mock | Không phân biệt được trong schema ⇒ `real_runtime = 'unknown'`. |
@@ -41,7 +41,8 @@ Không trả: credential, token, `lease_token/worker_id/fence`, `external_post_i
 - RPC `public.cp09_delivery_analytics(p_workspace_id, p_hub_id, p_from, p_to, p_platform, p_channel_id, p_page)` — `SECURITY DEFINER` **bắt buộc**: `authenticated` không có grant bảng trên `pq_deliveries`. `search_path = ''`, tên có schema, `stable`, `revoke all … from public, anon, authenticated, service_role` rồi `grant execute … to authenticated`.
 - Fail-closed (42501 đồng nhất): chưa đăng nhập, ws/hub null, `hub_access_role` ≠ manager/viewer (HUB archived/không tồn tại/ngoài workspace), `p_channel_id` không thuộc đúng `(ws, hub)`. Lỗi hình dạng (cửa sổ >31 ngày/đảo, platform lạ, page ∉ 1..500) = 22023 **sau** kiểm quyền.
 - Viewer: thấy số vận hành CP07 (khớp RLS `HUB viewers read pq_*`); `mode` = `{restricted:true, null}` vì `cp08_approvals` chỉ manager đọc. Manager (gồm owner/admin) thấy thêm `mode`.
-- FN12 giữ ACL cũ (`is_workspace_member`); RPC này **không** đọc dữ liệu FN12 nên không mở rộng quyền cho dữ liệu đó.
+- FN12 giữ ACL cũ, **không** mở rộng. Nguồn thực tế: `get_sports_publication_analytics(uuid,uuid,integer)` (migration `20261130210100_automation_publication_analytics.sql`) kiểm `public.is_workspace_member(p_workspace_id)` trong thân hàm, `revoke all … from public, anon, authenticated, service_role` rồi `grant execute … to authenticated`; `claim_social_deliveries` / `finish_social_delivery` (`20261126133056_sports_news_automation.sql`, tái grant ở `20261128220000_rss_image_evidence_binding.sql`) cũng chỉ `authenticated`. RPC CP09 này **không** đọc dữ liệu FN12 và không có RPC riêng cho FN12/token/RSS ở checkpoint này.
+- Allowlist catalog chính xác `tests/db/20_content_management.sql` (SECURITY DEFINER thực thi được bởi `authenticated`) đã thêm đúng `cp09_delivery_analytics` ngay sau `cp08_submit_human_edit`; không allowlist/bypass nào khác phải đổi (các assert cp08_*/pq_* theo tên cụ thể hoặc regex `^cp08_`/`pq\_`).
 
 ## 4. Truy vấn / index / quy mô
 
@@ -75,7 +76,8 @@ flowchart LR
 | C3 | ranh giới Dubai 00:00 | trong/ngoài đúng giây |
 | C4 | reconciled_sent | đếm 1 delivery, nhãn riêng |
 | C5 | dead requeue (completed_at null) | không vào confirmed; dead_letters theo `dead_at` |
-| D | HUB không delivery / cửa sổ trước observed_from | `no_data` / `partial`, không phát tỉ lệ |
+| D | HUB không delivery / cửa sổ trước observed_from / cửa sổ tương lai / khoảng rỗng trong quá khứ / kênh không có delivery (HUB có dữ liệu kênh khác) / `±infinity` / ngày không hợp lệ | `no_data` / `partial` / `partial` / `unverified` (0 dòng quan sát) / `no_data` / 22023 / 22008; không bao giờ `ok` |
+| C13 | brand | `by_brand` phân hoạch đúng confirmed/attempts theo brand snapshot; thân hàm không đọc `channel_brand_assignments` |
 | E | viewer vs manager | viewer `mode` null+restricted; manager `semi_authorized` đúng, `unprovable` ≠ Auto |
 | F | allowlist payload | không khóa/giá trị credential/token/post id/user id |
 | G | phân trang kênh | 50 + has_more, ổn định `(name,id)` |
@@ -96,7 +98,7 @@ flowchart LR
 
 - GAP-1 mode per-delivery: chỉ `semi_authorized`/`unprovable`; muốn Auto cần instrument mới (ngoài phạm vi).
 - GAP-2 `image_ai_calls`: AC16 residual.
-- GAP-3 brand: unavailable.
+- GAP-3 brand: đã giải quyết cho brand **lịch sử** qua snapshot FK (xem §1). Residual: không có nguồn brand cho delivery cũ không có snapshot brand (hiện `null`), và không báo cáo brand "hiện tại".
 - GAP-4 retention analytics; GAP-5 ngưỡng rollup (CP10).
 - GAP-6 chất lượng QC, token, FN12/RSS: **chưa** có trong RPC checkpoint B; cần RPC riêng + ACL gốc ở checkpoint C.
 - GAP-7 không có dữ liệu runtime thật; FQ-7 #182 chặn live.
