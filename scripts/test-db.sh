@@ -32,6 +32,7 @@ esac
 if [[ "$SHARD" != "all" ]]; then
   [[ "$MODE" == "full" ]] || { echo "TEST_DB_SHARD=$SHARD requires TEST_DB_MODE=full" >&2; exit 2; }
   [[ "${CP07_RACE_ROUNDS:-200}" == "200" ]] || { echo "TEST_DB_SHARD=$SHARD requires CP07_RACE_ROUNDS=200" >&2; exit 2; }
+  [[ -z "${TEST_DATABASE_URL:-}" ]] || { echo "TEST_DB_SHARD=$SHARD requires its own throwaway cluster: unset TEST_DATABASE_URL" >&2; exit 2; }
   export CP07_RACE_ROUNDS=200
 fi
 
@@ -45,6 +46,7 @@ PG_BIN=""
 RUN_AS=()
 
 cleanup() {
+  if [[ -n "$EXEC_LOG" ]]; then rm -f "$EXEC_LOG"; fi
   if [[ -n "$TMP_CLUSTER" ]]; then
     "${RUN_AS[@]}" "$PG_BIN/pg_ctl" -D "$TMP_CLUSTER/data" -m immediate stop >/dev/null 2>&1 || true
     rm -rf "$TMP_CLUSTER"
@@ -109,25 +111,25 @@ done
 
 for f in "$TESTS"/concurrency/*.sh; do
   want "concurrency/$(basename "$f")" || continue
-  mark "concurrency/$(basename "$f")"
   echo "==> Running concurrency test $(basename "$f")"
   TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
+  mark "concurrency/$(basename "$f")" # recorded only after the unit passed (set -e)
 done
 
 if [[ "$MODE" == "full" ]]; then
   # CP07 design section 7 mock benchmark (invariants asserted, throughput only printed): after the CP07 concurrency suite, before the destructive rollback tests.
   if want "benchmark/cp07_bench.sh"; then
-  mark "benchmark/cp07_bench.sh"
   echo "==> Running CP07 mock benchmark"
   TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$TESTS/benchmark/cp07_bench.sh"
+  mark "benchmark/cp07_bench.sh"
   fi
 
   # Destructive rollback regression: runs LAST and only inside its own scratch database (see the script header).
   for f in "$TESTS"/rollback/*.sh; do
     want "rollback/$(basename "$f")" || continue
-    mark "rollback/$(basename "$f")"
     echo "==> Running rollback regression $(basename "$f")"
     TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
+    mark "rollback/$(basename "$f")"
   done
 else
   echo "==> SKIPPED in fast mode: CP07 benchmark + rollback regressions (required CI runs full)"
@@ -137,6 +139,6 @@ if [[ -n "$EXEC_LOG" && -n "${TEST_DB_MANIFEST_OUT:-}" ]]; then
   # Evidence is written only here, i.e. after every selected unit passed (set -e).
   HEAD_SHA="${HEAD_SHA:-}" node "$ROOT/scripts/test-db-manifest.mjs" record "$SHARD" "$EXEC_LOG" "$TEST_DB_MANIFEST_OUT"
 elif [[ -n "$EXEC_LOG" ]]; then
-  HEAD_SHA="${HEAD_SHA:-0000000000000000000000000000000000000000}" node "$ROOT/scripts/test-db-manifest.mjs" record "$SHARD" "$EXEC_LOG" /dev/null
+  HEAD_SHA="${HEAD_SHA:-0000000000000000000000000000000000000000}" CHECKOUT_SHA="$(git -C "$ROOT" rev-parse HEAD)" node "$ROOT/scripts/test-db-manifest.mjs" record "$SHARD" "$EXEC_LOG" /dev/null
 fi
 echo "==> Database tests passed ($MODE, shard=$SHARD)"

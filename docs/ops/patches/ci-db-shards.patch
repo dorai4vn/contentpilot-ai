@@ -1,7 +1,7 @@
-diff --git a/.github/workflows/ci.yml b.github/workflows/ci.yml
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
 index 48103c1..2f94c66 100644
 --- a/.github/workflows/ci.yml
-+++ b.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
 @@ -108,16 +108,17 @@ jobs:
            TEST_DB_MODE: fast
          run: bash scripts/test-db.sh
@@ -24,7 +24,7 @@ index 48103c1..2f94c66 100644
            exit 1
        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
        - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
-@@ -132,13 +133,117 @@ jobs:
+@@ -132,13 +133,121 @@ jobs:
        - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
          with: { node-version: 24, cache: npm }
        - run: npm ci
@@ -37,6 +37,7 @@ index 48103c1..2f94c66 100644
 +          TEST_DB_MODE: full
 +          TEST_DB_SHARD: cp08p4
 +          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
++          CHECKOUT_SHA: ${{ github.sha }}   # actual checkout (PR merge commit) is compared with `git rev-parse HEAD` by the recorder
 +          TEST_DB_MANIFEST_OUT: ${{ runner.temp }}/rec.json
 +        run: |
 +          bash scripts/test-db.sh
@@ -73,6 +74,7 @@ index 48103c1..2f94c66 100644
 +          TEST_DB_MODE: full
 +          TEST_DB_SHARD: cp07q
 +          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
++          CHECKOUT_SHA: ${{ github.sha }}   # actual checkout (PR merge commit) is compared with `git rev-parse HEAD` by the recorder
 +          TEST_DB_MANIFEST_OUT: ${{ runner.temp }}/rec.json
 +        run: |
 +          bash scripts/test-db.sh
@@ -109,6 +111,7 @@ index 48103c1..2f94c66 100644
 +          TEST_DB_MODE: full
 +          TEST_DB_SHARD: rest
 +          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
++          CHECKOUT_SHA: ${{ github.sha }}   # actual checkout (PR merge commit) is compared with `git rev-parse HEAD` by the recorder
 +          TEST_DB_MANIFEST_OUT: ${{ runner.temp }}/rec.json
 +        run: |
 +          bash scripts/test-db.sh
@@ -133,6 +136,7 @@ index 48103c1..2f94c66 100644
 +      - name: Verify all 3 shards ran exact coverage for this head SHA
 +        env:
 +          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
++          EXPECTED_CHECKOUT_SHA: ${{ github.sha }}
 +          RESULT_CP08P4: ${{ needs.db-cp08p4.result }}
 +          RESULT_CP07Q: ${{ needs.db-cp07q.result }}
 +          RESULT_REST: ${{ needs.db-rest.result }}
