@@ -90,8 +90,8 @@ flowchart LR
 |---|---|---|
 | A | tài liệu này | checkpoint 1 |
 | B | migration + down + `database.ts` + test + rollback | checkpoint 1 |
-| C | DAL `src/lib/analytics` + zod + RPC token/FN12/RSS (manager/ACL gốc) nếu owner giữ | ~1 ngày code, vitest đích |
-| D | trang `/w/[id]/analytics` + 6 trạng thái + e2e đích | ~1–1.5 ngày |
+| C | DAL `src/lib/analytics/queries.ts` (server-only, 1 RPC call, user client) + zod `src/lib/validation/analytics.ts` (filter URL + payload; echoed window/scope phải khớp request) | code + vitest (UNRUN trong bot job, xem HANDOFF) |
+| D | trang `/w/[id]/analytics` (`page.tsx`, `analytics-view.tsx`, `loading.tsx`) + nav "Analytics" (cùng quyền Channel Automation) | code + vitest; e2e đích **UNRUN/không thêm** (không workflow mới) |
 | E | hồi quy, HANDOFF, **một** Full CI trên exact head | ~0.5 ngày |
 
 ## 8. Khoảng trống / quyết định owner (residual)
@@ -100,5 +100,16 @@ flowchart LR
 - GAP-2 `image_ai_calls`: AC16 residual.
 - GAP-3 brand: đã giải quyết cho brand **lịch sử** qua snapshot FK (xem §1). Residual: không có nguồn brand cho delivery cũ không có snapshot brand (hiện `null`), và không báo cáo brand "hiện tại".
 - GAP-4 retention analytics; GAP-5 ngưỡng rollup (CP10).
-- GAP-6 chất lượng QC, token, FN12/RSS: **chưa** có trong RPC checkpoint B; cần RPC riêng + ACL gốc ở checkpoint C.
+- GAP-6 chất lượng QC, token, FN12/RSS/queue FN12: **không** có RPC theo HUB đã chứng minh; checkpoint C–D **không** thêm migration/RPC và Dashboard ghi rõ "chưa đo" (không suy đoán). Muốn có phải là RPC riêng + ACL allowlist (gồm `20_content_management`) + down + test PG17, cần owner duyệt.
+
+## 9. Dashboard C–D (AC matrix)
+
+| AC | Hành vi | Bằng chứng |
+|---|---|---|
+| Lọc | ngày Dubai 1–31, platform, kênh (link từ bảng kênh), trang 1–500; sai => cảnh báo + mặc định; link giữ bộ lọc, đổi HUB bỏ kênh | `analytics.test.ts`, `analytics/page.test.tsx` |
+| Quyền | không HUB => 404; viewer thấy số, mode `restricted`; RPC tự kiểm HUB/kênh | page test + `99zk` |
+| Trung thực | `no_data` => "—"; coverage luôn kèm `observed_rows`, quan sát từ/đến, "telemetry/runtime chưa chứng minh"; snapshot ≠ khoảng ngày; attempts ≠ delivery | page test |
+| Brand | brand lịch sử từ snapshot, không phải gán hiện tại | page test + `99zk` |
+| Lỗi | RPC lỗi/payload sai/echo lệch => thông báo chung, không dữ liệu | DAL + page test |
+| Không có | tỷ lệ thành công, chi phí, image AI, so sánh tự động: liệt kê "chưa đo" | page test |
 - GAP-7 không có dữ liệu runtime thật; FQ-7 #182 chặn live.

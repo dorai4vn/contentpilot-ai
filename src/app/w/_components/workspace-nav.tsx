@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Bot, Radio, CalendarClock, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, SlidersHorizontal, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, ChartColumn, Radio, CalendarClock, ClipboardCheck, Layers, LayoutDashboard, Menu, PanelsTopLeft, Settings, Settings2, SlidersHorizontal, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { SoccerBall } from "./soccer-ball-icon";
 import { usePathname } from "next/navigation";
@@ -80,6 +80,8 @@ export function WorkspaceNav({ workspaceId, workspaceName, roleLabel, pendingCou
     { href: `${base}/news`, label: legacy ? "Luồng tin" : "Newsroom", icon: SoccerBall, testId: "nav-news", match: (path) => path.startsWith(`${base}/news`) },
     // CP08 Phase 7: per-channel automation; same authorization as Control Center (a HUB the user may open), never a "coming soon" entry.
     ...(!legacy && channelHubs.length > 0 ? [{ href: `${base}/channel-automation`, label: "Channel Automation", icon: CalendarClock, testId: "nav-channel-automation", match: (path: string) => path.startsWith(`${base}/channel-automation`) }] : []),
+    // CP09: delivery analytics; same authorization as Channel Automation (a HUB the user may open).
+    ...(!legacy && channelHubs.length > 0 ? [{ href: `${base}/analytics`, label: "Analytics", icon: ChartColumn, testId: "nav-analytics", match: (path: string) => path.startsWith(`${base}/analytics`) }] : []),
     ...(automationAvailable ? [{ href: `${base}/automation`, label: "Auto Post", icon: Settings2, testId: "nav-automation", match: (path: string) => path.startsWith(`${base}/automation`) }] : []),
     { href: `${base}/approvals`, label: legacy ? "Chờ duyệt" : "Bài chờ duyệt", icon: ClipboardCheck, testId: "nav-approvals", match: (path) => path.startsWith(`${base}/approvals`) },
   ];
