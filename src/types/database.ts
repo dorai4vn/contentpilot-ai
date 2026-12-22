@@ -751,6 +751,7 @@ export type Database = {
       cp08_set_channel_automation_bulk: { Args: { p_items: Json }; Returns: Json };
       cp08_effective_stop: { Args: { p_channel_id: string }; Returns: Json };
       cp08_list_channel_page: { Args: { p_workspace_id: string; p_hub_id: string; p_page: number; p_q?: string | null; p_platform?: string | null; p_status?: string | null; p_health?: string | null; p_mode?: string | null; p_group_id?: string | null; p_parent_stop?: string | null }; Returns: { id: string; name: string; platform: "telegram" | "discord" | "facebook"; status: "active" | "archived"; enabled: boolean; credential_status: "none" | "active" | "revoked" }[] };
+      cp09_delivery_analytics: { Args: { p_workspace_id: string; p_hub_id: string; p_from: string; p_to: string; p_platform?: "telegram" | "discord" | "facebook" | null; p_channel_id?: string | null; p_page?: number }; Returns: Json };
       cp08_read_effective_state: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_ids: string[] }; Returns: Json };
       cp08_approve: { Args: { p_approval_id: string; p_revision: number; p_channel_id: string; p_snapshot_id: string; p_content_sha256: string }; Returns: Json };
       cp08_reject_approval: { Args: { p_approval_id: string }; Returns: Json };
