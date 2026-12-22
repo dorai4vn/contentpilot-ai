@@ -80,7 +80,7 @@ Previously stated "UX-01/02/04/08/10/12/13, N-15, AO-2 untraced" is superseded b
 ## 5. Verdict
 
 - **Offline acceptance: CONDITIONAL GO — not a phase-wide PASS.** The migrations/RLS/approvals/quota/stop/race core is green on exact CI (#540 [A]+[C]; per-PR heads [C]). Individual gaps remain:
-  - **GAP**: FQ-5 (legacy claim vs setter race), UX-05 (no schema assertion).
+  - **GAP**: FQ-5, UX-05 — *superseded: closed locally, see §9*.
   - **PARTIAL**: FQ-7 (no clock-driven midnight crossing), N-15, UX-03 (4th nav item order), UX-04 (route), UX-10 (System theme, `loading.tsx`), UX-01 (descriptions), UX-09 (bulk per-channel permission/audit not re-read).
   - Phase 7 stays PARTIAL until these are closed or the Owner explicitly accepts them as documented residuals.
 - **Live activation: NO-GO.** Unchanged: #118 CP06 blockers; CP07 runtime/real worker/hosting/`PublisherAdapter`; E/F provider evidence, rate limits, credentials; Owner gates CP06 → CP07 → `send_enabled` → per HUB/channel. This audit enables nothing.
@@ -104,3 +104,54 @@ Previously stated "UX-01/02/04/08/10/12/13, N-15, AO-2 untraced" is superseded b
 ## 8. Not done
 
 Tests and CI were not re-run or dispatched. Test bodies were read only for the ACs in §3. `cp08_phase0_rollback.sh`/`cp08_phase4_rollback.sh` locations and Phase 7 e2e exact-head SHA (beyond [C] runs) were not re-traced. No claim about live, TS worker, hosting or provider behaviour.
+
+## 9. Final QC update (Owner-approved test + docs scope, same PR #180)
+
+Rows in §3/§5/§6 above are the pre-QC audit; where they conflict, **this section wins**. Distinction: **PRESENT** = in the diff; **PASS-local** = I ran it on a disposable PG17 (docker `postgres:17`, shim + all migrations, own cluster) — NOT exact-head CI; exact-head Fast QC / full sharded CI = **UNRUN** until the coordinator runs it.
+
+### 9.1 Design-first matrix (EQG T2)
+| Item | Fixture / constraint | Lock order / boundary | Contenders |
+|---|---|---|---|
+| FQ-5 | own project P2 + own legacy destination (CP04.1 `route_claim.sh` ws `cc…`); mode Semi, no route row; one approved+queued `publish_deliveries` row/round; `guard_delivery_queue` forbids a deactivated destination, so P2 does not reuse the destination switched away in §4 | claim: row locks → `pg_advisory_xact_lock_shared('automation:'‖ws‖project)`; setters: `pg_advisory_xact_lock('automation:'…)` (`20261209210000…`, `…090000…:196`, `set_sports_automation_mode`) | C=`claim_social_deliveries` (SHARED), M=`set_sports_automation_mode(off)` (EXCL), R=`set_sports_delivery_route(dynamic)` (EXCL) |
+| N-15/UX-05 | real `create_hub`/`create_channel` in `99zc` §6g; catalog only | no lock | — |
+
+### 9.2 Tests added (no assertion modified/removed; no product/schema/workflow change)
+| AC | File | What it asserts | Status |
+|---|---|---|---|
+| FQ-5 | `tests/db/concurrency/route_claim.sh` §6 (existing REST unit; no new manifest unit) | A holder keeps the project EXCLUSIVE lock; C, M, R start one at a time in a rotating permutation of all 6 queue orders, each seen BLOCKED in `pg_locks` (waiter modes must be exactly `ShareLock`×1 + `ExclusiveLock`×2) before release. FIFO ⇒ claim allowed **iff** queued before M (`claim=1`, one `sending`) else `route_revalidation_failed:automation_off`, 0 sending, row stays `queued`; R never succeeds (`Automation must be Off` if before M, `route_blocked_outstanding` after); mode=off, route stays legacy, 1 delivery/round, no deadlock/lock-timeout text, server-log `deadlock detected` scan when `CP07_PG_LOG` is set; trap reaps holder/contenders. `ROUNDS=${CP07_RACE_ROUNDS:-200}` | PRESENT; PASS-local 20 rounds (allowed 11/denied 9, 22 s) and **200 rounds** (allowed 101/denied 99, 105 s, exit 0, server log 0 deadlocks, 0 leftover sessions); exact-head CI UNRUN |
+| UX-05 | `tests/db/99zc_cp08_phase1_schema.sql` §5 (3 asserts) | No name/title/platform/kind/status/target_ref/credential/token/secret column on `cp08_channel_automation`, `cp08_hub_settings`, `cp08_stops`; no second `cp08_*channel/credential/platform` table; real composite FK `cp08_channel_automation_channel_fkey → social_channels` | PRESENT; PASS-local (99zc, ON_ERROR_STOP) |
+| N-15 | `99zc` §6g (3 asserts) | A newly created HUB/channel has **no** `cp08_channel_automation` row and **no** `cp08_hub_settings` row (absent ⇒ Off/send denied; effective-state side already `99zf:59`), channel `credential_status='none'`, `credential_version=0`, no `channel_credentials` row; a defaulted `cp08_hub_settings` row has `send_enabled=false`. Existing assertion at the next line already covers channel config defaults (`participates=false`, `configured_mode='off'`) | PRESENT; PASS-local |
+| UX-03 | `src/app/w/_components/workspace-nav.test.tsx` | 4 items in design order `nav-news` < `nav-channel-automation` < `nav-automation` < `nav-approvals`; no entry without an authorized HUB or in legacy | PRESENT; PASS-local (vitest 17/17) |
+| UX-01 | same file, static source check | Owner's verbatim descriptions present in the Channel Management and Content Profile `page.tsx` (STATIC, not a render of the async page) | PRESENT; PASS-local |
+
+### 9.3 Remaining AC status after QC
+| AC | Status | Evidence / residual |
+|---|---|---|
+| FQ-5 | **PASS-local** (was GAP); exact-head CI UNRUN | §9.2 |
+| UX-05 | **PASS-local** (was GAP) | §9.2 |
+| N-15 | **PASS-local** (was PARTIAL) | §9.2 |
+| UX-03 | **PASS-local** (was PARTIAL) | §9.2 |
+| UX-01 | **PASS-local** labels + descriptions (static for descriptions) | §9.2 |
+| UX-09 | PARTIAL | Per-target authorization/outcomes `99ze` C34–C36b and page/limit bounds are asserted; **no assertion ties a bulk call to its audit rows** (single-write audit is C28). Proposed narrow fix: in `99ze` around C36b `reset role`, count `pq_audit_log` `cp08_channel_config_set` rows before/after the bulk and assert +1 per `updated` item (needs the fixture user var; not added to avoid guessing) |
+| UX-04 | PARTIAL | No channel CRUD/credential controls rendered (`page.test.tsx:89`); "no duplicate write route" remains review/STATIC — no automated route-tree test added |
+| UX-10 | PARTIAL | `theme-control.test.tsx:6-10` asserts the three modes with `system` selected by default, the code resolves System via `prefers-color-scheme`; `channel-automation/loading.tsx` exists but no render test; Light/Dark/mobile browser proof is on-demand E2E only (#173 focused run; the #170 E2E ran on an earlier SHA — not claimed exact-final). I did not run or touch E2E |
+| FQ-7 | **PARTIAL (unchanged, Owner decision)** | The setters/`begin_send` read `clock_timestamp()`/`now()` directly; no fixture-only clock exists, so a real 23:59:59→00:00:01 crossing cannot be driven without a production clock hook (forbidden here). Retained proof: Dubai-day expression on fixed UTC literals (`99zg:468-470`) + FQ-6 old-day abort (`99zg:452-467`). Exact untestable boundary: a lock wait that spans 20:00:00 UTC. Owner must accept as residual or approve a separately reviewed clock seam |
+| AB-5/AB-6 duplicate, AB-12 range | FIXED (editorial) | Design lines 315/316 renamed AB-11/AB-12 so the Phase-5 text `AB-1..AB-12` is accurate; no meaning changed; tests that cite AB-5/AB-6 refer to the first rows |
+| Phase 6 checkpoint B PG-log marker, #540 job logs | NOT re-verified in this pass | Previous coordinator evidence (§header) stands; I did not re-read CI logs |
+
+### 9.4 QC commands actually run (this session)
+| Command | Result |
+|---|---|
+| `bash -n tests/db/concurrency/route_claim.sh` | exit 0 |
+| `route_claim.sh` before my change (baseline, 13 s) | exit 0, 5 existing scenarios ok |
+| `CP07_RACE_ROUNDS=20 … route_claim.sh` / default 200 | exit 0 / exit 0 (§9.2) |
+| `tests/db/[1-9]*.sql` up to and including `99zc` on a fresh shim+migrations DB | exit 0, new N-15/UX-05 notices printed. **99zd–99zj not re-run locally** (unchanged files; CI) |
+| `node scripts/test-db-manifest.mjs list rest` | exit 0 (no new unit, nothing unassigned) |
+| `npx vitest run workspace-nav.test.tsx` | 17 passed |
+| `npm run check` | exit 0 (lint 0 errors/3 warnings, 138 files / 2095 tests passed, 6 skipped, build ok) |
+| Full 200-round suite, other shards, E2E, `test:db` whole | **UNRUN** (not dispatched per scope) |
+
+### 9.5 Verdict after QC
+- **Offline: still CONDITIONAL GO, not a phase-wide PASS.** FQ-5, UX-05, N-15, UX-03, UX-01 are closed locally pending exact-head CI. Residuals: **FQ-7** (needs Owner decision), **UX-09** audit-link assertion, **UX-04** route test, **UX-10** loading/browser proof. No offline GO until the coordinator's exact-SHA Fast QC + single full sharded CI are green and these residuals are accepted/closed.
+- **Live: NO-GO** unchanged (CP06/07 OFF; E/F and CP08 real send DENY). Nothing enabled, no provider call, no workflow/migration/product change.
+- Issue closure recommendations (not executed) stay as in §7; keep #179 open.
