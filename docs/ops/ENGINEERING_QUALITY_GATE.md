@@ -1,6 +1,6 @@
 # Engineering Quality Gate (EQG) v1.0 — Stage 2A
 
-Status: **documentation + advisory scripts only; nothing here is wired into CI or `npm run check`** (scripts are run by hand). No workflow, branch-protection, runtime or dependency change. Stage 2B (workflow wiring)
+Status: **documentation + advisory scripts only; nothing here is wired into CI (Stage 2B adds an owner-applied patch, see below, NOT applied) or `npm run check`** (scripts are run by hand). No workflow, branch-protection, runtime or dependency change. Stage 2B (workflow wiring)
 is a separate, owner-approved PR. Required checks (`Lint, typecheck, test, build`, `Migrations + RLS tests`, `Full gate`) are unchanged
 and remain the only merge gate. Design basis: issue #174 (Stage 1 design + coordinator review).
 
@@ -101,3 +101,17 @@ may only check evidence **format** (never test proof/approval); not included in 
 ## Porting to Mandarin AI
 Copy this file's tiers, evidence checklist and invalid-fixture idea, but not the scripts verbatim: Mandarin AI is a pnpm monorepo with its own QC. Re-derive the invariants
 list from its schema, keep its commands (`pnpm …`) as L1/L3, and rewrite L0/L2 against its tables. Keep the same rule: advisory L0, real-constraint L2 as the primary guard.
+
+## Stage 2B: native PG17 L2 wrapper and owner-applied CI patch (NOT applied)
+- `bash scripts/eqg-l2-run.sh`: non-root only; PG* env scrubbed first; explicit `EQG_PG_MAJOR` (default 17) / `EQG_PG_BIN`, version checked; private `mktemp` cluster,
+  random loopback port with retry, socket in the cluster dir, explicit `-h/-p/-U/-d`, `timeout` per step; fresh `eqg_preflight_*` DB = shim + migrations only (no hooks,
+  no `tests/db` suites, regular test DB untouched); runs `eqg-fixture-preflight.cjs`; the trap stops/removes only its own cluster dir. Exit 0 pass, 1 fixture failure,
+  2 UNRUN (missing/other-version PG, root, no port). A run on another major prints `NOT PG17 evidence`.
+- `bash scripts/eqg-l0-diff.sh <base> <head>`: advisory L0 over changed `tests/e2e|tests/db` files, NUL-safe, SHAs validated as hex, > 50 files => `REVIEW ... REQUIRES L2` (exit 2), no truncation.
+- Tests (by hand): `EQG_PG_MAJOR=17 node --test scripts/eqg-l2-run.test.mjs` (UNRUN-skipped when that PG major is absent): positive, controlled shared-fixture mutation
+  => `23505 hubs_workspace_project_key`, cleanup on pass and fail, hostile PG* env, L0 over-limit/odd filenames.
+- Patch `docs/ops/patches/eqg-2b-ci.patch` touches only `database-fast` (advisory, draft PRs): L0 advisory (never fails the job, annotations only), then L2 after
+  `setup-node` and before `npm ci`/fast suite (+~5-10 s vs the 2 s measured on PG18; PG17 CI cost UNMEASURED). It reuses the PG17 install already done in that job (no second provisioning), PR data
+  only via `env:`, no secrets, no new permissions. Required jobs/classifier/labels/`Full gate` untouched. The Owner applies it: `git apply docs/ops/patches/eqg-2b-ci.patch`;
+  revert: `git apply -R` (or revert the commit). The GitHub App cannot write workflows.
+- Ordering: `database-fast` and the on-demand E2E are independent jobs; this patch does NOT make CI gate E2E on L2. The coordinator dispatches focused E2E only after L2 is green on the exact SHA.
