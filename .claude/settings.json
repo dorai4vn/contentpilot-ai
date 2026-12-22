@@ -49,6 +49,13 @@
         "repo": "multica-ai/andrej-karpathy-skills",
         "ref": "2c606141936f1eeef17fa3043a72095b4765b9c2"
       }
+    },
+    "apple-design-skill": {
+      "source": {
+        "source": "github",
+        "repo": "dickwu/apple-design-skill",
+        "ref": "6ef25f5a67e3dc30638046d2fb8820db5e203c5d"
+      }
     }
   },
   "enabledPlugins": {
@@ -58,7 +65,8 @@
     "egm@egm": true,
     "humanizer@humanizer": true,
     "taste-skill@taste-skill": true,
-    "andrej-karpathy-skills@karpathy-skills": true
+    "andrej-karpathy-skills@karpathy-skills": true,
+    "apple-design@apple-design-skill": true
   },
   "env": {
     "PONYTAIL_SUBAGENT_MATCHER": "^(?!egm)"

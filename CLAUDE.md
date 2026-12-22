@@ -59,7 +59,7 @@ data (M3), and risky agent actions gated by human approval or restricted permiss
 
 ## Claude Code plugins
 
-context-mode, ponytail, unslop, egm, humanizer and taste-skill are commit-pinned in `.claude/settings.json` and load in cloud sessions and
+context-mode, ponytail, unslop, egm, humanizer, taste-skill and apple-design are commit-pinned in `.claude/settings.json` and load in cloud sessions and
 GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAUDE_CLOUD_PLUGINS.md`.
 
 - **context-mode** — send long logs, test/build output and large searches through it; print only the answer. It
@@ -71,6 +71,8 @@ GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAU
   screens; one design skill per task; keep branding, design system and business logic.
 - **taste-skill** — `taste-skill:design-taste-frontend` for landing pages / new relevant frontend only; not for existing
   screens (unslop); one design skill per task; review notes in `docs/CLAUDE_CLOUD_PLUGINS.md`.
+- **apple-design** — `apple-design:apple-design` only when the owner asks for an Apple HIG review; one design skill per
+  task; keep branding and design system.
 - **egm** — `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-lite` for complex features,
   architecture, large refactors, PRDs and independent review; not for small changes.
 - **humanizer** — on demand, for prose only (never code or data); keep source facts and meaning; dev tool, not
