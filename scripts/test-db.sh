@@ -21,10 +21,26 @@ echo "==> DB test mode: $MODE"
 # Fast mode keeps every CP07 concurrency scenario and assertion but runs fewer race rounds (full/default: 200, design section 8).
 if [[ "$MODE" == "fast" ]]; then export CP07_RACE_ROUNDS="${CP07_RACE_ROUNDS:-20}"; fi
 
+# TEST_DB_SHARD (issue #176): "all" (default) = the unchanged sequential suite. cp08p4 | cp07q | rest = FULL-only partition of the
+# expensive concurrency/benchmark/rollback units (scripts/test-db-manifest.mjs); every shard rebuilds the whole prefix (shim,
+# migrations, hooks, numbered SQL) in its OWN cluster. Fast+shard, unknown shard and lowered rounds fail closed.
+SHARD="${TEST_DB_SHARD:-all}"
+case "$SHARD" in
+  all | cp08p4 | cp07q | rest) ;;
+  *) echo "Invalid TEST_DB_SHARD='$SHARD' (expected all|cp08p4|cp07q|rest)" >&2; exit 2 ;;
+esac
+if [[ "$SHARD" != "all" ]]; then
+  [[ "$MODE" == "full" ]] || { echo "TEST_DB_SHARD=$SHARD requires TEST_DB_MODE=full" >&2; exit 2; }
+  [[ "${CP07_RACE_ROUNDS:-200}" == "200" ]] || { echo "TEST_DB_SHARD=$SHARD requires CP07_RACE_ROUNDS=200" >&2; exit 2; }
+  export CP07_RACE_ROUNDS=200
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MIGRATIONS="$ROOT/supabase/migrations"
 TESTS="$ROOT/tests/db"
 TMP_CLUSTER=""
+EXEC_LOG=""
+SHARD_IDS=""
 PG_BIN=""
 RUN_AS=()
 
@@ -35,6 +51,14 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+
+# Unit selection + executed-ID log (only when sharded or TEST_DB_MANIFEST_OUT is set; the default local run needs no node).
+if [[ "$SHARD" != "all" || -n "${TEST_DB_MANIFEST_OUT:-}" ]]; then
+  EXEC_LOG="$(mktemp)"
+  SHARD_IDS="$(node "$ROOT/scripts/test-db-manifest.mjs" list "$SHARD")" # validates disk vs manifest BEFORE the long run
+fi
+want() { [[ "$SHARD" == "all" ]] || grep -qxF -- "$1" <<<"$SHARD_IDS"; }
+mark() { if [[ -n "$EXEC_LOG" ]]; then echo "$1" >>"$EXEC_LOG"; fi; }
 
 if [[ -z "${TEST_DATABASE_URL:-}" ]]; then
   PG_BIN="$(dirname "$(command -v initdb 2>/dev/null || ls -d /usr/lib/postgresql/*/bin/initdb 2>/dev/null | sort -V | tail -1)")"
@@ -84,17 +108,24 @@ for f in "$TESTS"/[1-9]*.sql; do
 done
 
 for f in "$TESTS"/concurrency/*.sh; do
+  want "concurrency/$(basename "$f")" || continue
+  mark "concurrency/$(basename "$f")"
   echo "==> Running concurrency test $(basename "$f")"
   TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
 done
 
 if [[ "$MODE" == "full" ]]; then
   # CP07 design section 7 mock benchmark (invariants asserted, throughput only printed): after the CP07 concurrency suite, before the destructive rollback tests.
+  if want "benchmark/cp07_bench.sh"; then
+  mark "benchmark/cp07_bench.sh"
   echo "==> Running CP07 mock benchmark"
   TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$TESTS/benchmark/cp07_bench.sh"
+  fi
 
   # Destructive rollback regression: runs LAST and only inside its own scratch database (see the script header).
   for f in "$TESTS"/rollback/*.sh; do
+    want "rollback/$(basename "$f")" || continue
+    mark "rollback/$(basename "$f")"
     echo "==> Running rollback regression $(basename "$f")"
     TEST_DATABASE_URL="$TEST_DATABASE_URL" bash "$f"
   done
@@ -102,4 +133,10 @@ else
   echo "==> SKIPPED in fast mode: CP07 benchmark + rollback regressions (required CI runs full)"
 fi
 
-echo "==> Database tests passed ($MODE)"
+if [[ -n "$EXEC_LOG" && -n "${TEST_DB_MANIFEST_OUT:-}" ]]; then
+  # Evidence is written only here, i.e. after every selected unit passed (set -e).
+  HEAD_SHA="${HEAD_SHA:-}" node "$ROOT/scripts/test-db-manifest.mjs" record "$SHARD" "$EXEC_LOG" "$TEST_DB_MANIFEST_OUT"
+elif [[ -n "$EXEC_LOG" ]]; then
+  HEAD_SHA="${HEAD_SHA:-0000000000000000000000000000000000000000}" node "$ROOT/scripts/test-db-manifest.mjs" record "$SHARD" "$EXEC_LOG" /dev/null
+fi
+echo "==> Database tests passed ($MODE, shard=$SHARD)"

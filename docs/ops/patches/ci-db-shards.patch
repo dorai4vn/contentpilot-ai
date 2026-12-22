@@ -1,0 +1,148 @@
+diff --git a/.github/workflows/ci.yml b.github/workflows/ci.yml
+index 48103c1..2f94c66 100644
+--- a/.github/workflows/ci.yml
++++ b.github/workflows/ci.yml
+@@ -108,16 +108,17 @@ jobs:
+           TEST_DB_MODE: fast
+         run: bash scripts/test-db.sh
+ 
+-  database:
+-    name: Migrations + RLS tests   # REQUIRED name, FULL semantic, never skipped
++  db-cp08p4:
++    name: DB shard A cp08p4 (PG17, FULL)   # independent runner + private cluster; never a required name
+     runs-on: ubuntu-latest
++    timeout-minutes: 45   # baseline sequential ~52 min; each shard est. <=28 min (UNMEASURED until first CI run)
+     outputs:
+-      full_ran: ${{ steps.full.outputs.full_ran }}
++      record: ${{ steps.rec.outputs.record }}
+     steps:
+       - name: Draft PR => full pending (non-success on purpose)
+         if: github.event_name == 'pull_request' && github.event.pull_request.draft
+         run: |
+-          echo "::error::Full DB suite pending - mark the PR ready for review (or push to main) to run it. Fast results never satisfy this check."
++          echo "::error::Full DB suite pending - mark the PR ready for review (or push to main) to run it."
+           exit 1
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
+@@ -132,13 +133,117 @@ jobs:
+       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with: { node-version: 24, cache: npm }
+       - run: npm ci
+-      - name: Apply migrations and run FULL RLS/security/concurrency/benchmark/rollback suite
++      - id: rec
+         env:
+           CP06_REQUIRE_PG: "1"
+-          TEST_DB_MODE: full   # explicit; scripts/test-db.sh also defaults to full and rejects any other value but "fast"
+-        run: bash scripts/test-db.sh
++          TEST_DB_MODE: full
++          TEST_DB_SHARD: cp08p4
++          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
++          TEST_DB_MANIFEST_OUT: ${{ runner.temp }}/rec.json
++        run: |
++          bash scripts/test-db.sh
++          echo "record=$(tr -d '\n' < "$TEST_DB_MANIFEST_OUT")" >> "$GITHUB_OUTPUT"   # only reached if the shard passed
++
++  db-cp07q:
++    name: DB shard B cp07q (PG17, FULL)   # independent runner + private cluster; never a required name
++    runs-on: ubuntu-latest
++    timeout-minutes: 45   # baseline sequential ~52 min; each shard est. <=28 min (UNMEASURED until first CI run)
++    outputs:
++      record: ${{ steps.rec.outputs.record }}
++    steps:
++      - name: Draft PR => full pending (non-success on purpose)
++        if: github.event_name == 'pull_request' && github.event.pull_request.draft
++        run: |
++          echo "::error::Full DB suite pending - mark the PR ready for review (or push to main) to run it."
++          exit 1
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
++        run: |
++          set -euo pipefail
++          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
++          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
++          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
++          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
++          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
++          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.' && /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
++        with: { node-version: 24, cache: npm }
++      - run: npm ci
++      - id: rec
++        env:
++          CP06_REQUIRE_PG: "1"
++          TEST_DB_MODE: full
++          TEST_DB_SHARD: cp07q
++          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
++          TEST_DB_MANIFEST_OUT: ${{ runner.temp }}/rec.json
++        run: |
++          bash scripts/test-db.sh
++          echo "record=$(tr -d '\n' < "$TEST_DB_MANIFEST_OUT")" >> "$GITHUB_OUTPUT"   # only reached if the shard passed
++
++  db-rest:
++    name: DB shard C rest (PG17, FULL)   # independent runner + private cluster; never a required name
++    runs-on: ubuntu-latest
++    timeout-minutes: 45   # baseline sequential ~52 min; each shard est. <=28 min (UNMEASURED until first CI run)
++    outputs:
++      record: ${{ steps.rec.outputs.record }}
++    steps:
++      - name: Draft PR => full pending (non-success on purpose)
++        if: github.event_name == 'pull_request' && github.event.pull_request.draft
++        run: |
++          echo "::error::Full DB suite pending - mark the PR ready for review (or push to main) to run it."
++          exit 1
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
++        run: |
++          set -euo pipefail
++          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
++          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
++          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
++          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
++          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
++          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.' && /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
++        with: { node-version: 24, cache: npm }
++      - run: npm ci
++      - id: rec
++        env:
++          CP06_REQUIRE_PG: "1"
++          TEST_DB_MODE: full
++          TEST_DB_SHARD: rest
++          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
++          TEST_DB_MANIFEST_OUT: ${{ runner.temp }}/rec.json
++        run: |
++          bash scripts/test-db.sh
++          echo "record=$(tr -d '\n' < "$TEST_DB_MANIFEST_OUT")" >> "$GITHUB_OUTPUT"   # only reached if the shard passed
++
++  database:
++    name: Migrations + RLS tests   # REQUIRED name, FULL semantic, never skipped (aggregates the 3 shard jobs)
++    needs: [db-cp08p4, db-cp07q, db-rest]
++    if: ${{ always() }}
++    runs-on: ubuntu-latest
++    outputs:
++      full_ran: ${{ steps.full.outputs.full_ran }}
++    steps:
++      - name: Draft PR => full pending (non-success on purpose)
++        if: github.event_name == 'pull_request' && github.event.pull_request.draft
++        run: |
++          echo "::error::Full DB suite pending - mark the PR ready for review (or push to main) to run it."
++          exit 1
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
++        with: { node-version: 24 }
++      - name: Verify all 3 shards ran exact coverage for this head SHA
++        env:
++          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
++          RESULT_CP08P4: ${{ needs.db-cp08p4.result }}
++          RESULT_CP07Q: ${{ needs.db-cp07q.result }}
++          RESULT_REST: ${{ needs.db-rest.result }}
++          REC_CP08P4: ${{ needs.db-cp08p4.outputs.record }}
++          REC_CP07Q: ${{ needs.db-cp07q.outputs.record }}
++          REC_REST: ${{ needs.db-rest.outputs.record }}
++        run: node scripts/test-db-manifest.mjs gate
+       - id: full
+-        run: echo "full_ran=true" >> "$GITHUB_OUTPUT"   # only reached if the full run above succeeded
++        run: echo "full_ran=true" >> "$GITHUB_OUTPUT"   # only reached if the gate above passed
+ 
+   full-gate:
+     name: Full gate   # REQUIRED (Owner adds it, source = GitHub Actions); always runs, never skipped
