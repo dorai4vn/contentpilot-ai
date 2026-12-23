@@ -545,21 +545,39 @@ for r in $(seq 0 $((ROUNDS - 1))); do
 select public.change_group_members('$WS','$HUB',:'gn',array['$CH1']::uuid[],'add');
 select public.cp08_set_stop('group',:'gn',1,'incident')::text;"
   if [ $((r % 2)) = 0 ]; then
-    rm -f "$HF"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -o "$TMP/h.out" <"$HF" 2>"$TMP/h.err" & HPID=$!; exec 9>"$HF"
-    { as $OWNER; echo "begin;"; echo "$CREATE_SQL"; } >&9
-    for _ in $(seq 150); do grep -q '"result": "stopped"' "$TMP/h.out" 2>/dev/null && break; kill -0 "$HPID" 2>/dev/null || break; sleep 0.2; done
-    grep -q '"result": "stopped"' "$TMP/h.out" || fail "$L: creator transaction did not create+stop the group: $(cat "$TMP/h.out" "$TMP/h.err" 2>/dev/null)"
+    # Fresh output per round; do not poll a prior creator's result or buffered output.
+    C8_OUT="$TMP/c8_${r}.out"; C8_ERR="$TMP/c8_${r}.err"
+    rm -f "$HF" "$C8_OUT" "$C8_ERR"; mkfifo "$HF"
+    PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -o "$C8_OUT" <"$HF" 2>"$C8_ERR" & HPID=$!; exec 9>"$HF"
+    # \o closes and flushes the result file while the creator transaction remains open.
+    { as $OWNER; echo "begin;"; echo "$CREATE_SQL"; printf '%s\n' '\o /dev/null'; } >&9
+    for _ in $(seq 150); do
+      grep -q '"result": "stopped"' "$C8_OUT" 2>/dev/null && break
+      kill -0 "$HPID" 2>/dev/null || break
+      sleep 0.2
+    done
+    if ! grep -q '"result": "stopped"' "$C8_OUT" 2>/dev/null; then
+      q -c "select state, wait_event_type, wait_event from pg_stat_activity where application_name='${APP}h'" >&2 || true
+      fail "$L: creator transaction did not create+stop the group: $(cat "$C8_OUT" "$C8_ERR" 2>/dev/null)"
+    fi
     H_ready
     bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; for _ in $(seq 150); do [ -f "$TMP/o_s.rc" ] && break; sleep 0.2; done
     [ -f "$TMP/o_s.rc" ] || fail "$L: begin_send must not block on an uncommitted creator transaction"
     H_send "commit;"; H_close; wait; send_ok "$L"; assert_allowed "$L send-first"; C8_SEND=$((C8_SEND + 1))
   else
-    sess $OWNER ${APP}w_t "$CREATE_SQL" >"$TMP/o_t.out" 2>&1 || fail "$L: creator failed: $(cat "$TMP/o_t.out")"
+    # The create-first scenario must also commit all three RPCs atomically.
+    sess $OWNER ${APP}w_t "begin;
+$CREATE_SQL
+commit;" >"$TMP/o_t.out" 2>&1 || fail "$L: creator failed: $(cat "$TMP/o_t.out")"
+    grep -q '"result": "stopped"' "$TMP/o_t.out" || fail "$L: creator did not report stopped: $(cat "$TMP/o_t.out")"
     GN=$(q -c "select id from public.channel_groups where workspace_id='$WS' and hub_id='$HUB' and name like '${C9P}_c8_${r}_%'")
     [ "$(gstop_active "$GN")" = "true:2" ] || fail "$L: the new group's stop must be active after its creation"
     bg s sess $DW ${APP}w_s "select public.pq_begin_send('$D1','$T1',$F1)::text;"; wait; send_ok "$L"
     assert_held "$L create-first" stopped_group; C8_CREATE=$((C8_CREATE + 1))
   fi
+  GN=$(q -c "select id from public.channel_groups where workspace_id='$WS' and hub_id='$HUB' and name like '${C9P}_c8_${r}_%'")
+  [ "$(gstop_active "$GN")" = "true:2" ] || fail "$L: creator must commit one active stop at version 2"
+  [ "$(q -c "select count(*) from public.channel_group_members where group_id='$GN' and channel_id='$CH1'")" = 1 ] || fail "$L: creator must commit one membership"
   [ "$(st $D1)" != held ] || [ "$(q -c "select held_reason from public.pq_deliveries where id='$D1'")" != stop_state_missing ] || fail "$L: stop_state_missing means the new group was visible without its stop row"
 done
 gm_clean
