@@ -4,31 +4,41 @@ Artifact: `docs/ops/cp10-preflight-pg17.proposed.yml` (review-only; **not** unde
 Coordinator/Owner apply it separately as `.github/workflows/cp10-preflight-pg17.yml` on a dedicated branch/PR. No merge without Owner. PR #188 stays Draft.
 
 ## Controls
-- `workflow_dispatch` only, must run from `refs/heads/main`; actor, triggering actor `dorai4vn`, actor id `359064900`; checked in job `if` and re-checked in step 1.
-- Inputs `pr_number` + 40-hex `sha` are passed through `env` only (never interpolated into shell); `sha` must be in `APPROVED_SHAS` (initially only `a0ffbc5b0834d5c44ade886ef53c636d56bd769d`; reuse = reviewed edit of that list).
-- Live `gh api repos/<repo>/pulls/<n>` check BEFORE any checkout: open, base `main`, same-repo head, head SHA == input.
-- Token: built-in `GITHUB_TOKEN`, `contents: read` + `pull-requests: read`; no repo secrets; `persist-credentials: false`; no caches; actions pinned to SHAs already used in `ci.yml`; GitHub-hosted runner; `timeout-minutes: 15`; concurrency group, no cancel.
-- Two checkouts: `trusted/` (main: shim + migrations) and `pr/` (exact SHA: `tests/cp10`). `diff` fails if the PR's migrations/shim differ from main. Only the PR's `tests/cp10` harness is executed (same-repo PR, no secrets, token not passed to it: harness runs under `env -i`).
-- PG17 via official PGDG apt (same as `rollback-focused.yml`), absolute `/usr/lib/postgresql/17/bin`, fresh `initdb` in `mktemp -d`, Unix socket only (`listen_addresses=''`), no DB env inherited, `trap` cleanup (also on failure).
-- Same database `cp10_pf1` gets the shim, all migrations (same loop as `scripts/test-db.sh`, without `before_*` hooks = no fixtures) and the preflight.
+- `workflow_dispatch` only, from `refs/heads/main`; actor + triggering actor `dorai4vn`, actor id `359064900`; checked in job `if` and re-checked in step 1.
+- Inputs `pr_number` + 40-hex `sha` pass through `env` only; `sha` must be in `APPROVED_SHAS` (initially `a0ffbc5b0834d5c44ade886ef53c636d56bd769d`). Live `gh api` check BEFORE any checkout: open, base `main`, same-repo head, head SHA == input.
+- Token: built-in `GITHUB_TOKEN`, `contents: read` + `pull-requests: read`, only in step 1; no repo secrets; `persist-credentials: false`; no caches; actions pinned to SHAs from `ci.yml`; GitHub-hosted runner; `timeout-minutes: 15`; no cancel.
+- **Step order (S1)**: 1 metadata -> 2 trusted checkout (`ref: github.sha`) -> 3 setup-node -> 4 sudo/apt signed PGDG PG17 (last privileged step) -> 5 PR checkout (no code runs) -> 6 SHA/`diff -r` verification with trusted tools -> 7 final step, the only one that runs PR code. No sudo and no trusted action after step 7 except the runner's built-in post-job cleanup.
+- PR code (`tests/cp10/*`) runs only via `env -i` with absolute `node` and `/usr/lib/postgresql/17/bin` in `PATH`, `HOME` in a 0700 temp dir; no `GITHUB_*`, token or credentials. **`env -i` is not a sandbox** (same-user, runner has sudo): the controls are the exact approved SHA, same-repo/live-head check and the ephemeral runner.
+- Shim + migrations come from trusted main; `diff` fails if the PR's differ. The RPC under test (`public.cp08_request_approval(uuid, integer)`) is hardcoded and grepped in the trusted migration, never imported from PR code (S2).
+- Output of ALL PR code (self-tests, static, preflight) is printed between `::stop-commands::<fresh 128-bit random>` and its resume token, so it cannot issue workflow commands; it never goes to the summary (S3).
+- Cluster: fresh `initdb`, socket only (`listen_addresses=''`, socket dir 0700, `unix_socket_permissions=0700`), no tunnel/remote DB, trusted `psql`/`initdb`/`pg_ctl` also under `env -i`. Bootstrap = `scripts/test-db.sh` (schema reset, shim, all migrations, no `before_*` hooks) in the same database `cp10_pf1`.
+- Final step has NO `-e` (`shell: bash --noprofile --norc {0}`): every setup command (mktemp, mkdir, initdb, pg_ctl, psql, migrations, marker, clone/mutation/drop, sha256sum, cleanup) is checked with `die` (exit 1, summary FAIL). Expected negative exits are captured, not trapped. Cleanup failure turns a green run red.
 
-## Test matrix (expected exit; `UNRUN` ≠ PASS)
-| Case | DB | Expect |
-|---|---|---|
-| static self-test (`lib.test.mjs`, `--static`) | none | 0 |
-| positive `--write-baseline` then `--baseline` | `cp10_pf1` | 0, 0 |
-| write over existing baseline | `cp10_pf1` | 1 `baseline_not_written`, file hash unchanged |
-| malformed baseline | `cp10_pf1` | 1 `baseline_invalid` |
-| wrong disposable marker (empty DB, no comment) | `cp10_pf_nomark` | 2, no baseline file (no PG16 needed) |
-| forbidden env (`PGPASSWORD=dummy`) | `cp10_pf1` | 2 `forbidden_env`, no baseline file |
-| negative trigger disabled / RLS off / ACL grant to PUBLIC | fresh clone `TEMPLATE cp10_pf1`, dropped after each | 1 + named failing check |
+## Test matrix (11 cases; `UNRUN` != PASS; PASS requires 11/11)
+Each case: exact exit code AND a required anchored line AND every `FAIL`/`not ok` line must be in the allowed set. The first failed case stops the run (no later cases, no baseline hash).
+| Case | DB | Exit | Required line / allowed FAIL lines |
+|---|---|---|---|
+| static `lib.test.mjs` (TAP) | none | 0 | `# fail 0` |
+| `preflight.mjs --static` | none | 0 | `STATIC OK (no DB touched)` |
+| positive `--write-baseline` | `cp10_pf1` | 0 | `PREFLIGHT PASS (read-only; fixtures/measurement UNRUN)`, no FAIL line; file non-empty |
+| positive `--baseline` | `cp10_pf1` | 0 | same |
+| write over existing baseline | `cp10_pf1` | 1 | `FAIL baseline_not_written:EEXIST` only; sha256 unchanged |
+| malformed baseline `{"bad":1}` | `cp10_pf1` | 1 | `FAIL baseline_invalid:envelope_keys` only |
+| wrong marker | `cp10_pf_nomark` | 2 | `UNRUN identity gate failed (db_comment): refusing ...`; no file written |
+| forbidden env `PGPASSWORD=dummy` | `cp10_pf1` | 2 | `UNRUN refused target: forbidden_env:PGPASSWORD`; no file written |
+| trigger disabled | clone, proof `tgenabled='D'` | 1 | `FAIL guard_trigger_enabled` only |
+| RLS off on `cp08_approvals` | clone, proof `relrowsecurity=f` | 1 | `FAIL rls_enabled_core_tables` only |
+| `grant execute ... cp08_request_approval(uuid, integer) to public` | clone, proof PUBLIC EXECUTE in `proacl` | 1 | `FAIL rpc public.cp08_request_approval acl_pub[,acl_...]` (PUBLIC also implies anon/service_role, per `lib.mjs` `rpcProblems` order) and summary line `FAIL rpc public.cp08_request_approval` only |
 
-Each case needs the exit code **and** the message to match, so a wrong-reason exit is a FAIL.
-Dubai clock guard is the harness's own; if invalid the run stops as **UNRUN** (job exit 78, red, summary says UNRUN). FAIL = exit 1. Both are red; only a full PASS is green.
-Step summary logs every command exit and the verified/trusted SHAs. No credentials are printed.
+Negatives run without `--baseline` so exactly one check fails (no second fingerprint line). Each mutation applies only to a throwaway clone (`TEMPLATE cp10_pf1`) and is proven by a catalog query before the harness runs; a failed clone/mutation/proof/drop is a setup FAIL, never a negative PASS.
+Dubai clock guard (harness): exit 2 with `UNRUN clock midnight_guard|insufficient_remaining: N min to Dubai midnight` -> job exit 78 (UNRUN, red). No bypass.
+Summary logs every case exit, verified/trusted SHAs and RESULT; no credentials.
+
+## Static checks done (Claude session)
+YAML parse, step order, `bash -n`, `shellcheck` (only SC2329 info for the trap function), and a stub run of the helpers (stop-commands wrapping, verdict, cleanup). `actionlint` not available. Workflow NOT executed; PG17 NOT provisioned.
 
 ## Not covered / UNRUN
-Fixtures, stress, measurement, production, activation; PG16 refusal; real concurrency. Static checks done in the Claude session: YAML parse + `bash -n` + `shellcheck` only. The workflow itself has NOT been executed (needs main + dispatch).
+Fixtures, stress, measurement, production, activation; PG16 refusal; real concurrency. The workflow itself has NOT been executed (needs main + dispatch).
 
 ## Review notes
 - Harness `ACK` string is read from `tests/cp10/lib.mjs` at `a0ffbc5`; if it changes, update the workflow.
