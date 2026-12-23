@@ -437,7 +437,13 @@ async function signUp(browser, label, options = {}) {
     await owner.page.locator(tid("channel-next")).click();
     await owner.page.waitForURL(/page=2/);
     check(await shown(owner.page.locator(tid("channel-item"))) && (await owner.page.locator(tid("channel-item")).count()) === channelCount() - 20, "page 2 lists the remainder");
-    sql(`delete from public.social_channels where hub_id = ${q(golfId)} and name like 'Bulk %'`);
+    // Disposable fixture cleanup: CP08 seeds immutable channel-scope stops (restrict FK). One transaction; an error aborts it, so the trigger is never left disabled.
+    sql(`begin;
+      alter table public.cp08_stops disable trigger cp08_stops_no_delete;
+      delete from public.cp08_stops where channel_id in (select id from public.social_channels where hub_id = ${q(golfId)} and name like 'Bulk %');
+      alter table public.cp08_stops enable trigger cp08_stops_no_delete;
+      delete from public.social_channels where hub_id = ${q(golfId)} and name like 'Bulk %';
+      commit;`);
     // Bulk archive (rows are kept).
     await owner.page.goto(chUrl);
     await channelRow(owner.page, dcId).locator('input[type="checkbox"]').check();

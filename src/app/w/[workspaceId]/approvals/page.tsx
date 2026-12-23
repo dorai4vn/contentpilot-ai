@@ -40,11 +40,23 @@ import {
 } from "../../_components/ui";
 import { ModuleHeader, globalModuleCrumbs } from "../../_components/module-header";
 import { loadWorkspace } from "../../_lib/load";
+import { Cp08ApprovalsSection } from "./cp08-section";
 
 // Server Actions on this page run post-approval delivery dispatch in after(); keep it within a bounded function duration.
 export const maxDuration = 60;
 
 export const metadata: Metadata = { title: "Bài chờ duyệt" };
+
+/** Two views of one surface: the publish-request queue (default) and CP08 Semi approvals. */
+function ViewTabs({ workspaceId, active }: { workspaceId: string; active: "publish" | "cp08" }) {
+  const base = `/w/${workspaceId}/approvals`;
+  return (
+    <nav className="flex flex-wrap gap-2" aria-label="Loại phê duyệt" data-testid="approvals-views">
+      <Link href={base} aria-current={active === "publish" ? "page" : undefined} className={`${segmentClass(active === "publish")} min-h-11`}>Yêu cầu xuất bản</Link>
+      <Link href={`${base}?view=cp08`} aria-current={active === "cp08" ? "page" : undefined} className={`${segmentClass(active === "cp08")} min-h-11`} data-testid="approvals-view-cp08">Semi (CP08)</Link>
+    </nav>
+  );
+}
 
 type Filter = PublishQueueFilter;
 // Top-level tabs: rejected + cancelled are combined under "Không duyệt" (declined);
@@ -80,7 +92,7 @@ export default async function ApprovalsPage({
   searchParams,
 }: PageProps<"/w/[workspaceId]/approvals">) {
   const { workspaceId } = await params;
-  const { status, page: pageParam } = await searchParams;
+  const { status, page: pageParam, view } = await searchParams;
   const filter: Filter = FILTERS.includes(status as Filter)
     ? (status as Filter)
     : "pending";
@@ -90,6 +102,18 @@ export default async function ApprovalsPage({
     `/w/${workspaceId}/approvals`,
   );
   const can = publishPermissions(workspace.role);
+
+  // CP08 Phase 7: Semi pending approvals live on this same surface as a separate view (`?view=cp08`); the publish-request queue below is unchanged.
+  if (view === "cp08") {
+    return (
+      <div className="module-page">
+        <ModuleHeader icon={ClipboardCheck} title="Bài chờ duyệt" titleTestId="approvals-title" breadcrumbs={globalModuleCrumbs(workspace, "Bài chờ duyệt")}
+          description="Duyệt đúng phiên bản bài viết trước khi xuất bản." />
+        <ViewTabs workspaceId={workspace.id} active="cp08" />
+        <Cp08ApprovalsSection workspaceId={workspace.id} page={page} />
+      </div>
+    );
+  }
 
   // Server-side pagination: only one page of rows is read; counts are exact.
   const [result, counts, members, destinations] = await Promise.all([
@@ -165,6 +189,8 @@ export default async function ApprovalsPage({
         description="Duyệt đúng phiên bản bài viết trước khi xuất bản."
         help={{ summary: "Quy tắc phê duyệt", children: <p>Mọi bài viết chỉ được xuất bản sau khi chủ sở hữu hoặc quản trị viên đọc và phê duyệt đúng phiên bản được gửi. Yêu cầu hết hạn sau 7 ngày.</p> }}
       />
+
+      <ViewTabs workspaceId={workspace.id} active="publish" />
 
       {can.decidePublish ? null : (
         <Notice tone="info" testId="approvals-member-notice">

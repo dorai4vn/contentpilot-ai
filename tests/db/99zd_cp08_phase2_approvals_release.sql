@@ -54,6 +54,7 @@ select count(*) as n_leases from contentpilot_private.pq_leases \gset
 select count(*) as n_events from contentpilot_private.cp08_quota_events \gset
 select md5(p.prosrc) as send_md5, p.proacl::text as send_acl from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure \gset
 select md5(p.prosrc) as rel_md5, p.proacl::text as rel_acl from pg_proc p where p.oid = 'contentpilot_private.pq_release_authorization(uuid)'::regprocedure \gset
+select set_config('cp08.rel_def', pg_get_functiondef('contentpilot_private.pq_release_authorization(uuid)'::regprocedure), false);
 select pg_temp.as_user(:'owner');
 select public.set_pq_hub_enabled(:'ws', :'hub', true);
 
@@ -264,13 +265,12 @@ select pg_temp.as_user(:'mgr');
 select pg_temp.denied(format('select public.pq_release(%L)', pg_temp.nd(9106)), 'CP701', 'F18 CP07 Off blocks release (class N)');
 select pg_temp.as_user(:'owner');
 select public.set_pq_hub_enabled(:'ws', :'hub', true);
--- restore + exact check of the stub body and ACL
+-- restore the EXACT installed release hook definition (captured at the top) + exact check of body and ACL
 reset role;
-create or replace function contentpilot_private.pq_release_authorization(p_delivery_id uuid) returns text
-language sql stable security definer set search_path = '' as $$ select 'deny:cp08_not_installed'::text $$;
+do $$ begin execute current_setting('cp08.rel_def'); end $$;
 select pg_temp.ok((select md5(p.prosrc) = :'rel_md5' and p.proacl::text is not distinct from :'rel_acl' from pg_proc p where p.oid = 'contentpilot_private.pq_release_authorization(uuid)'::regprocedure)
   and (select md5(p.prosrc) = :'send_md5' and p.proacl::text is not distinct from :'send_acl' from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure),
-  'F19 both hooks: exact body + ACL identical to the shipped stubs after the test double is restored');
+  'F19 both hooks: exact body + ACL identical to the installed ones after the test double is restored');
 
 -- G. supersede revokes stale approvals atomically (same tx), never touches the new binding ---------------------------------------------------
 reset role;

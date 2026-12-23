@@ -17,6 +17,8 @@ TMP=/tmp/c8p_$RUN; APP=c8p${RUN//[^0-9a-z]/}
 rm -rf "$TMP"; mkdir -m 700 "$TMP"
 HF=$TMP/holder.fifo
 q() { psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+HOOK_DEF="$(q -c "select pg_get_functiondef('contentpilot_private.pq_send_authorization(uuid)'::regprocedure)")" # the EXACT installed hook, restored (never a re-written stub) at the end
+restore_hook() { [ -n "${HOOK_DEF:-}" ] && q -c "$HOOK_DEF" >/dev/null; }
 fail() { echo "ASSERTION FAILED: $*" >&2; exit 1; }
 as() { printf '%s\n' "set role authenticated;" "select set_config('request.jwt.claim.sub','$1',false) \\g /dev/null"; }
 w() { local app=$1; shift; PGAPPNAME=$app psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=verbose <<SQL
@@ -62,7 +64,7 @@ cleanup() {
   for j in $(jobs -p); do kill "$j" 2>/dev/null || true; done
   q -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name like '${APP}%' and pid <> pg_backend_pid()" >/dev/null 2>&1 || true
   rm -rf "$TMP"
-  set_hook 'deny:cp08_not_installed' || true # the hard DENY stub is restored last
+  restore_hook || true # the exact installed hook is restored last
   wipe || true
   owner_on true || true
 }

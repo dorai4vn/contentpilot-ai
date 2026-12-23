@@ -312,8 +312,8 @@ Truy vết: CR04, CR09, CR10, roadmap CP08. Mỗi dòng: ID → yêu cầu → l
 | AB-8 | Phân biệt abort trung thực vs late success mâu thuẫn: không có late report ⇒ không incident; có ⇒ incident mở đúng loại, đọc được bởi manager/Owner, viewer/ngoài quyền bị chặn (RLS), canary: không nội dung/credential trong evidence/audit | DB |
 | AB-9 | Race: late success vs `pq_release` / claim / `begin_send` / cancel / sweeper (đảo thứ tự, ≥200 vòng) ⇒ mỗi vòng đúng một dòng bảng G4.7 theo trạng thái thật sau khoá `pq_deliveries FOR UPDATE`; reinstate đúng một lần; không deadlock; *không* vòng nào cho `leased`/`queued` mà vẫn có `begin_send` allow sau `reconciled_sent` | race |
 | AB-10 | Late success **trước** vs **sau** khi attempt mới qua ranh giới (hai kịch bản có điều khiển: fake publisher chặn tại “đã gọi” ở attempt M) ⇒ cặp kết quả khác nhau đúng như bảng (0 trùng vs trùng được ghi nhận) | DB+mock |
-| AB-5 | Late success từ worker khác/băm sai ⇒ `stale_lease`, 0 ghi; late failure sau abort ⇒ không ghi; không có đường gửi lại không an toàn sau late success | DB |
-| AB-6 | Late success vs `pq_release`/`begin_send`/cancel đua (≥200 vòng) ⇒ đúng một kết cục; reinstated đúng một lần; không deadlock | race |
+| AB-11 (editorial #179: was a duplicate "AB-5") | Late success từ worker khác/băm sai ⇒ `stale_lease`, 0 ghi; late failure sau abort ⇒ không ghi; không có đường gửi lại không an toàn sau late success | DB |
+| AB-12 (editorial #179: was a duplicate "AB-6") | Late success vs `pq_release`/`begin_send`/cancel đua (≥200 vòng) ⇒ đúng một kết cục; reinstated đúng một lần; không deadlock | race |
 | AO-2 | Chỉ worker gửi gốc với fence hiện tại và lease còn hạn được abort; worker khác/fence cũ/lease hết hạn ⇒ từ chối, 0 ghi | DB |
 | AO-3 | Attempt đã có outcome (kể cả `late_report`) hoặc state ≠ `sending` ⇒ abort bị từ chối | DB |
 | AO-4 | Không tự requeue: sau abort delivery `held`, chỉ `pq_release`+`begin_send` đầy đủ mới đi tiếp; approval Semi đã consumed không tái dùng | DB |

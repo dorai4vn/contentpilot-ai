@@ -28,9 +28,28 @@ for s in "${SUITES[@]}"; do
   if [[ "$s" == "hub-management" ]]; then
     already=0; for t in "${SUITES[@]}"; do [[ "$t" == "content-profiles" ]] && already=1; done
     [[ "$already" == "1" ]] || expanded+=("content-profiles")
+    already=0; for t in "${SUITES[@]}"; do [[ "$t" == "channel-automation" ]] && already=1; done
+    [[ "$already" == "1" ]] || expanded+=("channel-automation")
   fi
 done
 SUITES=("${expanded[@]}")
+
+# #167 static preflight (cheap, no npm/DB/build): allow-listed suite names, suite/browser combination, and `node --check` of every
+# file that will actually run (including the expanded hub-management companions). Focused `channel-automation` is never expanded.
+# E2E_PREFLIGHT_ONLY=1 stops here, so CI can fail in seconds before npm ci / browser / Docker setup.
+ALLOWED_SUITES=" smoke entry-routing content agent-ui approval-ui bulk-approval profiles content-profiles automation-qa hub-management channel-automation "
+BROWSER="${E2E_BROWSER:-chromium}"
+[[ "$BROWSER" =~ ^(chromium|firefox|webkit)$ ]] || { echo "Invalid E2E_BROWSER: ${BROWSER}" >&2; exit 2; }
+for s in "${SUITES[@]}"; do
+  [[ "$ALLOWED_SUITES" == *" $s "* ]] || { echo "Suite not allow-listed: ${s}" >&2; exit 2; }
+  if [[ " hub-management content-profiles channel-automation " != *" $s "* && "$BROWSER" != chromium ]]; then
+    echo "Suite ${s} only runs on chromium (got ${BROWSER})." >&2; exit 2
+  fi
+  node --check "tests/e2e/${s}.cjs" || { echo "Syntax error in tests/e2e/${s}.cjs" >&2; exit 2; }
+done
+echo "==> Preflight OK: suites=${SUITES[*]} browser=${BROWSER}"
+if [[ "${E2E_PREFLIGHT_ONLY:-0}" == "1" ]]; then exit 0; fi
+T0=$SECONDS
 PORT="${E2E_PORT:-3100}"
 LOCAL_RE='^(https?://|postgres(ql)?://[^@]*@)(localhost|127\.0\.0\.1)(:[0-9]+)?(/|$)'
 
@@ -77,6 +96,7 @@ if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
   echo "==> Building the app against the local Supabase stack"
   npx next build >/dev/null
 fi
+T_BUILD=$SECONDS
 
 LOG="$(mktemp)"
 echo "==> Starting the app on ${BASE_URL}"
@@ -102,13 +122,17 @@ curl -fsS -o /dev/null "${BASE_URL}/api/health" || { echo "The app did not becom
 
 export BASE_URL
 export LOCAL_DB_URL="$DB_URL"
+T_READY=$SECONDS
 failed=()
 for suite in "${SUITES[@]}"; do
   file="tests/e2e/${suite}.cjs"
   [[ -f "$file" ]] || { echo "Unknown suite: ${suite}" >&2; exit 2; }
   echo "==> E2E ${suite}"
+  T_S=$SECONDS
   if ! node "$file"; then failed+=("$suite"); fi
+  echo "==> TIMING suite=${suite} seconds=$((SECONDS - T_S))"
 done
+echo "==> TIMING build=$((T_BUILD - T0))s start=$((T_READY - T_BUILD))s suites=$((SECONDS - T_READY))s total=$((SECONDS - T0))s (excludes npm/browser/Supabase setup)"
 
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "==> Failed suites: ${failed[*]}" >&2

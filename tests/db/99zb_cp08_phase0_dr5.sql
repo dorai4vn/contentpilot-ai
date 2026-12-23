@@ -240,8 +240,8 @@ select pg_temp.check_mode((select not has_function_privilege('authenticated', 'c
 -- Phase 0 absence of CP08 tables is asserted at its own scratch boundary (tests/db/rollback/cp08_phase0_rollback.sh, migrations stop before phase 1).
 -- Here (full chain) only the exact phase-1 trigger/helper functions may exist: no abort / precall / release / RPC.
 select pg_temp.check_mode(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'contentpilot_private')
-    and (p.proname ~ '^pq_abort' or (p.proname ~ '^cp08_' and p.proname not in ('cp08_detail_ok', 'cp08_stops_guard', 'cp08_stop_seed', 'cp08_channel_automation_guard',
+    and (p.proname ~ '^pq_abort' and p.proname <> 'pq_abort_before_call' or (p.proname ~ '^cp08_' and p.proname not in ('cp08_precall_check', 'cp08_precall_gate', 'cp08_precall_identity', 'cp08_detail_ok', 'cp08_stops_guard', 'cp08_stop_seed', 'cp08_channel_automation_guard',
       'cp08_quota_ledger_guard', 'cp08_quota_events_guard', 'cp08_approvals_guard', 'cp08_abort_late_evidence_guard', 'cp08_route_switch_guard', 'cp08_hub_project_pin', 'cp08_approval_audit', 'cp08_approval_close', 'cp08_revoke_stale_on_pointer', 'cp08_request_approval', 'cp08_approve', 'cp08_approve_bulk', 'cp08_reject_approval', 'cp08_revoke_approval', 'cp08_submit_human_edit', 'cp08_record_edit_qc',
-      'cp08_set_stop', 'cp08_clear_stop', 'cp08_effective_stop', 'cp08_set_channel_automation', 'cp08_set_channel_automation_bulk', 'cp08_stop_write', 'cp08_channel_config_apply', 'cp08_fn12_used', 'cp08_legacy_claims', 'cp08_quota_reserve')))),
+      'cp08_set_stop', 'cp08_clear_stop', 'cp08_effective_stop', 'cp08_set_channel_automation', 'cp08_set_channel_automation_bulk', 'cp08_stop_write', 'cp08_channel_config_apply', 'cp08_fn12_used', 'cp08_legacy_claims', 'cp08_quota_reserve', 'cp08_authorize', 'cp08_read_effective_state', 'cp08_list_channel_page')))),
   'scope: no precall, abort, release or CP08 RPC function exists (only the exact phase-1 guards)');
 rollback;

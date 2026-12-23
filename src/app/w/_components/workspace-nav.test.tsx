@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -46,14 +48,14 @@ describe("WorkspaceNav", () => {
     const html = renderToStaticMarkup(<WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Owner" pendingCount={0} automationAvailable
       channelHubs={[{ id: "h1", name: "Football", inert: false }]} />);
     const at = (t: string) => html.indexOf(t);
-    const order = ['data-testid="nav-overview"', ">Social Automation<", 'data-testid="nav-news"', 'data-testid="nav-automation"', 'data-testid="nav-approvals"',
+    const order = ['data-testid="nav-overview"', ">Social Automation<", 'data-testid="nav-news"', 'data-testid="nav-channel-automation"', 'data-testid="nav-automation"', 'data-testid="nav-approvals"',
       ">Content Studio<", 'data-testid="nav-studio"', 'data-testid="nav-agent"', ">Control Center<", 'data-testid="nav-channels-h1"', 'data-testid="nav-profiles-h1"', 'data-testid="nav-settings"'];
     order.forEach((t, i) => { expect(at(t), t).toBeGreaterThan(-1); if (i) expect(at(t), t).toBeGreaterThan(at(order[i - 1])); });
-    for (const label of ["Tổng quan", "Newsroom", "Auto Post", "Bài chờ duyệt", "Nội dung", "AI Agent", "Quản lý kênh", "Thiết lập nội dung"]) expect(html).toContain(`<span>${label}`);
+    for (const label of ["Tổng quan", "Newsroom", "Channel Automation", "Auto Post", "Bài chờ duyệt", "Nội dung", "AI Agent", "Channel Management", "Content Profile"]) expect(html).toContain(`<span>${label}`);
     const rows = html.match(/<a [^>]*football-nav-link[^>]*>.*?<\/a>/g) ?? [];
     const ids = rows.map((r) => /data-testid="(nav-[^"]+)"/.exec(r)?.[1]);
-    // single authorized HUB: 8 modules + Settings footer
-    expect(ids).toEqual(["nav-overview", "nav-news", "nav-automation", "nav-approvals", "nav-studio", "nav-agent", "nav-channels-h1", "nav-profiles-h1", "nav-settings"]);
+    // single authorized HUB: 9 modules + Settings footer
+    expect(ids).toEqual(["nav-overview", "nav-news", "nav-channel-automation", "nav-automation", "nav-approvals", "nav-studio", "nav-agent", "nav-channels-h1", "nav-profiles-h1", "nav-settings"]);
     for (const r of rows) expect(r.match(/<svg[^>]*width="18"/g)).toHaveLength(1); // one 18px icon per row (mobile menu icon is outside the rows)
   });
 
@@ -102,31 +104,31 @@ describe("WorkspaceNav Social Channels (CP04.1)", () => {
     mockPath = "/w/ws1/hubs/h2/channels";
     return renderToStaticMarkup(<WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Admin" pendingCount={0} automationAvailable channelHubs={hubsForChannels} legacy={legacy} />);
   };
-  it("activates Quản lý kênh with links to authorized HUBs only", () => {
+  it("activates Channel Management with links to authorized HUBs only", () => {
     const html = renderWith(channelHubs);
     expect(html).toContain('href="/w/ws1/hubs/h1/channels"');
     expect(html).toMatch(/aria-current="page"[^>]*data-testid="nav-channels-h2"/);
     expect(html).not.toContain("Sắp có");
   });
-  it("CP05/#107: activates Thiết lập nội dung only for authorized HUBs, with HUB context only when several are authorized", () => {
+  it("CP05/#107: activates Content Profile only for authorized HUBs, with HUB context only when several are authorized", () => {
     const multi = renderWith(channelHubs);
     expect(multi).toContain('href="/w/ws1/hubs/h1/profiles"');
     expect(multi).toContain('data-testid="nav-control-center"');
-    expect(multi).toContain("Thiết lập nội dung");
+    expect(multi).toContain("Content Profile");
     expect(multi).not.toContain("Hồ sơ nội dung");
     const single = renderWith([channelHubs[0]]);
     expect(single).toContain('href="/w/ws1/hubs/h1/profiles"');
-    expect(single.match(/Thiết lập nội dung/g)).toHaveLength(1);
+    expect(single.match(/Content Profile/g)).toHaveLength(1);
     expect(renderWith([])).not.toContain("/profiles");
-    expect(renderWith(channelHubs, true)).not.toContain("Thiết lập nội dung");
+    expect(renderWith(channelHubs, true)).not.toContain("Content Profile");
   });
-  it("labels the link 'Quản lý kênh' (not the HUB name) and keeps HUB context only when several HUBs are authorized", () => {
+  it("labels the link 'Channel Management' (not the HUB name) and keeps HUB context only when several HUBs are authorized", () => {
     const multi = renderWith(channelHubs);
-    expect(multi).toContain("Quản lý kênh");
+    expect(multi).toContain("Channel Management");
     expect(multi).toContain("Football</small>");
     expect(multi).toContain("Tennis</small>");
     const single = renderWith([channelHubs[0]]);
-    expect(single).toContain("Quản lý kênh");
+    expect(single).toContain("Channel Management");
     expect(single).not.toContain("Football</small>");
   });
   it("orders Social Automation as Newsroom → Auto Post → Bài chờ duyệt", () => {
@@ -136,6 +138,16 @@ describe("WorkspaceNav Social Channels (CP04.1)", () => {
     expect(i('data-testid="nav-news"')).toBeLessThan(i('data-testid="nav-automation"'));
     expect(i('data-testid="nav-automation"')).toBeLessThan(i('data-testid="nav-approvals"'));
     expect(html).toContain("Bài chờ duyệt");
+  });
+  it("UX-03: Social Automation has four same-level items in the design order Newsroom → Channel Automation → Auto Post → Bài chờ duyệt", () => {
+    const html = renderWith(channelHubs);
+    const order = ["nav-news", "nav-channel-automation", "nav-automation", "nav-approvals"].map((id) => html.indexOf(`data-testid="${id}"`));
+    expect(order.every((i) => i > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html).toContain('href="/w/ws1/channel-automation"');
+    // no entry without an authorized HUB or in the legacy shell (never a "coming soon" item)
+    expect(renderWith([])).not.toContain("nav-channel-automation");
+    expect(renderWith(channelHubs, true)).not.toContain("nav-channel-automation");
   });
   it("renders nothing for Social Channels without an authorized HUB, and in legacy mode", () => {
     expect(renderWith([])).not.toContain("nav-control-center");
@@ -159,5 +171,13 @@ describe("WorkspaceNav HUB group (CP03)", () => {
   it("renders no HUB group without new HUBs or in legacy mode", () => {
     expect(render("/w/ws1")).not.toContain('data-testid="nav-hubs"');
     expect(withHubs(true)).not.toContain('data-testid="nav-hubs"');
+  });
+});
+
+describe("UX-01 Owner description copy (static source check)", () => {
+  const read = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
+  it("Channel Management and Content Profile pages carry the Owner's verbatim descriptions", () => {
+    expect(read("src/app/w/[workspaceId]/hubs/[hubId]/channels/page.tsx")).toContain("Quản lý, kết nối và phân nhóm các kênh theo brand, nền tảng mạng xã hội.");
+    expect(read("src/app/w/[workspaceId]/hubs/[hubId]/profiles/page.tsx")).toContain("Cài đặt nội dung theo từng profile, tùy biến văn phong, giọng điệu, độ dài, emoji, hashtag, CTA...");
   });
 });

@@ -16,7 +16,7 @@ import { loadWorkspace, routeId } from "../../../../_lib/load";
 import { SystemRulesPanel } from "./system-rules-panel";
 import { BrandForm, CreateProfileForm, FIELD_LABELS, HubEditorialSwitch, ProfileEditor, ScopeLink } from "./profile-manager";
 
-export const metadata: Metadata = { title: "Thiết lập nội dung" };
+export const metadata: Metadata = { title: "Content Profile" };
 
 const SCOPE_LABEL: Record<Scope, string> = { hub: "HUB", platform: "Platform", brand: "Brand", channel: "Channel" };
 const STATUS_TEXT: Record<FieldResolution["status"], string> = { value: "Giá trị", mandatory: "Bắt buộc (Owner)", disabled: "Đã tắt", disabled_all: "Tắt toàn bộ (Owner)", unset: "Chưa đặt" };
@@ -67,9 +67,9 @@ export default async function HubProfilesPage({ params, searchParams }: PageProp
 
   return (
     <div className="module-page" data-testid="hub-profiles-page">
-      <ModuleHeader icon={SlidersHorizontal} title="Thiết lập nội dung" titleTestId="profiles-title"
-        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Thiết lập nội dung", "profiles-hub-context")}
-        description={<>Giọng điệu, độ dài, emoji, hashtag, CTA theo HUB → Platform → Brand → Channel.{!canEdit ? " Bạn chỉ có quyền xem." : ""}</>}
+      <ModuleHeader icon={SlidersHorizontal} title="Content Profile" titleTestId="profiles-title"
+        breadcrumbs={hubModuleCrumbs(workspace.id, hub, "Content Profile", "profiles-hub-context")}
+        description={<>Cài đặt nội dung theo từng profile, tùy biến văn phong, giọng điệu, độ dài, emoji, hashtag, CTA...{!canEdit ? " Bạn chỉ có quyền xem." : ""}</>}
         help={{ summary: "Lưu ý về khả năng gửi", testId: "profiles-capability-note",
           children: <p>Mỗi lần lưu tạo một revision bất biến. Đây chỉ là cấu hình hồ sơ nội dung, không phải khả năng đăng bài. Hiện chỉ Telegram gửi tự động một kênh; Discord và Facebook Page mới ở mức kết nối/hồ sơ, chưa gửi trực tiếp.</p> }} />
 
@@ -117,7 +117,7 @@ export default async function HubProfilesPage({ params, searchParams }: PageProp
       <Card className="space-y-3 p-4" data-testid="channel-brands">
         <h2 className="text-base font-semibold">Kênh, brand và hồ sơ hiệu lực</h2>
         <p className="text-sm text-slate-600 dark:text-slate-300">Brand được gán rõ ràng cho từng kênh (mỗi kênh tối đa một brand), không suy ra từ nhóm kênh.</p>
-        {activeChannels.length === 0 ? <EmptyState title="Chưa có kênh">Thêm kênh ở mục Quản lý kênh để gán brand và xem hồ sơ hiệu lực.</EmptyState> : (
+        {activeChannels.length === 0 ? <EmptyState title="Chưa có kênh">Thêm kênh ở mục Channel Management để gán brand và xem hồ sơ hiệu lực.</EmptyState> : (
           <ul className="divide-y divide-slate-200 dark:divide-slate-700">
             {activeChannels.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2" data-testid={`channel-row-${c.id}`}>
@@ -173,7 +173,7 @@ export default async function HubProfilesPage({ params, searchParams }: PageProp
           </div>
       </details>
       <SystemRulesPanel />
-      <Link href={`/w/${workspace.id}/hubs/${hub.id}/channels`} className="text-sm font-medium text-indigo-600 hover:underline">Quản lý kênh của HUB</Link>
+      <Link href={`/w/${workspace.id}/hubs/${hub.id}/channels`} className="text-sm font-medium text-indigo-600 hover:underline">Channel Management của HUB</Link>
     </div>
   );
 }

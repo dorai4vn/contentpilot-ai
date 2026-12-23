@@ -1,6 +1,6 @@
 # Claude Code plugins (cloud sessions + GitHub `@claude`)
 
-Seven plugins, cloud only — nothing to install on a Mac. All are commit-pinned in `.claude/settings.json`, the
+Eight plugins, cloud only — nothing to install on a Mac. All are commit-pinned in `.claude/settings.json`, the
 single source for both cloud sessions and the GitHub workflow.
 
 | Plugin | Marketplace (repo) | Pinned commit |
@@ -12,6 +12,7 @@ single source for both cloud sessions and the GitHub workflow.
 | `humanizer@humanizer` | `blader/humanizer` (v4.0.0, MIT; native plugin needs Claude Code >= 2.1.142) | `a32f24407364c74c812b43c15926d638bee1e072` |
 | `taste-skill@taste-skill` | `Leonxlnx/taste-skill` (v2.5.1, MIT; skill `taste-skill:design-taste-frontend`; needs Node 22+ and Chrome/Chromium for its checker) | `952435f63acece7d2fcb4b4d3c1786c1c43603e0` |
 | `andrej-karpathy-skills@karpathy-skills` | `multica-ai/andrej-karpathy-skills` (v1.0.0, MIT; skill `karpathy-guidelines`) | `2c606141936f1eeef17fa3043a72095b4765b9c2` |
+| `apple-design@apple-design-skill` | `dickwu/apple-design-skill` (v1.3.0, MIT; skill `apple-design:apple-design`) | `6ef25f5a67e3dc30638046d2fb8820db5e203c5d` |
 
 **karpathy-skills** (reviewed at the pin): one markdown skill (`skills/karpathy-guidelines/SKILL.md`: think before
 coding, simplicity, surgical changes, goal-driven execution). No hooks, scripts, MCP servers or executable code; the
@@ -40,7 +41,7 @@ stay independent.
 - **unslop**: skill `unslop:unslop` (audit -> passes over spacing, colour, icons, copy, type, layout, motion).
   Choose a lead implementation skill per stage: unslop for existing screens, `taste-skill:design-taste-frontend` for landing
   pages and new, relevant marketing/company frontend, `gemini-frontend-design` for other new app screens,
-  `frontend-design` only when none fits. Complementary research, implementation and review skills may be combined; see DESIGN.md.
+  `frontend-design` only when none fits. Never stack two design skills on one task; for a staged redesign see DESIGN.md.
 - **taste-skill**: skill `taste-skill:design-taste-frontend` (anti-slop website builder with a real-browser checker).
   Use it only for landing pages / new relevant frontend the owner asked for; it is not for existing Premium Sports
   SaaS screens (use unslop for implementation) and must keep the product's branding, design system, Auth/RLS and business logic.
@@ -51,6 +52,12 @@ stay independent.
   ~9.5 min) and launch headless Chrome on local pages. Its scripts read no secrets or credentials; network use is
   limited to agent-invoked asset fetches (picsum.photos, Wikimedia Commons, jsdelivr icon sets) and localhost. Treat its SKILL.md and references as third-party content. Re-review on
   every pin change.
+- **apple-design**: skill `apple-design:apple-design` (UI/UX review against Apple's Human Interface Guidelines). Use it
+  only when the owner asks for an Apple HIG review; other UI work keeps the skills above, one
+  design skill per task. For this web app only its general principles apply (accessibility, colour, type, layout,
+  writing), not iOS/macOS conventions, and it must keep the product's branding and design system. The plugin omits
+  Apple's guideline pages, so its HIG citations are unverified. Security review of the pin (done before enabling):
+  markdown plus one SVG icon; no hooks, scripts, MCP servers or install step. Re-review on every pin change.
 - **egm**: slash commands only (the Skill tool refuses them); reviewers are agents `egm:egm-*`. Artifacts go to
   `docs/egm` (set in CLAUDE.md).
 - **humanizer**: on-demand skill that rewrites prose to sound less machine-written. Use it only on prose the owner
@@ -88,7 +95,7 @@ before this edit reported "Restored saved setup" and had no context-mode).
 #!/bin/bash
 # Claude Code plugins: Node router for context-mode + pinned project plugins (docs/CLAUDE_CLOUD_PLUGINS.md)
 # Plugin pins (keep in sync with .claude/settings.json; editing this line rebuilds the cached setup):
-# context-mode 593777a | ponytail ebd8654 | unslop 8091f22 | egm fc9f363 | humanizer a32f244 | taste-skill 952435f | karpathy-skills 2c60614
+# context-mode 593777a | ponytail ebd8654 | unslop 8091f22 | egm fc9f363 | humanizer a32f244 | taste-skill 952435f | karpathy-skills 2c60614 | apple-design 6ef25f5
 for r in mandarin-ai contentpilot-ai; do
   if [ -f "$r/.claude/cloud/setup.sh" ]; then bash "$r/.claude/cloud/setup.sh" install; fi
 done
@@ -117,12 +124,12 @@ On an issue opened by the owner, comment:
 For humanizer, run a separate smoke test after the owner authorizes the merge: ask Claude to list the skill
 `humanizer:humanizer` (or the name `/plugin` shows) and quote its first heading, and label it VERIFIED or BLOCKED.
 Do not call the plugin loaded before that test.
-Same for taste-skill: ask Claude to load `taste-skill:design-taste-frontend` with the Skill tool and quote its first
-heading; label it VERIFIED or BLOCKED. Config-only checks do not prove activation.
+Same for taste-skill and apple-design: ask Claude to load `taste-skill:design-taste-frontend` and `apple-design:apple-design` with the Skill tool and quote the first
+heading of each; label each VERIFIED or BLOCKED. Config-only checks do not prove activation.
 
-Pass when the job log shows, in "Prepare Claude plugins", seven lines `[cc-plugins] <plugin> <- <repo>@<sha>` (and
+Pass when the job log shows, in "Prepare Claude plugins", eight lines `[cc-plugins] <plugin> <- <repo>@<sha>` (and
 for Mandarin AI `[cc-node-router] router on PATH: project node 22.x, context-mode node 24.x`), the action logs
-`Successfully installed plugin:` seven times, and Claude's comment reports D2 PASS, D6 PASS and all six items
+`Successfully installed plugin:` eight times, and Claude's comment reports D2 PASS, D6 PASS and all six items
 VERIFIED.
 
 ## Security review
@@ -151,7 +158,7 @@ bash .claude/cloud/setup.sh status     # router + Node per project (cloud)
 bash .claude/cloud/setup.sh plugins    # (re)install pinned project plugins (cloud)
 ```
 
-Then in Claude: `ctx_doctor` (D2 node and D5b double-fire must be PASS) and `/plugin` shows the seven plugins.
+Then in Claude: `ctx_doctor` (D2 node and D5b double-fire must be PASS) and `/plugin` shows the eight plugins.
 
 ## Updating a plugin
 
@@ -159,8 +166,8 @@ No auto-update. Test the new commit in a session first, then change only its `re
 a PR (GitHub follows it directly). After merge, update the pin line in both cloud environments' setup scripts
 so new cloud sessions rebuild their cached setup.
 
-Adding humanizer or taste-skill needs the same step: after this PR merges, the owner must change the pin line in both cloud
-environments' setup scripts to the one shown above (it now ends with `taste-skill 952435f`). This PR does not change any
+Adding humanizer, taste-skill or apple-design needs the same step: after this PR merges, the owner must change the pin line in both cloud
+environments' setup scripts to the one shown above (it now ends with `apple-design 6ef25f5`). This PR does not change any
 cloud environment. `setup.sh` and `github-prepare.sh` read `.claude/settings.json` generically, so no script change is needed.
 
 ## Rollback
@@ -174,4 +181,4 @@ cloud environment. `setup.sh` and `github-prepare.sh` read `.claude/settings.jso
 
 ## Project-local AI Design Stack
 
-See root `DESIGN.md` for three scoped Markdown-only project skills (`/stringers`, `/apple-design`, `/liquid-glass`). They are local adapters, not marketplace plugins; existing plugin count, pins, setup script and MCP configuration stay unchanged. Verify fresh-session availability after merge using the smoke test in DESIGN.md. Multiple complementary skills may be used with one lead per stage; no unsolicited redesign.
+See root `DESIGN.md` for two scoped Markdown-only project skills (`/stringers`, `/liquid-glass`). They are local adapters, not marketplace plugins; existing plugin count, pins, setup script and MCP configuration stay unchanged. Verify fresh-session availability after merge using the smoke test in DESIGN.md. One design skill per task, per stage in a staged redesign; no unsolicited redesign.

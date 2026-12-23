@@ -1,0 +1,21 @@
+--- a/.github/workflows/ci.yml	2026-12-21 21:22:27.199117886 +0000
++++ b/.github/workflows/ci.yml	2026-12-21 21:24:39.576784894 +0000
+@@ -90,6 +90,18 @@
+           /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.' && /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
+       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with: { node-version: 24, cache: npm }
++      - name: EQG L0 advisory (heuristic, NOT validation; REVIEW/UNRUN never fail the job)
++        env:
++          BASE_SHA: ${{ github.event.pull_request.base.sha }}
++          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
++        run: |
++          git fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null || echo "::warning::EQG L0 UNRUN: cannot fetch base"
++          rc=0; bash scripts/eqg-l0-diff.sh "$BASE_SHA" "$HEAD_SHA" || rc=$?
++          [ "$rc" = 1 ] && echo "::error::EQG L0 provable FAIL (see log; confirm with L2)"
++          [ "$rc" = 2 ] && echo "::warning::EQG L0 REVIEW/UNRUN: REQUIRES L2"
++          exit 0
++      - name: EQG L2 fixture preflight (private PG17 cluster, real constraints; before npm ci and the fast suite)
++        run: EQG_PG_MAJOR=17 bash scripts/eqg-l2-run.sh
+       - run: npm ci
+       - env:
+           CP06_REQUIRE_PG: "1"

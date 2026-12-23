@@ -153,7 +153,7 @@ select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace 
     or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0))),
   'B4 public pq RPCs: no PUBLIC/anon/service_role execute');
 select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['pq_begin_generation', 'pq_begin_send', 'pq_cancel', 'pq_claim_deliveries', 'pq_claim_generation', 'pq_enqueue_delivery', 'pq_enqueue_generation', 'pq_expire_generation', 'pq_expire_leases', 'pq_finish_delivery', 'pq_finish_generation', 'pq_heartbeat', 'pq_reconcile_delivery', 'pq_requeue_dead', 'pq_retention_cleanup', 'pq_supersede_revision', 'pq_sweep_needs_manual', 'set_pq_hub_enabled'] from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where n.nspname = 'public' and p.proname like '%pq\_%' and p.proname <> 'pq_release' /* CP08 phase 2 */ and has_function_privilege('authenticated', p.oid, 'execute')), 'B5 authenticated may execute exactly the CP07 RPC set (phase 2: delivery + generation worker RPCs, pq_cancel, set_pq_hub_enabled)');
+  where n.nspname = 'public' and p.proname like '%pq\_%' and p.proname not in ('pq_release', 'pq_abort_before_call') /* CP08 phases 2, 5 */ and has_function_privilege('authenticated', p.oid, 'execute')), 'B5 authenticated may execute exactly the CP07 RPC set (phase 2: delivery + generation worker RPCs, pq_cancel, set_pq_hub_enabled)');
 select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname in ('public', 'contentpilot_private') and p.proname like '%pq\_%' and pg_get_functiondef(p.oid) ~* 'service_role'), 'B6 no pq function body mentions service_role');
 
@@ -266,7 +266,7 @@ select pg_temp.check_mode((select state = 'held' and held_reason = 'h1_stale' fr
 select pg_temp.denied(format($q$update public.pq_deliveries set held_reason = 'Bad Reason!' where id = %L$q$, :'d2'), '23514', 'E29 held_reason is an internal code only');
 select pg_temp.check_mode(contentpilot_private.pq_delivery_edge_ok('sending', 'queued') and not contentpilot_private.pq_delivery_edge_ok('sent', 'queued')
   and not contentpilot_private.pq_delivery_edge_ok('reconciled_sent', 'queued') and not contentpilot_private.pq_delivery_edge_ok('cancelled', 'queued')
-  and not contentpilot_private.pq_delivery_edge_ok('held', 'sending') and not contentpilot_private.pq_delivery_edge_ok('held', 'reconciled_sent'), 'E30 edge table spot checks');
+  and not contentpilot_private.pq_delivery_edge_ok('held', 'sending') and not contentpilot_private.pq_delivery_edge_ok('held', 'sent'), 'E30 edge table spot checks (held->reconciled_sent is added by CP08 phase 5, asserted in 99zg)');
 
 -- F. RLS visibility -------------------------------------------------------------------------------------------------------------------------------
 reset role; set role authenticated; select pg_temp.as_user(:'viewer');

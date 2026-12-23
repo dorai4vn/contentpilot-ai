@@ -83,7 +83,7 @@ select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries where v
 
 -- A. Principals, grants, Off ------------------------------------------------------------------------------------------------------------------
 select pg_temp.check_mode((select array_agg(p.proname::text order by p.proname) = array['pq_begin_generation', 'pq_begin_send', 'pq_cancel', 'pq_claim_deliveries', 'pq_claim_generation', 'pq_enqueue_delivery', 'pq_enqueue_generation', 'pq_expire_generation', 'pq_expire_leases', 'pq_finish_delivery', 'pq_finish_generation', 'pq_heartbeat', 'pq_reconcile_delivery', 'pq_requeue_dead', 'pq_retention_cleanup', 'pq_supersede_revision', 'pq_sweep_needs_manual', 'set_pq_hub_enabled']
-  from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like '%pq\_%' and p.proname <> 'pq_release' /* CP08 phase 2 */ and has_function_privilege('authenticated', p.oid, 'execute')),
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like '%pq\_%' and p.proname not in ('pq_release', 'pq_abort_before_call') /* CP08 phases 2, 5 */ and has_function_privilege('authenticated', p.oid, 'execute')),
   'A0 exactly the twelve phase-2 RPCs + the Owner switch are executable by authenticated');
 select pg_temp.check_mode((select count(*) = 0 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public' and p.proname like 'pq\_%' and (not p.prosecdef or 'search_path=""' <> all (p.proconfig) or has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('service_role', p.oid, 'execute'))),
@@ -204,7 +204,8 @@ select pg_temp.denied(format('select public.pq_begin_send(%L,%L,%s)', :'a', :'ta
 reset role;
 select pg_temp.check_mode(pg_temp.st(:'a') = 'leased' and (select attempt_count = 0 from public.pq_deliveries where id = :'a')
   and not exists (select 1 from public.pq_delivery_attempts where delivery_id = :'a'), 'C13 the refusal left no attempt and no state change');
--- disposable-DB test double for the CP08 hook (restored at the end of this file)
+-- disposable-DB test double for the CP08 hook (the exact installed definition is captured here and restored at the end of this file)
+select set_config('cp08.send_def', pg_get_functiondef(p.oid), false), set_config('cp08.send_md5', md5(p.prosrc), false), set_config('cp08.send_acl', coalesce(p.proacl::text, ''), false) from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure;
 create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text language sql stable security definer set search_path = '' as $$ select 'allow'::text $$;
 
 -- D. begin_send / finish: P-2, N-5 ----------------------------------------------------------------------------------------------------------------
@@ -881,6 +882,7 @@ select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d join 
 select pg_temp.check_mode((select count(*) = 0 from public.pq_deliveries d where d.attempt_count <> (select count(*) from public.pq_delivery_attempts a where a.delivery_id = d.id) and d.workspace_id = :'ws' and d.id in (:'a', :'b', :'c', :'g1', :'g2', :'g3', :'g4')),
   'J2 attempt_count equals the written attempts (one per begin_send)');
 reset role;
-create or replace function contentpilot_private.pq_send_authorization(p_delivery_id uuid) returns text language sql stable security definer set search_path = '' as $$ select 'deny:cp08_not_installed'::text $$;
-select pg_temp.check_mode(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed', 'J3 CP08 hook restored to the DENY stub');
+do $$ begin execute current_setting('cp08.send_def'); end $$; -- restore the EXACT installed hook (not a re-written stub)
+select pg_temp.check_mode((select md5(p.prosrc) = current_setting('cp08.send_md5') and coalesce(p.proacl::text, '') = current_setting('cp08.send_acl') from pg_proc p where p.oid = 'contentpilot_private.pq_send_authorization(uuid)'::regprocedure), 'J3 CP08 hook restored: exact installed body + ACL');
+select pg_temp.check_mode(contentpilot_private.pq_send_authorization(gen_random_uuid()) = 'deny:cp08_not_installed', 'J3b restored hook still denies an unknown delivery');
 \echo CP07 phase 2 RPC tests passed

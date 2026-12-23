@@ -59,7 +59,7 @@ data (M3), and risky agent actions gated by human approval or restricted permiss
 
 ## Claude Code plugins
 
-context-mode, ponytail, unslop, egm, humanizer and taste-skill are commit-pinned in `.claude/settings.json` and load in cloud sessions and
+context-mode, ponytail, unslop, egm, humanizer, taste-skill and apple-design are commit-pinned in `.claude/settings.json` and load in cloud sessions and
 GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAUDE_CLOUD_PLUGINS.md`.
 
 - **context-mode** — send long logs, test/build output and large searches through it; print only the answer. It
@@ -68,9 +68,11 @@ GitHub `@claude` runs. Setup, runtime, security, update and rollback: `docs/CLAU
 - **ponytail** — simplest working change, reuse existing code, no new dependency or abstraction unless required;
   never at the cost of security, validation, tests, error handling, backups or QC.
 - **unslop** — polish existing UI (layout, typography, hierarchy, responsive); `gemini-frontend-design` for new
-  screens; one implementation lead per stage; keep branding, design system and business logic.
+  screens; one design skill per task; keep branding, design system and business logic.
 - **taste-skill** — `taste-skill:design-taste-frontend` for landing pages / new relevant frontend only; not for existing
-  screens (unslop); use complementary research/review skills as needed; review notes in `docs/CLAUDE_CLOUD_PLUGINS.md`.
+  screens (unslop); one design skill per task; review notes in `docs/CLAUDE_CLOUD_PLUGINS.md`.
+- **apple-design** — `apple-design:apple-design` only when the owner asks for an Apple HIG review; one design skill per
+  task; keep branding and design system.
 - **egm** — `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-lite` for complex features,
   architecture, large refactors, PRDs and independent review; not for small changes.
 - **humanizer** — on demand, for prose only (never code or data); keep source facts and meaning; dev tool, not
@@ -98,6 +100,10 @@ Read `docs/agents/HANDOFF.md` first (rolling state, next action, permissions), t
 - Next milestone only on green integrated `main`. Separate identity/principal ≠ separate repo. Merge ≠ deploy ≠ activation.
 - Never push to `main`; never merge without explicit owner approval.
 
+### Engineering Quality Gate
+
+Tiers T0–T3, schema-aware fixture preflight (`scripts/eqg-fixture-lint.mjs`, `scripts/eqg-fixture-preflight.cjs`) and the PR evidence checklist: `docs/ops/ENGINEERING_QUALITY_GATE.md`. Advisory only; required CI is unchanged.
+
 ### Plugin selection and evidence (mandatory per task)
 
 Pick only the plugins the task needs; no irrelevant calls. Architecture/design/PRD review → **egm** agents (real `Agent`
@@ -107,4 +113,4 @@ result, or why it was unavailable. Never claim use without actual output.
 
 ## AI Design Stack
 
-Read `DESIGN.md` before any UI/design work. The three project-local skills are curated adapters Claude may select when relevant: `/stringers`, `/apple-design`, `/liquid-glass`. Multiple complementary design skills may be used per task, with one lead per stage and no conflicting simultaneous rewrites. Existing design system remains the baseline; selective glass is allowed on an explicitly approved design scope, never automatically on routine feature work. Preserve functionality and do not install dependencies, enable MCP, merge or deploy without separate authorization. Report skill use only from actual evidence.
+Read `DESIGN.md` before any UI/design work. Two project-local skills are curated adapters Claude may select when relevant: `/stringers` (research), `/liquid-glass` (approved glass component). Apple HIG review uses the plugin skill `apple-design:apple-design`. One design skill per task; in a staged redesign each stage counts as its own task. Existing design system remains the baseline; selective glass is allowed on an explicitly approved design scope, never automatically on routine feature work. Preserve functionality and do not install dependencies, enable MCP, merge or deploy without separate authorization. Report skill use only from actual evidence.
