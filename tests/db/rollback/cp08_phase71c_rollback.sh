@@ -35,6 +35,7 @@ done
 # A migration newer than 7.1-C cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
+  [[ "$base" == "20261224090000_cp09_delivery_analytics" ]] && continue # owned by cp09_b_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P71%%_*}" ]] && { echo "Migration $base is newer than 7.1-C and not covered by cp08_phase71c_rollback.sh" >&2; exit 1; }
 done
 # representative pre-7.1-C data (real CP06/CP07 fixtures incl. PQ deliveries + attempts), same suites cp08_phase5_rollback.sh uses; committed, so every table is compared

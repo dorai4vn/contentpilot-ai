@@ -48,14 +48,14 @@ describe("WorkspaceNav", () => {
     const html = renderToStaticMarkup(<WorkspaceNav workspaceId="ws1" workspaceName="Demo" roleLabel="Owner" pendingCount={0} automationAvailable
       channelHubs={[{ id: "h1", name: "Football", inert: false }]} />);
     const at = (t: string) => html.indexOf(t);
-    const order = ['data-testid="nav-overview"', ">Social Automation<", 'data-testid="nav-news"', 'data-testid="nav-channel-automation"', 'data-testid="nav-automation"', 'data-testid="nav-approvals"',
+    const order = ['data-testid="nav-overview"', ">Social Automation<", 'data-testid="nav-news"', 'data-testid="nav-channel-automation"', 'data-testid="nav-analytics"', 'data-testid="nav-automation"', 'data-testid="nav-approvals"',
       ">Content Studio<", 'data-testid="nav-studio"', 'data-testid="nav-agent"', ">Control Center<", 'data-testid="nav-channels-h1"', 'data-testid="nav-profiles-h1"', 'data-testid="nav-settings"'];
     order.forEach((t, i) => { expect(at(t), t).toBeGreaterThan(-1); if (i) expect(at(t), t).toBeGreaterThan(at(order[i - 1])); });
-    for (const label of ["Tổng quan", "Newsroom", "Channel Automation", "Auto Post", "Bài chờ duyệt", "Nội dung", "AI Agent", "Channel Management", "Content Profile"]) expect(html).toContain(`<span>${label}`);
+    for (const label of ["Tổng quan", "Newsroom", "Channel Automation", "Analytics", "Auto Post", "Bài chờ duyệt", "Nội dung", "AI Agent", "Channel Management", "Content Profile"]) expect(html).toContain(`<span>${label}`);
     const rows = html.match(/<a [^>]*football-nav-link[^>]*>.*?<\/a>/g) ?? [];
     const ids = rows.map((r) => /data-testid="(nav-[^"]+)"/.exec(r)?.[1]);
     // single authorized HUB: 9 modules + Settings footer
-    expect(ids).toEqual(["nav-overview", "nav-news", "nav-channel-automation", "nav-automation", "nav-approvals", "nav-studio", "nav-agent", "nav-channels-h1", "nav-profiles-h1", "nav-settings"]);
+    expect(ids).toEqual(["nav-overview", "nav-news", "nav-channel-automation", "nav-analytics", "nav-automation", "nav-approvals", "nav-studio", "nav-agent", "nav-channels-h1", "nav-profiles-h1", "nav-settings"]);
     for (const r of rows) expect(r.match(/<svg[^>]*width="18"/g)).toHaveLength(1); // one 18px icon per row (mobile menu icon is outside the rows)
   });
 

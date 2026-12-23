@@ -53,6 +53,10 @@ describe("CP07 N-11 static boundary", () => {
       /^src\/app\/w\/_components\/workspace-nav(\.test)?\.tsx$/,
       /^src\/lib\/channel-automation\/[a-z-]+(\.test)?\.ts$/,
       /^src\/lib\/validation\/channel-automation(\.test)?\.ts$/,
+      // CP09 (#183, owner-approved C-D): read-only Analytics Dashboard over the SELECT-only RPC; no pq_* reference (checked above), no worker/dispatch file.
+      /^src\/app\/w\/\[workspaceId\]\/analytics\/(?!.*(worker|dispatch|delivery)).+\.tsx?$/,
+      /^src\/lib\/analytics\/(?!.*(worker|dispatch|delivery))[a-z-]+(\.test)?\.ts$/,
+      /^src\/lib\/validation\/analytics(\.test)?\.ts$/,
       /^src\/lib\/queue-static-boundary\.test\.ts$/,
       /^src\/types\/database\.ts$/,
     ];
