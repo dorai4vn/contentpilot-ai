@@ -100,17 +100,24 @@ flowchart LR
 
 AC-B1 harness imports no network/DB-driver module and contains no write SQL (static self-test). AC-B2 target guard refuses every non-disposable shape listed above. AC-B3 preflight is read-only and exits 0 PASS / 1 FAIL / 2 UNRUN; UNRUN is never PASS. AC-B4 no change to CP07 benchmark, `test-db-manifest`, required CI, workflows, runtime, migrations or caps. AC-B5 bulk responses are accounted per item. AC-B6 no performance claim.
 
-Evidence this checkpoint (Dev session, Node v24.24.0, psql 18.7; only `/usr/lib/postgresql/18` present, no PG17 `initdb`):
-- `node --test tests/cp10/lib.test.mjs` -> 10/10 pass (exit 0).
-- `node tests/cp10/preflight.mjs --static` -> exit 0; without ACK -> exit 2; with `DATABASE_URL` -> exit 2, secret not printed.
-- **UNRUN**: preflight against a real PG17 (QA, isolated runner); fixtures; any run at scale; `npm run check`/CI results are reported in the PR, not here.
+Evidence (Dev remediation of QA HOLD, Node 24, no PG17 `initdb` in the Dev session; Dev session ran `psql` only as a STUB):
+- `node --test tests/cp10/lib.test.mjs` -> 13/13 pass; `npx eslint tests/cp10` -> clean. These are **static/synthetic self-tests**: catalog rows, bulk responses and a stub `psql` are test doubles, not PG17 execution.
+- `node tests/cp10/preflight.mjs --static` -> exit 0.
+- **UNRUN**: preflight against a real PG17 (QA, isolated runner); fixtures; any scale run; `npm run check`/CI results are reported in the PR, not here.
 
-## 8. Stage B runbook (QA, isolated PG17 only)
+## 8. Stage B runbook (QA, isolated PG17 only; UNRUN until performed)
 
-1. Start a throwaway local PG17 cluster (as `scripts/test-db.sh` / `scripts/eqg-l2-run.sh` do), apply all migrations, `createdb cp10_pf1`, `comment on database cp10_pf1 is 'cp10-disposable-fixture'`.
-2. `CP10_ACK=I-ACK-CP10-DISPOSABLE-PG17 CP10_DB_HOST=127.0.0.1 CP10_DB_PORT=<port> CP10_DB_NAME=cp10_pf1 node tests/cp10/preflight.mjs --write-baseline /tmp/cp10-fp.json`; repeat with `--baseline` after any setup.
-3. Record exact SHA, command, exit code. Exit 2 is UNRUN. The default Fast QC mode skips the CP07 benchmark and is **not** CP10 preflight. Do not reuse CP07 1/10/90 channel knobs as a CP10 fallback.
-4. Safe failure: any refusal/failure stops with no writes; nothing to clean up (read-only). Fixture stages must add trap cleanup.
+All steps use ONE database, `cp10_pf1`, in ONE throwaway PG17 cluster listening on a unix socket only (`listen_addresses=''`), as `scripts/test-db.sh` does. Use a private temp dir `D` and trap cleanup (`pg_ctl stop`, `rm -rf "$D"`).
+
+1. `initdb -D "$D/data" -U postgres --auth=trust`; `pg_ctl -D "$D/data" -o "-k $D -c listen_addresses=''" -w start`.
+2. `createdb -h "$D" -U postgres cp10_pf1`.
+3. Apply the Supabase role/auth bootstrap and every `supabase/migrations/*.sql` (sorted) to **that same** `cp10_pf1` (`psql -h "$D" -U postgres -d cp10_pf1 -X -v ON_ERROR_STOP=1 -f <file>`), reusing the bootstrap and loop from `scripts/test-db.sh`; do not let that script create its own cluster/database.
+4. `psql -h "$D" -U postgres -d cp10_pf1 -c "comment on database cp10_pf1 is 'cp10-disposable-fixture'"`.
+5. Before any fixture setup (Stage B has none): `CP10_ACK=I-ACK-CP10-DISPOSABLE-PG17 CP10_DB_HOST="$D" CP10_DB_NAME=cp10_pf1 node tests/cp10/preflight.mjs --write-baseline "$D/fp.json"` (socket transport; for TCP use `CP10_DB_HOST=127.0.0.1 CP10_DB_PORT=<port>` on a loopback-only listener).
+6. After later setup/measurement stages (C+), re-run with `--baseline "$D/fp.json"` (not both flags). The baseline is the BEFORE state; the `--baseline` run is the AFTER comparison.
+7. Record exact SHA, commands, exit codes. Exit 0 PASS; 1 FAIL (product check, baseline invalid/mismatch, or baseline not written); 2 UNRUN (refused target/usage, **identity gate failed** (not PG17, comment missing, server address not matching the transport), no `psql`, clock window).
+8. Identity gate = PG17 + database comment + transport/server address. On any identity failure the preflight stops before product catalog queries and writes nothing. The baseline is written only after every check passed, with `wx` (never overwrites; the file embeds the pinned base SHA and exact key set, verified on read).
+9. Safe failure: preflight is read-only; nothing to clean up besides step-1 trap. The default Fast QC mode skips the CP07 benchmark and is **not** CP10 preflight. Do not reuse CP07 1/10/90 channel knobs as a CP10 fallback.
 
 ## 9. Later stages (not authorized)
 

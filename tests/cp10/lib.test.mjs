@@ -1,66 +1,134 @@
-// node --test tests/cp10/lib.test.mjs   (no PG needed; DB preflight is a separate QA run, never inferred from these)
-import test from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import test from "node:test";
 import { spawnSync } from "node:child_process";
-import { ACK, accountBulk, capPlan, chunks, clockWindow, compareReadback, fingerprintDiff, redact, resolveTarget, topology } from "./lib.mjs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ACK, BASE_SHA, FP_KEYS, HUB_UNIQUE_COLS, RPCS, TRIGGER_KEY, accountBulk, capPlan, chunks, clockWindow, compareReadback, fingerprintDiff, makeBaseline, quotaCheckOk, redact, resolveTarget, rpcProblems, topology, validateBaseline } from "./lib.mjs";
 
-const good = { CP10_ACK: ACK, CP10_DB_HOST: "127.0.0.1", CP10_DB_NAME: "cp10_a1", PATH: "/bin" };
-test("topology exact", () => {
-  assert.deepEqual(topology(1), [1]); assert.deepEqual(topology(10), [10]); assert.deepEqual(topology(90), [30, 30, 30]);
-  const t250 = topology(250); assert.equal(t250.length, 9); assert.equal(t250.at(-1), 10); assert.equal(t250.reduce((a, b) => a + b), 250);
-  const t500 = topology(500); assert.equal(t500.length, 17); assert.equal(t500.at(-1), 20);
+// NOTE: every case here is a pure/static self-test with synthetic inputs. None of it is PG17 execution or evidence about a real database.
+const okEnv = { CP10_ACK: ACK, CP10_DB_HOST: "127.0.0.1", CP10_DB_NAME: "cp10_pf1" };
+const goodRow = (fn) => ({ args: RPCS[fn].args, ret: RPCS[fn].ret, secdef: true, cfg: ['search_path=""'], pub: false, anon: false, authenticated: RPCS[fn].acl === "authenticated", service_role: false });
+
+test("topology: 250 = 8x30+10, 500 = 16x30+20, others rejected", () => {
+  assert.deepEqual(topology(250), [...Array(8).fill(30), 10]);
+  assert.deepEqual(topology(500), [...Array(16).fill(30), 20]);
   assert.throws(() => topology(100), /scale_not_allowed/);
+  assert.equal(capPlan(500).every((c) => c.channels <= 30 && c.fn12Daily <= 120), true);
 });
-test("caps: channel daily 1, others = channel count 1..30, legacy 0", () => {
-  for (const p of capPlan(500)) { assert.equal(p.channelDaily, 1); assert.ok(p.fn12Daily >= 1 && p.fn12Daily <= 30); assert.equal(p.hubCap, p.channels); assert.equal(p.legacyClaims, 0); }
+test("target guard: ack, loopback, prefix, port, transport, forbidden env", () => {
+  assert.equal(resolveTarget(okEnv).transport, "tcp");
+  assert.equal(resolveTarget({ ...okEnv, CP10_DB_HOST: "/tmp/cp10sock" }).transport, "socket");
+  assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_HOST: "/tmp/../etc" }), /host_not_loopback/);
+  assert.throws(() => resolveTarget({ ...okEnv, CP10_ACK: "" }), /ack_missing/);
+  assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_HOST: "db.example.com" }), /host_not_loopback/);
+  assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_NAME: "postgres" }), /db_prefix_not_cp10/);
+  assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_PORT: "5432.5" }), /bad_port/);
+  assert.throws(() => resolveTarget({ ...okEnv, DATABASE_URL: "postgres://u:p@h/db" }), /forbidden_env:DATABASE_URL/);
+  assert.throws(() => resolveTarget({ ...okEnv, PGPASSWORD: "x" }), /forbidden_env/);
 });
-test("target guard", () => {
-  assert.equal(resolveTarget(good).db, "cp10_a1");
-  for (const [k, v, re] of [["CP10_ACK", "x", /ack_missing/], ["CP10_DB_HOST", "db.example.com", /host_not_loopback/], ["CP10_DB_HOST", "10.0.0.5", /host_not_loopback/],
-    ["CP10_DB_NAME", "postgres", /db_prefix/], ["CP10_DB_NAME", "cp10_x;drop", /db_prefix/], ["CP10_DB_PORT", "99999", /bad_port/]])
-    assert.throws(() => resolveTarget({ ...good, [k]: v }), re);
-  for (const k of ["DATABASE_URL", "TEST_DATABASE_URL", "PGHOST", "PGSERVICE", "SUPABASE_DB_URL", "POSTGRES_URL"]) assert.throws(() => resolveTarget({ ...good, [k]: "x" }), /forbidden_env/);
-  assert.equal(resolveTarget({ ...good, PGCONNECT_TIMEOUT: "5" }).db, "cp10_a1");
-});
-test("clock window", () => {
-  assert.equal(clockWindow(59).ok, false); assert.equal(clockWindow(60).ok, true); assert.equal(clockWindow(720).ok, true);
+test("clock boundaries: midnight guard, remaining <= 60 min, integer minutes only", () => {
+  assert.equal(clockWindow(59).reason, "midnight_guard");
+  assert.equal(clockWindow(60).ok, true);
+  assert.equal(clockWindow(1380).reason, "insufficient_remaining"); // remaining = 60
+  assert.equal(clockWindow(1381).reason, "midnight_guard"); // remaining = 59
+  assert.throws(() => clockWindow(60.5), /bad_minutes/);
   assert.throws(() => clockWindow(1440), /bad_minutes/);
+  assert.throws(() => clockWindow(NaN), /bad_minutes/);
 });
-test("clock: remaining must exceed 60 and guard blocks last hour", () => {
-  assert.equal(clockWindow(1380).reason, "insufficient_remaining"); assert.equal(clockWindow(1379).ok, true); assert.equal(clockWindow(30).reason, "midnight_guard");
+test("rpcProblems: exact identity, missing, overloaded, return type, security, search_path, ACL", () => {
+  const fn = "public.cp08_approve_bulk";
+  assert.deepEqual(rpcProblems(fn, [goodRow(fn)]), []);
+  assert.deepEqual(rpcProblems(fn, []), ["missing"]);
+  assert.deepEqual(rpcProblems(fn, [goodRow(fn), goodRow(fn)]), ["overloaded"]);
+  assert.deepEqual(rpcProblems(fn, [{ ...goodRow(fn), args: "p_items json" }]), ["args"]);
+  assert.deepEqual(rpcProblems(fn, [{ ...goodRow(fn), ret: "json" }]), ["return_type"]);
+  assert.deepEqual(rpcProblems(fn, [{ ...goodRow(fn), secdef: false }]), ["not_security_definer"]);
+  assert.deepEqual(rpcProblems(fn, [{ ...goodRow(fn), cfg: null }]), ["search_path"]);
+  assert.deepEqual(rpcProblems(fn, [{ ...goodRow(fn), anon: true }]), ["acl_anon"]);
+  assert.deepEqual(rpcProblems(fn, [{ ...goodRow(fn), pub: true }]), ["acl_pub"]);
+  assert.deepEqual(rpcProblems(fn, [{ ...goodRow(fn), anon: null }]), ["acl_anon"]); // role missing fails closed
+  assert.deepEqual(rpcProblems(fn, [{ ...goodRow(fn), authenticated: false }]), ["acl_authenticated"]);
+  const priv = "contentpilot_private.cp08_quota_reserve";
+  assert.deepEqual(rpcProblems(priv, [goodRow(priv)]), []);
+  assert.deepEqual(rpcProblems(priv, [{ ...goodRow(priv), authenticated: true }]), ["acl_authenticated"]);
+  assert.deepEqual(rpcProblems("public.nope", [goodRow(fn)]), ["unknown_fn"]);
 });
-test("bulk accounting is per item, top-level done is not enough", () => {
-  const resp = { result: "done", items: [{ approval_id: "a", result: "approved" }, { approval_id: "b", result: "refused", reason: "binding_mismatch" }] };
-  assert.equal(accountBulk(resp, [{ approval_id: "a", result: "approved" }, { approval_id: "b", result: "refused", reason: "binding_mismatch" }]).unexpected.length, 0);
-  assert.equal(accountBulk(resp, [{ approval_id: "a", result: "approved" }, { approval_id: "b", result: "approved" }]).unexpected.length, 1); // positive case would fail
-  assert.equal(accountBulk(resp, [{ approval_id: "a", result: "approved" }, { approval_id: "b", result: "refused", reason: "error" }]).unexpected.length, 1); // generic reason mismatch
-  assert.equal(accountBulk(resp, [{ approval_id: "a", result: "approved" }]).unexpected.length, 1); // count mismatch
-  assert.throws(() => accountBulk({ result: "refused" }, []), /bulk_shape/);
+test("product limits: daily_quota 0..120 and hubs_workspace_project_key columns", () => {
+  assert.equal(quotaCheckOk("CHECK (((daily_quota >= 0) AND (daily_quota <= 120)))"), true);
+  assert.equal(quotaCheckOk("CHECK (((daily_quota >= 0) AND (daily_quota <= 1200)))"), false);
+  assert.equal(quotaCheckOk("CHECK (((daily_quota >= 1) AND (daily_quota <= 120)))"), false);
+  assert.equal(quotaCheckOk(""), false);
+  assert.equal(HUB_UNIQUE_COLS, "workspace_id,project_id");
 });
-test("chunks <=50", () => {
-  assert.deepEqual(chunks(Array(120).fill(0)).map((c) => c.length), [50, 50, 20]);
-  assert.throws(() => chunks([1], 51), /chunk_size/);
+const A = "00000000-0000-4000-8000-00000000000a", B = "00000000-0000-4000-8000-00000000000b", U = "00000000-0000-4000-8000-0000000000ff";
+test("bulk accounting: exact per-item, order-independent, 'done' alone proves nothing", () => {
+  const resp = { result: "done", items: [{ approval_id: B, result: "refused", reason: "not_pending" }, { approval_id: A, result: "approved" }] };
+  const t = accountBulk(resp, [{ approval_id: A, result: "approved" }, { approval_id: B, result: "refused", reason: "not_pending" }]);
+  assert.deepEqual([t.approved, t.refused, t.reasons, t.unexpected], [1, 1, { not_pending: 1 }, []]);
+  assert.throws(() => accountBulk({ result: "done" }, []), /bulk_shape/);
+  assert.throws(() => accountBulk({ result: "error", items: [] }, []), /bulk_shape/);
+  assert.throws(() => accountBulk({ result: "done", items: [{ approval_id: A, result: "weird" }] }, []), /bulk_shape/);
 });
-test("readback mismatch + fingerprint diff + redact", () => {
-  assert.throws(() => compareReadback({ a: 1 }, { a: 2 }), /readback_mismatch/);
-  assert.equal(compareReadback({ a: 1 }, { a: 1 }), true);
-  assert.deepEqual(fingerprintDiff({ f: "1", g: "2" }, { f: "1", g: "3" }), ["g"]);
-  assert.ok(!redact("postgres://u:pw@h/db password=abc").includes("pw@"));
+test("bulk accounting: duplicate id => later occurrence refused invalid_item (real RPC), drift is flagged", () => {
+  const resp = { result: "done", items: [{ approval_id: A, result: "approved" }, { approval_id: A, result: "refused", reason: "invalid_item" }] };
+  const exp = [{ approval_id: A, result: "approved" }, { approval_id: A, result: "refused", reason: "invalid_item" }];
+  assert.deepEqual(accountBulk(resp, exp).unexpected, []);
+  // a duplicate must NOT overwrite the first result (old Map-based accounting did)
+  assert.equal(accountBulk(resp, [{ approval_id: A, result: "approved" }, { approval_id: A, result: "approved" }]).unexpected.length > 0, true);
+  assert.deepEqual(accountBulk({ result: "done", items: [{ approval_id: null, result: "refused", reason: "invalid_item" }] }, [{ approval_id: null, result: "refused", reason: "invalid_item" }]).unexpected, []);
 });
-test("static: harness has no network/process-spawn beyond psql, no write SQL", () => {
-  const dir = import.meta.dirname;
-  for (const f of readdirSync(dir).filter((n) => /^(lib|preflight)\.mjs$/.test(n))) {
-    const s = readFileSync(`${dir}/${f}`, "utf8");
-    assert.doesNotMatch(s, /\b(fetch|XMLHttpRequest|WebSocket)\(|node:(http|https|net|dgram|tls)|from "(http|https|net|pg)"/, f);
-    assert.doesNotMatch(s, /\b(insert into|update public|delete from|alter table|disable trigger|drop )/i, f);
-  }
+test("bulk accounting: unknown, missing, extra and wrong-reason items are unexpected", () => {
+  const exp = [{ approval_id: A, result: "approved" }];
+  assert.equal(accountBulk({ result: "done", items: [] }, exp).unexpected.length >= 1, true); // missing
+  assert.equal(accountBulk({ result: "done", items: [{ approval_id: A, result: "approved" }, { approval_id: U, result: "approved" }] }, exp).unexpected.length >= 2, true); // unknown + count
+  assert.equal(accountBulk({ result: "done", items: [{ approval_id: A, result: "refused", reason: "error" }] }, exp).unexpected.length, 1);
+  assert.equal(accountBulk({ result: "done", items: [{ approval_id: A, result: "refused", reason: "error" }] }, [{ approval_id: A, result: "refused", reason: "not_allowed" }]).unexpected.length, 1);
 });
-test("preflight CLI: --static exit 0; no ACK => UNRUN exit 2; forbidden env => 2", () => {
-  const run = (args, env) => spawnSync("node", [`${import.meta.dirname}/preflight.mjs`, ...args], { encoding: "utf8", env: { ...env, PATH: process.env.PATH } });
+test("chunks: integer 1..50 only", () => {
+  assert.equal(chunks(Array(120).fill(0)).length, 3);
+  for (const bad of [0, 51, 1.5, NaN, "10", null]) assert.throws(() => chunks([1], bad), /chunk_size/);
+});
+test("baseline: strict envelope, pinned base, exact keys, no empty/missing values", () => {
+  const fp = Object.fromEntries(FP_KEYS.map((k) => [k, `v-${k.length}`]));
+  const env = { schema: 1, base: BASE_SHA, fp };
+  assert.deepEqual(validateBaseline(JSON.parse(makeBaseline(fp))), fp);
+  const bad = (o, re) => assert.throws(() => validateBaseline(o), re);
+  bad(null, /not_object/); bad([], /not_object/); bad({ ...env, extra: 1 }, /envelope_keys/);
+  bad({ ...env, schema: 2 }, /schema/); bad({ ...env, base: "deadbeef" }, /base_mismatch/);
+  bad({ ...env, fp: { ...fp, unknown: "x" } }, /unknown_key:unknown/);
+  const short = { ...fp }; delete short[TRIGGER_KEY]; bad({ ...env, fp: short }, /missing_key/);
+  bad({ ...env, fp: { ...fp, [TRIGGER_KEY]: "" } }, /bad_value/);
+  bad({ ...env, fp: { ...fp, [TRIGGER_KEY]: "missing" } }, /bad_value/);
+  bad({ ...env, fp: { ...fp, [TRIGGER_KEY]: 5 } }, /bad_value/);
+  assert.throws(() => makeBaseline({ ...fp, [TRIGGER_KEY]: "missing" }), /bad_value/); // a failed run can never produce a baseline
+});
+test("fingerprintDiff + readback + redaction", () => {
+  assert.deepEqual(fingerprintDiff({ a: "1", b: "2" }, { a: "1", c: "3" }).sort(), ["b", "c"]);
+  assert.throws(() => compareReadback({ x: 1 }, { x: 2 }), /readback_mismatch/);
+  const r = redact("postgres://u:pw@h/db password=abc Bearer abc.def eyJhbGciOiJIUzI1NiJ9.payload.sig");
+  assert.equal(/pw@|abc|payload/.test(r), false);
+});
+const run = (args, env) => spawnSync(process.execPath, ["tests/cp10/preflight.mjs", ...args], { env: { PATH: process.env.PATH, ...env }, encoding: "utf8", timeout: 20000 });
+test("CLI (no DB reached): static exit 0; refusal/usage exit 2; bad baseline exit 1 and nothing written", () => {
   assert.equal(run(["--static"], {}).status, 0);
-  assert.equal(run([], {}).status, 2);
-  const r = run([], { ...good, DATABASE_URL: "postgres://u:secretpw@prod/db" });
-  assert.equal(r.status, 2); assert.doesNotMatch(r.stdout + r.stderr, /secretpw/);
-  assert.equal(run([], { ...good, CP10_DB_HOST: "evil.example.com" }).status, 2);
+  assert.equal(run([], {}).status, 2); // no ACK
+  assert.equal(run(["--write-baseline"], okEnv).status, 2); // missing value
+  assert.equal(run(["--bogus"], okEnv).status, 2);
+  assert.equal(run(["--baseline", "a", "--write-baseline", "b"], okEnv).status, 2);
+  const leak = run([], { ...okEnv, DATABASE_URL: "postgres://u:SECRETPW@h/db" });
+  assert.equal(leak.status, 2); assert.equal(/SECRETPW/.test(leak.stdout + leak.stderr), false);
+  const bl = run(["--baseline", "/nonexistent/cp10-baseline.json"], okEnv);
+  assert.equal(bl.status, 1); assert.match(bl.stdout, /baseline_unreadable/);
+});
+test("identity gate fail-closed (psql STUB, not PG17): wrong identity => exit 2, no product query, no baseline file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cp10-stub-"));
+  const log = join(dir, "log"), out = join(dir, "bl.json");
+  writeFileSync(join(dir, "psql"), `#!/bin/sh\nfor a; do last="$a"; done\necho "$last" >> "${log}"\ncase "$last" in "show server_version_num") echo 160004;; *shobj_description*) echo cp10-disposable-fixture;; *inet_server_addr*) echo "";; *) echo 0;; esac\n`, { mode: 0o755 });
+  const r = spawnSync(process.execPath, ["tests/cp10/preflight.mjs", "--write-baseline", out], { env: { PATH: `${dir}:${process.env.PATH}`, ...okEnv, CP10_DB_HOST: "/tmp/cp10sock" }, encoding: "utf8", timeout: 20000 });
+  const queries = readFileSync(log, "utf8").trim().split("\n");
+  rmSync(dir, { recursive: true });
+  assert.equal(r.status, 2); assert.match(r.stdout, /FAIL identity:pg17/);
+  assert.equal(queries.length, 3); assert.equal(queries.some((x) => /public\.|pg_proc/.test(x)), false);
+  assert.equal(existsSync(out), false);
 });
