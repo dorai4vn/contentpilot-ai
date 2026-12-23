@@ -1,0 +1,188 @@
+# PROPOSED (review artifact, NOT active): CP10 Stage B focused PG17 preflight. Issue #189. Not under .github/workflows.
+# Apply separately (Coordinator/Owner) as .github/workflows/cp10-preflight-pg17.yml on a dedicated branch/PR; merge only with Owner.
+# Dispatchable only from main after that merge. Runbook: docs/ops/cp10-preflight-pg17.md
+name: CP10 Preflight PG17 (focused, read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Same-repo open PR number (e.g. 188)"
+        required: true
+        type: string
+      sha:
+        description: "Exact 40-hex PR head SHA (must be in APPROVED_SHAS and equal the live PR head)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cp10-preflight-pg17
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    # Only the owner, only from main, only in this repository. Re-verified in the first step.
+    if: >-
+      github.repository == 'dorai4vn/contentpilot-ai' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'dorai4vn' &&
+      github.triggering_actor == 'dorai4vn' &&
+      github.actor_id == '359064900'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Reuse for another SHA requires editing this list through a reviewed PR (explicit Owner approval).
+      APPROVED_SHAS: "a0ffbc5b0834d5c44ade886ef53c636d56bd769d"
+    steps:
+      - name: Verify trigger, inputs and live PR metadata (before any checkout)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" == "refs/heads/main" && "$ACTOR" == "dorai4vn" && "$TRIGGERING_ACTOR" == "dorai4vn" && "$ACTOR_ID" == "359064900" ]] || { echo "::error::FAIL trigger not owner/main"; exit 1; }
+          [[ "$IN_PR" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::FAIL pr_number invalid"; exit 1; }
+          [[ "$IN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::FAIL sha must be 40 lowercase hex"; exit 1; }
+          case " $APPROVED_SHAS " in *" $IN_SHA "*) ;; *) echo "::error::FAIL sha not in APPROVED_SHAS"; exit 1 ;; esac
+          gh api "repos/$REPO/pulls/$IN_PR" > "$RUNNER_TEMP/pr.json"
+          jq -e --arg repo "$REPO" --arg sha "$IN_SHA" \
+            '.state=="open" and .base.ref=="main" and .head.sha==$sha and .head.repo.full_name==$repo and .base.repo.full_name==$repo' \
+            "$RUNNER_TEMP/pr.json" >/dev/null || { echo "::error::FAIL live PR not open/base main/same-repo/head==sha"; exit 1; }
+          {
+            echo "### CP10 PG17 preflight"
+            echo "- PR #$IN_PR head SHA \`$IN_SHA\` verified against live GitHub metadata (open, base main, same repo)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout trusted main (shim + migrations source)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+
+      - name: Checkout exact PR head SHA (harness under test)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: pr
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Verify checkout SHA and SQL inputs match trusted main
+        env:
+          IN_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C pr rev-parse HEAD)" = "$IN_SHA"
+          echo "- trusted main SHA \`$(git -C trusted rev-parse HEAD)\`" >> "$GITHUB_STEP_SUMMARY"
+          diff -r trusted/supabase/migrations pr/supabase/migrations
+          diff trusted/tests/db/00_supabase_shim.sql pr/tests/db/00_supabase_shim.sql
+
+      - name: Static self-test (no DB)
+        run: |
+          set -euo pipefail
+          node --test pr/tests/cp10/lib.test.mjs
+          node pr/tests/cp10/preflight.mjs --static
+          echo "- static self-test: PASS (exit 0)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
+          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.'
+          /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
+
+      - name: Disposable PG17 preflight + negative controls
+        run: |
+          set -uo pipefail
+          PGBIN=/usr/lib/postgresql/17/bin
+          PORT=54329
+          ACK="I-ACK-CP10-DISPOSABLE-PG17"
+          WORK="$(mktemp -d "$RUNNER_TEMP/cp10pf.XXXXXXXX")"
+          SOCK="$WORK/sock"; mkdir "$SOCK"
+          PR="$GITHUB_WORKSPACE/pr"; TRUSTED="$GITHUB_WORKSPACE/trusted"
+          TOOLPATH="$PGBIN:$(dirname "$(command -v node)"):/usr/bin:/bin"
+          FAILS=0; UNRUN=0; EXTRA_ENV=()
+          sum() { printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; }
+          cleanup() {
+            "$PGBIN/pg_ctl" -D "$WORK/data" -m immediate stop >/dev/null 2>&1 || true
+            rm -rf "$WORK"
+          }
+          trap cleanup EXIT
+          finish() {
+            if (( FAILS > 0 )); then sum "**RESULT: FAIL** ($FAILS failing checks)"; exit 1; fi
+            if (( UNRUN > 0 )); then sum "**RESULT: UNRUN** (not PASS; nothing proven)"; exit 78; fi
+            sum "**RESULT: PASS** (PG17 read-only preflight + negative controls; fixtures/stress/measurement UNRUN)"; exit 0
+          }
+          # Minimal env: no inherited DB/GitHub/secret variables reach the harness.
+          # pf NAME WANT_RC REGEX DB [harness args...]
+          pf() {
+            local name="$1" want="$2" pat="$3" db="$4" out rc; shift 4
+            out="$(env -i PATH="$TOOLPATH" CP10_ACK="$ACK" CP10_DB_HOST="$SOCK" CP10_DB_PORT="$PORT" CP10_DB_NAME="$db" CP10_DB_USER=postgres \
+              "${EXTRA_ENV[@]}" node "$PR/tests/cp10/preflight.mjs" "$@" 2>&1)"; rc=$?
+            echo "--- $name (exit $rc, want $want)"; echo "$out"
+            if grep -q 'UNRUN clock' <<<"$out"; then UNRUN=1; sum "- UNRUN $name: exit $rc (Dubai clock window invalid)"; finish; fi
+            if [[ "$rc" == "$want" ]] && grep -Eq -- "$pat" <<<"$out"; then sum "- PASS $name: exit $rc"
+            else FAILS=$((FAILS+1)); sum "- FAIL $name: exit $rc, expected $want matching /$pat/"; fi
+          }
+          sql() { "$PGBIN/psql" -h "$SOCK" -p "$PORT" -U postgres -X -q -v ON_ERROR_STOP=1 "$@"; }
+
+          "$PGBIN/initdb" -D "$WORK/data" -U postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null
+          "$PGBIN/pg_ctl" -D "$WORK/data" -l "$WORK/pg.log" -o "-p $PORT -k $SOCK -c listen_addresses=''" -w start >/dev/null
+          sql -d postgres -c "create database cp10_pf1" -c "create database cp10_pf_nomark"
+          # Same database for shim + all migrations + preflight (no fixtures, no before_* hooks).
+          sql -d cp10_pf1 -f "$TRUSTED/tests/db/00_supabase_shim.sql"
+          for f in "$TRUSTED"/supabase/migrations/*.sql; do sql -d cp10_pf1 -f "$f" || { echo "::error::migration failed: $(basename "$f")"; FAILS=$((FAILS+1)); sum "- FAIL migration $(basename "$f")"; finish; }; done
+          sql -d cp10_pf1 -c "comment on database cp10_pf1 is 'cp10-disposable-fixture'"
+          sum "- PG17 cluster up (socket only), shim + all migrations applied to cp10_pf1"
+
+          BASE="$WORK/baseline.json"
+          # Positive: write baseline, then compare (read-only both times)
+          pf "positive write-baseline" 0 'PREFLIGHT PASS' cp10_pf1 --write-baseline "$BASE"
+          [[ -s "$BASE" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline file missing after positive write"; }
+          pf "positive compare-baseline" 0 'PREFLIGHT PASS' cp10_pf1 --baseline "$BASE"
+          # Existing baseline write must refuse (exit 1) and leave the file unchanged
+          H1="$(sha256sum "$BASE" | cut -d' ' -f1)"
+          pf "existing baseline write refused" 1 'baseline_not_written' cp10_pf1 --write-baseline "$BASE"
+          [[ "$(sha256sum "$BASE" | cut -d' ' -f1)" == "$H1" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline changed by refused write"; }
+          # Malformed baseline: exit 1 before any DB access
+          echo '{"bad":1}' > "$WORK/malformed.json"
+          pf "malformed baseline" 1 'baseline_invalid' cp10_pf1 --baseline "$WORK/malformed.json"
+          # Wrong disposable marker (empty DB without the comment): exit 2, no baseline written. No PG16 needed.
+          pf "wrong marker" 2 'identity gate failed' cp10_pf_nomark --write-baseline "$WORK/nomark.json"
+          [[ ! -e "$WORK/nomark.json" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline written despite wrong marker"; }
+          # Forbidden env (dummy non-secret value): exit 2, no baseline written
+          EXTRA_ENV=(PGPASSWORD=dummy)
+          pf "forbidden env" 2 'forbidden_env' cp10_pf1 --write-baseline "$WORK/forbid.json"
+          EXTRA_ENV=()
+          [[ ! -e "$WORK/forbid.json" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline written despite forbidden env"; }
+
+          # Drift negatives: each case runs on its own fresh clone of cp10_pf1, dropped afterwards (cp10_pf1 is never mutated).
+          RPC="$(cd "$PR/tests/cp10" && node -e 'import("./lib.mjs").then(m=>console.log(Object.keys(m.RPCS)[0]))')"
+          [[ "$RPC" =~ ^[a-z_0-9]+\.[a-z_0-9]+$ ]] || { FAILS=$((FAILS+1)); sum "- FAIL could not derive RPC name"; finish; }
+          neg() { # neg NAME REGEX MUTATING_SQL
+            local db="cp10_pf_$1"
+            sql -d postgres -c "create database $db template cp10_pf1" -c "comment on database $db is 'cp10-disposable-fixture'"
+            sql -d "$db" -c "$3"
+            pf "negative $1" 1 "$2" "$db" --baseline "$BASE"
+            sql -d postgres -c "drop database $db with (force)"
+          }
+          neg trigger 'FAIL guard_trigger_enabled' "alter table public.social_channels disable trigger social_channels_enabled_guard"
+          neg rls 'FAIL rls_enabled_core_tables' "alter table public.cp08_approvals disable row level security"
+          neg acl 'FAIL (rpc |fingerprint_matches_baseline)' "do \$\$ declare r regprocedure; begin for r in select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='${RPC%%.*}' and p.proname='${RPC##*.}' loop execute format('grant execute on function %s to public', r); end loop; end \$\$"
+          finish
