@@ -171,12 +171,13 @@ jobs:
           }
           # verdict NAME WANT_RC REQUIRED_LINE_ERE ALLOWED_FAIL_ERE: exit code AND a required anchored line AND every FAIL/not-ok line allowed.
           verdict() {
-            local name="$1" want="$2" req="$3" allow="$4" bad
+            local name="$1" want="$2" req="$3" allow="$4" bad ok p
             if [[ "$RC" == 2 ]] && grep -Eq '^UNRUN clock (midnight_guard|insufficient_remaining): [0-9]+ min to Dubai midnight$' <<<"$OUT"; then
               UNRUN=1; sum "- UNRUN $name: Dubai clock window invalid (exit 2)"; finish
             fi
             bad="$(grep -E '^(FAIL |not ok)' <<<"$OUT" | grep -Ev -- "$allow")"
-            if [[ "$RC" == "$want" && -z "$bad" ]] && grep -Eq -- "$req" <<<"$OUT"; then
+            ok=1; while IFS= read -r p; do grep -Eq -- "$p" <<<"$OUT" || ok=0; done <<<"$req"   # req = one anchored ERE per line, ALL must match
+            if [[ "$RC" == "$want" && -z "$bad" && $ok == 1 ]]; then
               PASSED=$((PASSED+1)); sum "- PASS $name: exit $RC"
             else
               FAILS=$((FAILS+1)); sum "- FAIL $name: exit $RC (want $want), required line /$req/ and no unexpected FAIL lines"
@@ -237,7 +238,8 @@ jobs:
           [[ "$H1" == "$H2" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline changed by refused write"; finish; }
           printf '{"bad":1}\n' > "$WORK/malformed.json" || die "write malformed.json failed"
           pf "malformed baseline" 1 '^FAIL baseline_invalid:envelope_keys$' '^FAIL baseline_invalid:envelope_keys$' cp10_pf1 --baseline "$WORK/malformed.json"; gate
-          pf "wrong marker" 2 '^UNRUN identity gate failed \(db_comment\): refusing to query product catalogs; nothing written$' "$NONE" cp10_pf_nomark --write-baseline "$WORK/nomark.json"; gate
+          # harness idCheck prints 'FAIL identity:db_comment' (only allowed FAIL line) then the UNRUN line, exit 2 (preflight.mjs:47,52)
+          pf "wrong marker" 2 $'^FAIL identity:db_comment$\n^UNRUN identity gate failed \\(db_comment\\): refusing to query product catalogs; nothing written$' '^FAIL identity:db_comment$' cp10_pf_nomark --write-baseline "$WORK/nomark.json"; gate
           [[ ! -e "$WORK/nomark.json" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline written despite wrong marker"; finish; }
           EXTRA_ENV=(PGPASSWORD=dummy)
           pf "forbidden env" 2 '^UNRUN refused target: forbidden_env:PGPASSWORD$' "$NONE" cp10_pf1 --write-baseline "$WORK/forbid.json"
@@ -262,8 +264,8 @@ jobs:
           neg rls "alter table public.cp08_approvals disable row level security" \
             "select relrowsecurity from pg_catalog.pg_class where oid='public.cp08_approvals'::pg_catalog.regclass" f \
             '^FAIL rls_enabled_core_tables$' '^FAIL rls_enabled_core_tables$'
-          # PUBLIC also implies anon/service_role EXECUTE, so the harness reports acl_pub first, then derived acl_* flags (lib.mjs rpcProblems key order).
+          # PUBLIC also implies anon/service_role EXECUTE, so the harness reports exactly acl_pub,acl_anon,acl_service_role (authenticated is wanted=true; lib.mjs rpcProblems key order).
           neg acl "grant execute on function public.cp08_request_approval(uuid, integer) to public" \
             "select exists(select 1 from pg_catalog.pg_proc p, pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a where p.oid='public.cp08_request_approval(uuid, integer)'::pg_catalog.regprocedure and a.grantee=0 and a.privilege_type='EXECUTE')" t \
-            '^FAIL rpc public\.cp08_request_approval acl_pub(,acl_[a-z_]+)*$' '^FAIL rpc public\.cp08_request_approval( acl_pub(,acl_[a-z_]+)*)?$'
+            '^FAIL rpc public\.cp08_request_approval acl_pub,acl_anon,acl_service_role$' '^FAIL rpc public\.cp08_request_approval acl_pub,acl_anon,acl_service_role$'
           finish

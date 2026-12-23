@@ -24,11 +24,11 @@ Each case: exact exit code AND a required anchored line AND every `FAIL`/`not ok
 | positive `--baseline` | `cp10_pf1` | 0 | same |
 | write over existing baseline | `cp10_pf1` | 1 | `FAIL baseline_not_written:EEXIST` only; sha256 unchanged |
 | malformed baseline `{"bad":1}` | `cp10_pf1` | 1 | `FAIL baseline_invalid:envelope_keys` only |
-| wrong marker | `cp10_pf_nomark` | 2 | `UNRUN identity gate failed (db_comment): refusing ...`; no file written |
+| wrong marker | `cp10_pf_nomark` | 2 | BOTH `FAIL identity:db_comment` (only allowed FAIL line) AND `UNRUN identity gate failed (db_comment): refusing to query product catalogs; nothing written`; no file written |
 | forbidden env `PGPASSWORD=dummy` | `cp10_pf1` | 2 | `UNRUN refused target: forbidden_env:PGPASSWORD`; no file written |
 | trigger disabled | clone, proof `tgenabled='D'` | 1 | `FAIL guard_trigger_enabled` only |
 | RLS off on `cp08_approvals` | clone, proof `relrowsecurity=f` | 1 | `FAIL rls_enabled_core_tables` only |
-| `grant execute ... cp08_request_approval(uuid, integer) to public` | clone, proof PUBLIC EXECUTE in `proacl` | 1 | `FAIL rpc public.cp08_request_approval acl_pub[,acl_...]` (PUBLIC also implies anon/service_role, per `lib.mjs` `rpcProblems` order) and summary line `FAIL rpc public.cp08_request_approval` only |
+| `grant execute ... cp08_request_approval(uuid, integer) to public` | clone, proof PUBLIC EXECUTE in `proacl` | 1 | exactly `FAIL rpc public.cp08_request_approval acl_pub,acl_anon,acl_service_role` (PUBLIC implies anon/service_role; authenticated is wanted true; `lib.mjs` `rpcProblems` order) and summary line `FAIL rpc public.cp08_request_approval` only |
 
 Negatives run without `--baseline` so exactly one check fails (no second fingerprint line). Each mutation applies only to a throwaway clone (`TEMPLATE cp10_pf1`) and is proven by a catalog query before the harness runs; a failed clone/mutation/proof/drop is a setup FAIL, never a negative PASS.
 Dubai clock guard (harness): exit 2 with `UNRUN clock midnight_guard|insufficient_remaining: N min to Dubai midnight` -> job exit 78 (UNRUN, red). No bypass.
@@ -43,3 +43,5 @@ Fixtures, stress, measurement, production, activation; PG16 refusal; real concur
 ## Review notes
 - Harness `ACK` string is read from `tests/cp10/lib.mjs` at `a0ffbc5`; if it changes, update the workflow.
 - If `main` advances with new migrations, the `diff -r` guard fails by design: re-approve a rebased SHA.
+
+Offline check (synthetic transcripts, NOT PG17 evidence): `verdict()` was run against synthetic outputs derived from harness `a0ffbc5b` `preflight.mjs`/`lib.mjs` for positive, static, EEXIST, malformed, wrong marker, forbidden env, ACL/trigger/RLS and unexpected-line/wrong-exit cases; accept/reject results matched.
