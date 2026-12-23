@@ -3,7 +3,7 @@
 Kế thừa **Design System V1.0** đã duyệt (`docs/FOOTBALL_NEWS_PRODUCT_DIRECTION.md`, ngày 2026-11-27) và token thật trong `src/app/globals.css` [V]. CP00 không đổi giao diện.
 
 ## 1. Hướng thị giác
-60% Premium SaaS / 40% Sports Editorial; chức năng trước; không neon, glassmorphism, nền sân vận động trang trí. Ảnh bóng đá chỉ ở thẻ bài viết, không làm nền dashboard.
+60% Premium SaaS / 40% Sports Editorial; chức năng trước; bề mặt đặc là mặc định; không neon hoặc nền sân vận động trang trí. Glassmorphism/Liquid Glass được phép có chọn lọc khi Owner duyệt concept và phạm vi UI riêng, có solid fallback, đạt tương phản và hiệu năng; không tự động áp dụng trong milestone chức năng. Xem `DESIGN.md` ở root. Ảnh bóng đá chỉ ở thẻ bài viết, không làm nền dashboard.
 
 ## 2. Token (UI-Blue — Blue refresh, owner-approved) [V]
 Thay dải cam của CP02.2 bằng xanh dương cho mọi vai trò tương tác (nút, liên kết, mục đang chọn, focus). Bề mặt Light/Dark giữ nguyên; logo chuyển sang xanh dương (xem Logo). Mọi màu đi qua biến ngữ nghĩa trong `src/app/globals.css`; không dùng hex rời trong component mới.

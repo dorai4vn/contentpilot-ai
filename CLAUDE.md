@@ -110,3 +110,7 @@ Pick only the plugins the task needs; no irrelevant calls. Architecture/design/P
 invocation, record findings). Long logs/large files → **context-mode** (filtered, non-sensitive). Any code/docs change →
 **ponytail** (smallest change). UI-only → **unslop**; prose-only → **humanizer**. Record in HANDOFF which plugin ran and the
 result, or why it was unavailable. Never claim use without actual output.
+
+## AI Design Stack
+
+Read `DESIGN.md` before any UI/design work. Two project-local skills are curated adapters Claude may select when relevant: `/stringers` (research), `/liquid-glass` (approved glass component). Apple HIG review uses the plugin skill `apple-design:apple-design`. One design skill per task; in a staged redesign each stage counts as its own task. Existing design system remains the baseline; selective glass is allowed on an explicitly approved design scope, never automatically on routine feature work. Preserve functionality and do not install dependencies, enable MCP, merge or deploy without separate authorization. Report skill use only from actual evidence.
