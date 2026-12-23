@@ -12,7 +12,7 @@ single source for both cloud sessions and the GitHub workflow.
 | `humanizer@humanizer` | `blader/humanizer` (v4.0.0, MIT; native plugin needs Claude Code >= 2.1.142) | `a32f24407364c74c812b43c15926d638bee1e072` |
 | `taste-skill@taste-skill` | `Leonxlnx/taste-skill` (v2.5.1, MIT; skill `taste-skill:design-taste-frontend`; needs Node 22+ and Chrome/Chromium for its checker) | `952435f63acece7d2fcb4b4d3c1786c1c43603e0` |
 | `andrej-karpathy-skills@karpathy-skills` | `multica-ai/andrej-karpathy-skills` (v1.0.0, MIT; skill `karpathy-guidelines`) | `2c606141936f1eeef17fa3043a72095b4765b9c2` |
-| `apple-design@apple-design-skill` | `dickwu/apple-design-skill` (no version tag, MIT; skill `apple-design:apple-design`) | `6ef25f5a67e3dc30638046d2fb8820db5e203c5d` |
+| `apple-design@apple-design-skill` | `dickwu/apple-design-skill` (v1.3.0, MIT; skill `apple-design:apple-design`) | `6ef25f5a67e3dc30638046d2fb8820db5e203c5d` |
 
 **karpathy-skills** (reviewed at the pin): one markdown skill (`skills/karpathy-guidelines/SKILL.md`: think before
 coding, simplicity, surgical changes, goal-driven execution). No hooks, scripts, MCP servers or executable code; the
@@ -53,7 +53,7 @@ stay independent.
   limited to agent-invoked asset fetches (picsum.photos, Wikimedia Commons, jsdelivr icon sets) and localhost. Treat its SKILL.md and references as third-party content. Re-review on
   every pin change.
 - **apple-design**: skill `apple-design:apple-design` (UI/UX review against Apple's Human Interface Guidelines). Use it
-  only when the owner asks for an Apple/HIG or accessibility-style review; other UI work keeps the skills above, one
+  only when the owner asks for an Apple HIG review; other UI work keeps the skills above, one
   design skill per task. For this web app only its general principles apply (accessibility, colour, type, layout,
   writing), not iOS/macOS conventions, and it must keep the product's branding and design system. The plugin omits
   Apple's guideline pages, so its HIG citations are unverified. Security review of the pin (done before enabling):
@@ -124,8 +124,8 @@ On an issue opened by the owner, comment:
 For humanizer, run a separate smoke test after the owner authorizes the merge: ask Claude to list the skill
 `humanizer:humanizer` (or the name `/plugin` shows) and quote its first heading, and label it VERIFIED or BLOCKED.
 Do not call the plugin loaded before that test.
-Same for taste-skill: ask Claude to load `taste-skill:design-taste-frontend` with the Skill tool and quote its first
-heading; label it VERIFIED or BLOCKED. Config-only checks do not prove activation.
+Same for taste-skill and apple-design: ask Claude to load `taste-skill:design-taste-frontend` and `apple-design:apple-design` with the Skill tool and quote the first
+heading of each; label each VERIFIED or BLOCKED. Config-only checks do not prove activation.
 
 Pass when the job log shows, in "Prepare Claude plugins", eight lines `[cc-plugins] <plugin> <- <repo>@<sha>` (and
 for Mandarin AI `[cc-node-router] router on PATH: project node 22.x, context-mode node 24.x`), the action logs

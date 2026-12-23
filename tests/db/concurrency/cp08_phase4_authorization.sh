@@ -545,7 +545,8 @@ for r in $(seq 0 $((ROUNDS - 1))); do
 select public.change_group_members('$WS','$HUB',:'gn',array['$CH1']::uuid[],'add');
 select public.cp08_set_stop('group',:'gn',1,'incident')::text;"
   if [ $((r % 2)) = 0 ]; then
-    rm -f "$HF"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -o "$TMP/h.out" <"$HF" 2>"$TMP/h.err" & HPID=$!; exec 9>"$HF"
+    # a stale h.out from the previous round would match the wait loop before psql truncates it
+    rm -f "$HF" "$TMP/h.out" "$TMP/h.err"; mkfifo "$HF"; PGAPPNAME=${APP}h psql "$TEST_DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -o "$TMP/h.out" <"$HF" 2>"$TMP/h.err" & HPID=$!; exec 9>"$HF"
     { as $OWNER; echo "begin;"; echo "$CREATE_SQL"; } >&9
     for _ in $(seq 150); do grep -q '"result": "stopped"' "$TMP/h.out" 2>/dev/null && break; kill -0 "$HPID" 2>/dev/null || break; sleep 0.2; done
     grep -q '"result": "stopped"' "$TMP/h.out" || fail "$L: creator transaction did not create+stop the group: $(cat "$TMP/h.out" "$TMP/h.err" 2>/dev/null)"
