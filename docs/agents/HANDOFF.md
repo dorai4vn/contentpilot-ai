@@ -15,6 +15,7 @@ CP06 and CP07 stay **OFF**; provider evidence E/F and CP08 real send stay **DENY
 
 Plugins: no egm/context-mode claim beyond tool use for reading large files (filtered output only); ponytail applied (docs only, smallest change).
 Plugin add: `apple-design@apple-design-skill` (pin 6ef25f5, markdown only, reviewed) MERGED in PR #181. Pending: Owner updates the pin line in the cloud setup scripts (`docs/CLAUDE_CLOUD_PLUGINS.md`), then smoke test in a new session. Plugins: ponytail applied (smallest change; ponytail-review run on the merge).
+Main post-merge Full CI 51170735151 (20a7712) RED: DB shard A, C-8 round 96, test-script race (stale `h.out`), fixed in PR #185; full 200-round shard A on PG17 = PR CI.
 
 ## Phase 1 delivered (migration `20261213090000_cp07_queue_schema.sql`, down `supabase/rollback/..._down.sql`)
 - Tables: private `pq_hub_settings` (absent = Off), `pq_audit_log` (append-only), `pq_config` (+ `pq_config_cap` hard caps), `pq_delivery_workers`/`pq_generation_workers` (D-3, disjoint from each other and from `sports_news_workers`), `pq_rate_buckets`, `pq_fair_state`, `pq_dedup_tombstones` (immutable), `pq_leases`, `pq_attempt_fences`; public (RLS select for HUB viewers, no API write) `pq_generation_jobs`, `pq_deliveries` (column-level select, no `idempotency_key`), `pq_delivery_attempts`, `pq_dead_letters`.

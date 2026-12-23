@@ -53,6 +53,7 @@ Entry: symptom · cause (verified vs hypothesis) · fix (tested?) · evidence ·
 ## L-CP07-C2B-3A: a step that leaves a `leased` row occupies the default in-flight channel cap (1) for every later step
 - CI 49543207792: 3c C-2 round 1 `claim returned nothing`. Root cause (proved from source, not assumed): 3b ends with its delivery `leased` on CH1; `inflight_channel` default = 1 (pq_claim_deliveries), so the next claim returned `[]`. Fix: `wipe` after 3b. No runtime/assertion change.
 - C-8 flipped VAR1 to revision 51, which only existed by accident (old 4s used 50+r). With 4s on 1000+r it vanished (FK `cv_variants_active_fkey`). Tests must create the revision they depend on (`rev_to 51; rev_to 1`).
+- Shell concurrency tests: delete a per-round output file before starting the background `psql` that writes it. A wait loop can match the previous round's text before `psql -o` truncates the file (`cp08_phase4_authorization.sh` C-8, CI 51170735151).
 
 ## L-EQG-43: one HUB per project in fixtures
 - PR #173 E2E #43: two HUB inserts for one project hit `hubs_workspace_project_key`. Before writing a fixture, read the table's unique/FK/check constraints and run `scripts/eqg-fixture-preflight.cjs` (seconds, disposable DB) instead of discovering it in browser CI. Details: `docs/ops/ENGINEERING_QUALITY_GATE.md`.
