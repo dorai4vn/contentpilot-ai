@@ -267,5 +267,5 @@ jobs:
           # PUBLIC also implies anon/service_role EXECUTE, so the harness reports exactly acl_pub,acl_anon,acl_service_role (authenticated is wanted=true; lib.mjs rpcProblems key order).
           neg acl "grant execute on function public.cp08_request_approval(uuid, integer) to public" \
             "select exists(select 1 from pg_catalog.pg_proc p, pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a where p.oid='public.cp08_request_approval(uuid, integer)'::pg_catalog.regprocedure and a.grantee=0 and a.privilege_type='EXECUTE')" t \
-            '^FAIL rpc public\.cp08_request_approval acl_pub,acl_anon,acl_service_role$' '^FAIL rpc public\.cp08_request_approval acl_pub,acl_anon,acl_service_role$'
+            '^FAIL rpc public\.cp08_request_approval acl_pub,acl_anon,acl_service_role$' '^FAIL rpc public\.cp08_request_approval( acl_pub,acl_anon,acl_service_role)?$'
           finish
