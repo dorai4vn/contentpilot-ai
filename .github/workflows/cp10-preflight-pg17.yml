@@ -160,10 +160,10 @@ jobs:
           # Runs PR code under env -i. Prints its output between ::stop-commands:: and a fresh random resume token, so PR output can never
           # issue workflow commands (::error::, ::add-mask::, ::set-output::, ...). Sets OUT and RC. PR output never goes to the summary.
           runpr() {
-            local stop
+            local stop cwd="${PR_RUN_CWD:-$WORK}"
             stop="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" || die "nonce failed"
             [[ "$stop" =~ ^[0-9a-f]{32}$ ]] || die "nonce invalid"
-            OUT="$(cd "$WORK" && env -i PATH="$TOOLPATH" HOME="$WORK/home" "$@" 2>&1)"; RC=$?
+            OUT="$(cd "$cwd" && env -i PATH="$TOOLPATH" HOME="$WORK/home" "$@" 2>&1)"; RC=$?
             printf '::stop-commands::%s\n' "$stop"
             printf '%s\n' "$OUT"
             printf '::%s::\n' "$stop"
@@ -194,7 +194,8 @@ jobs:
 
           # 0. Static self-tests (no DB, no env)
           echo "--- static self-test lib.test.mjs"
-          runpr "$NODE" --test --test-reporter=tap "$PR/tests/cp10/lib.test.mjs"
+          # lib.test.mjs spawns tests/cp10/preflight.mjs relative to the repo root.
+          PR_RUN_CWD="$PR" runpr "$NODE" --test --test-reporter=tap "$PR/tests/cp10/lib.test.mjs"
           verdict "static lib.test.mjs" 0 '^# fail 0$' "$NONE"; gate
           echo "--- static preflight --static"
           runpr "$NODE" "$PR/tests/cp10/preflight.mjs" --static
