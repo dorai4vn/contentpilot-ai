@@ -5,7 +5,7 @@ Coordinator/Owner apply it separately as `.github/workflows/cp10-preflight-pg17.
 
 ## Controls
 - `workflow_dispatch` only, from `refs/heads/main`; actor + triggering actor `dorai4vn`, actor id `359064900`; checked in job `if` and re-checked in step 1.
-- Inputs `pr_number` + 40-hex `sha` pass through `env` only; `sha` must be in `APPROVED_SHAS` (initially `a0ffbc5b0834d5c44ade886ef53c636d56bd769d`). Live `gh api` check BEFORE any checkout: open, base `main`, same-repo head, head SHA == input.
+- Inputs `pr_number` + 40-hex `sha` pass through `env` only; `sha` must be in `APPROVED_SHAS` (initially `d570b5d98bffbb1fd7f2fc409601e9fd54cae551`). Live `gh api` check BEFORE any checkout: open, base `main`, same-repo head, head SHA == input.
 - Token: built-in `GITHUB_TOKEN`, `contents: read` + `pull-requests: read`, only in step 1; no repo secrets; `persist-credentials: false`; no caches; actions pinned to SHAs from `ci.yml`; GitHub-hosted runner; `timeout-minutes: 15`; no cancel.
 - **Step order (S1)**: 1 metadata -> 2 trusted checkout (`ref: github.sha`) -> 3 setup-node -> 4 sudo/apt signed PGDG PG17 (last privileged step) -> 5 PR checkout (no code runs) -> 6 SHA/`diff -r` verification with trusted tools -> 7 final step, the only one that runs PR code. No sudo and no trusted action after step 7 except the runner's built-in post-job cleanup.
 - PR code (`tests/cp10/*`) runs only via `env -i` with absolute `node` and `/usr/lib/postgresql/17/bin` in `PATH`, `HOME` in a 0700 temp dir; no `GITHUB_*`, token or credentials. **`env -i` is not a sandbox** (same-user, runner has sudo): the controls are the exact approved SHA, same-repo/live-head check and the ephemeral runner.
@@ -41,7 +41,8 @@ YAML parse, step order, `bash -n`, `shellcheck` (only SC2329 info for the trap f
 Fixtures, stress, measurement, production, activation; PG16 refusal; real concurrency. The workflow itself has NOT been executed (needs main + dispatch).
 
 ## Review notes
-- Harness `ACK` string is read from `tests/cp10/lib.mjs` at `a0ffbc5`; if it changes, update the workflow.
+- Coordinator verified the exact two-file harness correction `a0ffbc5b` → `d570b5d`: schema-qualified ordinary `date_part` replaces special `EXTRACT` syntax; Dubai clock guard unchanged, one synthetic regression added (Dev #999: 14/14 self-tests, lint/static PASS). Previous transcript expectations are unchanged; actual PG17 remains UNRUN.
+- Harness `ACK` string is read from `tests/cp10/lib.mjs` at `d570b5d`; if it changes, update the workflow.
 - If `main` advances with new migrations, the `diff -r` guard fails by design: re-approve a rebased SHA.
 
 Offline check (synthetic transcripts, NOT PG17 evidence): `verdict()` was run against synthetic outputs derived from harness `a0ffbc5b` `preflight.mjs`/`lib.mjs` for positive, static, EEXIST, malformed, wrong marker, forbidden env, ACL/trigger/RLS and unexpected-line/wrong-exit cases; accept/reject results matched.
