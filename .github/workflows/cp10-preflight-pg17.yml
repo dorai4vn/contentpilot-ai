@@ -1,0 +1,270 @@
+# CP10 Stage B focused PG17 preflight. Issue #189; Owner-only dispatch from main.
+# Runbook: docs/ops/cp10-preflight-pg17.md
+name: CP10 Preflight PG17 (focused, read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Same-repo open PR number (e.g. 188)"
+        required: true
+        type: string
+      sha:
+        description: "Exact 40-hex PR head SHA (must be in APPROVED_SHAS and equal the live PR head)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cp10-preflight-pg17
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    # Only the owner, only from main, only in this repository. Re-verified in the first step.
+    if: >-
+      github.repository == 'dorai4vn/contentpilot-ai' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'dorai4vn' &&
+      github.triggering_actor == 'dorai4vn' &&
+      github.actor_id == '359064900'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Reuse for another SHA requires editing this list through a reviewed PR (explicit Owner approval).
+      APPROVED_SHAS: "d570b5d98bffbb1fd7f2fc409601e9fd54cae551"
+    steps:
+      - name: Verify trigger, inputs and live PR metadata (before any checkout)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" == "refs/heads/main" && "$ACTOR" == "dorai4vn" && "$TRIGGERING_ACTOR" == "dorai4vn" && "$ACTOR_ID" == "359064900" ]] || { echo "::error::FAIL trigger not owner/main"; exit 1; }
+          [[ "$IN_PR" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::FAIL pr_number invalid"; exit 1; }
+          [[ "$IN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::FAIL sha must be 40 lowercase hex"; exit 1; }
+          case " $APPROVED_SHAS " in *" $IN_SHA "*) ;; *) echo "::error::FAIL sha not in APPROVED_SHAS"; exit 1 ;; esac
+          gh api "repos/$REPO/pulls/$IN_PR" > "$RUNNER_TEMP/pr.json"
+          jq -e --arg repo "$REPO" --arg sha "$IN_SHA" \
+            '.state=="open" and .base.ref=="main" and .head.sha==$sha and .head.repo.full_name==$repo and .base.repo.full_name==$repo' \
+            "$RUNNER_TEMP/pr.json" >/dev/null || { echo "::error::FAIL live PR not open/base main/same-repo/head==sha"; exit 1; }
+          {
+            echo "### CP10 PG17 preflight"
+            echo "- PR #$IN_PR head SHA \`$IN_SHA\` verified against live GitHub metadata (open, base main, same repo)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ORDER IS A SECURITY CONTROL: everything privileged or trusted (checkout of main, setup-node, sudo/apt PGDG install)
+      # finishes BEFORE the PR is checked out; after that only unprivileged steps run, and PR code runs only in the last step.
+      - name: Checkout trusted main (shim + migrations source)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; trusted code only, last sudo step)
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
+          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.'
+          /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
+          NODE_BIN="$(command -v node)"
+          [[ "$NODE_BIN" == /* && -x "$NODE_BIN" ]]
+          "$NODE_BIN" --version | grep -q '^v24\.'
+          echo "NODE_BIN=$NODE_BIN" >> "$GITHUB_ENV"
+
+      - name: Checkout exact PR head SHA (harness under test; no PR code runs yet)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: pr
+          persist-credentials: false
+
+      - name: Verify checkout SHAs and SQL inputs match trusted main (trusted tools only)
+        env:
+          IN_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C trusted rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C pr rev-parse HEAD)" = "$IN_SHA"
+          echo "- trusted main SHA \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          diff -r trusted/supabase/migrations pr/supabase/migrations
+          diff trusted/tests/db/00_supabase_shim.sql pr/tests/db/00_supabase_shim.sql
+          test -f pr/tests/cp10/preflight.mjs && test -f pr/tests/cp10/lib.mjs && test -f pr/tests/cp10/lib.test.mjs
+
+      # Final step: the ONLY place PR code runs. No sudo, no trusted action after it (only the runner's built-in post-job cleanup).
+      # Controls: exact approved SHA + ephemeral GitHub-hosted runner. `env -i` only clears inherited variables (no GITHUB_*, no token,
+      # no DB variables); it is NOT a sandbox.
+      # shell: no `-e` on purpose. Every setup command is checked explicitly (die), expected negative exits are captured and compared.
+      - name: Disposable PG17 preflight + negative controls (runs PR test code under env -i)
+        shell: bash --noprofile --norc {0}
+        run: |
+          set -uo pipefail
+          PGBIN=/usr/lib/postgresql/17/bin
+          PORT=54329
+          ACK="I-ACK-CP10-DISPOSABLE-PG17"   # = tests/cp10/lib.mjs ACK at the approved SHA
+          EXPECT_CASES=11                     # 2 static + 2 positive + 4 control exits + 3 drift negatives
+          FAILS=0; UNRUN=0; PASSED=0; EXTRA_ENV=(); OUT=""; RC=0; WORK=""
+          NONE='a^'                           # ERE that never matches: no FAIL line allowed
+          sum() { printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; }
+          finish() {
+            if (( FAILS > 0 )); then sum "**RESULT: FAIL** ($FAILS failing checks; later cases NOT run)"; exit 1; fi
+            if (( UNRUN > 0 )); then sum "**RESULT: UNRUN** (not PASS; nothing proven)"; exit 78; fi
+            if (( PASSED != EXPECT_CASES )); then sum "**RESULT: FAIL** (only $PASSED/$EXPECT_CASES cases passed)"; exit 1; fi
+            sum "**RESULT: PASS** ($PASSED/$EXPECT_CASES cases; PG17 read-only preflight + negative controls; fixtures/stress/measurement UNRUN)"; exit 0
+          }
+          die() { echo "::error::$*"; sum "- FAIL setup: $*"; FAILS=$((FAILS+1)); finish; }
+          cleanup() {
+            local rc=$? bad=0
+            trap - EXIT
+            if [[ -n "$WORK" && -f "$WORK/data/postmaster.pid" ]]; then
+              env -i PATH="/usr/bin:/bin" "$PGBIN/pg_ctl" -D "$WORK/data" -m immediate stop >/dev/null 2>&1 || bad=1
+            fi
+            if [[ -n "$WORK" ]]; then rm -rf "$WORK" || bad=1; [[ ! -e "$WORK" ]] || bad=1; fi
+            if (( bad )); then echo "::error::cleanup failed"; sum "- FAIL cleanup (server stop / rm -rf)"; (( rc == 0 )) && rc=1; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+
+          NODE="${NODE_BIN:-}"
+          [[ "$NODE" == /* && -x "$NODE" ]] || die "NODE_BIN missing or not absolute"
+          WORK="$(mktemp -d "$RUNNER_TEMP/cp10pf.XXXXXXXX")" || die "mktemp failed"
+          [[ -n "$WORK" && -d "$WORK" ]] || die "work dir missing"
+          chmod 700 "$WORK" || die "chmod work"
+          SOCK="$WORK/sock"; mkdir -m 700 "$SOCK" || die "mkdir socket dir"
+          mkdir -m 700 "$WORK/home" || die "mkdir home"
+          PR="$GITHUB_WORKSPACE/pr"; TRUSTED="$GITHUB_WORKSPACE/trusted"
+          [[ -d "$PR/tests/cp10" && -d "$TRUSTED/supabase/migrations" ]] || die "checkouts missing"
+          TOOLPATH="$PGBIN:$(dirname "$NODE"):/usr/bin:/bin"
+          # Trusted tools (initdb/pg_ctl/psql) get an explicit minimal environment too: no PG*, no GITHUB_*, no token.
+          tenv() { env -i PATH="$PGBIN:/usr/bin:/bin" HOME="$WORK/home" LANG=C.UTF-8 LC_ALL=C.UTF-8 "$@"; }
+          sql() { tenv "$PGBIN/psql" -h "$SOCK" -p "$PORT" -U postgres -X -q -v ON_ERROR_STOP=1 "$@"; }
+
+          # Runs PR code under env -i. Prints its output between ::stop-commands:: and a fresh random resume token, so PR output can never
+          # issue workflow commands (::error::, ::add-mask::, ::set-output::, ...). Sets OUT and RC. PR output never goes to the summary.
+          runpr() {
+            local stop
+            stop="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" || die "nonce failed"
+            [[ "$stop" =~ ^[0-9a-f]{32}$ ]] || die "nonce invalid"
+            OUT="$(cd "$WORK" && env -i PATH="$TOOLPATH" HOME="$WORK/home" "$@" 2>&1)"; RC=$?
+            printf '::stop-commands::%s\n' "$stop"
+            printf '%s\n' "$OUT"
+            printf '::%s::\n' "$stop"
+          }
+          # verdict NAME WANT_RC REQUIRED_LINE_ERE ALLOWED_FAIL_ERE: exit code AND a required anchored line AND every FAIL/not-ok line allowed.
+          verdict() {
+            local name="$1" want="$2" req="$3" allow="$4" bad ok p
+            if [[ "$RC" == 2 ]] && grep -Eq '^UNRUN clock (midnight_guard|insufficient_remaining): [0-9]+ min to Dubai midnight$' <<<"$OUT"; then
+              UNRUN=1; sum "- UNRUN $name: Dubai clock window invalid (exit 2)"; finish
+            fi
+            bad="$(grep -E '^(FAIL |not ok)' <<<"$OUT" | grep -Ev -- "$allow")"
+            ok=1; while IFS= read -r p; do grep -Eq -- "$p" <<<"$OUT" || ok=0; done <<<"$req"   # req = one anchored ERE per line, ALL must match
+            if [[ "$RC" == "$want" && -z "$bad" && $ok == 1 ]]; then
+              PASSED=$((PASSED+1)); sum "- PASS $name: exit $RC"
+            else
+              FAILS=$((FAILS+1)); sum "- FAIL $name: exit $RC (want $want), required line /$req/ and no unexpected FAIL lines"
+            fi
+          }
+          # pf NAME WANT REQ ALLOW DB harness-args...
+          pf() {
+            local name="$1" want="$2" req="$3" allow="$4" db="$5"; shift 5
+            echo "--- $name"
+            runpr "${EXTRA_ENV[@]}" CP10_ACK="$ACK" CP10_DB_HOST="$SOCK" CP10_DB_PORT="$PORT" CP10_DB_NAME="$db" CP10_DB_USER=postgres \
+              "$NODE" "$PR/tests/cp10/preflight.mjs" "$@"
+            verdict "$name" "$want" "$req" "$allow"
+          }
+          gate() { (( FAILS == 0 )) || finish; }   # stop right after the first failed case
+
+          # 0. Static self-tests (no DB, no env)
+          echo "--- static self-test lib.test.mjs"
+          runpr "$NODE" --test --test-reporter=tap "$PR/tests/cp10/lib.test.mjs"
+          verdict "static lib.test.mjs" 0 '^# fail 0$' "$NONE"; gate
+          echo "--- static preflight --static"
+          runpr "$NODE" "$PR/tests/cp10/preflight.mjs" --static
+          verdict "static preflight --static" 0 '^STATIC OK \(no DB touched\)$' "$NONE"; gate
+
+          # 1. Cluster: PG17, socket only (dir 0700, socket 0700), no TCP, fresh initdb
+          tenv "$PGBIN/initdb" -D "$WORK/data" -U postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null || die "initdb failed"
+          tenv "$PGBIN/pg_ctl" -D "$WORK/data" -l "$WORK/pg.log" -o "-p $PORT -k $SOCK -c listen_addresses='' -c unix_socket_permissions=0700" -w start >/dev/null || die "pg_ctl start failed"
+          v="$(sql -d postgres -tA -c "show server_version_num")" || die "version query failed"
+          [[ "$v" =~ ^17[0-9]{4}$ ]] || die "server is not PG17"
+          sql -d postgres -c "create database cp10_pf1" || die "create cp10_pf1 failed"
+          sql -d postgres -c "create database cp10_pf_nomark" || die "create cp10_pf_nomark failed"
+          # Same bootstrap as scripts/test-db.sh: reset schemas, shim, every migration in order; same database; no before_* hooks (no fixtures).
+          sql -d cp10_pf1 -c "drop schema if exists public cascade; create schema public; drop schema if exists auth cascade;" || die "schema reset failed"
+          sql -d cp10_pf1 -f "$TRUSTED/tests/db/00_supabase_shim.sql" || die "shim failed"
+          shopt -s nullglob
+          files=("$TRUSTED"/supabase/migrations/*.sql)
+          (( ${#files[@]} > 0 )) || die "no migrations found"
+          for f in "${files[@]}"; do sql -d cp10_pf1 -f "$f" || die "migration failed: $(basename "$f")"; done
+          # S2: reviewed RPC target hardcoded; must exist with this exact signature in the trusted migration (not imported from PR code).
+          grep -Fq 'create function public.cp08_request_approval(p_variant_id uuid, p_revision integer) returns jsonb' \
+            "$TRUSTED/supabase/migrations/20261218090000_cp08_phase2_approvals_release.sql" || die "reviewed RPC signature not in trusted migration"
+          sql -d cp10_pf1 -c "comment on database cp10_pf1 is 'cp10-disposable-fixture'" || die "marker comment failed"
+          m="$(sql -d cp10_pf1 -tA -c "select coalesce(shobj_description(oid,'pg_database'),'') from pg_database where datname=current_database()")" || die "marker readback failed"
+          [[ "$m" == "cp10-disposable-fixture" ]] || die "marker not set"
+          sum "- PG17 cluster up (socket only, 0700), shim + all migrations applied to cp10_pf1, marker verified"
+
+          # 2. Positives first; any failure stops the run before baseline-dependent and negative cases.
+          BASE="$WORK/baseline.json"
+          PASSLINE='^PREFLIGHT PASS \(read-only; fixtures/measurement UNRUN\)$'
+          pf "positive write-baseline" 0 "$PASSLINE" "$NONE" cp10_pf1 --write-baseline "$BASE"; gate
+          [[ -s "$BASE" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline file missing after positive write"; finish; }
+          pf "positive compare-baseline" 0 "$PASSLINE" "$NONE" cp10_pf1 --baseline "$BASE"; gate
+          H1="$(sha256sum "$BASE")" || die "sha256sum baseline failed"; H1="${H1%% *}"
+          [[ "$H1" =~ ^[0-9a-f]{64}$ ]] || die "baseline hash invalid"
+
+          # 3. Control exits (protocol), each with exact message
+          pf "existing baseline write refused" 1 '^FAIL baseline_not_written:EEXIST$' '^FAIL baseline_not_written:EEXIST$' cp10_pf1 --write-baseline "$BASE"; gate
+          H2="$(sha256sum "$BASE")" || die "sha256sum baseline (2) failed"; H2="${H2%% *}"
+          [[ "$H1" == "$H2" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline changed by refused write"; finish; }
+          printf '{"bad":1}\n' > "$WORK/malformed.json" || die "write malformed.json failed"
+          pf "malformed baseline" 1 '^FAIL baseline_invalid:envelope_keys$' '^FAIL baseline_invalid:envelope_keys$' cp10_pf1 --baseline "$WORK/malformed.json"; gate
+          # harness idCheck prints 'FAIL identity:db_comment' (only allowed FAIL line) then the UNRUN line, exit 2 (preflight.mjs:47,52)
+          pf "wrong marker" 2 $'^FAIL identity:db_comment$\n^UNRUN identity gate failed \\(db_comment\\): refusing to query product catalogs; nothing written$' '^FAIL identity:db_comment$' cp10_pf_nomark --write-baseline "$WORK/nomark.json"; gate
+          [[ ! -e "$WORK/nomark.json" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline written despite wrong marker"; finish; }
+          EXTRA_ENV=(PGPASSWORD=dummy)
+          pf "forbidden env" 2 '^UNRUN refused target: forbidden_env:PGPASSWORD$' "$NONE" cp10_pf1 --write-baseline "$WORK/forbid.json"
+          EXTRA_ENV=(); gate
+          [[ ! -e "$WORK/forbid.json" ]] || { FAILS=$((FAILS+1)); sum "- FAIL baseline written despite forbidden env"; finish; }
+
+          # 4. Drift negatives: fresh clone of cp10_pf1 each (cp10_pf1 never mutated, no external system), mutation PROVEN by a catalog query,
+          #    exact expected failing check only (no --baseline, so no second fingerprint failure line), clone dropped (checked).
+          neg() { # neg NAME MUTATION_SQL PROOF_SQL PROOF_WANT REQUIRED_LINE_ERE ALLOWED_FAIL_ERE
+            local db="cp10_pf_$1" pv
+            sql -d postgres -c "create database $db template cp10_pf1" || die "clone $db failed"
+            sql -d postgres -c "comment on database $db is 'cp10-disposable-fixture'" || die "marker on $db failed"
+            sql -d "$db" -c "$2" || die "mutation $1 failed"
+            pv="$(sql -d "$db" -tA -c "$3")" || die "mutation proof query $1 failed"
+            [[ "$pv" == "$4" ]] || die "mutation $1 not proven (got '$pv', want '$4')"
+            pf "negative $1" 1 "$5" "$6" "$db"
+            sql -d postgres -c "drop database $db with (force)" || die "drop $db failed"
+          }
+          neg trigger "alter table public.social_channels disable trigger social_channels_enabled_guard" \
+            "select t.tgenabled from pg_catalog.pg_trigger t join pg_catalog.pg_class c on c.oid=t.tgrelid join pg_catalog.pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname='social_channels' and t.tgname='social_channels_enabled_guard' and not t.tgisinternal" D \
+            '^FAIL guard_trigger_enabled$' '^FAIL guard_trigger_enabled$'
+          neg rls "alter table public.cp08_approvals disable row level security" \
+            "select relrowsecurity from pg_catalog.pg_class where oid='public.cp08_approvals'::pg_catalog.regclass" f \
+            '^FAIL rls_enabled_core_tables$' '^FAIL rls_enabled_core_tables$'
+          # PUBLIC also implies anon/service_role EXECUTE, so the harness reports exactly acl_pub,acl_anon,acl_service_role (authenticated is wanted=true; lib.mjs rpcProblems key order).
+          neg acl "grant execute on function public.cp08_request_approval(uuid, integer) to public" \
+            "select exists(select 1 from pg_catalog.pg_proc p, pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a where p.oid='public.cp08_request_approval(uuid, integer)'::pg_catalog.regprocedure and a.grantee=0 and a.privilege_type='EXECUTE')" t \
+            '^FAIL rpc public\.cp08_request_approval acl_pub,acl_anon,acl_service_role$' '^FAIL rpc public\.cp08_request_approval( acl_pub,acl_anon,acl_service_role)?$'
+          finish
