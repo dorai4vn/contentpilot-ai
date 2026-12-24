@@ -1,7 +1,6 @@
 # CP10 Stage B — focused PG17 preflight workflow (runbook, issue #189)
 
-Artifact: `docs/ops/cp10-preflight-pg17.proposed.yml` (review-only; **not** under `.github/workflows`; the Claude workflow forbids editing workflows).
-Coordinator/Owner apply it separately as `.github/workflows/cp10-preflight-pg17.yml` on a dedicated branch/PR. No merge without Owner. PR #188 stays Draft.
+Workflow: `.github/workflows/cp10-preflight-pg17.yml` (applied by Coordinator to dedicated Draft PR #190; not active on main until Owner-approved merge). Reviewed proposal retained in commit `83d982df06e4e71a8b6ea0113b9d6e5a6c2759ee`; active YAML is identical from `name:` onward. No merge without Owner. PR #188 stays Draft.
 
 ## Controls
 - `workflow_dispatch` only, from `refs/heads/main`; actor + triggering actor `dorai4vn`, actor id `359064900`; checked in job `if` and re-checked in step 1.
