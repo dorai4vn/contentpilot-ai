@@ -142,3 +142,11 @@ test("preflight Dubai clock query: ordinary schema-qualified date_part, no quali
   assert.equal(clockWindow(23 * 60 + 0).reason, "insufficient_remaining");
   assert.equal(clockWindow(1 * 60).ok, true);
 });
+test("preflight trigger query: every || operand is cast to text (run #2: \"char\" || unknown is a PG17 operator error; synthetic text check, not PG17)", () => {
+  const src = readFileSync(new URL("./preflight.mjs", import.meta.url), "utf8");
+  const line = src.split("\n").find((l) => l.includes("t.tgenabled"));
+  assert.ok(line);
+  assert.match(line, /t\.tgenabled::pg_catalog\.text\|\|':'\|\|fn\.nspname::pg_catalog\.text\|\|'\.'\|\|pf\.proname::pg_catalog\.text/);
+  // no other uncast catalog-column concatenation anywhere in the harness SQL
+  assert.equal(/\b[a-z]{1,3}\.(tg|rel|att|nsp|pro)\w+\|\|/.test(src.replace(/::pg_catalog\.text\|\|/g, "")), false);
+});

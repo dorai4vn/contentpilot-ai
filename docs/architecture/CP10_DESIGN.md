@@ -103,6 +103,7 @@ AC-B1 harness imports no network/DB-driver module and contains no write SQL (sta
 Evidence (Dev remediation of QA HOLD, Node 24, no PG17 `initdb` in the Dev session; Dev session ran `psql` only as a STUB):
 - `node --test tests/cp10/lib.test.mjs` -> 13/13 pass; `npx eslint tests/cp10` -> clean. These are **static/synthetic self-tests**: catalog rows, bulk responses and a stub `psql` are test doubles, not PG17 execution.
 - `node tests/cp10/preflight.mjs --static` -> exit 0.
+- **Focused run #2** (Actions run 51552522823, trusted workflow main `76c0805`, head `d570b5d`): provisioning/migrations, static 14/14, static preflight, identity/fresh scope and all 10 RPC checks PASSED on real PG17; next query failed `operator is not unique: "char" || unknown` (`pg_trigger.tgenabled`, internal `"char"`). Fix: explicit `::pg_catalog.text` on every `||` operand of the trigger query; regression in `lib.test.mjs` (synthetic text check, not PG17). Audit of remaining SQL against trusted migrations (cp08 quota `between 0 and 120`, `hubs_workspace_project_key`, RLS tables `cp08_*`/`pq_deliveries`/`social_channels`, trigger `contentpilot_private.guard_channel_enabled`, Dubai `date_part`): no further defect demonstrated statically; dynamic proof still requires a new PG17 run (UNRUN until then).
 - **UNRUN**: preflight against a real PG17 (QA, isolated runner); fixtures; any scale run; `npm run check`/CI results are reported in the PR, not here.
 
 ## 8. Stage B runbook (QA, isolated PG17 only; UNRUN until performed)

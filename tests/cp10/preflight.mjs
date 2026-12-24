@@ -68,7 +68,7 @@ for (const fn of Object.keys(RPCS)) {
   check(`rpc ${fn}`, bad.length === 0, bad.join(","));
   fp[fn] = bad.length === 0 ? rows[0].def : "missing";
 }
-const trg = q(`select t.tgenabled||':'||fn.nspname||'.'||pf.proname from pg_catalog.pg_trigger t join pg_catalog.pg_class c on c.oid=t.tgrelid join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+const trg = q(`select t.tgenabled::pg_catalog.text||':'||fn.nspname::pg_catalog.text||'.'||pf.proname::pg_catalog.text from pg_catalog.pg_trigger t join pg_catalog.pg_class c on c.oid=t.tgrelid join pg_catalog.pg_namespace n on n.oid=c.relnamespace
   join pg_catalog.pg_proc pf on pf.oid=t.tgfoid join pg_catalog.pg_namespace fn on fn.oid=pf.pronamespace
   where n.nspname='public' and c.relname='social_channels' and t.tgname='social_channels_enabled_guard' and not t.tgisinternal`);
 fp[TRIGGER_KEY] = trg || "missing";
