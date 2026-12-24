@@ -85,7 +85,7 @@ check("hubs_workspace_project_key", q(`select coalesce(pg_catalog.string_agg(a.a
   where n.nspname='public' and t.relname='hubs' and c.conname='hubs_workspace_project_key' and c.contype='u'`) === HUB_UNIQUE_COLS);
 
 // 4. Dubai clock window (server time, no clock change)
-const mins = Number(q("select (pg_catalog.extract(hour from pg_catalog.now() at time zone 'Asia/Dubai')*60+pg_catalog.extract(minute from pg_catalog.now() at time zone 'Asia/Dubai'))::pg_catalog.int4"));
+const mins = Number(q("select (pg_catalog.date_part('hour', pg_catalog.now() at time zone 'Asia/Dubai')*60+pg_catalog.date_part('minute', pg_catalog.now() at time zone 'Asia/Dubai'))::pg_catalog.int4"));
 const cw = clockWindow(mins);
 if (!cw.ok) end(2, `UNRUN clock ${cw.reason}: ${cw.remaining} min to Dubai midnight`);
 check("dubai_clock_window", true, `remaining=${cw.remaining}min`);

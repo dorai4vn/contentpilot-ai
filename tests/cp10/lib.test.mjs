@@ -132,3 +132,13 @@ test("identity gate fail-closed (psql STUB, not PG17): wrong identity => exit 2,
   assert.equal(queries.length, 3); assert.equal(queries.some((x) => /public\.|pg_proc/.test(x)), false);
   assert.equal(existsSync(out), false);
 });
+test("preflight Dubai clock query: ordinary schema-qualified date_part, no qualified EXTRACT keyword form (synthetic text check, not PG17)", () => {
+  const src = readFileSync(new URL("./preflight.mjs", import.meta.url), "utf8");
+  const line = src.split("\n").find((l) => l.includes("const mins ="));
+  assert.ok(line);
+  assert.equal(/extract\s*\(/i.test(src), false); // qualified EXTRACT(field FROM ...) is a parser error
+  assert.match(line, /pg_catalog\.date_part\('hour', pg_catalog\.now\(\) at time zone 'Asia\/Dubai'\)\*60\+pg_catalog\.date_part\('minute', pg_catalog\.now\(\) at time zone 'Asia\/Dubai'\)\)::pg_catalog\.int4/);
+  // same boundary arithmetic as the guard: hour*60+minute fed to clockWindow unchanged
+  assert.equal(clockWindow(23 * 60 + 0).reason, "insufficient_remaining");
+  assert.equal(clockWindow(1 * 60).ok, true);
+});
