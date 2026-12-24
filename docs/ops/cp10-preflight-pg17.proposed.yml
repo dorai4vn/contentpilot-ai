@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 15
     env:
       # Reuse for another SHA requires editing this list through a reviewed PR (explicit Owner approval).
-      APPROVED_SHAS: "a0ffbc5b0834d5c44ade886ef53c636d56bd769d"
+      APPROVED_SHAS: "d570b5d98bffbb1fd7f2fc409601e9fd54cae551"
     steps:
       - name: Verify trigger, inputs and live PR metadata (before any checkout)
         env:
