@@ -46,3 +46,5 @@ Fixtures, stress, measurement, production, activation; PG16 refusal; real concur
 - If `main` advances with new migrations, the `diff -r` guard fails by design: re-approve a rebased SHA.
 
 Offline check (synthetic transcripts, NOT PG17 evidence): `verdict()` was run against synthetic outputs derived from harness `a0ffbc5b` `preflight.mjs`/`lib.mjs` for positive, static, EEXIST, malformed, wrong marker, forbidden env, ACL/trigger/RLS and unexpected-line/wrong-exit cases; accept/reject results matched.
+
+IC #1001 closure: the required ACL detail is still exact; the allowlist admits only that line and the no-suffix summary line. Coordinator ran the actual Bash `verdict()` against five synthetic transcripts: correct pair accepted; summary-only, extra failure, wrong exit and wrong ACL rejected (5/5). YAML parse passed. Real PG17 remains UNRUN.
