@@ -221,6 +221,22 @@ set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_sports_automation_mode(:'ws', :'proj', :'dd1', 'off', 20) as mv2 \gset
 reset role;
 select pg_temp.check_mode(pg_temp.open_windows(:'dd1') = 0 and pg_temp.open_windows(:'dt2') = 0, 'Off closes every fan-out window');
+-- B1 (review #208): a queued delivery to a fan-out (secondary) destination can be claimed under Semi; the disabled channel is not sendable
+update contentpilot_private.sports_automation_modes set mode = 'semi' where (workspace_id, project_id) = (:'ws', :'proj');
+insert into public.content_posts (id, workspace_id, project_id, title, body) values ('3c100000-0000-0000-0000-0000000000b1', :'ws', :'proj', 'Tin', 'Noi dung');
+insert into public.content_publish_requests (id, workspace_id, post_id, post_version, request_source, requested_by, expires_at, destination_id)
+values ('3c100000-0000-0000-0000-0000000000c1', :'ws', '3c100000-0000-0000-0000-0000000000b1', 1, 'user', :'owner', now() + interval '7 days', :'dt2');
+update public.content_publish_requests set expires_at = requested_at + interval '7 days' where id = '3c100000-0000-0000-0000-0000000000c1';
+update public.content_publish_requests set status = 'approved', decided_by = :'owner', decided_at = clock_timestamp() + interval '1 second' where id = '3c100000-0000-0000-0000-0000000000c1';
+insert into public.publish_deliveries (id, workspace_id, request_id, destination_id, post_id, post_version, status, next_attempt_at, idempotency_key)
+values ('3c100000-0000-0000-0000-0000000000d1', :'ws', '3c100000-0000-0000-0000-0000000000c1', :'dt2', '3c100000-0000-0000-0000-0000000000b1', 1, 'queued', now(), 'request:3c100000-0000-0000-0000-0000000000c1');
+update public.publish_deliveries set status = 'sending' where id = '3c100000-0000-0000-0000-0000000000d1';
+select pg_temp.check_mode((select status = 'sending' from public.publish_deliveries where id = '3c100000-0000-0000-0000-0000000000d1'), 'claim guard accepts a fan-out (secondary) Telegram destination under Semi');
+update public.publish_deliveries set status = 'failed', completed_at = now() where id = '3c100000-0000-0000-0000-0000000000d1';
+select pg_temp.check_mode(contentpilot_private.route_send_state(:'ws', :'dd2') <> 'ok', 'the disabled DC2 destination is not sendable (claim filter skips it, trigger refuses it)');
+select pg_temp.check_mode(pg_get_functiondef('public.claim_social_deliveries(uuid,uuid[])'::regprocedure) like '%route_send_state(q.workspace_id, q.destination_id) = ''ok''%',
+  'claim candidates skip rows the trigger would refuse (no poison pill)');
+update contentpilot_private.sports_automation_modes set mode = 'off' where (workspace_id, project_id) = (:'ws', :'proj');
 select pg_temp.check_mode(pg_get_functiondef('public.record_sports_news(uuid,uuid,text,text,numeric,text,text,text,text,uuid[])'::regprocedure) like '%fanout_cap(p_workspace_id)%',
   'record_sports_news destination limit follows the configurable cap (S4)');
 

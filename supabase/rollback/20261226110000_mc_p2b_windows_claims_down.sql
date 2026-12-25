@@ -376,6 +376,23 @@ begin
     case when p_enabled then 'channel_enabled' else 'channel_disabled' end, c.id, c.platform);
   return jsonb_build_object('ok', true);
 end $$;
+create or replace function contentpilot_private.guard_delivery_claim()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_state text;
+begin
+  if new.status = 'sending' and old.status is distinct from 'sending' then
+    perform contentpilot_private.lock_destination_projects_shared(new.workspace_id, new.destination_id);
+    -- Emergency stop is a hard barrier: the claim query read mode on a statement snapshot, so re-check it after the lock. Same
+    -- predicate as the claim candidates (a Semi/Auto mode row for this destination); once "Off" commits no claim can start.
+    if not exists (select 1 from contentpilot_private.sports_automation_modes m
+                   where m.workspace_id = new.workspace_id and m.destination_id = new.destination_id and m.mode in ('semi', 'auto')) then
+      raise exception 'route_revalidation_failed:automation_off' using errcode = 'CP409';
+    end if;
+    v_state := contentpilot_private.route_send_state(new.workspace_id, new.destination_id);
+    if v_state <> 'ok' then raise exception 'route_revalidation_failed:%', v_state using errcode = 'CP409'; end if;
+  end if;
+  return new;
+end $$;
 drop function contentpilot_private.sync_channel_windows(uuid, uuid, boolean);
 drop function contentpilot_private.fanout_destinations(uuid, uuid, uuid);
 commit;

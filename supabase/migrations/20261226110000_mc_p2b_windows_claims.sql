@@ -17,11 +17,13 @@ language sql stable security definer set search_path = '' as $$
     select p_primary
     union
     select d.id from contentpilot_private.sports_delivery_routes r
-      join public.hubs h on (h.workspace_id, h.project_id) = (r.workspace_id, r.project_id)
+      join public.hubs h on (h.workspace_id, h.project_id) = (r.workspace_id, r.project_id) and h.status = 'active'
       join public.social_channels c on (c.workspace_id, c.hub_id) = (h.workspace_id, h.id) and c.enabled and c.status = 'active'
+                                   and c.credential_status = 'active' and c.health_status <> 'failing'
       join public.publishing_destinations d on d.channel_id = c.id and d.workspace_id = c.workspace_id and d.status = 'active' and d.kind = c.platform
      where (r.workspace_id, r.project_id) = (p_workspace_id, p_project_id) and r.route = 'dynamic')
 $$;
+-- Relies on: a route switch requires mode Off, and Off closes every fan-out window while the route is still dynamic.
 revoke all on function contentpilot_private.fanout_destinations(uuid, uuid, uuid) from public, anon, authenticated, service_role;
 
 -- Called under the project automation lock (set_route_channel_enabled takes it first).
@@ -176,6 +178,8 @@ begin
      where (w.workspace_id,w.project_id,w.destination_id) = (p_workspace_id,p_project_id,p_destination_id)
        and w.starts_at <= clock_timestamp() and w.ends_at > clock_timestamp()
        and d.kind <> 'internal' and d.status = 'active'
+       and w.destination_id = any(contentpilot_private.fanout_destinations(p_workspace_id, p_project_id,
+             (select m.destination_id from contentpilot_private.sports_automation_modes m where (m.workspace_id, m.project_id) = (p_workspace_id, p_project_id))))
        and (not w.persistent or contentpilot_private.automation_mode(p_workspace_id,p_project_id) = 'auto')
      order by w.starts_at desc limit 1;
 end
@@ -199,6 +203,11 @@ declare
 begin
   if not contentpilot_private.can_run_news(p_workspace_id) then
     raise exception 'Worker is not authorized' using errcode = '42501';
+  end if;
+  -- multi-channel P2b: only the primary or a current fan-out destination (a stale window of a disabled channel never claims)
+  if p_destination_id is null or not (p_destination_id = any(contentpilot_private.fanout_destinations(p_workspace_id, p_project_id,
+       (select m.destination_id from contentpilot_private.sports_automation_modes m where (m.workspace_id, m.project_id) = (p_workspace_id, p_project_id))))) then
+    return;
   end if;
   select * into p from public.content_posts cp
     where (cp.id,cp.workspace_id,cp.project_id) = (p_post_id,p_workspace_id,p_project_id) for update;
@@ -316,6 +325,8 @@ begin
           -- the mode's own destination, or (multi-channel P2b) a channel destination of the mode's project; the claim trigger re-runs route_send_state
           and (m.destination_id = q.destination_id
                or (d.channel_id is not null and m.project_id = (select cp.project_id from public.content_posts cp where cp.id = q.post_id))))
+      -- skip (never raise on) rows the claim trigger would refuse, so one stale row cannot poison the whole batch
+      and contentpilot_private.route_send_state(q.workspace_id, q.destination_id) = 'ok'
     order by q.next_attempt_at, q.id
     limit 6 for update of q skip locked
   ), claimed as (
@@ -443,6 +454,30 @@ begin
   perform contentpilot_private.audit_hub(c.workspace_id, c.hub_id,
     case when p_enabled then 'channel_enabled' else 'channel_disabled' end, c.id, c.platform);
   return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function contentpilot_private.guard_delivery_claim()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_state text;
+begin
+  if new.status = 'sending' and old.status is distinct from 'sending' then
+    perform contentpilot_private.lock_destination_projects_shared(new.workspace_id, new.destination_id);
+    -- Emergency stop is a hard barrier: the claim query read mode on a statement snapshot, so re-check it after the lock. Same
+    -- predicate as the claim candidates (a Semi/Auto mode row for this destination); once "Off" commits no claim can start.
+    -- multi-channel P2b: or the Semi/Auto mode of the project whose HUB owns this destination's channel (route_send_state decides below)
+    if not exists (select 1 from contentpilot_private.sports_automation_modes m
+                   where m.workspace_id = new.workspace_id and m.mode in ('semi', 'auto')
+                     and (m.destination_id = new.destination_id
+                          or m.project_id = (select h.project_id from public.publishing_destinations d
+                                               join public.social_channels c on c.id = d.channel_id
+                                               join public.hubs h on (h.workspace_id, h.id) = (c.workspace_id, c.hub_id)
+                                              where (d.workspace_id, d.id) = (new.workspace_id, new.destination_id)))) then
+      raise exception 'route_revalidation_failed:automation_off' using errcode = 'CP409';
+    end if;
+    v_state := contentpilot_private.route_send_state(new.workspace_id, new.destination_id);
+    if v_state <> 'ok' then raise exception 'route_revalidation_failed:%', v_state using errcode = 'CP409'; end if;
+  end if;
+  return new;
 end $$;
 
 commit;

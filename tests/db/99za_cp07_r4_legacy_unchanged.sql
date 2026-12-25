@@ -15,8 +15,9 @@ begin
   ), pinned (l) as (values
     ('cols|public.publish_deliveries|f81a9097890862d9a76a6f26981463a4'),
     -- re-pinned by multi-channel P2b (S2: a channel destination of the mode's project is claimable; route_send_state still gates the claim)
-    ('fn|claim_social_deliveries(uuid,uuid[])|e671c52858446e481eeb6d9e8901b940|true|{"search_path=\"\""}|true|false|false'),
-    ('fn|contentpilot_private.guard_delivery_claim()|d71e04f2f99e2b972c956fcf44fcc73d|true|{"search_path=\"\""}|false|false|false'),
+    ('fn|claim_social_deliveries(uuid,uuid[])|776d5c8fa5a31d69d435d863990e1dc4|true|{"search_path=\"\""}|true|false|false'),
+    -- re-pinned by multi-channel P2b (review #208 B1: fan-out destinations pass the Semi/Auto barrier; route_send_state decides)
+    ('fn|contentpilot_private.guard_delivery_claim()|6d29fa6668a960234945a17fadda90f7|true|{"search_path=\"\""}|false|false|false'),
     ('fn|finish_social_delivery(uuid,uuid,text,text)|f6eac04cc41ba5913c6dc353fbf2d2f4|true|{"search_path=\"\""}|true|false|false'),
     ('trg|public.publish_deliveries|36d25a19a09d125635efa5f9f1a5dc6b')
   )
