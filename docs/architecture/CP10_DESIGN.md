@@ -174,3 +174,67 @@ Implemented as `tests/db/99zl_cp10_stage_c_smoke.sql` + `tests/db/lib/cp10_chain
 | `unknown` outcome never resent; stale approval after a revision change | **UNRUN** - deferred to Stage D |
 
 Setup-only DML and its basis: PR #197 body. Live = NO-GO; FQ-7 (#182) remains a pre-live blocker.
+
+## 11. Stage D design (survey/design only; NOTHING implemented or run)
+
+Base `main` `7bbe9ec`. Issue #199; architect review conditions 1-6 accepted. This section adds no code, migration, RPC, workflow or CI change. Everything below is a **plan**: every result is **UNRUN** until a separate Dev PR plus an Owner-approved run. Live = NO-GO; CP06/CP07 OFF, CP08 live send DENY, FQ-7 (#182) pre-live blocker. Telegram mock only, no network/provider/paid API/production DB/service-role key/RLS disable.
+
+### 11.1 Stress ladder (topology and caps exactly as section 2)
+
+Each rung runs Auto and Semi, fresh `c10` namespace, fresh project/Dubai-day per mode, one eligible delivery per channel, Telegram only, all caps read back before and after (`compareReadback`). FN12 daily is never above 120.
+
+| Rung | Topology | Positive-run exact expectation (per mode) | Notes |
+|---|---|---|---|
+| R1 | 1 HUB x 1 | sent=1, held=0, refused=0, ledger=1, attempts=1, MOCK=1 | cheap rung + timing probe; reruns C2 under the Stage D runner |
+| R10 | 1x10 | sent=10, held=0, refused=0, ledger=10, attempts=10, MOCK=10 | |
+| R90 | 3x30 | sent=90, held=0, refused=0, ledger=90, attempts=90, MOCK=90 | 3 projects |
+| R250 | 8x30 + 1x10 | sent=250, held=0, refused=0, ledger=250, attempts=250, MOCK=250 | 9 projects |
+| R500 | 16x30 + 1x20 | sent=500, held=0, refused=0, ledger=500, attempts=500, MOCK=500 | 17 projects; per-HUB caps = channel count (<=30), so each project stays <=120 |
+| R500-HOT | 1 HUB x 500 channels, one project | **quota stress, not "500 allowed"**: sent <= 120; sent + held + refused = 500; MOCK = sent; ledger = sent; attempts = sent (+ one per recorded retry, none expected) | FN12 stays 120 (`set_sports_automation_mode` 1..120); HUB cap and Telegram platform cap set to 500 (`cp08_quota_caps` 0..1000) so that FN12 alone is the binding limit. Expected sent = 120; PASS bound is `<= 120`, a value above 120 = FAIL (cap bypass) |
+
+Per-item accounting is mandatory (no generic `error`): every item ends in exactly one of sent / held / refused with its reason code. Fixture size is dominated by the CP06 variant chain per channel (long real-RPC chain, `tests/db/lib/cp10_chain.sql`); the chain is built by real RPCs only. Fixture build is the main cost and is shared by Auto and Semi only if the project/day is fresh per mode (it must be), so build time doubles.
+
+### 11.2 Fault matrix: exact real path (no product change needed for any item; if one proves otherwise: STOP, HOLD)
+
+All faults run at R10 (1x10) and R90 (3x30); only items marked "R500-HOT" also run on the hot HUB. Fault runs are separate from the positive run (section 2: no faults in the positive run). Zero DML on approval/attempt/lease/ledger rows; setup DML limited to `pq_config` and `cp08_quota_caps` rows in the fresh `c10` workspace (precedent 99u/99v/99zf/99zg/99zh/99zl and `concurrency/cp07_queue.sh`).
+
+| # | Fault | Real RPC / path | Pass criteria (exact) |
+|---|---|---|---|
+| F1 | Crash / lease expiry | Setup: `pq_config` `lease_leased_s=1` for the c10 workspace **before** claim (read by `pq_cfg(ws,'lease_leased_s',30)`, `20261213100000_cp07_queue_rpcs.sql:134`; capped by `pq_config_cap`). Then `pq_claim_deliveries` -> `pg_sleep(2)` (simulated crash, no heartbeat) -> `pq_expire_leases(ws)` -> `pq_claim_deliveries` again | fence strictly greater on reclaim; old token refused by `pq_begin_send` and `pq_finish_delivery` (`CP710` stale_lease, no write); MOCK count for that delivery <= 1; ledger = at most 1 per delivery |
+| F2a | 429, flag absent | `pq_finish_delivery(..., 'rate_limited', retry_after_s)` with **no** `provider_429_rejects_telegram` row | outcome rewritten to `unknown` (line 318-321); state `outcome_unknown`; **never resent**: a following `pq_claim_deliveries` returns 0 rows for it; MOCK stays at 1 |
+| F2b | 429, flag on | Setup: `pq_config` `provider_429_rejects_telegram=1` (key exists, `20261213090000_cp07_queue_schema.sql:41`), then the same finish | outcome stays `rate_limited`; requeued with delay; not claimable before `retry_after` (claim returns 0 before, 1 after); exactly one extra attempt row; no duplicate send |
+| F3 | Uncertain / `unknown` never resent | `pq_finish_delivery(..., 'unknown')`; then `pq_claim_deliveries`, `pq_release`, `pq_expire_leases`; reconciliation only through `pq_reconcile_delivery` (`confirm_sent` / `needs_manual` / `requeue`) | zero second MOCK across all re-entry attempts; only `requeue` (explicit manager/Owner action) re-enters the queue; `sent` count unchanged |
+| F4 | Stop set | `cp08_set_stop` for each scope (project, HUB, channel, workspace) before `cp08_precall_check`; `cp08_clear_stop` afterwards | `cp08_precall_check` denies; zero MOCK in the stopped scope; items unaffected by the scope still follow section 2; after `cp08_clear_stop` the next item proceeds; stop is effective within the same transaction order (`cp08_effective_stop`) |
+| F5 | Stale approval after revision change (Semi) | `cp08_request_approval` -> `cp08_approve` -> `pq_supersede_revision(variant)` (`20261213120000_cp07_queue_supersede.sql:5`) -> `pq_release`/claim/`cp08_precall_check` | approval bound to the old exact version is refused; zero MOCK; a new `cp08_request_approval` + `cp08_approve` on the new revision is required and then succeeds |
+| F6 | Missing cap | Fresh c10 HUB with the `cp08_quota_caps` HUB or platform row absent (setup omits the row; no deletion DML on measured rows) | `cp08_precall_check` denies before MOCK; zero MOCK. **Deny code: record from the first real run, do not guess here** |
+| F7 | Real cross-tenant | Second workspace W2 with its own HUB, own channels, own identities; W1 actor calls `pq_*`/`cp08_*` on W2 ids and vice versa; W2 also runs its own positive item | every cross-call is refused (`42501`/not-found style, never data); W2 own item succeeds with its own caps; W1/W2 counts and caps independent; no W2 row in W1 reads |
+| F8 | DB saturation | Concurrent claim/begin_send/finish from N parallel sessions on one HUB (psql/`pg_sleep` barrier as in `concurrency/cp07_queue.sh`) up to the connection ceiling of the disposable cluster; `lock_timeout='3s'` in `cp08_precall_check` stays | no duplicate MOCK, no double-claim, no lost ledger row; refusals are typed (lock timeout / `Not allowed` / capacity), never silent; after load, counts reconcile (sent+held+refused = N); **throughput is not a PASS criterion** |
+
+### 11.3 C2 carry-over (section 10.5 UNRUN items) -> Stage D owner
+
+| Item | Covered by | Pass |
+|---|---|---|
+| stop set | F4 | as F4 |
+| missing cap | F6 | as F6 |
+| real cross-tenant | F7 | as F7 |
+| baseline fingerprint equal before/after | `node tests/cp10/preflight.mjs --write-baseline` before setup and `--baseline` after, on the same cluster (read-only preflight, exit 0/1/2) | exit 0 and fingerprint identical; caps/signature/ACL/guard unchanged; exit 2 = UNRUN |
+| `unknown` not resent | F3 | as F3 |
+| stale approval after revision change | F5 | as F5 |
+
+### 11.4 Runner shape (`docs/ops/cp10-stage-d-pg17.proposed.yml`, inert)
+
+Dedicated workflow, `workflow_dispatch` only; owner-only twice (job `if: github.actor == github.repository_owner` **and** a protected environment with a required reviewer); `permissions: contents: read`; `persist-credentials: false`; actions pinned to the SHAs already in `ci.yml`; PGDG apt block copied from `ci.yml`; PG17 on a unix socket (`listen_addresses=''`), `env -i` for the harness, no secrets, no network publisher; disposable cluster per job (destroyed with the runner). One job per rung (own cluster, `timeout-minutes: 45`, `needs:` chain so a failed rung stops the ladder). A Dubai clock guard refuses 20:00-21:00 UTC (Dubai 00:00-01:00, matches `clockWindow`). Concurrency group prevents two ladders at once. The old `cp10-stage-c-pg17-workflow.proposed.yml` is **superseded**: it used unpinned `@v4` tags and a TODO provisioning step, and C2 no longer needs it. Putting any file in `.github/workflows/` needs its own Owner GO. The harness entrypoint `tests/cp10/stage_d.mjs` does not exist: it is a Dev deliverable (separate PR), so the proposal cannot run today.
+
+### 11.5 Evidence and pass criteria
+
+PASS = all exact counts of 11.1/11.2 equal, readback caps equal before/after, baseline fingerprint equal, job within budget. FAIL = any duplicate send (MOCK > sent or > 1 per delivery), any cap exceeded (sent > FN12/HUB/platform cap), any write on approval/attempt/lease/ledger outside RPCs, any cross-tenant read/write, any job > 45 min. UNRUN = anything not executed on real PG17, and any guard refusal (exit 2). UNRUN is never PASS. Evidence per rung/fault: Actions run id, head SHA, per-item reason table, the six counts, wall time.
+
+### 11.6 ETA, runner minutes and stop conditions (estimates, UNMEASURED; no SLO/capacity claim)
+
+Per job: ~4 min provisioning + migrations. Fixture build dominates and scales with channels x 2 modes. Estimate per rung (job minutes): R1 ~6, R10 ~9, R90 ~15, R250 ~25, R500 ~38 (tightest vs 45; split Auto/Semi into two jobs if the R250 measurement extrapolates above ~40), R500-HOT ~35, faults at R10+R90 ~15, F8 ~10. Total ~150 runner-minutes, ~3 h wall if serial. Refine from R1/R10 timings before dispatching larger rungs.
+
+Stop conditions (abort the ladder, report HOLD): any duplicate send; any cap exceeded; any job >45 min or measured extrapolation >45 min; any item needing a product change (T3); baseline fingerprint drift; cross-tenant leak; Dubai clock guard; runner/quota limit reached.
+
+### 11.7 Sequence
+
+Design GO (this PR) -> Dev PR: `tests/cp10/stage_d.mjs` + fixtures (no workflow) -> QA/Security review -> separate Owner GO to add the workflow file -> cheap R1 with timing -> ladder -> IC evidence review (Stage E).
