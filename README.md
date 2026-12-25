@@ -133,6 +133,6 @@ GitHub Actions: [CI](.github/workflows/ci.yml) · [E2E on demand](.github/workfl
 
 ## Lịch sử dự án
 
-ContentPilot AI khởi đầu từ Capstone M1–M4 (Auth/RLS, quản lý nội dung, AI Agent, Human Approval); các kiểm thử Production của bài nộp là kết quả lịch sử, không phải xác minh hiện tại. M5 Publisher ban đầu nằm ngoài phạm vi bài nộp; các adapter xuất bản ngoài sau đó được phát triển qua Football News Control Center FN01–FN12. Owner từng xác nhận FN12 Production READY. ContentPilot AI 2.0 tiếp nối nền tảng này, phát triển theo từng milestone có QC và phê duyệt riêng.
+ContentPilot AI khởi đầu từ Capstone M1–M4 (Auth/RLS, quản lý nội dung, AI Agent, Human Approval); các kiểm thử Production của bài nộp là kết quả lịch sử, không phải xác minh hiện tại. Kiểm chứng lại trên `main` hiện tại (CI + E2E, 2026-12-25): [CAPSTONE_M1_M4_VERIFICATION.md](docs/CAPSTONE_M1_M4_VERIFICATION.md). M5 Publisher ban đầu nằm ngoài phạm vi bài nộp; các adapter xuất bản ngoài sau đó được phát triển qua Football News Control Center FN01–FN12. Owner từng xác nhận FN12 Production READY. ContentPilot AI 2.0 tiếp nối nền tảng này, phát triển theo từng milestone có QC và phê duyệt riêng.
 
 README mô tả sản phẩm và phạm vi đã xác minh; lịch sử chi tiết của README cũ vẫn nằm trong Git history.
