@@ -14,7 +14,13 @@ export type RouteBinding = {
   destinationId: string;
   targetRef: string;
 };
-export type ResolvedRoute = { mode: "legacy" } | { mode: "dynamic"; binding: RouteBinding; token: string };
+/** Multi-channel P3b: every other enabled channel of the route project's HUB, any platform (design §3.3, §4.2). */
+export type FanoutBinding = { binding: RouteBinding; token: string; platform: "telegram" | "discord" | "facebook" };
+export type ResolvedRoute =
+  | { mode: "legacy" }
+  | { mode: "dynamic"; binding: RouteBinding; token: string; fanout: FanoutBinding[]; undecryptable: string[] };
+
+const FANOUT_PAGE = 100;
 
 /**
  * Resolves the delivery route for this run. Legacy (default, no row) => unchanged behaviour. Dynamic => the ONLY token is the selected
@@ -39,13 +45,51 @@ export async function resolveDeliveryRoute(
     throw new Error("sports_route_credential_undecryptable");
   }
   if (!token) throw new Error("sports_route_credential_undecryptable");
+  const fanout: FanoutBinding[] = [];
+  const undecryptable: string[] = [];
+  // Keyset pages: no channel count is assumed. A channel whose credential cannot be decrypted is skipped (E6), never fatal for the others.
+  let after: string | null = null;
+  for (;;) {
+    const page: Awaited<ReturnType<typeof readFanoutPage>> = await readFanoutPage(client, config, after);
+    if (page.error || !page.data) throw new Error("sports_route_fanout_unavailable");
+    for (const f of page.data) {
+      if (f.destination_id === row.destination_id) continue;
+      let fanToken = "";
+      try {
+        fanToken = decryptCredential(f.ciphertext, {
+          workspaceId: config.workspaceId, hubId: f.hub_id, channelId: f.channel_id, version: f.credential_version,
+        }, env);
+      } catch { /* E6 below */ }
+      if (!fanToken) { undecryptable.push(f.channel_id); continue; }
+      fanout.push({
+        token: fanToken, platform: f.platform,
+        binding: { routeVersion: f.route_version, credentialVersion: f.credential_version, channelId: f.channel_id, destinationId: f.destination_id, targetRef: f.target_ref },
+      });
+    }
+    if (page.data.length < FANOUT_PAGE) break;
+    after = page.data[page.data.length - 1].channel_id;
+  }
   return {
-    mode: "dynamic", token,
+    mode: "dynamic", token, fanout, undecryptable,
     binding: {
       routeVersion: row.route_version, credentialVersion: row.credential_version, channelId: row.channel_id,
       destinationId: row.destination_id, targetRef: row.target_ref,
     },
   };
+}
+
+function readFanoutPage(client: Client, config: { workspaceId: string; projectId: string }, after: string | null) {
+  return client.rpc("read_fanout_channel_credentials", {
+    p_workspace_id: config.workspaceId, p_project_id: config.projectId, p_after_id: after, p_limit: FANOUT_PAGE,
+  });
+}
+
+/** Destination id -> binding for the primary and every fan-out channel (null on the legacy route). */
+export function routeBindings(route: ResolvedRoute): Record<string, RouteBinding> | null {
+  if (route.mode !== "dynamic") return null;
+  const map: Record<string, RouteBinding> = { [route.binding.destinationId]: route.binding };
+  for (const f of route.fanout) map[f.binding.destinationId] = f.binding;
+  return map;
 }
 
 /** The Telegram destination this run controls: the route's channel destination, or the legacy configured one. */

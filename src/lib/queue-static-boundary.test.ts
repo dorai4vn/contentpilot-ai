@@ -57,6 +57,12 @@ describe("CP07 N-11 static boundary", () => {
       /^src\/app\/w\/\[workspaceId\]\/analytics\/(?!.*(worker|dispatch|delivery)).+\.tsx?$/,
       /^src\/lib\/analytics\/(?!.*(worker|dispatch|delivery))[a-z-]+(\.test)?\.ts$/,
       /^src\/lib\/validation\/analytics(\.test)?\.ts$/,
+      // Multi-channel P3 (#203, Owner-approved design #204): worker fan-out + channel failure classes, exact files only; no pq_* reference (checked above).
+      /^src\/lib\/sports-news\/(delivery-worker|route-resolution|worker)\.ts$/,
+      /^src\/lib\/sports-news\/(route-resolution|worker-dynamic|worker-scan-dynamic|worker-scan-dynamic-rss)\.test\.ts$/,
+      /^src\/lib\/channels\/failure-class(\.test)?\.ts$/,
+      /^src\/lib\/publishing\/adapter\.ts$/,
+      /^src\/lib\/publishing\/adapters\/social(\.test)?\.ts$/,
       /^src\/lib\/queue-static-boundary\.test\.ts$/,
       /^src\/types\/database\.ts$/,
     ];

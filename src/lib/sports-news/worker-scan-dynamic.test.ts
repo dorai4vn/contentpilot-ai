@@ -26,6 +26,7 @@ vi.mock("@supabase/supabase-js", () => ({
     rpc: async (name: string, args: unknown) => {
       if (name === "get_sports_delivery_route") return db.route;
       if (name === "read_route_channel_credential") return db.cred;
+      if (name === "read_fanout_channel_credentials") return { data: [], error: null }; // multi-channel P3b: single-channel HUB
       if (name === "get_sports_automation_mode") return { data: [{ mode: db.mode, daily_quota: 5 }], error: null };
       if (name === "revalidate_route_send") return { data: db.verdict, error: null };
       return db.rpc(name, args);
