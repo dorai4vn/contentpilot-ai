@@ -34,4 +34,12 @@ export type PublishContext = {
 
 export type PublishOutcome =
   | { ok: true; externalId: string }
-  | { ok: false; code: PublisherErrorCode; retryable: boolean };
+  | {
+      ok: false;
+      code: PublisherErrorCode;
+      retryable: boolean;
+      /** HTTP status when the platform answered; lets the worker classify channel failures (src/lib/channels/failure-class.ts). */
+      status?: number;
+      /** Seconds the platform asked us to wait (429 only), already bounded. */
+      retryAfterSeconds?: number;
+    };
