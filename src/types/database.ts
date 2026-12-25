@@ -727,6 +727,18 @@ export type Database = {
       // multi-channel P1 (design §3.6): ok:false carries code fanout_cap_reached | channel_ineligible | route_not_dynamic | channel_failing
       set_route_channel_enabled: { Args: { p_workspace_id: string; p_channel_id: string; p_enabled: boolean }; Returns: Json };
       set_fanout_cap: { Args: { p_workspace_id: string; p_cap: number }; Returns: Json };
+      // multi-channel P2a (design §3.6): worker-only
+      read_fanout_channel_credentials: {
+        Args: { p_workspace_id: string; p_project_id: string; p_after_id?: string | null; p_limit?: number };
+        Returns: {
+          route_version: number; channel_id: string; hub_id: string; destination_id: string; platform: "telegram" | "discord" | "facebook";
+          target_ref: string; credential_version: number; key_id: string; ciphertext: string;
+        }[];
+      };
+      report_channel_failure: {
+        Args: { p_workspace_id: string; p_channel_id: string; p_class: "E1" | "E2" | "E3" | "E4" | "E5" | "E6"; p_code: string };
+        Returns: Json;
+      };
       create_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_platform: string; p_name: string; p_target_ref: string }; Returns: string };
       update_channel: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_id: string; p_name: string }; Returns: undefined };
       set_channels_status: { Args: { p_workspace_id: string; p_hub_id: string; p_channel_ids: string[]; p_status: "active" | "archived" }; Returns: number };
