@@ -203,13 +203,14 @@ async function main() {
   const pre = preflight(t, "--write-baseline", base); // identity gate + Dubai clock window + signatures; refuses a non-disposable DB
   say(`preflight(before): exit ${pre.status}`);
   if (pre.status !== 0) { say(pre.out); end(pre.status === 1 ? "FAIL" : "UNRUN"); }
-  const wrappers = q1(t, "select pg_catalog.to_regnamespace('cp06_test') is null") === "t" && existsSync(WRAPPERS);
+  // re-checked per run: the wrapper file is not idempotent (plain create function), so include it only while cp06_test is absent
+  const wrappers = () => q1(t, "select pg_catalog.to_regnamespace('cp06_test') is null") === "t" && existsSync(WRAPPERS);
   const statuses = [];
   const T0 = Date.now();
 
   if (RUNGS[rung]) {
     for (const mode of ["auto", "semi"]) {
-      const run = runPsql(t, rungSql(rung, mode, wrappers));
+      const run = runPsql(t, rungSql(rung, mode, wrappers()));
       const p = parseOutput(run.stderr);
       const plan = hubPlan(rung);
       const extra = [];
@@ -224,7 +225,7 @@ async function main() {
   } else if (rung === "faults") {
     const scale = Number(process.env.FAULT_SCALE ?? "10");
     if (![10, 90].includes(scale)) { say("UNRUN usage: FAULT_SCALE must be 10 or 90"); end("UNRUN"); }
-    const run = runPsql(t, faultsSql(scale, wrappers));
+    const run = runPsql(t, faultsSql(scale, wrappers()));
     statuses.push(report(`faults@${scale}`, parseOutput(run.stderr), run));
   } else {
     // F8: one fixture session, then P parallel worker sessions on one HUB, then a reconcile session
@@ -233,7 +234,7 @@ async function main() {
     const id = ids(5);
     const up = [];
     for (let k = 1; k <= 10; k++) up.push(`\\set pn ${k}`, `\\i ${SQL}/45_up.sql`);
-    const setup = [head(wrappers ? `\\i ${WRAPPERS}` : ""), phase("start"), fixtureSql({ idx: 5, mode: "auto", hubs }), setv({ ws: id.ws, worker: id.worker, mgr: id.mgr, owner: id.owner }), "\\set pmode auto", ...up, phase("fixture_done")].join("\n");
+    const setup = [head(wrappers() ? `\\i ${WRAPPERS}` : ""), phase("start"), fixtureSql({ idx: 5, mode: "auto", hubs }), setv({ ws: id.ws, worker: id.worker, mgr: id.mgr, owner: id.owner }), "\\set pmode auto", ...up, phase("fixture_done")].join("\n");
     const s1 = runPsql(t, setup);
     const p1 = parseOutput(s1.stderr);
     let st = report("f8/setup", p1, s1);
