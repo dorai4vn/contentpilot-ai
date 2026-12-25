@@ -130,9 +130,11 @@ P1 phải tạo đúng các chữ ký sau; P3 viết code TS theo chúng (mock t
 |---|---|---|---|---|
 | `public.set_route_channel_enabled` | `p_workspace_id uuid, p_channel_id uuid, p_enabled boolean` | `jsonb {ok, code?}`; code ∈ `fanout_cap_reached`, `channel_ineligible`, `route_not_dynamic`, `channel_failing` | Owner | P1 |
 | `public.set_fanout_cap` | `p_workspace_id uuid, p_cap integer` | `jsonb {ok, old, new}`; ngoài [1, 1000] ⇒ `CP706` | Owner | P1 |
-| `public.ensure_channel_destination` | `p_workspace_id uuid, p_channel_id uuid` | `uuid` (destination_id, `kind = platform`) | Owner | P1 |
+| ~~`public.ensure_channel_destination`~~ | — | — | — | **Bỏ (P2a, ponytail ultra):** `set_route_channel_enabled` tự tạo/kích hoạt destination `kind = platform` khi bật kênh; không cần RPC riêng |
 | `public.read_fanout_channel_credentials` | `p_workspace_id uuid, p_project_id uuid, p_after_id uuid default null, p_limit integer default 100` | `table (route_version integer, channel_id uuid, hub_id uuid, destination_id uuid, platform text, target_ref text, credential_version integer, key_id text, ciphertext text)` theo `channel_id` tăng dần — cùng cột với `read_route_channel_credential` (`M/20261209120000_cp04_1_worker_route_credential.sql:93-95`) thêm `platform` | `can_run_news` | P2 |
 | `public.report_channel_failure` | `p_workspace_id uuid, p_channel_id uuid, p_class text, p_code text` | `jsonb {ok, disabled boolean, strikes integer}`; `p_class` ∈ `E1`…`E6` (§4.3) | chủ thể worker | P2 |
+
+Thực thi P2a (2026-12-26): E3 khóa khi **5 strike trong 1 giờ** (strike cũ hơn 1 giờ tự về 1) thay cho "5 strike liên tiếp, reset khi gửi thành công" — hợp đồng không có tín hiệu thành công; `p_code` chỉ để log phía worker, DB dùng mã cố định theo lớp.
 Kiểu cột đã đối chiếu với `read_route_channel_credential` (đã đọc). P3 chỉ phụ thuộc hai RPC của P2 nên **viết** song song với P1/P2 trên mock, **merge** sau P2.
 
 ## 4. Xử lý theo nền tảng

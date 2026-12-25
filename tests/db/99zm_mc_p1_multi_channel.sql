@@ -134,7 +134,6 @@ reset role;
 select pg_temp.check_mode((select not enabled from public.social_channels where id = :'d2')
   and (select count(*) = 1 from public.hub_audit_events where target_id = :'d2' and action = 'channel_disabled'), 'disable applied and audited');
 set role authenticated; select pg_temp.as_user(:'owner');
-select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'',%L)', :'ws', :'proj', :'d1'), '22023', 'a Discord primary stays refused until P2 (legacy worker path is Telegram-only)');
 select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'t2') as rv2 \gset
 reset role;
 select pg_temp.check_mode((select enabled from public.social_channels where id = :'t1') and (select enabled from public.social_channels where id = :'d1'),
@@ -145,6 +144,52 @@ reset role;
 select pg_temp.check_mode((select not enabled from public.social_channels where id = :'t2') and (select enabled from public.social_channels where id = :'d1'),
   'route -> legacy disables the route channel only (CP04.1 behaviour kept; sends also require the dynamic route)');
 
+-- P2a send path (T3–T7, §3.3, §4.3): fan-out destinations of any platform, worker credential pages, D3 auto-disable
+\set worker '00000000-0000-0000-0000-00000003c105'
+insert into auth.users (id, email) values (:'worker', 'mc1-5@example.test');
+insert into public.workspace_members (workspace_id, user_id, role) values (:'ws', :'worker', 'member');
+insert into contentpilot_private.sports_news_workers (workspace_id, user_id) values (:'ws', :'worker');
+set role authenticated; select pg_temp.as_user(:'owner');
+select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'d1') as rv3 \gset
+reset role;
+select pg_temp.check_mode((select kind = 'discord' from public.publishing_destinations where channel_id = :'d1'), 'a Discord channel can be the route primary (destination kind = discord)');
+select id as dd1 from public.publishing_destinations where channel_id = :'d1' \gset
+select id as df1 from public.publishing_destinations where channel_id = :'f1' \gset
+select id as dt1 from public.publishing_destinations where channel_id = :'t1' \gset
+select id as dd2 from public.publishing_destinations where channel_id = :'d2' \gset
+update public.hubs set inert = false where id = :'hub'; -- setup DML on the disposable DB only (precedent cp10_chain.sql:75)
+update contentpilot_private.sports_automation_modes set mode = 'semi' where (workspace_id, project_id) = (:'ws', :'proj');
+set role authenticated; select pg_temp.as_user(:'worker');
+select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'dd1') = 'ok', 'primary Discord destination is sendable');
+select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'df1') = 'ok', 'fan-out Facebook destination is sendable');
+select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'dt1') = 'ok', 'fan-out Telegram destination (old primary) is sendable');
+select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'dd2') = 'channel_unavailable', 'destination of a disabled channel is refused');
+select pg_temp.check_mode((select count(*) = 3 and count(distinct platform) = 3 and bool_and(destination_id is not null and ciphertext is not null)
+  from public.read_fanout_channel_credentials(:'ws', :'proj')), 'worker reads the 3 enabled channels of 3 platforms (one page)');
+select (array_agg(channel_id order by channel_id))[2] as page_cut from public.read_fanout_channel_credentials(:'ws', :'proj', null, 2) \gset
+select pg_temp.check_mode((select count(*) from public.read_fanout_channel_credentials(:'ws', :'proj', null, 2)) = 2
+  and (select count(*) from public.read_fanout_channel_credentials(:'ws', :'proj', :'page_cut', 2)) = 1, 'keyset pages: 2 + 1, no overlap');
+select pg_temp.check_mode((public.report_channel_failure(:'ws', :'f1', 'E4', 'network'))->>'disabled' = 'false', 'E4 (temporary) never disables');
+select pg_temp.check_mode((public.report_channel_failure(:'ws', :'t1', 'E3', 'rate_limited'))->>'strikes' = '1', 'E3 counts a strike');
+select public.report_channel_failure(:'ws', :'t1', 'E3', 'rate_limited') from generate_series(1, 3);
+reset role;
+select pg_temp.check_mode((select enabled from public.social_channels where id = :'t1'), '4 strikes: still enabled');
+set role authenticated; select pg_temp.as_user(:'worker');
+select pg_temp.check_mode((public.report_channel_failure(:'ws', :'t1', 'E3', 'rate_limited'))->>'disabled' = 'true', '5th strike within 1h disables the channel');
+select pg_temp.check_mode((public.report_channel_failure(:'ws', :'f1', 'E1', 'unauthorized'))->>'disabled' = 'true', 'E1 (credential) disables at once');
+select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'df1') = 'channel_unavailable' and public.revalidate_route_send(:'ws', :'dd1') = 'ok',
+  'the auto-disabled channel stops, the other channel keeps sending (D3)');
+select pg_temp.denied(format('select public.report_channel_failure(%L,%L,''E9'',''x'')', :'ws', :'d1'), '22023', 'unknown class refused');
+select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.report_channel_failure(%L,%L,''E1'',''x'')', :'ws', :'d1'), '42501', 'Owner is not the worker: cannot report failures');
+select pg_temp.denied(format('select * from public.read_fanout_channel_credentials(%L,%L)', :'ws', :'proj'), '42501', 'Owner cannot read fan-out credentials');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'f1', true)) = 'channel_failing', 'auto-disabled channel needs a fix before the Owner re-enables it');
+reset role;
+select pg_temp.check_mode((select health_status = 'failing' and health_code = 'channel_unauthorized' from public.social_channels where id = :'f1')
+  and (select count(*) = 2 from public.hub_audit_events where hub_id = :'hub' and action = 'channel_auto_disabled'),
+  'auto-disable marks the channel failing with a fixed code and is audited (Owner notice source)');
+update contentpilot_private.sports_automation_modes set mode = 'off' where (workspace_id, project_id) = (:'ws', :'proj');
+
 -- privileges
 select pg_temp.check_mode(
   not has_function_privilege('anon', 'public.set_route_channel_enabled(uuid,uuid,boolean)', 'execute')
@@ -153,5 +198,8 @@ select pg_temp.check_mode(
   and not has_function_privilege('service_role', 'public.set_fanout_cap(uuid,integer)', 'execute')
   and has_function_privilege('authenticated', 'public.set_fanout_cap(uuid,integer)', 'execute')
   and not has_function_privilege('authenticated', 'contentpilot_private.fanout_cap(uuid)', 'execute')
+  and not has_function_privilege('anon', 'public.report_channel_failure(uuid,uuid,text,text)', 'execute')
+  and not has_function_privilege('anon', 'public.read_fanout_channel_credentials(uuid,uuid,uuid,integer)', 'execute')
+  and not has_table_privilege('authenticated', 'contentpilot_private.channel_error_strikes', 'select')
   and not has_table_privilege('authenticated', 'public.social_channels', 'update'),
   'privileges: RPCs authenticated-only, cap helper private, no direct UPDATE on channels');
