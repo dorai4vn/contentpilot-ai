@@ -126,7 +126,7 @@ C smoke (small Auto+Semi, real hooks; section 10) -> D stress (split <=45 min pe
 
 ## 10. Stage C1 (Dev checkpoint): smoke harness contract + RPC map
 
-Base `main` `1542575cf239e47dabf5182bed8ffc03c198868f`. Status: **harness contract only; PG17 smoke UNRUN; fixture provisioning NOT implemented.** Live = NO-GO.
+Base `main` `1542575cf239e47dabf5182bed8ffc03c198868f`. Status (C1 snapshot, superseded by 10.5): harness contract only; PG17 smoke UNRUN; fixture provisioning NOT implemented. Live = NO-GO.
 
 ### 10.1 RPC map (first deliverable; verified by reading migrations on this base) - no product change needed
 
@@ -158,3 +158,19 @@ Conclusion: no migration/RPC/RLS/hook change is required for the measured path. 
 ### 10.4 Acceptance (C1)
 
 AC-C1 Auto and Semi each reach `pq_finish_delivery` with exactly one MOCK call after a committed `cp08_precall_check`. AC-C2 negative: stale revision, stop set, missing cap, wrong role, cross-tenant -> refused before MOCK (zero MOCK calls). AC-C3 caps and baseline fingerprint equal before/after. AC-C4 zero direct DML on approval/attempt/lease/ledger. Tier T2; any fixture needing a migration/RPC/RLS/hook change is T3 -> STOP.
+
+### 10.5 Stage C2 status (head `3f420b7`, required CI run 51755553781 Full gate PASS)
+
+Implemented as `tests/db/99zl_cp10_stage_c_smoke.sql` + `tests/db/lib/cp10_chain.sql`, run by the existing required PG17 CI (no workflow change); 75 ok / 0 not ok in each of the three PG17 FULL shards. Items 1-2 of 10.3 are done through the DB suite; item 4 (write-capable workflow) is no longer needed for C2 and stays a proposal.
+
+| AC | Status |
+|---|---|
+| AC-C1 Auto and Semi reach `pq_finish_delivery` with exactly one MOCK call after a committed `cp08_precall_check` | **PASS** (A1-A9, S-1..S-10, A15/S-15) |
+| AC-C2 negatives: stale revision, wrong role | **PASS** (N1, N3-N6, N11, N14-N16) |
+| AC-C2 negatives: **stop set**, **missing cap**, real **cross-tenant** (second workspace with own HUB) | **UNRUN** - deferred to Stage D (N2 only proves a non-member is refused) |
+| AC-C3 caps readback and ledger | **PASS** (R1-R4, A10-A13, S-11..S-14) |
+| AC-C3 baseline fingerprint equal before/after (`preflight --baseline`) | **UNRUN** - node harness not run against this cluster; deferred to Stage D |
+| Idempotent repeat finish; stale fence/lease refused | **PASS** (A16-A19, `CP710`) |
+| `unknown` outcome never resent; stale approval after a revision change | **UNRUN** - deferred to Stage D |
+
+Setup-only DML and its basis: PR #197 body. Live = NO-GO; FQ-7 (#182) remains a pre-live blocker.
