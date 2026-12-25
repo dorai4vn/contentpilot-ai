@@ -1,0 +1,19 @@
+# PROPOSAL ONLY (not under .github/workflows; not active). Applying needs a separate Owner GO. CP10 Stage C1, isolated PG17, no secrets, no network publisher.
+name: cp10-stage-c-smoke
+on: workflow_dispatch
+permissions: { contents: read }
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4          # pin to a commit SHA when applied
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: PG17 socket-only cluster + migrations + preflight baseline
+        run: |
+          # reuse the bootstrap/migration loop of scripts/test-db.sh against ONE db cp10_smoke (docs/architecture/CP10_DESIGN.md section 8); listen_addresses=''
+          echo "TODO(Dev C2): provision, comment on database 'cp10-disposable-fixture', --write-baseline"
+      - name: Smoke (fixtures + measured path) - not implemented yet
+        run: env -i PATH="$PATH" CP10_ACK=I-ACK-CP10-DISPOSABLE-PG17 CP10_DB_HOST="$D" CP10_DB_NAME=cp10_smoke node tests/cp10/smoke.mjs

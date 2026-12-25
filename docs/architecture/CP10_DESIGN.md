@@ -122,4 +122,55 @@ All steps use ONE database, `cp10_pf1`, in ONE throwaway PG17 cluster listening 
 
 ## 9. Later stages (not authorized)
 
-C smoke (small Auto+Semi, real hooks) -> D stress (split <=45 min per job, dedicated manually-dispatched PG17 workflow, separate Owner approval, QA + Security sessions) -> E IC evidence review + Owner decision. ETAs are estimates pending pilot; no SLO or capacity is claimed; no provider/hosting cost claim; no paid API.
+C smoke (small Auto+Semi, real hooks; section 10) -> D stress (split <=45 min per job, dedicated manually-dispatched PG17 workflow, separate Owner approval, QA + Security sessions) -> E IC evidence review + Owner decision. ETAs are estimates pending pilot; no SLO or capacity is claimed; no provider/hosting cost claim; no paid API.
+
+## 10. Stage C1 (Dev checkpoint): smoke harness contract + RPC map
+
+Base `main` `1542575cf239e47dabf5182bed8ffc03c198868f`. Status (C1 snapshot, superseded by 10.5): harness contract only; PG17 smoke UNRUN; fixture provisioning NOT implemented. Live = NO-GO.
+
+### 10.1 RPC map (first deliverable; verified by reading migrations on this base) - no product change needed
+
+| Need | Path | Gate | Source |
+|---|---|---|---|
+| Delivery creation | `pq_enqueue_delivery(ws, hub, variant, rev)` -> `held` | `can_run_delivery_worker` (worker) | `20261213100000_cp07_queue_rpcs.sql:79` |
+| Channel automation / window | `cp08_set_channel_automation(channel, expected_version, config jsonb)`; keys `participates, configured_mode(off/semi/auto), auto_persistent_opt_in, window_start_min, window_end_min, days_mask, min_gap_minutes, daily_quota` | HUB manager | `20261219090000_cp08_phase3...:71,142` |
+| Project mode + FN12 daily quota | `set_sports_automation_mode(ws, project, dest, mode, daily_quota,...)` | Owner/Admin | `20261220090000_cp08_phase4...:179` |
+| Stop state | `cp08_set_stop` / `cp08_clear_stop` / `cp08_effective_stop` | manager | `20261219090000_cp08_phase3...:46-52` |
+| HUB / platform caps | **no RPC by design** ("no API grant and no RPC; an Owner-approved operator sets it"): table `contentpilot_private.cp08_quota_caps`, checks `daily_cap 0..1000`, typed `(scope_kind='hub') = (platform is null)` | operator setup DML only | `20261219090000_cp08_phase3...:171-188` |
+| Variant chain (story, selection, generation result, image/binding, snapshot) | CP06 RPCs `create_variant_selection`, `record_generation_result`, `record_story_image`, `record_image_derivative` (engine role `contentpilot_cp06_engine`) | engine / manager | `20261211*_cp06_*.sql` |
+
+Conclusion: no migration/RPC/RLS/hook change is required for the measured path. The only setup-only DML class is the **cap rows** (`cp08_quota_caps`, no RPC exists) and the HUB-enable rows if no RPC covers them (`set_pq_hub_enabled`, `set_cp06_hub_enabled` do exist). Each setup statement must be listed in the PR; zero DML on approval/attempt/lease/ledger rows.
+
+### 10.2 Implemented in this checkpoint (`tests/cp10/smoke.mjs`, `smoke.test.mjs`)
+
+- `MEASURED_PATH`: exact ordered RPC steps and role per mode. Semi: `pq_enqueue_delivery` -> `cp08_request_approval` -> `cp08_approve` -> `pq_release` -> `pq_claim_deliveries` -> `pq_begin_send` -> `cp08_precall_check` -> MOCK -> `pq_finish_delivery`. Auto: same without the two approval steps.
+- `traceProblems(mode, trace)`: fails on wrong order/role, any non-RPC step (DML), MOCK without a **committed** precall that precedes it, duplicate MOCK, unknown mode.
+- Static self-tests: no network/DB-driver import, no write SQL; CLI refuses without ACK/loopback/`cp10_` DB and exits 2 UNRUN. These are synthetic tests, **not PG17 evidence**.
+- "No network" must additionally be shown independently of harness counters in the real run: loopback/socket-only cluster, `env -i`, static import scan (above).
+
+### 10.3 NOT implemented / UNRUN (blockers for C2 acceptance)
+
+1. Fixture provisioning (workspace, owner/manager/worker identities, HUB, channel, CP06 variant chain, caps, automation config). The CP06 variant chain through real RPCs is long and cannot be validated without PG17; existing `tests/db/99zh_*` builds it on committed CP07 data and uses DML on approval/ledger rows, so it is **not** reusable as the measured path.
+2. Real PG17 execution of both modes, caps/baseline readback before/after, `preflight --baseline` AFTER comparison.
+3. `social_channels_enabled_guard` handling (section 5 exception) is needed only if channel enablement is impossible without live verification: untested.
+4. Write-capable PG17 workflow: proposed only as `docs/ops/cp10-stage-c-pg17-workflow.proposed.yml`; applying needs a separate Owner GO.
+
+### 10.4 Acceptance (C1)
+
+AC-C1 Auto and Semi each reach `pq_finish_delivery` with exactly one MOCK call after a committed `cp08_precall_check`. AC-C2 negative: stale revision, stop set, missing cap, wrong role, cross-tenant -> refused before MOCK (zero MOCK calls). AC-C3 caps and baseline fingerprint equal before/after. AC-C4 zero direct DML on approval/attempt/lease/ledger. Tier T2; any fixture needing a migration/RPC/RLS/hook change is T3 -> STOP.
+
+### 10.5 Stage C2 status (head `3f420b7`, required CI run 51755553781 Full gate PASS)
+
+Implemented as `tests/db/99zl_cp10_stage_c_smoke.sql` + `tests/db/lib/cp10_chain.sql`, run by the existing required PG17 CI (no workflow change); 75 ok / 0 not ok in each of the three PG17 FULL shards. Items 1-2 of 10.3 are done through the DB suite; item 4 (write-capable workflow) is no longer needed for C2 and stays a proposal.
+
+| AC | Status |
+|---|---|
+| AC-C1 Auto and Semi reach `pq_finish_delivery` with exactly one MOCK call after a committed `cp08_precall_check` | **PASS** (A1-A9, S-1..S-10, A15/S-15) |
+| AC-C2 negatives: stale revision, wrong role | **PASS** (N1, N3-N6, N11, N14-N16) |
+| AC-C2 negatives: **stop set**, **missing cap**, real **cross-tenant** (second workspace with own HUB) | **UNRUN** - deferred to Stage D (N2 only proves a non-member is refused) |
+| AC-C3 caps readback and ledger | **PASS** (R1-R4, A10-A13, S-11..S-14) |
+| AC-C3 baseline fingerprint equal before/after (`preflight --baseline`) | **UNRUN** - node harness not run against this cluster; deferred to Stage D |
+| Idempotent repeat finish; stale fence/lease refused | **PASS** (A16-A19, `CP710`) |
+| `unknown` outcome never resent; stale approval after a revision change | **UNRUN** - deferred to Stage D |
+
+Setup-only DML and its basis: PR #197 body. Live = NO-GO; FQ-7 (#182) remains a pre-live blocker.
