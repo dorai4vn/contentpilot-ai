@@ -2,17 +2,17 @@
 
 Read first. Keep only the current state. Self-referential SHA is deliberately not recorded: use `git log -1` on the branch.
 
-## Status board (current, 2026-12-25; open with Markdown preview)
+## Status board (current, 2026-12-26; open with Markdown preview)
 
 | Item | State |
 |---|---|
-| Roadmap | CP00–CP09 merged. CP10: Stage A design done, Stage B integrated (PR #193 → `4bbe12b`), **Stage C1/C2 integrated** (PR #197 → `7bbe9ec`) |
-| Main CI at `7bbe9ec` | [run 51781033899](https://github.com/dorai4vn/contentpilot-ai/actions/runs/51781033899) Full gate PASS |
-| Capstone M1–M4 re-verification | E2E smoke / agent-ui / approval-ui PASS on `4bbe12b`: [`docs/CAPSTONE_M1_M4_VERIFICATION.md`](../CAPSTONE_M1_M4_VERIFICATION.md) |
-| CP10 Stage C2 result | Auto + Semi smoke on real RPCs, PG17 disposable cluster, no activation (`tests/db/99zl_cp10_stage_c_smoke.sql`). PASS: AC-C1, AC-C2 (stale revision, wrong role), AC-C3 caps/ledger, idempotency/stale fence. UNRUN → Stage D: stop set, missing cap, real cross-tenant, baseline fingerprint, `unknown` not resent, stale approval after revision change. Status table: `docs/architecture/CP10_DESIGN.md` §10.5 |
-| Coordinator | Temporary Claude chief architect (Issue #194; canonical handoff `docs/agents/CLAUDE_AUTONOMOUS_HANDOFF.md` @ `b55f53d`, branch `docs/claude-autonomous-handoff-v1`) |
-| Next | Stage D proposal (stress ladder 1/10/90/250/500 + fault matrix + C2 UNRUN items). Needs separate Owner GO: new workflow/runner (`docs/ops/cp10-stage-c-pg17-workflow.proposed.yml` is an inert, unpinned proposal) |
-| Then | Stage E IC acceptance |
+| Roadmap | CP00–CP09 merged. CP10 Stage A–C2 integrated. **Multi-channel per HUB (Owner Option B, Issue #203) inserted before CP10 Stage D** |
+| Owner goal (2026-12-26) | One football HUB posts to many channels across Telegram + Discord + Facebook, incl. the Football News worker. D1 quota per channel (CP08), D2 cap = config `fanout_channels_per_hub` default 50 (≤1000, `set_fanout_cap`), D3 failing channel auto-disabled + Owner notice, D4 Discord ready / Facebook live waits for App Review |
+| Design | `docs/architecture/MULTI_CHANNEL_ROUTE_DESIGN.md` rev. 4 (#204 → `bca0903`), frozen RPC contract §3.6 |
+| Merged (Owner pre-authorized P1+P2) | **P1** DB foundation #206 → `439c634`; **P2a** send path #207 → `dee328b`; **P2b** windows/claims #208 → `c0ea7b8`. Each: CI green + independent QA/Security review (P2b B1 found and fixed, re-review NO BLOCKER) |
+| Open, NOT merged (needs Owner GO) | **P3b** worker fan-out on the approved path, includes P3a — Draft #209 (supersedes #205). Next: P3c auto path (`auto-delivery.ts` still Telegram/primary-only), P4 UI (enable/disable, cap form, failing-channel Notice) |
+| CP10 Stage D (PR #201) | After P1: r1 PASS, **r10 PASS** (10 channels/HUB, 10/10 Auto+Semi). r90 FAIL = harness pacing (63/90 never claimed, fixed 15 waves); fix dispatched on #201. `r500_hot` invalid under cap 50 → `r50_hot` |
+| Local DB tooling | Disposable PG 17.12 in session scratch (embedded-postgres binaries + psql built from source); `TEST_DB_MODE=fast` SQL suites + all rollback scripts run locally; concurrency scripts need bash ≥4 (CI only) |
 | Still OFF / blockers | CP06/CP07 OFF, CP08 live send DENY, FQ-7 (#182) pre-live blocker, no activation, no production E2E without Owner GO. Live = NO-GO |
 
 > **Older state (historical):** CP08 Phase 0–7.1 are merged on `main` `5006e30`. Canonical final audit: [`docs/CP08_FINAL_ACCEPTANCE.md`](../CP08_FINAL_ACCEPTANCE.md) (offline CONDITIONAL GO with listed gaps; live NO-GO). The paragraphs below are historical and unchanged.
