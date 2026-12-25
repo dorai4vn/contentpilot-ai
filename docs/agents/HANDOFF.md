@@ -2,8 +2,19 @@
 
 Read first. Keep only the current state. Self-referential SHA is deliberately not recorded: use `git log -1` on the branch.
 
-## Current milestone
-> **Superseded current state (docs-only note):** CP08 Phase 0–7.1 are merged on `main` `5006e30`. Canonical final audit: [`docs/CP08_FINAL_ACCEPTANCE.md`](../CP08_FINAL_ACCEPTANCE.md) (offline CONDITIONAL GO with listed gaps; live NO-GO). **Next action:** Owner/coordinator decision on the audit's gaps (FQ-5, FQ-7, UX-05, N-15…); no activation. The paragraphs below are historical and unchanged.
+## Status board (current, 2026-12-25; open with Markdown preview)
+
+| Item | State |
+|---|---|
+| Roadmap | CP00–CP09 merged. CP10: Stage A design done, **Stage B integrated** (PR #193 → `4bbe12b`) |
+| Main CI at `4bbe12b` | [run 51730024703](https://github.com/dorai4vn/contentpilot-ai/actions/runs/51730024703) Full gate PASS |
+| Capstone M1–M4 re-verification | E2E smoke / agent-ui / approval-ui PASS on `4bbe12b`: [`docs/CAPSTONE_M1_M4_VERIFICATION.md`](../CAPSTONE_M1_M4_VERIFICATION.md) |
+| Coordinator | Temporary Claude chief architect (Issue #194; canonical handoff `docs/agents/CLAUDE_AUTONOMOUS_HANDOFF.md` @ `b55f53d`, branch `docs/claude-autonomous-handoff-v1`) |
+| Next | Owner creates Issue "CP10 Stage C1 Survey" (survey/design only), then Owner design GO → Dev → QA, Security (separate sessions) → IC → Owner merge |
+| Then | Stage D stress ladder 1/10/90/250/500 (separate approval), Stage E IC acceptance |
+| Still OFF / blockers | CP06/CP07 OFF, CP08 live send DENY, FQ-7 (#182) pre-live blocker, no activation, no production E2E without Owner GO. Live = NO-GO |
+
+> **Older state (historical):** CP08 Phase 0–7.1 are merged on `main` `5006e30`. Canonical final audit: [`docs/CP08_FINAL_ACCEPTANCE.md`](../CP08_FINAL_ACCEPTANCE.md) (offline CONDITIONAL GO with listed gaps; live NO-GO). The paragraphs below are historical and unchanged.
 
 CP08 Multi-Channel Auto Post — **DESIGN ONLY** (issue #139; `docs/architecture/CP08_DESIGN.md` rev. 5; docs-only draft PR #140; awaiting independent coordinator QC). Rev. 3: Owner chốt 6 quyết định kỹ thuật (design-level, không phải GO implement): OD-1 Auto persistent được phép với opt-in tường minh, cửa sổ timed FN12 ≤ 8h giữ nguyên; OD-2 tự duyệt bản tự sửa (audit, QC không đổi); OD-3 Owner gỡ stop HUB/nhóm, manager gỡ stop kênh trong phạm vi, không override cấp trên; OD-4 quota = min(CP08, FN12), không đếm đôi; DR-5 sửa hẹp `pq_begin_send` lưu denial phục hồi được; O-1 `cp08_precall_check` + `pq_abort_before_call` (+ cạnh `sending→held`). Test IDs mới: P-7, P-8, N-16, N-17, DR-1..5, AO-1..8, UX-14.
 Baseline `main` 38efd8b82ecaa0a781019b875408fc02e7d12128: CP07 (PR #124) and CP08 Phase 0 DR-5 (PR #146, issue #145) are **MERGED**; exact-main post-merge Full CI 49926109488 PASS (3 required checks: CP08 committed-deny/race 3+3, CP07 benchmark, CP04–08 rollback). Earlier wording in the phase sections below ("unmerged", "draft PR", old baselines) is pre-merge history; CP07 and CP08 Phase 0 migrations are on `main` and must not be edited in place.
