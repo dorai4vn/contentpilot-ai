@@ -138,7 +138,7 @@ select pg_temp.ok(:'allowA'::boolean and pg_temp.mock_n(:'dA') = 1, 'A7 committe
 set role authenticated; select pg_temp.as_user(:'worker');
 select public.pq_finish_delivery(:'dA', :'tokA', :'fenA'::bigint, 'sent', 'mock-c10-auto', null) as "finA" \gset
 reset role;
-select pg_temp.ok(:'finA'::jsonb ->> 'result' in ('sent', 'finished', 'ok') or (select state = 'sent' from public.pq_deliveries where id = :'dA'), 'A8 finish(sent) accepted (got ' || :'finA' || ')');
+select pg_temp.ok(:'finA'::jsonb ->> 'result' = 'settled' and :'finA'::jsonb ->> 'state' = 'sent', 'A8 finish(sent) => exactly {result: settled, state: sent} (pq_finish_delivery, 20261213100000_cp07_queue_rpcs.sql:346) (got ' || :'finA' || ')');
 select pg_temp.ok((select state = 'sent' from public.pq_deliveries where id = :'dA'), 'A9 Auto delivery final state = sent');
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubA' and scope_kind = 'hub' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'A10 HUB ledger used=1 reserved=0');
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubA' and scope_kind = 'platform' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'A11 platform ledger used=1 reserved=0');
@@ -146,11 +146,21 @@ select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where project_id = :'projA' and scope_kind = 'fn12_project_day' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'A13 FN12 project-day ledger used=1 reserved=0');
 -- negatives after the send: no duplicate, no resend
 set role authenticated; select pg_temp.as_user(:'worker');
-select pg_temp.ok(
-  (select count(*) = 0 from public.pq_deliveries where id = :'dA' and state in ('queued', 'held', 'leased')) and
-  jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) = 0, 'A14 nothing left to claim: no duplicate send of the Auto delivery');
+select jsonb_array_length(public.pq_claim_deliveries(:'ws', 6)) as "clAn" \gset
 reset role;
+-- delivery count as superuser so RLS cannot hide rows
+select pg_temp.ok(:'clAn'::integer = 0 and (select count(*) = 0 from public.pq_deliveries where id = :'dA' and state in ('queued', 'held', 'leased')), 'A14 nothing left to claim: no duplicate send of the Auto delivery (superuser count)');
 select pg_temp.ok(pg_temp.mock_n(:'dA') = 1, 'A15 exactly 1 mock call for the Auto delivery');
+-- stale token/fence after finish: repeat finish is refused (state sent is not live; pq_finish_delivery:351 => stale_lease CP710), ledger unchanged
+select concat_ws(',', count(*), sum(used), sum(reserved)) as "ldgA" from contentpilot_private.cp08_quota_ledger where hub_id = :'hubA' or project_id = :'projA' \gset
+set role authenticated; select pg_temp.as_user(:'worker');
+select pg_temp.denied(format($q$select public.pq_finish_delivery(%L::uuid, %L::uuid, %s, 'sent', 'mock-c10-auto', null)$q$, :'dA', :'tokA', :'fenA'), 'CP710', 'A16 repeat finish with the same token/fence refused stale_lease CP710 (pq_finish_delivery:351)');
+select pg_temp.denied(format($q$select public.pq_begin_send(%L::uuid, %L::uuid, %s)$q$, :'dA', :'tokA', :'fenA'), 'CP710', 'A17 begin_send with the stale fence/lease after finish refused CP710 (pq_begin_send phase5:362-364)');
+select pg_temp.denied(format($q$select public.cp08_precall_check(%L::uuid, %L::uuid, %s)$q$, :'dA', :'tokA', :'fenA'), 'CP710', 'A18 precall_check with the stale fence/lease after finish refused CP710 (cp08_precall_check phase5:106)');
+reset role;
+select pg_temp.ok((select state = 'sent' from public.pq_deliveries where id = :'dA')
+    and (select concat_ws(',', count(*), sum(used), sum(reserved)) from contentpilot_private.cp08_quota_ledger where hub_id = :'hubA' or project_id = :'projA') = :'ldgA'
+    and pg_temp.mock_n(:'dA') = 1, 'A19 after the repeated calls: still sent, ledger unchanged (' || :'ldgA' || '), still exactly 1 mock call');
 
 -- 5. SEMI positive path (measured): enqueue(worker) -> request/approve(manager) -> release -> claim -> begin_send -> committed precall -> mock -> finish -------
 set role authenticated; select pg_temp.as_user(:'worker');
@@ -215,8 +225,19 @@ select public.cp08_request_approval(:'varB', 1) ->> 'reason' as ac \gset
 reset role;
 select pg_temp.ok(:'ac' = 'already_consumed', 'N16 request_approval on the consumed binding => refused already_consumed');
 select pg_temp.ok(pg_temp.mock_n(:'dB') = 1 and (select count(*) = 2 from mock_calls), 'S-15 exactly 1 mock call per positive mode (2 in total)');
+-- same stale-call checks for the Semi delivery
+select concat_ws(',', count(*), sum(used), sum(reserved)) as "ldgB" from contentpilot_private.cp08_quota_ledger where hub_id = :'hubB' or project_id = :'projB' \gset
+set role authenticated; select pg_temp.as_user(:'worker');
+select pg_temp.denied(format($q$select public.pq_finish_delivery(%L::uuid, %L::uuid, %s, 'sent', 'mock-c10-semi', null)$q$, :'dB', :'tokB', :'fenB'), 'CP710', 'S-16 repeat finish with the same token/fence refused stale_lease CP710');
+select pg_temp.denied(format($q$select public.pq_begin_send(%L::uuid, %L::uuid, %s)$q$, :'dB', :'tokB', :'fenB'), 'CP710', 'S-17 begin_send with the stale fence/lease after finish refused CP710');
+select pg_temp.denied(format($q$select public.cp08_precall_check(%L::uuid, %L::uuid, %s)$q$, :'dB', :'tokB', :'fenB'), 'CP710', 'S-18 precall_check with the stale fence/lease after finish refused CP710');
+reset role;
+select pg_temp.ok((select state = 'sent' from public.pq_deliveries where id = :'dB')
+    and (select concat_ws(',', count(*), sum(used), sum(reserved)) from contentpilot_private.cp08_quota_ledger where hub_id = :'hubB' or project_id = :'projB') = :'ldgB'
+    and (select count(*) = 2 from mock_calls), 'S-19 after the repeated calls: still sent, ledger unchanged (' || :'ldgB' || '), still 2 mock calls in total');
 
 -- 6. TEARDOWN through the real RPC (no DML): the Owner turns the Auto project Off so no persistent window stays open for the later GLOBAL counts (automation_modes.sh:60) ----
+select pg_temp.ok((select count(*) >= 1 from contentpilot_private.sports_auto_publish_windows where workspace_id = :'ws' and project_id = :'projA' and persistent and ends_at = 'infinity'), 'T0 the c10 persistent Auto window exists before teardown (so T2 can fail)');
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_sports_automation_mode(:'ws', :'projA', :'destA', 'off', 1) as "offA" \gset
 reset role;
