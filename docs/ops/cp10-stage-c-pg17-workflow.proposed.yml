@@ -1,3 +1,4 @@
+# SUPERSEDED by docs/ops/cp10-stage-d-pg17.proposed.yml (CP10 design section 11.4). Kept for history; do not apply.
 # PROPOSAL ONLY (not under .github/workflows; not active). Applying needs a separate Owner GO. CP10 Stage C1, isolated PG17, no secrets, no network publisher.
 name: cp10-stage-c-smoke
 on: workflow_dispatch

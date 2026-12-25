@@ -1,0 +1,48 @@
+# PROPOSAL ONLY - inert (not under .github/workflows). Applying needs a separate explicit Owner GO.
+# CP10 Stage D (docs/architecture/CP10_DESIGN.md section 11). Isolated PG17, unix socket, no secrets, no network publisher, Telegram mock.
+# Supersedes cp10-stage-c-pg17-workflow.proposed.yml. UNRUN: tests/cp10/stage_d.mjs does not exist yet (Dev deliverable).
+name: cp10-stage-d
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: { group: cp10-stage-d, cancel-in-progress: false }
+
+# Reusable shape per rung job (YAML anchors are not supported in Actions, so repeat per job when applied).
+jobs:
+  r1:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    environment: cp10-stage-d   # required reviewer = owner (set in repo settings by the Owner, not by this file)
+    timeout-minutes: 45
+    steps:
+      - name: Dubai clock guard (refuse 20:00-21:00 UTC = Dubai 00:00-01:00)
+        run: |
+          h=$(date -u +%H); if [ "$h" = "20" ]; then echo "::error::UNRUN: clock guard"; exit 2; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; no Docker Hub)
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.' && /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24, cache: npm }
+      - name: Cluster (socket only) + migrations + baseline
+        run: |
+          # reuse the bootstrap/migration loop of scripts/test-db.sh; listen_addresses=''; DB cp10_smoke,
+          # comment 'cp10-disposable-fixture'; then: node tests/cp10/preflight.mjs --write-baseline
+          echo "TODO(Dev): provisioning"
+      - name: Rung R1 (Auto + Semi) + faults for this rung, with timing
+        run: |
+          # RUNG selects topology/faults; fixtures use real RPCs only; setup DML limited to pq_config / cp08_quota_caps in fresh c10 namespace.
+          env -i PATH="$PATH" CP10_ACK=I-ACK-CP10-DISPOSABLE-PG17 CP10_DB_HOST="$PGSOCKDIR" CP10_DB_NAME=cp10_smoke RUNG=r1 node tests/cp10/stage_d.mjs
+      - name: Baseline fingerprint AFTER (must equal BEFORE)
+        run: node tests/cp10/preflight.mjs --baseline
+
+  # r10: needs [r1]; r90: needs [r10]; r250: needs [r90]; r500: needs [r250]; r500_hot: needs [r500];
+  # faults_r10_r90 (F1-F8) and f8_saturation: needs [r90]. Each repeats the r1 steps with its own RUNG, own cluster, timeout-minutes: 45.
+  # Stop the ladder on any failure (default needs behaviour). Never add secrets, network steps, or write-capable tokens.
