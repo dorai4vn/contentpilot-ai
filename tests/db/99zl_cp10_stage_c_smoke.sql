@@ -215,3 +215,11 @@ select public.cp08_request_approval(:'varB', 1) ->> 'reason' as ac \gset
 reset role;
 select pg_temp.ok(:'ac' = 'already_consumed', 'N16 request_approval on the consumed binding => refused already_consumed');
 select pg_temp.ok(pg_temp.mock_n(:'dB') = 1 and (select count(*) = 2 from mock_calls), 'S-15 exactly 1 mock call per positive mode (2 in total)');
+
+-- 6. TEARDOWN through the real RPC (no DML): the Owner turns the Auto project Off so no persistent window stays open for the later GLOBAL counts (automation_modes.sh:60) ----
+set role authenticated; select pg_temp.as_user(:'owner');
+select public.set_sports_automation_mode(:'ws', :'projA', :'destA', 'off', 1) as "offA" \gset
+reset role;
+select pg_temp.ok((select mode = 'off' from contentpilot_private.sports_automation_modes where project_id = :'projA'), 'T1 Auto project turned Off by the Owner through the real RPC');
+select pg_temp.ok((select count(*) = 0 from contentpilot_private.sports_auto_publish_windows where workspace_id = :'ws' and persistent and ends_at > clock_timestamp()), 'T2 no open persistent Auto window remains in the c10 workspace');
+select pg_temp.ok((select count(*) = 0 from public.pq_deliveries where workspace_id = :'ws' and state in ('held', 'queued', 'leased', 'sending')), 'T3 no open/queued c10 delivery remains');
