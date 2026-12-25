@@ -38,7 +38,7 @@ jobs:
       github.triggering_actor == 'dorai4vn' &&
       github.actor_id == '359064900'
     runs-on: ubuntu-latest
-    # Required reviewer = Owner, configured in repo Settings > Environments (not by this file).
+    # Environment cp10-stage-d: deployment branch policy main only; no required reviewer (Owner decision 2026-12-25).
     environment: cp10-stage-d
     timeout-minutes: 45
     steps:
