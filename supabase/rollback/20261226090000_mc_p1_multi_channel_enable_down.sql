@@ -1,11 +1,16 @@
 -- Down for 20261226090000_mc_p1_multi_channel_enable.sql: restores the CP04.1 single-Telegram-channel invariant exactly.
--- Data note: enabled non-Telegram channels are disabled first (the restored CHECK forbids them). Other enabled channels are kept as
--- they are (the restored guard only checks new enables). Nothing is deleted except pq_config rows for the new key.
+-- Data note: disabled first are (a) enabled non-Telegram channels (the restored CHECK forbids them) and (b) channels enabled through
+-- set_route_channel_enabled (audit action channel_enabled) that are not a dynamic route's channel, so the CP04.1 single-channel
+-- state returns. Channels enabled before P1 are untouched. Nothing is deleted except pq_config rows for the new key.
 begin;
 drop function public.set_route_channel_enabled(uuid, uuid, boolean);
 drop function public.set_fanout_cap(uuid, integer);
 drop index public.social_channels_enabled_hub_idx;
-update public.social_channels set enabled = false where enabled and platform <> 'telegram';
+update public.social_channels c set enabled = false
+ where c.enabled and (c.platform <> 'telegram'
+   or (exists (select 1 from public.hub_audit_events e where e.target_id = c.id and e.action = 'channel_enabled')
+       and not exists (select 1 from contentpilot_private.sports_delivery_routes r
+                        where r.workspace_id = c.workspace_id and r.route = 'dynamic' and r.channel_id = c.id)));
 delete from contentpilot_private.pq_config where key = 'fanout_channels_per_hub';
 create or replace function contentpilot_private.guard_channel_enabled()
 returns trigger language plpgsql security definer set search_path = '' as $$

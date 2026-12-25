@@ -93,6 +93,7 @@ update public.social_channels set credential_status = 'active', health_status = 
 set role authenticated; select pg_temp.as_user(:'owner');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', true)) = 'channel_failing', 'failing channel cannot be re-enabled until fixed (D3)');
 reset role;
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'d2'), 'CP409', 'guard also refuses a failing channel (covers route selection)');
 update public.social_channels set health_status = 'unknown' where id = :'d2';
 
 -- configurable cap (D2): default 50, Owner sets 4 => the 5th enable is refused by RPC and by the guard; raising needs no migration
@@ -100,6 +101,18 @@ select pg_temp.check_mode(contentpilot_private.fanout_cap(:'ws') = 50, 'default 
 set role authenticated; select pg_temp.as_user(:'owner');
 select pg_temp.check_mode((public.set_fanout_cap(:'ws', 4)) = '{"ok": true, "old": 50, "new": 4}'::jsonb, 'Owner sets the cap to 4 (old/new returned)');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', true)) = 'fanout_cap_reached', 'cap 4 with 4 enabled => fanout_cap_reached');
+reset role;
+select version as rv_cap from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj') \gset
+update public.social_channels set enabled = false where id = :'t2';
+update public.social_channels set enabled = true where id = :'d2';
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'',%L)', :'ws', :'proj', :'t2'), 'CP409', 'selecting a new route channel at the cap is refused (whole switch rolls back)');
+reset role;
+select pg_temp.check_mode((select version = :rv_cap and channel_id = :'t1' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj'))
+  and not (select enabled from public.social_channels where id = :'t2'), 'route unchanged and the channel still disabled after the refused switch');
+update public.social_channels set enabled = false where id = :'d2';
+update public.social_channels set enabled = true where id = :'t2';
+set role authenticated; select pg_temp.as_user(:'owner');
 select pg_temp.denied(format('select public.set_fanout_cap(%L,0)', :'ws'), 'CP706', 'cap 0 refused');
 select pg_temp.denied(format('select public.set_fanout_cap(%L,1001)', :'ws'), 'CP706', 'cap above the hard bound 1000 refused');
 reset role;
@@ -116,6 +129,7 @@ select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :
 
 -- disable is always allowed; route reselect keeps the previous channel; legacy disables the route channel
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', false)) = 'ok', 'Owner disables a channel');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', false)) = 'ok', 'disabling a disabled channel is idempotent');
 reset role;
 select pg_temp.check_mode((select not enabled from public.social_channels where id = :'d2')
   and (select count(*) = 1 from public.hub_audit_events where target_id = :'d2' and action = 'channel_disabled'), 'disable applied and audited');

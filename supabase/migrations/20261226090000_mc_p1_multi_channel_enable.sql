@@ -40,7 +40,7 @@ begin
   if new.enabled and (tg_op = 'INSERT' or not old.enabled) then
     perform pg_advisory_xact_lock(hashtextextended('fanout:' || new.workspace_id || new.hub_id, 0));
     -- allowed: a dynamic route's own channel (CP04.1 rule, kept) or any channel of a HUB whose project has a dynamic route
-    if new.status <> 'active' or new.credential_status <> 'active'
+    if new.status <> 'active' or new.credential_status <> 'active' or new.health_status = 'failing'
        or (not exists (select 1 from contentpilot_private.sports_delivery_routes r
                         where r.workspace_id = new.workspace_id and r.route = 'dynamic' and r.channel_id = new.id)
            and not exists (select 1 from public.hubs h join contentpilot_private.sports_delivery_routes r
@@ -81,9 +81,13 @@ begin
   if p_channel_id is null or p_enabled is null then raise exception 'Invalid request' using errcode = '22023'; end if;
   select * into c from public.social_channels x where (x.workspace_id, x.id) = (p_workspace_id, p_channel_id);
   if not found then return jsonb_build_object('ok', false, 'code', 'channel_ineligible'); end if;
+  if p_enabled then
+    -- lock first, then re-read: a concurrent enable of the same channel must see it enabled (idempotent), not count it against the cap
+    perform pg_advisory_xact_lock(hashtextextended('fanout:' || c.workspace_id || c.hub_id, 0));
+    select * into c from public.social_channels x where x.id = c.id for update;
+  end if;
   if c.enabled = p_enabled then return jsonb_build_object('ok', true); end if;
   if p_enabled then
-    perform pg_advisory_xact_lock(hashtextextended('fanout:' || c.workspace_id || c.hub_id, 0));
     if c.health_status = 'failing' then return jsonb_build_object('ok', false, 'code', 'channel_failing'); end if;
     if c.status <> 'active' or c.credential_status <> 'active'
        or not exists (select 1 from public.hubs h where (h.workspace_id, h.id) = (c.workspace_id, c.hub_id) and h.status = 'active') then
