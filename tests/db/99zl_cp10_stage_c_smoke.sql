@@ -57,14 +57,14 @@ insert into contentpilot_private.pq_delivery_workers (workspace_id, user_id) val
 \set n '1'
 \set mode 'auto'
 \ir lib/cp10_chain.sql
-select :'hub' as hubA, :'proj' as projA, :'ch' as chA, :'var' as varA, :'dest' as destA \gset
+select :'hub' as "hubA", :'proj' as "projA", :'ch' as "chA", :'var' as "varA", :'dest' as "destA" \gset
 \set hn 'C10 Semi Hub'
 \set hslug 'c10-semi'
 \set tg '-1006100000002'
 \set n '2'
 \set mode 'semi'
 \ir lib/cp10_chain.sql
-select :'hub' as hubB, :'proj' as projB, :'ch' as chB, :'var' as varB, :'dest' as destB \gset
+select :'hub' as "hubB", :'proj' as "projB", :'ch' as "chB", :'var' as "varB", :'dest' as "destB" \gset
 
 -- 2. cap readback (nothing is lifted; FN12 max 120 untouched) ------------------------------------------------------------------------------------------------
 select pg_temp.ok((select count(*) = 2 and bool_and(daily_cap = 1) from contentpilot_private.cp08_quota_caps where hub_id in (:'hubA', :'hubB') and scope_kind = 'hub')
@@ -105,35 +105,35 @@ select pg_temp.ok((select count(*) = 0 from public.cp08_approvals where workspac
 
 -- 4. AUTO positive path (measured): enqueue(worker) -> release(manager) -> claim -> begin_send -> committed precall -> mock -> finish -----------------------
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_enqueue_delivery(:'ws', :'hubA', :'varA', 1) as enqA \gset
+select public.pq_enqueue_delivery(:'ws', :'hubA', :'varA', 1) as "enqA" \gset
 reset role;
 select pg_temp.ok(:'enqA'::jsonb ->> 'result' = 'created' and :'enqA'::jsonb ->> 'state' = 'held', 'A1 Auto enqueue => created/held (got ' || :'enqA' || ')');
-select (:'enqA'::jsonb ->> 'delivery_id') as dA \gset
+select (:'enqA'::jsonb ->> 'delivery_id') as "dA" \gset
 set role authenticated; select pg_temp.as_user(:'mgr');
-select public.pq_release(:'dA') as relA \gset
+select public.pq_release(:'dA') as "relA" \gset
 reset role;
 select pg_temp.ok(:'relA'::jsonb ->> 'result' = 'released', 'A2 Auto release => released, no approval row (got ' || :'relA' || ')');
 select pg_temp.ok((select count(*) = 0 from public.cp08_approvals where hub_id = :'hubA'), 'A3 Auto path created no approval row');
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_claim_deliveries(:'ws', 6) as clA \gset
+select public.pq_claim_deliveries(:'ws', 6) as "clA" \gset
 reset role;
-select (:'clA'::jsonb -> 0 ->> 'delivery_id') as clAd, (:'clA'::jsonb -> 0 ->> 'lease_token') as tokA, (:'clA'::jsonb -> 0 ->> 'fence') as fenA \gset
+select (:'clA'::jsonb -> 0 ->> 'delivery_id') as "clAd", (:'clA'::jsonb -> 0 ->> 'lease_token') as "tokA", (:'clA'::jsonb -> 0 ->> 'fence') as "fenA" \gset
 select pg_temp.ok(:'clAd' = :'dA', 'A4 claim returned the Auto delivery (got ' || :'clA' || ')');
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_begin_send(:'dA', :'tokA', :'fenA'::bigint) as bsA \gset
+select public.pq_begin_send(:'dA', :'tokA', :'fenA'::bigint) as "bsA" \gset
 reset role;
 select pg_temp.ok(:'bsA'::jsonb ->> 'result' = 'sending', 'A5 begin_send => sending (got ' || :'bsA' || ')');
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.cp08_precall_check(:'dA', :'tokA', :'fenA'::bigint) as pcA \gset
+select public.cp08_precall_check(:'dA', :'tokA', :'fenA'::bigint) as "pcA" \gset
 reset role;
 select pg_temp.ok(pg_temp.mock_n(:'dA') = 0, 'A6 mock not called before the precall result is acted on');
-select (:'pcA' = 'allow') as allowA \gset
+select (:'pcA' = 'allow') as "allowA" \gset
 \if :allowA
   select pg_temp.mock_publish(:'dA');
 \endif
 select pg_temp.ok(:'allowA'::boolean and pg_temp.mock_n(:'dA') = 1, 'A7 committed precall allow (got ' || :'pcA' || ') => exactly 1 mock call');
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_finish_delivery(:'dA', :'tokA', :'fenA'::bigint, 'sent', 'mock-c10-auto', null) as finA \gset
+select public.pq_finish_delivery(:'dA', :'tokA', :'fenA'::bigint, 'sent', 'mock-c10-auto', null) as "finA" \gset
 reset role;
 select pg_temp.ok(:'finA'::jsonb ->> 'result' in ('sent', 'finished', 'ok') or (select state = 'sent' from public.pq_deliveries where id = :'dA'), 'A8 finish(sent) accepted (got ' || :'finA' || ')');
 select pg_temp.ok((select state = 'sent' from public.pq_deliveries where id = :'dA'), 'A9 Auto delivery final state = sent');
@@ -151,24 +151,24 @@ select pg_temp.ok(pg_temp.mock_n(:'dA') = 1, 'A15 exactly 1 mock call for the Au
 
 -- 5. SEMI positive path (measured): enqueue(worker) -> request/approve(manager) -> release -> claim -> begin_send -> committed precall -> mock -> finish -------
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_enqueue_delivery(:'ws', :'hubB', :'varB', 1) as enqB \gset
+select public.pq_enqueue_delivery(:'ws', :'hubB', :'varB', 1) as "enqB" \gset
 reset role;
 select pg_temp.ok(:'enqB'::jsonb ->> 'result' = 'created' and :'enqB'::jsonb ->> 'state' = 'held', 'S-1 Semi enqueue => created/held (got ' || :'enqB' || ')');
-select (:'enqB'::jsonb ->> 'delivery_id') as dB \gset
+select (:'enqB'::jsonb ->> 'delivery_id') as "dB" \gset
 -- release before approval is refused and does not queue the delivery
 set role authenticated; select pg_temp.as_user(:'mgr');
-select public.pq_release(:'dB') as relB0 \gset
+select public.pq_release(:'dB') as "relB0" \gset
 reset role;
 select pg_temp.ok(:'relB0'::jsonb ->> 'result' = 'refused' and (select state = 'held' from public.pq_deliveries where id = :'dB'), 'N13 Semi release without an approval => refused, stays held (got ' || :'relB0' || ')');
 set role authenticated; select pg_temp.as_user(:'mgr');
-select public.cp08_request_approval(:'varB', 1) as reqB \gset
+select public.cp08_request_approval(:'varB', 1) as "reqB" \gset
 reset role;
 select pg_temp.ok(:'reqB'::jsonb ->> 'result' = 'requested', 'S-2 request_approval => requested (got ' || :'reqB' || ')');
-select (:'reqB'::jsonb ->> 'approval_id') as apB, (:'reqB'::jsonb ->> 'snapshot_id') as snB, (:'reqB'::jsonb ->> 'content_sha256') as shB, (:'reqB'::jsonb ->> 'channel_id') as chBr \gset
+select (:'reqB'::jsonb ->> 'approval_id') as "apB", (:'reqB'::jsonb ->> 'snapshot_id') as "snB", (:'reqB'::jsonb ->> 'content_sha256') as "shB", (:'reqB'::jsonb ->> 'channel_id') as "chBr" \gset
 set role authenticated; select pg_temp.as_user(:'mgr');
 select public.cp08_approve(:'apB', 1, :'chBr', :'snB', pg_temp.sha('wrong')) ->> 'reason' as bm \gset
 select pg_temp.ok(:'bm' = 'binding_mismatch', 'N14 approve with a wrong content hash => refused binding_mismatch');
-select public.cp08_approve(:'apB', 1, :'chBr', :'snB', :'shB') as apprB \gset
+select public.cp08_approve(:'apB', 1, :'chBr', :'snB', :'shB') as "apprB" \gset
 reset role;
 select pg_temp.ok(:'apprB'::jsonb ->> 'result' = 'approved', 'S-3 exact-version approve => approved (got ' || :'apprB' || ')');
 set role authenticated; select pg_temp.as_user(:'mgr');
@@ -176,30 +176,30 @@ select public.cp08_approve(:'apB', 1, :'chBr', :'snB', :'shB') ->> 'reason' as n
 reset role;
 select pg_temp.ok(:'np' = 'not_pending', 'N15 second approve of the same approval => refused not_pending');
 set role authenticated; select pg_temp.as_user(:'mgr');
-select public.pq_release(:'dB') as relB \gset
+select public.pq_release(:'dB') as "relB" \gset
 reset role;
 select pg_temp.ok(:'relB'::jsonb ->> 'result' = 'released', 'S-4 Semi release => released (got ' || :'relB' || ')');
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_claim_deliveries(:'ws', 6) as clB \gset
+select public.pq_claim_deliveries(:'ws', 6) as "clB" \gset
 reset role;
-select (:'clB'::jsonb -> 0 ->> 'delivery_id') as clBd, (:'clB'::jsonb -> 0 ->> 'lease_token') as tokB, (:'clB'::jsonb -> 0 ->> 'fence') as fenB \gset
+select (:'clB'::jsonb -> 0 ->> 'delivery_id') as "clBd", (:'clB'::jsonb -> 0 ->> 'lease_token') as "tokB", (:'clB'::jsonb -> 0 ->> 'fence') as "fenB" \gset
 select pg_temp.ok(:'clBd' = :'dB', 'S-5 claim returned the Semi delivery (got ' || :'clB' || ')');
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_begin_send(:'dB', :'tokB', :'fenB'::bigint) as bsB \gset
+select public.pq_begin_send(:'dB', :'tokB', :'fenB'::bigint) as "bsB" \gset
 reset role;
 select pg_temp.ok(:'bsB'::jsonb ->> 'result' = 'sending', 'S-6 begin_send => sending (got ' || :'bsB' || ')');
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.cp08_precall_check(:'dB', :'tokB', :'fenB'::bigint) as pcB \gset
+select public.cp08_precall_check(:'dB', :'tokB', :'fenB'::bigint) as "pcB" \gset
 reset role;
 select pg_temp.ok(pg_temp.mock_n(:'dB') = 0, 'S-7 mock not called before the precall result is acted on');
-select (:'pcB' = 'allow') as allowB \gset
+select (:'pcB' = 'allow') as "allowB" \gset
 \if :allowB
   select pg_temp.mock_publish(:'dB');
 \endif
 select pg_temp.ok(:'allowB'::boolean and pg_temp.mock_n(:'dB') = 1, 'S-8 committed precall allow (got ' || :'pcB' || ') => exactly 1 mock call');
 select pg_temp.ok((select status = 'consumed' and consumed_by_delivery = :'dB' from public.cp08_approvals where id = :'apB'), 'S-9 the exact-version approval was consumed by this delivery');
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_finish_delivery(:'dB', :'tokB', :'fenB'::bigint, 'sent', 'mock-c10-semi', null) as finB \gset
+select public.pq_finish_delivery(:'dB', :'tokB', :'fenB'::bigint, 'sent', 'mock-c10-semi', null) as "finB" \gset
 reset role;
 select pg_temp.ok((select state = 'sent' from public.pq_deliveries where id = :'dB'), 'S-10 Semi delivery final state = sent (finish => ' || :'finB' || ')');
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubB' and scope_kind = 'hub' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'S-11 HUB ledger used=1 reserved=0');
