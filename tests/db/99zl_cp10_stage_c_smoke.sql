@@ -83,16 +83,19 @@ select pg_temp.ok((select enabled from public.social_channels where id = :'chA')
 select pg_temp.ok((select tgenabled = 'O' from pg_trigger where tgname = 'social_channels_enabled_guard' and tgrelid = 'public.social_channels'::regclass), 'R5 enabled-guard trigger untouched (tgenabled = O)');
 
 -- 3. negative matrix on the real RPC surface (before the positive path; every refusal writes nothing) ------------------------------------------------------
+reset role;
+select version as "verB" from public.cp08_channel_automation where channel_id = :'chB' \gset
 set role authenticated; select pg_temp.as_user(:'worker');
 select pg_temp.denied(format($q$select public.cp08_request_approval(%L, 1)$q$, :'varB'), '42501', 'N1 worker cannot request an approval');
 select pg_temp.denied(format($q$select public.pq_enqueue_delivery(%L, %L, %L, 1)$q$, '00000000-0000-0000-0000-00000000dead', :'hubB', :'varB'), '42501', 'N2 enqueue with a mismatching workspace refused');
 select pg_temp.as_user(:'stranger');
 select pg_temp.denied(format($q$select public.pq_claim_deliveries(%L, 1)$q$, :'ws'), '42501', 'N3 a non-worker cannot claim');
 select pg_temp.denied(format($q$select public.set_sports_automation_mode(%L, %L, %L, 'semi', 1)$q$, :'ws', :'projB', :'destB'), '42501', 'N4 stranger cannot change the project mode');
+select pg_temp.as_user(:'worker');
+select pg_temp.denied(format($q$select public.set_sports_automation_mode(%L, %L, %L, 'semi', 1)$q$, :'ws', :'projB', :'destB'), '42501', 'N5 a plain member cannot change the project mode');
 select pg_temp.as_user(:'mgr');
-select pg_temp.denied(format($q$select public.set_sports_automation_mode(%L, %L, %L, 'semi', 1)$q$, :'ws', :'projB', :'destB'), '42501', 'N5 manager (not Owner/Admin) cannot change the project mode');
-select pg_temp.denied(format($q$select public.cp08_set_channel_automation(%L, null, '{"configured_mode":"auto"}')$q$, :'chB'), '42501', 'N6 manager cannot enter Auto (Owner act, OD-1)');
-select pg_temp.denied(format($q$select public.cp08_set_channel_automation(%L, null, '{"daily_quota":121}')$q$, :'chB'), '22023', 'N7 channel quota above the FN12 range refused');
+select pg_temp.denied(format($q$select public.cp08_set_channel_automation(%L, %s, '{"configured_mode":"auto"}')$q$, :'chB', :'verB'), '42501', 'N6 manager cannot enter Auto (Owner act, OD-1)');
+select pg_temp.denied(format($q$select public.cp08_set_channel_automation(%L, %s, '{"daily_quota":121}')$q$, :'chB', :'verB'), '22023', 'N7 channel quota above the FN12 range refused');
 select pg_temp.denied($q$select public.cp08_approve_bulk('[]'::jsonb)$q$, '22023', 'N8 bulk approve with 0 items refused (1..50)');
 select pg_temp.denied(format($q$select public.cp08_approve_bulk((select jsonb_agg(jsonb_build_object('approval_id', gen_random_uuid())) from generate_series(1, 51)))$q$), '22023', 'N9 bulk approve with 51 items refused (1..50)');
 select pg_temp.as_user(:'owner');
@@ -112,7 +115,7 @@ select (:'enqA'::jsonb ->> 'delivery_id') as "dA" \gset
 set role authenticated; select pg_temp.as_user(:'mgr');
 select public.pq_release(:'dA') as "relA" \gset
 reset role;
-select pg_temp.ok(:'relA'::jsonb ->> 'result' = 'released', 'A2 Auto release => released, no approval row (got ' || :'relA' || ')');
+select pg_temp.ok(:'relA'::jsonb ->> 'result' = 'queued', 'A2 Auto release => queued, no approval row (got ' || :'relA' || ')');
 select pg_temp.ok((select count(*) = 0 from public.cp08_approvals where hub_id = :'hubA'), 'A3 Auto path created no approval row');
 set role authenticated; select pg_temp.as_user(:'worker');
 select public.pq_claim_deliveries(:'ws', 6) as "clA" \gset
@@ -140,7 +143,7 @@ select pg_temp.ok((select state = 'sent' from public.pq_deliveries where id = :'
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubA' and scope_kind = 'hub' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'A10 HUB ledger used=1 reserved=0');
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubA' and scope_kind = 'platform' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'A11 platform ledger used=1 reserved=0');
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubA' and scope_kind = 'channel' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'A12 channel ledger used=1 reserved=0');
-select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubA' and scope_kind = 'fn12_project_day' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'A13 FN12 project-day ledger used=1 reserved=0');
+select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where project_id = :'projA' and scope_kind = 'fn12_project_day' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'A13 FN12 project-day ledger used=1 reserved=0');
 -- negatives after the send: no duplicate, no resend
 set role authenticated; select pg_temp.as_user(:'worker');
 select pg_temp.ok(
@@ -178,7 +181,7 @@ select pg_temp.ok(:'np' = 'not_pending', 'N15 second approve of the same approva
 set role authenticated; select pg_temp.as_user(:'mgr');
 select public.pq_release(:'dB') as "relB" \gset
 reset role;
-select pg_temp.ok(:'relB'::jsonb ->> 'result' = 'released', 'S-4 Semi release => released (got ' || :'relB' || ')');
+select pg_temp.ok(:'relB'::jsonb ->> 'result' = 'queued', 'S-4 Semi release => queued (got ' || :'relB' || ')');
 set role authenticated; select pg_temp.as_user(:'worker');
 select public.pq_claim_deliveries(:'ws', 6) as "clB" \gset
 reset role;
@@ -205,7 +208,7 @@ select pg_temp.ok((select state = 'sent' from public.pq_deliveries where id = :'
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubB' and scope_kind = 'hub' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'S-11 HUB ledger used=1 reserved=0');
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubB' and scope_kind = 'platform' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'S-12 platform ledger used=1 reserved=0');
 select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubB' and scope_kind = 'channel' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'S-13 channel ledger used=1 reserved=0');
-select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where hub_id = :'hubB' and scope_kind = 'fn12_project_day' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'S-14 FN12 project-day ledger used=1 reserved=0');
+select pg_temp.ok((select used = 1 and reserved = 0 from contentpilot_private.cp08_quota_ledger where project_id = :'projB' and scope_kind = 'fn12_project_day' and dubai_day = (clock_timestamp() at time zone 'Asia/Dubai')::date), 'S-14 FN12 project-day ledger used=1 reserved=0');
 -- consumed approval is never resurrected
 set role authenticated; select pg_temp.as_user(:'mgr');
 select public.cp08_request_approval(:'varB', 1) ->> 'reason' as ac \gset
