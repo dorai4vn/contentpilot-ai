@@ -180,6 +180,11 @@ select pg_temp.check_mode((public.report_channel_failure(:'ws', :'f1', 'E1', 'un
 select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'df1') = 'channel_unavailable' and public.revalidate_route_send(:'ws', :'dd1') = 'ok',
   'the auto-disabled channel stops, the other channel keeps sending (D3)');
 select pg_temp.denied(format('select public.report_channel_failure(%L,%L,''E9'',''x'')', :'ws', :'d1'), '22023', 'unknown class refused');
+select pg_temp.check_mode((public.report_channel_failure(:'ws', :'d1', 'E3', 'rate_limited'))->>'strikes' = '1', 'first strike on the primary');
+reset role;
+update contentpilot_private.channel_error_strikes set window_start = now() - interval '61 minutes' where channel_id = :'d1';
+set role authenticated; select pg_temp.as_user(:'worker');
+select pg_temp.check_mode((public.report_channel_failure(:'ws', :'d1', 'E3', 'rate_limited'))->>'strikes' = '1', 'a strike after the 1-hour window starts a new window (fixed window, not gap-based)');
 select pg_temp.as_user(:'owner');
 select pg_temp.denied(format('select public.report_channel_failure(%L,%L,''E1'',''x'')', :'ws', :'d1'), '42501', 'Owner is not the worker: cannot report failures');
 select pg_temp.denied(format('select * from public.read_fanout_channel_credentials(%L,%L)', :'ws', :'proj'), '42501', 'Owner cannot read fan-out credentials');

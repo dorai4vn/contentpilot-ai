@@ -37,7 +37,7 @@ begin
   if not found or m.mode not in ('semi', 'auto') then return 'automation_off'; end if;
   select * into c from public.social_channels x where x.id = d.channel_id and x.workspace_id = p_workspace_id;
   if d.status <> 'active' or d.kind is distinct from c.platform then return 'destination_inactive'; end if;
-  if c.id is null or c.status <> 'active' or not c.enabled
+  if c.id is null or c.status <> 'active' or not c.enabled or c.health_status = 'failing'
      or c.target_ref <> d.target_ref
      or not exists (select 1 from public.hubs h where (h.workspace_id, h.id) = (c.workspace_id, c.hub_id) and h.status = 'active') then
     return 'channel_unavailable';
@@ -237,6 +237,7 @@ create table contentpilot_private.channel_error_strikes (
   workspace_id uuid not null,
   channel_id   uuid primary key references public.social_channels (id) on delete cascade,
   strikes      integer not null check (strikes >= 0),
+  window_start timestamptz not null,
   last_at      timestamptz not null
 );
 alter table contentpilot_private.channel_error_strikes enable row level security;
@@ -244,6 +245,7 @@ revoke all on table contentpilot_private.channel_error_strikes from public, anon
 
 -- Worker reports a classified channel failure (src/lib/channels/failure-class.ts). Only ever makes things safer: E1/E2 disable at once,
 -- E3 (HTTP 429) disables after 5 strikes within one hour (older strikes decay), E4–E6 change nothing. Never enables a channel.
+-- p_code is for the worker's own log only; the DB stores fixed codes per class. Already-disabled channels are left as they are.
 -- shortcut: strikes decay after 1h instead of resetting on the next success (the frozen contract has no success signal); revisit if
 -- 429 bursts on healthy channels cause false disables.
 create function public.report_channel_failure(p_workspace_id uuid, p_channel_id uuid, p_class text, p_code text)
@@ -257,10 +259,11 @@ begin
   select * into c from public.social_channels x where (x.workspace_id, x.id) = (p_workspace_id, p_channel_id) for update;
   if not found then raise exception 'Invalid request' using errcode = '22023'; end if;
   if p_class = 'E3' then
-    insert into contentpilot_private.channel_error_strikes as s (workspace_id, channel_id, strikes, last_at)
-    values (p_workspace_id, c.id, 1, v_now)
-    on conflict (channel_id) do update
-      set strikes = case when s.last_at < v_now - interval '1 hour' then 1 else s.strikes + 1 end, last_at = v_now
+    insert into contentpilot_private.channel_error_strikes as s (workspace_id, channel_id, strikes, window_start, last_at)
+    values (p_workspace_id, c.id, 1, v_now, v_now)
+    on conflict (channel_id) do update -- a fixed 1-hour window from its first strike
+      set strikes = case when s.window_start < v_now - interval '1 hour' then 1 else s.strikes + 1 end,
+          window_start = case when s.window_start < v_now - interval '1 hour' then v_now else s.window_start end, last_at = v_now
     returning s.strikes into v_strikes;
   end if;
   v_code := case when p_class = 'E1' then 'channel_unauthorized' when p_class = 'E2' then 'channel_target_gone'

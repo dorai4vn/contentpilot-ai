@@ -2,6 +2,12 @@
 -- Data note: destinations created for fan-out channels stay (they are inert without the P2a route_send_state); strike rows are dropped
 -- with their table. Channels auto-disabled by report_channel_failure stay disabled/failing (safe side).
 begin;
+do $$ begin -- P1's send path is Telegram-only: switch such routes to a Telegram channel (or legacy) before running this down
+  if exists (select 1 from contentpilot_private.sports_delivery_routes r join public.social_channels c on c.id = r.channel_id
+              where r.route = 'dynamic' and c.platform <> 'telegram') then
+    raise exception 'mc_p2a down refused: a dynamic route has a non-Telegram primary channel' using errcode = 'CP409';
+  end if;
+end $$;
 drop function public.report_channel_failure(uuid, uuid, text, text);
 drop function public.read_fanout_channel_credentials(uuid, uuid, uuid, integer);
 drop table contentpilot_private.channel_error_strikes;
