@@ -6,12 +6,13 @@ Read first. Keep only the current state. Self-referential SHA is deliberately no
 
 | Item | State |
 |---|---|
-| Roadmap | CP00–CP09 merged. CP10: Stage A design done, **Stage B integrated** (PR #193 → `4bbe12b`) |
-| Main CI at `4bbe12b` | [run 51730024703](https://github.com/dorai4vn/contentpilot-ai/actions/runs/51730024703) Full gate PASS |
+| Roadmap | CP00–CP09 merged. CP10: Stage A design done, Stage B integrated (PR #193 → `4bbe12b`), **Stage C1/C2 integrated** (PR #197 → `7bbe9ec`) |
+| Main CI at `7bbe9ec` | [run 51781033899](https://github.com/dorai4vn/contentpilot-ai/actions/runs/51781033899) Full gate PASS |
 | Capstone M1–M4 re-verification | E2E smoke / agent-ui / approval-ui PASS on `4bbe12b`: [`docs/CAPSTONE_M1_M4_VERIFICATION.md`](../CAPSTONE_M1_M4_VERIFICATION.md) |
+| CP10 Stage C2 result | Auto + Semi smoke on real RPCs, PG17 disposable cluster, no activation (`tests/db/99zl_cp10_stage_c_smoke.sql`). PASS: AC-C1, AC-C2 (stale revision, wrong role), AC-C3 caps/ledger, idempotency/stale fence. UNRUN → Stage D: stop set, missing cap, real cross-tenant, baseline fingerprint, `unknown` not resent, stale approval after revision change. Status table: `docs/architecture/CP10_DESIGN.md` §10.5 |
 | Coordinator | Temporary Claude chief architect (Issue #194; canonical handoff `docs/agents/CLAUDE_AUTONOMOUS_HANDOFF.md` @ `b55f53d`, branch `docs/claude-autonomous-handoff-v1`) |
-| Next | Owner creates Issue "CP10 Stage C1 Survey" (survey/design only), then Owner design GO → Dev → QA, Security (separate sessions) → IC → Owner merge |
-| Then | Stage D stress ladder 1/10/90/250/500 (separate approval), Stage E IC acceptance |
+| Next | Stage D proposal (stress ladder 1/10/90/250/500 + fault matrix + C2 UNRUN items). Needs separate Owner GO: new workflow/runner (`docs/ops/cp10-stage-c-pg17-workflow.proposed.yml` is an inert, unpinned proposal) |
+| Then | Stage E IC acceptance |
 | Still OFF / blockers | CP06/CP07 OFF, CP08 live send DENY, FQ-7 (#182) pre-live blocker, no activation, no production E2E without Owner GO. Live = NO-GO |
 
 > **Older state (historical):** CP08 Phase 0–7.1 are merged on `main` `5006e30`. Canonical final audit: [`docs/CP08_FINAL_ACCEPTANCE.md`](../CP08_FINAL_ACCEPTANCE.md) (offline CONDITIONAL GO with listed gaps; live NO-GO). The paragraphs below are historical and unchanged.
