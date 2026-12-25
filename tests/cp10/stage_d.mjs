@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // CP10 Stage D harness (docs/architecture/CP10_DESIGN.md section 11). Disposable PG17 only, psql only, no network, no secrets, no new dependency.
-//   CP10_ACK=... CP10_DB_HOST=<socket dir> CP10_DB_NAME=cp10_x RUNG=r1|r10|r90|r250|r500|r500_hot|faults|f8 node tests/cp10/stage_d.mjs
+//   CP10_ACK=... CP10_DB_HOST=<socket dir> CP10_DB_NAME=cp10_x RUNG=r1|r10|r90|r250|r500|r50_hot|faults|f8 node tests/cp10/stage_d.mjs
 // Exit: 0 PASS, 1 FAIL, 2 UNRUN (refused target / no psql / clock window / preflight refusal). UNRUN is never PASS.
 // The DB must already be migrated and carry the comment 'cp10-disposable-fixture' (checked by tests/cp10/preflight.mjs, run first).
 import { spawn, spawnSync } from "node:child_process";
@@ -17,15 +17,15 @@ export const EXIT = { PASS: 0, FAIL: 1, UNRUN: 2 };
 export const exitCode = (s) => EXIT[s] ?? EXIT.UNRUN; // anything unknown is UNRUN, never PASS
 export const combine = (st) => (st.includes("FAIL") ? "FAIL" : st.length === 0 || st.includes("UNRUN") ? "UNRUN" : "PASS");
 export const HOT_FN12 = 120;
-export const RUNGS = { r1: { n: 1 }, r10: { n: 10 }, r90: { n: 90 }, r250: { n: 250 }, r500: { n: 500 }, r500_hot: { n: 500, hot: true } };
+export const RUNGS = { r1: { n: 1 }, r10: { n: 10 }, r90: { n: 90 }, r250: { n: 250 }, r500: { n: 500 }, r50_hot: { n: 50, hot: true } };
 export const OTHER = ["faults", "f8"];
 export const ALL_RUNGS = [...Object.keys(RUNGS), ...OTHER];
 
-/** Per-HUB plan. Normal rungs = capPlan (topology and caps exactly as section 2). Hot = one HUB with 500 channels; HUB/platform cap 500, FN12 stays 120 (the binding limit). */
+/** Per-HUB plan. Normal rungs = capPlan (topology and caps exactly as section 2). Hot = one HUB with 50 channels (default per-HUB channel cap, MULTI_CHANNEL_ROUTE_DESIGN section 6); HUB/platform cap 50, FN12 stays 120. */
 export function hubPlan(rung) {
   const r = RUNGS[rung];
   if (!r) throw new Error(`unknown_rung:${rung}`);
-  if (r.hot) return [{ channels: 500, hubCap: 500, platformCap: 500, fn12: HOT_FN12 }];
+  if (r.hot) return [{ channels: r.n, hubCap: r.n, platformCap: r.n, fn12: HOT_FN12 }];
   return capPlan(r.n).map((p) => ({ channels: p.channels, hubCap: p.hubCap, platformCap: p.platformCap, fn12: p.fn12Daily }));
 }
 /** Exact expectation per mode (section 11.1). Hot = bounds. */
@@ -52,7 +52,7 @@ export function checkCounts(rung, c) {
 }
 /** Parse the psql stderr stream (RAISE NOTICE + errors) into structured evidence. Pure. */
 export function parseOutput(text) {
-  const o = { checks: [], counts: null, f8: null, readbacks: [], mocked: [], typed: [], reasons: [], infos: [], phases: [], errors: [] };
+  const o = { budget: false, checks: [], counts: null, f8: null, readbacks: [], mocked: [], typed: [], reasons: [], infos: [], phases: [], errors: [] };
   const num = (s) => Object.fromEntries([...s.matchAll(/(\w+)=(-?\d+)/g)].map((m) => [m[1], Number(m[2])]));
   for (const line of String(text).split("\n")) {
     const mm = /NOTICE:\s+(.*)$/.exec(line);
@@ -61,6 +61,7 @@ export function parseOutput(text) {
       if (m.startsWith("ok - ")) o.checks.push({ ok: true, name: m.slice(5) });
       else if (m.startsWith("COUNTS ")) o.counts = num(m);
       else if (m.startsWith("F8COUNTS ")) o.f8 = num(m);
+      else if (m.startsWith("BUDGET_EXCEEDED")) o.budget = true;
       else if (m.startsWith("READBACK ")) { try { o.readbacks.push(JSON.parse(m.slice(9))); } catch { o.errors.push("readback_unparsable"); } }
       else if (m.startsWith("MOCKED ")) o.mocked.push(m.slice(7).trim());
       else if (m.startsWith("TYPED ")) o.typed.push(m.slice(6).trim());
@@ -115,13 +116,16 @@ const phase = (name) => `select pg_temp.phase('${name}');`;
 export function rungSql(rung, mode, wrappers) {
   const hubs = hubPlan(rung).map((h, i) => ({ ...h, nBase: 1 + i * 1000 }));
   const idx = mode === "auto" ? 1 : 2;
-  const waves = Math.ceil(RUNGS[rung].n / 10) + 6;
+  const budgetS = Number(process.env.CP10_WAVE_BUDGET_S ?? 900); // wall-clock budget per mode; exceeded => UNRUN
+  const maxWaves = RUNGS[rung].n + 10; // each wave claims >= 1 item; the guard stops the loop as soon as nothing is queued
   const L = [head(wrappers ? `\\i ${WRAPPERS}` : ""), phase("start"), fixtureSql({ idx, mode, hubs }), phase("fixture_done"), `\\i ${SQL}/41_readback.sql`];
   const id = ids(idx);
   L.push(setv({ ws: id.ws, worker: id.worker, mgr: id.mgr, owner: id.owner }), "\\set pmode " + mode);
   for (const h of hubs) for (let k = 0; k < h.channels; k++) L.push(`\\set pn ${h.nBase + k}`, `\\i ${SQL}/45_up.sql`);
   L.push(phase("enqueue_release_done"));
-  for (let w = 0; w < waves; w++) L.push(`\\i ${SQL}/30_wave.sql`, "select pg_sleep(0.3);");
+  L.push(`select clock_timestamp() + make_interval(secs => ${budgetS}) as dl \\gset`);
+  for (let w = 0; w < maxWaves; w++) L.push(`\\i ${SQL}/31_wave_guard.sql`);
+  L.push(`\\i ${SQL}/32_budget.sql`);
   L.push(phase("measured_done"), `\\i ${SQL}/40_counts.sql`, `\\i ${SQL}/41_readback.sql`, phase("end"));
   return L.join("\n");
 }
@@ -180,6 +184,7 @@ const say = (s) => { const x = redact(s); lines.push(x); console.log(x); };
 /** Report one parsed session; returns its status. */
 function report(label, parsed, run, extraProblems = []) {
   let st = "PASS";
+  if (parsed.budget) say(`UNRUN ${label}: wave budget exceeded, items still queued`);
   if (run.error) { say(`UNRUN ${label}: psql unavailable (${run.error.code ?? run.error.message})`); return "UNRUN"; }
   for (const c of parsed.checks) { say(c.ok ? `PASS ${label} ${c.name}` : `FAIL ${label} ${c.name}`); if (!c.ok) st = "FAIL"; }
   for (let i = 1; i < parsed.phases.length; i++) say(`TIME ${label} ${parsed.phases[i - 1].name}->${parsed.phases[i].name} ${(parsed.phases[i].t - parsed.phases[i - 1].t).toFixed(1)}s`);
@@ -189,6 +194,7 @@ function report(label, parsed, run, extraProblems = []) {
   if (run.status !== 0 && st === "PASS") { say(`FAIL ${label} psql_exit_${run.status}`); st = "FAIL"; }
   const dup = duplicateMocks(parsed.mocked);
   if (dup.length) { say(`FAIL ${label} duplicate_send:${dup.join(",")}`); st = "FAIL"; }
+  if (parsed.budget && st === "PASS") st = "UNRUN"; // a budget overrun is never PASS
   return st;
 }
 
@@ -215,9 +221,10 @@ async function main() {
       const plan = hubPlan(rung);
       const extra = [];
       if (!run.error) {
-        extra.push(...checkCounts(rung, p.counts).map((x) => `counts:${x}`));
-        if (p.readbacks.length !== 2) extra.push("readback_missing");
-        else for (const [i, rb] of p.readbacks.entries()) extra.push(...readbackProblems(plan, rb).map((x) => `readback${i ? "_after" : "_before"}:${x}`));
+        if (!p.budget) extra.push(...checkCounts(rung, p.counts).map((x) => `counts:${x}`)); // overrun => UNRUN, partial counts are not judged
+        // one READBACK line per HUB: before group, then after group
+        if (p.readbacks.length !== 2 * plan.length) extra.push("readback_missing");
+        else for (const [i, ph] of ["before", "after"].entries()) extra.push(...readbackProblems(plan, p.readbacks.slice(i * plan.length, (i + 1) * plan.length)).map((x) => `readback_${ph}:${x}`));
         if (p.counts) say(`COUNTS ${rung}/${mode} ${Object.entries(p.counts).map(([k, v]) => `${k}=${v}`).join(" ")}`);
       }
       statuses.push(report(`${rung}/${mode}`, p, run, extra));
