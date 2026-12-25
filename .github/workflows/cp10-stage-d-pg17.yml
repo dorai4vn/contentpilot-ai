@@ -1,0 +1,204 @@
+# CP10 Stage D stress ladder + fault matrix on a disposable PG17. Issue #199; design docs/architecture/CP10_DESIGN.md section 11.
+# Owner-only dispatch from main; runs the harness of one same-repo open PR at its exact head SHA, one rung per run.
+# Pattern and controls copied from cp10-preflight-pg17.yml (Stage B). No secrets, no network publisher, Telegram mock only.
+name: CP10 Stage D PG17 (stress ladder, disposable)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Same-repo open PR number carrying tests/cp10/stage_d.mjs"
+        required: true
+        type: string
+      sha:
+        description: "Exact 40-hex PR head SHA (must equal the live PR head)"
+        required: true
+        type: string
+      rung:
+        description: "Rung to run (run them in this order; stop at the first FAIL)"
+        required: true
+        type: choice
+        options: [r1, r10, r90, r250, r500, r500_hot, faults, f8]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cp10-stage-d-pg17
+  cancel-in-progress: false
+
+jobs:
+  stage-d:
+    # Only the owner, only from main, only in this repository. Re-verified in the first step.
+    if: >-
+      github.repository == 'dorai4vn/contentpilot-ai' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'dorai4vn' &&
+      github.triggering_actor == 'dorai4vn' &&
+      github.actor_id == '359064900'
+    runs-on: ubuntu-latest
+    # Environment cp10-stage-d: deployment branch policy main only; no required reviewer (Owner decision 2026-12-25).
+    environment: cp10-stage-d
+    timeout-minutes: 45
+    steps:
+      - name: Verify trigger, inputs, clock and live PR metadata (before any checkout)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_SHA: ${{ inputs.sha }}
+          IN_RUNG: ${{ inputs.rung }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" == "refs/heads/main" && "$ACTOR" == "dorai4vn" && "$TRIGGERING_ACTOR" == "dorai4vn" && "$ACTOR_ID" == "359064900" ]] || { echo "::error::FAIL trigger not owner/main"; exit 1; }
+          [[ "$IN_PR" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::FAIL pr_number invalid"; exit 1; }
+          [[ "$IN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::FAIL sha must be 40 lowercase hex"; exit 1; }
+          [[ "$IN_RUNG" =~ ^(r1|r10|r90|r250|r500|r500_hot|faults|f8)$ ]] || { echo "::error::FAIL rung invalid"; exit 1; }
+          # Dubai midnight guard (Dubai 00:00-01:00 = 20:00-21:00 UTC); the harness re-checks with its own margin.
+          [[ "$(date -u +%H)" != "20" ]] || { echo "::error::UNRUN Dubai clock guard"; exit 1; }
+          gh api "repos/$REPO/pulls/$IN_PR" > "$RUNNER_TEMP/pr.json"
+          jq -e --arg repo "$REPO" --arg sha "$IN_SHA" \
+            '.state=="open" and .base.ref=="main" and .head.sha==$sha and .head.repo.full_name==$repo and .base.repo.full_name==$repo' \
+            "$RUNNER_TEMP/pr.json" >/dev/null || { echo "::error::FAIL live PR not open/base main/same-repo/head==sha"; exit 1; }
+          echo "### CP10 Stage D rung \`$IN_RUNG\` - PR #$IN_PR head \`$IN_SHA\` verified (open, base main, same repo)" >> "$GITHUB_STEP_SUMMARY"
+
+      # ORDER IS A SECURITY CONTROL: trusted checkout, setup-node and sudo/apt finish BEFORE the PR is checked out;
+      # PR code runs only in the last step, under env -i (no GITHUB_*, no token, no DB variables). env -i is not a sandbox.
+      - name: Checkout trusted main (shim + migrations source)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Provision PostgreSQL 17 natively (official PGDG apt, signed; last sudo step)
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17 postgresql-client-17
+          /usr/lib/postgresql/17/bin/initdb --version | grep -q ' 17\.'
+          /usr/lib/postgresql/17/bin/psql --version | grep -q ' 17\.'
+          NODE_BIN="$(command -v node)"
+          [[ "$NODE_BIN" == /* && -x "$NODE_BIN" ]]
+          "$NODE_BIN" --version | grep -q '^v24\.'
+          echo "NODE_BIN=$NODE_BIN" >> "$GITHUB_ENV"
+
+      - name: Checkout exact PR head SHA (harness under test; no PR code runs yet)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: pr
+          persist-credentials: false
+
+      - name: Verify checkout SHAs and SQL inputs match trusted main (trusted tools only)
+        env:
+          IN_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C trusted rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C pr rev-parse HEAD)" = "$IN_SHA"
+          echo "- trusted main SHA \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          diff -r trusted/supabase/migrations pr/supabase/migrations
+          diff trusted/tests/db/00_supabase_shim.sql pr/tests/db/00_supabase_shim.sql
+          test -f pr/tests/cp10/stage_d.mjs && test -f pr/tests/cp10/preflight.mjs && test -f pr/tests/cp10/lib.mjs
+
+      # Final step: the ONLY place PR code runs. No sudo, no trusted action after it.
+      # shell: no `-e` on purpose; every setup command is checked explicitly (die).
+      - name: Disposable PG17 rung (runs PR test code under env -i)
+        shell: bash --noprofile --norc {0}
+        env:
+          RUNG: ${{ inputs.rung }}
+        run: |
+          set -uo pipefail
+          PGBIN=/usr/lib/postgresql/17/bin
+          PORT=54329
+          DB=cp10_stage_d
+          ACK="I-ACK-CP10-DISPOSABLE-PG17"   # = tests/cp10/lib.mjs ACK
+          OUT=""; RC=0; WORK=""
+          sum() { printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; }
+          die() { echo "::error::$*"; sum "- FAIL setup: $*"; sum "**RESULT: FAIL**"; exit 1; }
+          cleanup() {
+            local rc=$? bad=0
+            trap - EXIT
+            if [[ -n "$WORK" && -f "$WORK/data/postmaster.pid" ]]; then
+              env -i PATH="/usr/bin:/bin" "$PGBIN/pg_ctl" -D "$WORK/data" -m immediate stop >/dev/null 2>&1 || bad=1
+            fi
+            if [[ -n "$WORK" ]]; then rm -rf "$WORK" || bad=1; [[ ! -e "$WORK" ]] || bad=1; fi
+            if (( bad )); then echo "::error::cleanup failed"; sum "- FAIL cleanup"; (( rc == 0 )) && rc=1; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+
+          NODE="${NODE_BIN:-}"
+          [[ "$NODE" == /* && -x "$NODE" ]] || die "NODE_BIN missing or not absolute"
+          WORK="$(mktemp -d "$RUNNER_TEMP/cp10d.XXXXXXXX")" || die "mktemp failed"
+          chmod 700 "$WORK" || die "chmod work"
+          SOCK="$WORK/sock"; mkdir -m 700 "$SOCK" || die "mkdir socket dir"
+          mkdir -m 700 "$WORK/home" || die "mkdir home"
+          PR="$GITHUB_WORKSPACE/pr"; TRUSTED="$GITHUB_WORKSPACE/trusted"
+          TOOLPATH="$PGBIN:$(dirname "$NODE"):/usr/bin:/bin"
+          tenv() { env -i PATH="$PGBIN:/usr/bin:/bin" HOME="$WORK/home" LANG=C.UTF-8 LC_ALL=C.UTF-8 "$@"; }
+          sql() { tenv "$PGBIN/psql" -h "$SOCK" -p "$PORT" -U postgres -X -q -v ON_ERROR_STOP=1 "$@"; }
+          # PR output is wrapped in ::stop-commands:: with a random token so it cannot issue workflow commands. Sets OUT and RC.
+          runpr() {
+            local stop
+            stop="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" || die "nonce failed"
+            [[ "$stop" =~ ^[0-9a-f]{32}$ ]] || die "nonce invalid"
+            OUT="$(cd "$PR" && env -i PATH="$TOOLPATH" HOME="$WORK/home" "$@" 2>&1)"; RC=$?
+            printf '::stop-commands::%s\n' "$stop"; printf '%s\n' "$OUT"; printf '::%s::\n' "$stop"
+          }
+          pr_db() { runpr CP10_ACK="$ACK" CP10_DB_HOST="$SOCK" CP10_DB_PORT="$PORT" CP10_DB_NAME="$DB" CP10_DB_USER=postgres "$@"; }
+          # check NAME REQUIRED_LINE_ERE: exit 0, the required anchored line, and no FAIL/not-ok line. Exit 2 = UNRUN (never PASS).
+          check() {
+            if [[ "$RC" == 2 ]]; then sum "- UNRUN $1 (exit 2)"; sum "**RESULT: UNRUN** (not PASS)"; exit 78; fi
+            if [[ "$RC" == 0 ]] && grep -Eq -- "$2" <<<"$OUT" && ! grep -Eq '^(FAIL |not ok)' <<<"$OUT"; then
+              sum "- PASS $1"
+            else
+              sum "- FAIL $1: exit $RC"; grep -E '^(FAIL |not ok)' <<<"$OUT" | head -20 | sed 's/^/  - /' >> "$GITHUB_STEP_SUMMARY"
+              sum "**RESULT: FAIL** rung=$RUNG"; exit 1
+            fi
+          }
+
+          # 0. Static self-tests (no DB)
+          runpr "$NODE" --test --test-reporter=tap "tests/cp10/*.test.mjs"
+          check "static node --test tests/cp10" '^# fail 0$'
+
+          # 1. Cluster: PG17, socket only (0700), fresh initdb; same bootstrap as scripts/test-db.sh
+          tenv "$PGBIN/initdb" -D "$WORK/data" -U postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null || die "initdb failed"
+          tenv "$PGBIN/pg_ctl" -D "$WORK/data" -l "$WORK/pg.log" -o "-p $PORT -k $SOCK -c listen_addresses='' -c unix_socket_permissions=0700" -w start >/dev/null || die "pg_ctl start failed"
+          v="$(sql -d postgres -tA -c "show server_version_num")" || die "version query failed"
+          [[ "$v" =~ ^17[0-9]{4}$ ]] || die "server is not PG17"
+          sql -d postgres -c "create database $DB" || die "create $DB failed"
+          sql -d "$DB" -c "drop schema if exists public cascade; create schema public; drop schema if exists auth cascade;" || die "schema reset failed"
+          sql -d "$DB" -f "$TRUSTED/tests/db/00_supabase_shim.sql" || die "shim failed"
+          shopt -s nullglob
+          files=("$TRUSTED"/supabase/migrations/*.sql)
+          (( ${#files[@]} > 0 )) || die "no migrations found"
+          for f in "${files[@]}"; do sql -d "$DB" -f "$f" || die "migration failed: $(basename "$f")"; done
+          sql -d "$DB" -c "comment on database $DB is 'cp10-disposable-fixture'" || die "marker comment failed"
+          sum "- PG17 cluster up (socket only), shim + all migrations applied to $DB, marker set"
+
+          # 2. Baseline BEFORE (read-only preflight), rung, baseline AFTER on the same cluster
+          BASE="$WORK/baseline.json"
+          PASSLINE='^PREFLIGHT PASS \(read-only; fixtures/measurement UNRUN\)$'
+          pr_db "$NODE" tests/cp10/preflight.mjs --write-baseline "$BASE"
+          check "baseline BEFORE" "$PASSLINE"
+          start=$(date +%s)
+          pr_db RUNG="$RUNG" "$NODE" tests/cp10/stage_d.mjs
+          check "rung $RUNG ($(( $(date +%s) - start ))s)" "^RESULT PASS rung=$RUNG\$"
+          grep -E '^(PASS |TIME )' <<<"$OUT" | head -80 | sed 's/^/  - /' >> "$GITHUB_STEP_SUMMARY"
+          pr_db "$NODE" tests/cp10/preflight.mjs --baseline "$BASE"
+          check "baseline AFTER equals BEFORE" "$PASSLINE"
+          sum "**RESULT: PASS** rung=$RUNG"

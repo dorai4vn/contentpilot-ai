@@ -35,6 +35,7 @@ done
 # A migration newer than 7.1-C cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
+  [[ "$base" == "20261226090000_mc_p1_multi_channel_enable" ]] && continue # owned by mc_p1_rollback.sh (exact name only)
   [[ "$base" == "20261224090000_cp09_delivery_analytics" ]] && continue # owned by cp09_b_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P71%%_*}" ]] && { echo "Migration $base is newer than 7.1-C and not covered by cp08_phase71c_rollback.sh" >&2; exit 1; }
 done

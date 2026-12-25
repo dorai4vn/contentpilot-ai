@@ -44,9 +44,18 @@ update public.social_channels set credential_status = 'active', credential_versi
 -- enable guard: cannot be enabled outside the route, only Telegram
 select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'ch'), 'CP409', 'channel cannot be enabled outside the dynamic route');
 select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'chd'), 'CP409', 'a non-Telegram channel cannot be enabled (guard)');
-alter table public.social_channels disable trigger social_channels_enabled_guard;
-select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'chd'), '23514', 'a non-Telegram channel cannot be enabled (CHECK, defence in depth)');
-alter table public.social_channels enable trigger social_channels_enabled_guard;
+-- Defence in depth until multi-channel P1; from P1 on (Owner D2/D4) the CHECK is gone on purpose and the guard is the single decider.
+-- Both states are asserted because cp04_rollback.sh replays this suite on the CP04.1-only schema.
+select set_config('cf4.chd', :'chd', false);
+do $$ begin
+  if exists (select 1 from pg_constraint where conname = 'social_channels_enabled_telegram_only') then
+    alter table public.social_channels disable trigger social_channels_enabled_guard;
+    perform pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', current_setting('cf4.chd')), '23514', 'a non-Telegram channel cannot be enabled (CHECK, defence in depth)');
+    alter table public.social_channels enable trigger social_channels_enabled_guard;
+  else
+    raise notice 'ok - Telegram-only CHECK removed by multi-channel P1 (guard is the single decider)';
+  end if;
+end $$;
 select pg_temp.check_mode((select not enabled from public.social_channels where id = :'ch'), 'channels start disabled');
 
 -- legacy default: worker RPCs deny / are inert

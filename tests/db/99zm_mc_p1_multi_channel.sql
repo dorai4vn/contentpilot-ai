@@ -1,0 +1,157 @@
+\set ON_ERROR_STOP on
+-- Multi-channel P1 (MULTI_CHANNEL_ROUTE_DESIGN.md rev. 4 §3.2, §3.5, §3.6; tests 1, 1a, 2): many enabled channels per HUB across
+-- telegram/discord/facebook, Owner-only enable/disable, configurable per-HUB cap. Fixtures prefix mc1.
+create function pg_temp.check_mode(ok boolean, message text) returns void language plpgsql as $$
+begin
+  if ok is distinct from true then raise exception 'ASSERTION FAILED: %', message; end if;
+  raise notice 'ok - %', message;
+end $$;
+create function pg_temp.denied(stmt text, expected text, message text) returns void language plpgsql as $$
+begin
+  execute stmt;
+  raise exception 'ASSERTION FAILED: % (statement succeeded)', message;
+exception when others then
+  if sqlstate <> expected then raise exception 'ASSERTION FAILED: % (got % %)', message, sqlstate, sqlerrm; end if;
+  raise notice 'ok - %', message;
+end $$;
+create function pg_temp.as_user(u text) returns void language sql as $$ select set_config('request.jwt.claim.sub', u, false) $$;
+create function pg_temp.code(r jsonb) returns text language sql as $$ select case when (r->>'ok')::boolean then 'ok' else r->>'code' end $$;
+
+\set ws '3c100000-0000-0000-0000-000000000001'
+\set ws2 '3c100000-0000-0000-0000-000000000002'
+\set owner '00000000-0000-0000-0000-00000003c101'
+\set admin '00000000-0000-0000-0000-00000003c102'
+\set plain '00000000-0000-0000-0000-00000003c103'
+\set owner2 '00000000-0000-0000-0000-00000003c104'
+
+reset role;
+insert into auth.users (id, email) values (:'owner', 'mc1-1@example.test'), (:'admin', 'mc1-2@example.test'), (:'plain', 'mc1-3@example.test'),
+  (:'owner2', 'mc1-4@example.test');
+insert into public.workspaces (id, name, created_by) values (:'ws', 'MC1 WS', :'owner'), (:'ws2', 'MC1 WS2', :'owner2');
+insert into public.workspace_members (workspace_id, user_id, role) values (:'ws', :'admin', 'admin'), (:'ws', :'plain', 'member');
+set role authenticated;
+select pg_temp.as_user(:'owner');
+select public.create_hub(:'ws', 'MC Hub', 'mc-hub') as hub \gset
+select public.create_hub(:'ws', 'MC Legacy Hub', 'mc-legacy') as hubl \gset
+select public.create_channel(:'ws', :'hub', 'telegram', 'MC TG1', '-1004000000001') as t1 \gset
+select public.create_channel(:'ws', :'hub', 'telegram', 'MC TG2', '-1004000000002') as t2 \gset
+select public.create_channel(:'ws', :'hub', 'discord', 'MC DC', '40000000001') as d1 \gset
+select public.create_channel(:'ws', :'hub', 'facebook', 'MC FB', '40000000002') as f1 \gset
+select public.create_channel(:'ws', :'hub', 'discord', 'MC DC2', '40000000003') as d2 \gset
+select public.create_channel(:'ws', :'hubl', 'discord', 'MC L DC', '40000000004') as l1 \gset
+select pg_temp.as_user(:'owner2');
+select public.create_hub(:'ws2', 'MC Other', 'mc-other') as hub2 \gset
+select public.create_channel(:'ws2', :'hub2', 'discord', 'MC X DC', '40000000005') as x1 \gset
+reset role;
+select project_id as proj from public.hubs where id = :'hub' \gset
+-- active credentials (no secret: placeholder envelope, as in 99f)
+insert into public.channel_credentials (workspace_id, hub_id, channel_id, version, key_id, ciphertext)
+select c.workspace_id, c.hub_id, c.id, 1, 'k1mc01', 'v1.k1mc01.' || repeat('S', 22) || '.' || repeat('I', 16) || '.' || repeat('T', 22) || '.BODYBODYBODY'
+  from public.social_channels c where c.id in (:'t1', :'t2', :'d1', :'f1', :'d2', :'l1', :'x1');
+update public.social_channels set credential_status = 'active', credential_version = 1 where id in (:'t1', :'t2', :'d1', :'f1', :'d2', :'l1', :'x1');
+
+-- before any dynamic route: nothing can be enabled (guard and RPC)
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'d1'), 'CP409', 'no dynamic route: guard refuses a Discord channel');
+set role authenticated;
+select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d1', true)) = 'route_not_dynamic', 'no dynamic route: RPC answers route_not_dynamic');
+
+-- dynamic route on TG1 (primary); then the Owner enables channels of every platform in the same HUB
+select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'t1') as rv \gset
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d1', true)) = 'ok', 'Owner enables a Discord channel');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'f1', true)) = 'ok', 'Owner enables a Facebook channel');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', true)) = 'ok', 'Owner enables a second Telegram channel');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', true)) = 'ok', 'enabling an enabled channel is idempotent');
+reset role;
+select pg_temp.check_mode((select count(*) = 4 and count(distinct platform) = 3 from public.social_channels where hub_id = :'hub' and enabled),
+  'one HUB has 4 enabled channels across telegram, discord and facebook');
+select pg_temp.check_mode((select count(*) = 3 from public.hub_audit_events where hub_id = :'hub' and action = 'channel_enabled'), 'each enable is audited once (idempotent call writes nothing)');
+
+-- roles and tenants
+set role authenticated;
+select pg_temp.as_user(:'admin');
+select pg_temp.denied(format('select public.set_route_channel_enabled(%L,%L,true)', :'ws', :'d2'), '42501', 'Admin cannot enable a channel');
+select pg_temp.denied(format('select public.set_fanout_cap(%L,10)', :'ws'), '42501', 'Admin cannot change the cap');
+select pg_temp.as_user(:'plain');
+select pg_temp.denied(format('select public.set_route_channel_enabled(%L,%L,false)', :'ws', :'d1'), '42501', 'Member cannot disable a channel');
+select pg_temp.as_user(:'owner2');
+select pg_temp.denied(format('select public.set_route_channel_enabled(%L,%L,true)', :'ws', :'d2'), '42501', 'Owner of another workspace is refused');
+select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'x1', true)) = 'channel_ineligible', 'cross-tenant channel id => channel_ineligible (no leak)');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'l1', true)) = 'route_not_dynamic', 'channel of a HUB whose project has no dynamic route => route_not_dynamic');
+reset role;
+set role anon;
+select pg_temp.denied(format('select public.set_route_channel_enabled(%L,%L,true)', :'ws', :'d2'), '42501', 'anon cannot execute the RPC');
+reset role;
+
+-- eligibility
+update public.social_channels set credential_status = 'revoked' where id = :'d2';
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', true)) = 'channel_ineligible', 'revoked credential => channel_ineligible');
+reset role;
+update public.social_channels set credential_status = 'active', health_status = 'failing' where id = :'d2';
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', true)) = 'channel_failing', 'failing channel cannot be re-enabled until fixed (D3)');
+reset role;
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'d2'), 'CP409', 'guard also refuses a failing channel (covers route selection)');
+update public.social_channels set health_status = 'unknown' where id = :'d2';
+
+-- configurable cap (D2): default 50, Owner sets 4 => the 5th enable is refused by RPC and by the guard; raising needs no migration
+select pg_temp.check_mode(contentpilot_private.fanout_cap(:'ws') = 50, 'default cap is 50 without a config row');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((public.set_fanout_cap(:'ws', 4)) = '{"ok": true, "old": 50, "new": 4}'::jsonb, 'Owner sets the cap to 4 (old/new returned)');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', true)) = 'fanout_cap_reached', 'cap 4 with 4 enabled => fanout_cap_reached');
+reset role;
+select version as rv_cap from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj') \gset
+update public.social_channels set enabled = false where id = :'t2';
+update public.social_channels set enabled = true where id = :'d2';
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'',%L)', :'ws', :'proj', :'t2'), 'CP409', 'selecting a new route channel at the cap is refused (whole switch rolls back)');
+reset role;
+select pg_temp.check_mode((select version = :rv_cap and channel_id = :'t1' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj'))
+  and not (select enabled from public.social_channels where id = :'t2'), 'route unchanged and the channel still disabled after the refused switch');
+update public.social_channels set enabled = false where id = :'d2';
+update public.social_channels set enabled = true where id = :'t2';
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.set_fanout_cap(%L,0)', :'ws'), 'CP706', 'cap 0 refused');
+select pg_temp.denied(format('select public.set_fanout_cap(%L,1001)', :'ws'), 'CP706', 'cap above the hard bound 1000 refused');
+reset role;
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'d2'), 'CP409', 'guard enforces the cap on a direct write too');
+select pg_temp.check_mode((select set_by = :'owner'::uuid from contentpilot_private.pq_config where workspace_id = :'ws' and key = 'fanout_channels_per_hub'), 'cap change records who set it');
+select pg_temp.check_mode(contentpilot_private.fanout_cap(:'ws2') = 50, 'cap is per workspace (other workspace keeps 50)');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((public.set_fanout_cap(:'ws', 3))->>'new' = '3', 'lowering the cap below the enabled count is allowed');
+reset role;
+select pg_temp.check_mode((select count(*) = 4 from public.social_channels where hub_id = :'hub' and enabled), 'lowering the cap disables nothing');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode((public.set_fanout_cap(:'ws', 120))->>'new' = '120', 'raising the cap is a config change only');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', true)) = 'ok', 'after raising, the 5th channel can be enabled');
+
+-- disable is always allowed; route reselect keeps the previous channel; legacy disables the route channel
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', false)) = 'ok', 'Owner disables a channel');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', false)) = 'ok', 'disabling a disabled channel is idempotent');
+reset role;
+select pg_temp.check_mode((select not enabled from public.social_channels where id = :'d2')
+  and (select count(*) = 1 from public.hub_audit_events where target_id = :'d2' and action = 'channel_disabled'), 'disable applied and audited');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'',%L)', :'ws', :'proj', :'d1'), '22023', 'a Discord primary stays refused until P2 (legacy worker path is Telegram-only)');
+select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'t2') as rv2 \gset
+reset role;
+select pg_temp.check_mode((select enabled from public.social_channels where id = :'t1') and (select enabled from public.social_channels where id = :'d1'),
+  'reselecting the primary keeps the previous primary and the other channels enabled');
+set role authenticated; select pg_temp.as_user(:'owner');
+select public.set_sports_delivery_route(:'ws', :'proj', 'legacy');
+reset role;
+select pg_temp.check_mode((select not enabled from public.social_channels where id = :'t2') and (select enabled from public.social_channels where id = :'d1'),
+  'route -> legacy disables the route channel only (CP04.1 behaviour kept; sends also require the dynamic route)');
+
+-- privileges
+select pg_temp.check_mode(
+  not has_function_privilege('anon', 'public.set_route_channel_enabled(uuid,uuid,boolean)', 'execute')
+  and not has_function_privilege('service_role', 'public.set_route_channel_enabled(uuid,uuid,boolean)', 'execute')
+  and not has_function_privilege('anon', 'public.set_fanout_cap(uuid,integer)', 'execute')
+  and not has_function_privilege('service_role', 'public.set_fanout_cap(uuid,integer)', 'execute')
+  and has_function_privilege('authenticated', 'public.set_fanout_cap(uuid,integer)', 'execute')
+  and not has_function_privilege('authenticated', 'contentpilot_private.fanout_cap(uuid)', 'execute')
+  and not has_table_privilege('authenticated', 'public.social_channels', 'update'),
+  'privileges: RPCs authenticated-only, cap helper private, no direct UPDATE on channels');

@@ -513,8 +513,8 @@ select pg_temp.assert(
           'read_route_channel_credential', 'read_sports_auto_publish_control', 'reconcile_generation_reservation', 'record_channel_health', 'record_sports_image_skip', 'record_sports_news',
           'record_sports_news_assessment', 'record_sports_news_event_assessment', 'record_sports_news_event_duplicate', 'record_sports_run_event', 'record_sports_run_feed', 'reject_publish_request',
           'request_post_publish', 'restore_content_post', 'restore_content_profile_defaults', 'revalidate_route_send', 'revoke_channel_credential', 'revoke_hub_member', 'save_content_profile_revision',
-          'set_channel_group_status', 'set_channels_status', 'set_content_profile_rule_enabled', 'set_content_profile_rule_mandatory', 'set_content_profile_status', 'set_cp06_hub_enabled',
-          'set_generation_budget', 'set_hub_editorial_disabled', 'set_pq_hub_enabled', 'set_sports_auto_publish_control', 'set_sports_automation_mode', 'set_sports_delivery_route', 'set_sports_news_scoring_config',
+          'set_channel_group_status', 'set_channels_status', 'set_content_profile_rule_enabled', 'set_content_profile_rule_mandatory', 'set_content_profile_status', 'set_cp06_hub_enabled', 'set_fanout_cap',
+          'set_generation_budget', 'set_hub_editorial_disabled', 'set_pq_hub_enabled', 'set_route_channel_enabled', 'set_sports_auto_publish_control', 'set_sports_automation_mode', 'set_sports_delivery_route', 'set_sports_news_scoring_config',
           'set_sports_rss_source_status', 'shares_workspace_with', 'start_sports_run', 'store_channel_credential', 'unfreeze_generation_ledger', 'update_channel', 'update_channel_group', 'update_content_post',
           'update_hub', 'update_sports_rss_source', 'update_sports_run', 'verify_sports_image'],
   'authenticated can execute exactly the intended SECURITY DEFINER functions');
