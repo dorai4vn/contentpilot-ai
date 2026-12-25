@@ -52,6 +52,18 @@ select id as var from public.cv_variants where channel_id = :'ch' \gset
 set role contentpilot_cp06_engine;
 select public.bind_variant_asset(:'ws', :'hub', :'var', 1, :'asset1', 'telegram_photo');
 reset role;
+-- activate revision 1 through the real CP06 surface (same chain as 99m/99v): differentiation pass (writes the qc_pass outcome) by the engine, then the manager's CAS activation
+select contentpilot_private.cv_diff_set_hash(:'sel') as dh \gset
+select jsonb_build_array(jsonb_build_object('channel_id', :'ch', 'result', 'pass'))::text as dv \gset
+set role contentpilot_cp06_engine;
+select pg_temp.ok((public.record_differentiation_round(:'ws', :'hub', :'sel', 1, :'dh', :'dv'::jsonb) ->> 'passed') = '1', 'fixture ' || :'n' || ': differentiation pass recorded');
+reset role;
+select pointer_seq as sq from public.cv_variants where id = :'var' \gset
+set role authenticated; select pg_temp.as_user(:'mgr');
+select public.activate_variant_revision(:'ws', :'hub', :'var', 1, :'sq');
+reset role;
+select pg_temp.ok((select count(*) = 1 from public.cv_variants where channel_id = :'ch') and (select active_revision = 1 from public.cv_variants where id = :'var'), 'fixture ' || :'n' || ': exactly one variant for the channel, active_revision = 1');
+select pg_temp.ok(exists (select 1 from public.cv_variant_revisions where variant_id = :'var' and revision = 1) and exists (select 1 from public.cv_variant_asset_bindings where variant_id = :'var' and revision = 1), 'fixture ' || :'n' || ': revision 1 row and asset binding exist');
 -- CP08 wiring through the real RPCs (owner: Hub/queue switch, project mode, channel Auto entry; manager: Semi config)
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.set_pq_hub_enabled(:'ws', :'hub', true);
