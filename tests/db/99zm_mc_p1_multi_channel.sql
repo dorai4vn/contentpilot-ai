@@ -195,6 +195,35 @@ select pg_temp.check_mode((select health_status = 'failing' and health_code = 'c
   'auto-disable marks the channel failing with a fixed code and is audited (Owner notice source)');
 update contentpilot_private.sports_automation_modes set mode = 'off' where (workspace_id, project_id) = (:'ws', :'proj');
 
+-- P2b auto-publish windows per fan-out destination (T8–T11, §3.4)
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', true)) = 'ok', 'P2b: Owner enables DC2 again');
+select public.set_sports_automation_mode(:'ws', :'proj', :'dd1', 'auto', 20) as mv \gset
+reset role;
+create function pg_temp.open_windows(p_dest uuid) returns bigint language sql as $$
+  select count(*) from contentpilot_private.sports_auto_publish_windows w where w.destination_id = p_dest and w.starts_at <= clock_timestamp() and w.ends_at > clock_timestamp() $$;
+select pg_temp.check_mode(pg_temp.open_windows(:'dd1') = 1 and pg_temp.open_windows(:'dd2') = 1 and pg_temp.open_windows(:'df1') = 0,
+  'Auto opens one persistent window per enabled fan-out destination (primary Discord + DC2; disabled Facebook none)');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', true)) = 'ok', 'P2b: Owner enables TG2 while Auto runs');
+reset role;
+select id as dt2 from public.publishing_destinations where channel_id = :'t2' \gset
+select pg_temp.check_mode(pg_temp.open_windows(:'dt2') = 1 and (select bool_and(w.persistent and w.ends_at = 'infinity' and w.max_per_day = 20)
+  from contentpilot_private.sports_auto_publish_windows w where w.destination_id = :'dt2'), 'a channel enabled during Auto copies the primary window (same end and limits)');
+set role authenticated; select pg_temp.as_user(:'worker');
+select pg_temp.check_mode((select count(*) = 1 from public.get_sports_auto_publish_window(:'ws', :'proj', :'dt2'))
+  and (select count(*) = 1 from public.get_sports_auto_publish_window(:'ws', :'proj', :'dd1')), 'worker sees the windows of Telegram and Discord destinations');
+select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', false)) = 'ok', 'P2b: Owner disables DC2 during Auto');
+reset role;
+select pg_temp.check_mode(pg_temp.open_windows(:'dd2') = 0 and pg_temp.open_windows(:'dt2') = 1, 'disabling a channel closes only its window');
+set role authenticated; select pg_temp.as_user(:'owner');
+select public.set_sports_automation_mode(:'ws', :'proj', :'dd1', 'off', 20) as mv2 \gset
+reset role;
+select pg_temp.check_mode(pg_temp.open_windows(:'dd1') = 0 and pg_temp.open_windows(:'dt2') = 0, 'Off closes every fan-out window');
+select pg_temp.check_mode(pg_get_functiondef('public.record_sports_news(uuid,uuid,text,text,numeric,text,text,text,text,uuid[])'::regprocedure) like '%fanout_cap(p_workspace_id)%',
+  'record_sports_news destination limit follows the configurable cap (S4)');
+
 -- privileges
 select pg_temp.check_mode(
   not has_function_privilege('anon', 'public.set_route_channel_enabled(uuid,uuid,boolean)', 'execute')

@@ -34,6 +34,7 @@ done
 # A migration newer than P1 cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
+  [[ "$base" == "20261226110000_mc_p2b_windows_claims" ]] && continue # owned by mc_p2b_rollback.sh (exact name only)
   [[ "$base" == "20261226100000_mc_p2a_send_path" ]] && continue # owned by mc_p2a_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P1%%_*}" ]] && { echo "Migration $base is newer than P1 and not covered by mc_p1_rollback.sh" >&2; exit 1; }
 done
