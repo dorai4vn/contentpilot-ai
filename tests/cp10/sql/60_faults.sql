@@ -146,11 +146,14 @@ end $r$;
 select pg_temp.ok((select active_revision = 2 from public.cv_variants where id = :'var901'), 'F5 active_revision moved 1 -> 2');
 set role authenticated; select pg_temp.as_user(:'worker'); -- pq_supersede_revision is a delivery-worker RPC (can_run_delivery_worker)
 select public.pq_supersede_revision(:'var901') ::text as "sup901" \gset
-select pg_temp.as_user(:'mgr'); select pg_temp.w_rel(901);
+select pg_temp.as_user(:'mgr');
+-- a stale approval is refused by pq_release with an exception (release_denied): record it instead of aborting the script
+do $$ begin perform pg_temp.w_rel(901); exception when others then update items set rel = 'raised:' || sqlerrm where n = 901; end $$;
 reset role;
 select 'F5 supersede=' || :'sup901' || ' release=' || coalesce((select rel from items where n = 901), '-') as m \gset
 select pg_temp.info(:'m');
 \i :dir/50_path.sql
+select pg_temp.ok((select rel like 'raised:release_denied%' from items where n = 901), 'F5 release of the stale approval refused (' || coalesce((select rel from items where n = 901), '-') || ')');
 select pg_temp.ok((select mock = 0 and fin is null from items where n = 901), 'F5 stale approval: zero MOCK (bs=' || coalesce((select bs from items where n = 901), '-') || ' pc=' || coalesce((select pc from items where n = 901), '-') || ')');
 \set pmode auto
 
