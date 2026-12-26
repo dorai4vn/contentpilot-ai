@@ -39,6 +39,13 @@ select pg_temp.ok(:'st2' = 'outcome_unknown' and not :'c2'::boolean and pg_temp.
 -- ===== F2b 429 with provider_429_rejects_telegram=1: retry not before retry_after =====
 insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'provider_429_rejects_telegram', 1) on conflict (workspace_id, key) do update set value = 1;
 \set pn 3
+-- one attempt = one quota unit (CP08 phase 3), so the retry after the 429 needs a second unit on this channel (else held:quota_exhausted)
+select i.ch as "ch3", (select a.version from public.cp08_channel_automation a where a.channel_id = i.ch) as "v3" from items i where i.n = 3 \gset
+set role authenticated; select pg_temp.as_user(case when :'pmode' = 'auto' then :'owner' else :'mgr' end);
+select public.cp08_set_channel_automation(:'ch3', :'v3'::integer, (case when :'pmode' = 'auto'
+  then '{"participates":true,"configured_mode":"auto","auto_persistent_opt_in":true,"window_start_min":0,"window_end_min":1440,"days_mask":127,"daily_quota":2}'
+  else '{"participates":true,"configured_mode":"semi","daily_quota":2}' end)::jsonb);
+reset role;
 \i :dir/45_up.sql
 set role authenticated; select pg_temp.as_user(:'worker'); select pg_temp.w_claim(:'ws'); select pg_temp.w_begin(3); select pg_temp.w_pre(3); reset role;
 select pg_temp.mock_publish(3) where (select pc = 'allow' from items where n = 3);
