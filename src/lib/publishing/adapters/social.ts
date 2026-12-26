@@ -66,8 +66,25 @@ function requestFor(kind: SocialKind, target: string, token: string, payload: Pa
   };
 }
 
-function failure(code: Exclude<PublishOutcome, { ok: true }>["code"], retryable = false): PublishOutcome {
-  return { ok: false, code, retryable };
+function failure(code: Exclude<PublishOutcome, { ok: true }>["code"], retryable = false, status?: number): PublishOutcome {
+  return status === undefined ? { ok: false, code, retryable } : { ok: false, code, retryable, status };
+}
+
+const MAX_RETRY_AFTER_S = 3600;
+
+/** Telegram: body parameters.retry_after; Discord: Retry-After header or body retry_after (may be fractional). Facebook sends none. */
+export async function retryAfterSeconds(response: Response): Promise<number | undefined> {
+  let value: unknown = response.headers.get("retry-after");
+  if (value === null) {
+    try {
+      const body = (await response.json()) as { retry_after?: unknown; parameters?: { retry_after?: unknown } };
+      value = body?.parameters?.retry_after ?? body?.retry_after;
+    } catch {
+      return undefined;
+    }
+  }
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds), MAX_RETRY_AFTER_S) : undefined;
 }
 
 function externalId(kind: SocialKind, value: unknown): string | undefined {
@@ -112,10 +129,14 @@ export function socialPublisher(kind: SocialKind): PublisherAdapter<Payload> {
           redirect: "error",
           signal: AbortSignal.timeout(15_000),
         });
-        if (response.status === 429) return failure("rate_limited", true);
-        if (response.status === 401 || response.status === 403) return failure("unauthorized");
-        if (response.status >= 400 && response.status < 500) return failure("content_rejected");
-        if (!response.ok) return failure("delivery_unconfirmed");
+        if (response.status === 429) {
+          const wait = await retryAfterSeconds(response);
+          return wait === undefined ? failure("rate_limited", true, 429)
+            : { ok: false, code: "rate_limited", retryable: true, status: 429, retryAfterSeconds: wait };
+        }
+        if (response.status === 401 || response.status === 403) return failure("unauthorized", false, response.status);
+        if (response.status >= 400 && response.status < 500) return failure("content_rejected", false, response.status);
+        if (!response.ok) return failure("delivery_unconfirmed", false, response.status);
         const id = externalId(kind, await response.json());
         return id ? { ok: true, externalId: id } : failure("delivery_unconfirmed");
       } catch {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { socialPublisher } from "./social";
+import { retryAfterSeconds, socialPublisher } from "./social";
 import { PublisherSecret } from "../types";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -61,8 +61,33 @@ describe("social adapters", () => {
     const adapter = socialPublisher("telegram");
     const context = { credentials: new PublisherSecret("123:token"), targetRef: "-100123456789", idempotencyKey: "request:xyz" };
     await expect(adapter.publish({ text: "Hi", titleLength: 2, image: undefined }, context))
-      .resolves.toEqual({ ok: false, code: "rate_limited", retryable: true });
+      .resolves.toEqual({ ok: false, code: "rate_limited", retryable: true, status: 429 });
     await expect(adapter.publish({ text: "Hi", titleLength: 2, image: undefined }, context))
       .resolves.toEqual({ ok: false, code: "delivery_unconfirmed", retryable: false });
+  });
+  it.each([
+    ["telegram body", Response.json({ ok: false, parameters: { retry_after: 7 } }, { status: 429 }), 7],
+    ["discord header", new Response(null, { status: 429, headers: { "retry-after": "2.4" } }), 3],
+    ["discord body", Response.json({ retry_after: 0.5 }, { status: 429 }), 1],
+    ["capped", new Response(null, { status: 429, headers: { "retry-after": "999999" } }), 3600],
+    ["absent", new Response(null, { status: 429 }), undefined],
+    ["garbage", new Response("not json", { status: 429 }), undefined],
+    ["negative", new Response(null, { status: 429, headers: { "retry-after": "-3" } }), undefined],
+  ] as const)("reads a bounded Retry-After (%s)", async (_label, response, expected) => {
+    await expect(retryAfterSeconds(response)).resolves.toBe(expected);
+  });
+
+  it("passes Retry-After and the HTTP status through the failure outcome", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "retry-after": "4" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 })));
+    const adapter = socialPublisher("discord");
+    const context = { credentials: new PublisherSecret("token"), targetRef: "123456789", idempotencyKey: "request:xyz" };
+    const payload = { text: "Hi", titleLength: 2, image: undefined };
+    await expect(adapter.publish(payload, context))
+      .resolves.toEqual({ ok: false, code: "rate_limited", retryable: true, status: 429, retryAfterSeconds: 4 });
+    await expect(adapter.publish(payload, context)).resolves.toEqual({ ok: false, code: "content_rejected", retryable: false, status: 404 });
+    await expect(adapter.publish(payload, context)).resolves.toEqual({ ok: false, code: "unauthorized", retryable: false, status: 403 });
   });
 });

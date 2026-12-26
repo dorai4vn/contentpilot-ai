@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import type { Json } from "@/types/database";
 import { AutomationOffError, assertAutomationNotOff, readAutomationMode } from "./automation-mode";
 import { DELIVERY_TIME_BUDGET_MS, connectWorker, purgeAutomationHistory, resolveDeliveryTokens, runSportsDelivery, sendApproved, telegramTargetId, type Config } from "./delivery-worker";
+import { routeBindings } from "./route-resolution";
 import { getTemporaryAutoWindow, sendTemporarySportsPost } from "./auto-delivery";
 import { AUTO_PUBLISH_MAX_PER_RUN } from "./temporary-auto-publish";
 import { assessSportsNews, writeSportsDraft } from "./editor";
@@ -126,7 +127,7 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
   if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
   const obs = holder.obs;
   await obs.stage("deliver");
-  const delivery = await sendApproved(client, config, testDate ? {} : approvedTokens, route.mode === "dynamic" ? route.binding : null);
+  const delivery = await sendApproved(client, config, testDate ? {} : approvedTokens, routeBindings(route));
   await obs.counters({ claimed: delivery.claimed, delivered: delivery.delivered, deliveryFailures: delivery.deliveryFailures, staleSkipped: delivery.staleSkipped });
   const alert = () => sendReviewNotices(client, config.workspaceId, config.projectId, notices);
   const now = Date.now();
