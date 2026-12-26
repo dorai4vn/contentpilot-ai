@@ -102,9 +102,10 @@ export function telegramTargetId(route: ResolvedRoute, legacyId: string | undefi
 export type AutoTarget = { destinationId: string; kind: FanoutBinding["platform"]; token: string; binding: RouteBinding | null };
 export function autoTargets(route: ResolvedRoute, tokens: Record<string, string>, legacyId: string | undefined): AutoTarget[] {
   if (route.mode !== "dynamic") return legacyId && tokens[legacyId] ? [{ destinationId: legacyId, kind: "telegram", token: tokens[legacyId], binding: null }] : [];
-  // An ineligible primary is absent from the fan-out page; its send is refused by the revalidation before any adapter call.
-  const primary: AutoTarget = { destinationId: route.binding.destinationId, kind: route.primaryPlatform ?? "telegram", token: route.token, binding: route.binding };
-  return [primary, ...route.fanout.map((f) => ({ destinationId: f.binding.destinationId, kind: f.platform, token: f.token, binding: f.binding }))];
+  // Fail closed: a primary absent from the fan-out page (ineligible, platform unknown) is no auto target.
+  const primary: AutoTarget[] = route.primaryPlatform
+    ? [{ destinationId: route.binding.destinationId, kind: route.primaryPlatform, token: route.token, binding: route.binding }] : [];
+  return [...primary, ...route.fanout.map((f) => ({ destinationId: f.binding.destinationId, kind: f.platform, token: f.token, binding: f.binding }))];
 }
 
 /**

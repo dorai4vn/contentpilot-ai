@@ -407,7 +407,10 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
     const fateKey = { delivered: "autoDelivered", delivery_failed: "autoDeliveryFailed", image_rejected: "autoImageRejected", claim_denied: "autoClaimDenied" } as const;
     const sent: PromiseSettledResult<boolean>[] = [];
     // One destination after another (in-flight sends stay bounded by the per-run draft limit); each (draft, destination) is its own lease.
+    // Same time budget as approved dispatch: destinations not reached keep their pending requests for the next tick.
+    const autoStarted = Date.now();
     for (const target of autoWindows) {
+      if (Date.now() - autoStarted >= DELIVERY_TIME_BUDGET_MS) { await obs.event("publish", "auto_time_budget").catch(() => undefined); break; }
       const eligible = target.window.persistent ? drafts : drafts.filter((draft) => draft.manual === null);
       const dest = { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: target.destinationId, kind: target.kind };
       sent.push(...await Promise.allSettled(eligible.slice(0, target.window.persistent ? postsPerScan : AUTO_PUBLISH_MAX_PER_RUN).map(async (draft) => {

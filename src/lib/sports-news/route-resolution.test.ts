@@ -197,6 +197,8 @@ describe("fan-out (multi-channel P3b)", () => {
     expect(autoTargets({ mode: "legacy" }, { [LEGACY]: "bot" }, undefined)).toEqual([]);
     expect(autoTargets({ mode: "dynamic", token: "t", binding, fanout: [], undecryptable: [], primaryPlatform: "discord" }, {}, LEGACY))
       .toEqual([{ destinationId: DEST, kind: "discord", token: "t", binding }]);
+    // fail closed: a primary absent from the fan-out page (platform unknown) is never an auto target
+    expect(autoTargets({ mode: "dynamic", token: "t", binding, fanout: [], undecryptable: [] }, {}, LEGACY)).toEqual([]);
   });
   it("pages with the last channel id until a short page", async () => {
     const full = Array.from({ length: 100 }, (_, i) => fanRow(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`, `t${i}`));

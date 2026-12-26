@@ -26,7 +26,7 @@ vi.mock("@supabase/supabase-js", () => ({
     rpc: async (name: string, args: unknown) => {
       if (name === "get_sports_delivery_route") return db.route;
       if (name === "read_route_channel_credential") return db.cred;
-      if (name === "read_fanout_channel_credentials") return { data: db.fanout, error: null }; // multi-channel P3b: single-channel HUB by default
+      if (name === "read_fanout_channel_credentials") return { data: db.fanout, error: null }; // single-channel HUB by default
       if (name === "get_sports_automation_mode") return { data: [{ mode: db.mode, daily_quota: 5 }], error: null };
       if (name === "revalidate_route_send") return { data: db.verdict, error: null };
       return db.rpc(name, args);
@@ -83,9 +83,10 @@ beforeEach(() => {
     SPORTS_NEWS_WORKER_PASSWORD: "pw", SPORTS_NEWS_TELEGRAM_DESTINATION_ID: LEGACY, CHANNEL_CREDENTIAL_KEY: KEY, SPORTS_NEWS_MIN_SCORE: "8",
   });
   delete process.env.SPORTS_NEWS_SOCIAL_TOKENS;
-  db.mode = "semi"; db.verdict = "ok"; db.due = true; db.photoOk = true; db.window = null; db.fanout = []; db.kinds = [];
+  db.mode = "semi"; db.verdict = "ok"; db.due = true; db.photoOk = true; db.window = null; db.kinds = [];
   db.route = { data: [{ route: "dynamic", channel_id: CH, version: 3 }], error: null };
   db.cred = credential();
+  db.fanout = [{ ...(db.cred.data as object[])[0], platform: "telegram" }]; // the DB lists the eligible primary too (P2a)
   db.collect.mockReset(); feed();
   db.publish.mockResolvedValue({ ok: true, externalId: "x1" });
   db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
