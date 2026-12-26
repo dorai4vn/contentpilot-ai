@@ -41,7 +41,7 @@ function SendSwitch({ workspaceId, hubId, channel }: { workspaceId: string; hubI
   const next = !channel.enabled;
   return (
     <div className="mt-2 space-y-1">
-      {next && channel.platform === "facebook" ? <p className="text-xs text-amber-700" data-testid="channel-facebook-warning">Facebook Page chỉ gửi được sau khi ứng dụng Meta được duyệt (App Review). Chỉ bật khi đã được duyệt.</p> : null}
+      {next && channel.platform === "facebook" ? <p className="text-xs text-amber-700" data-testid="channel-facebook-warning">Facebook Page chỉ gửi được sau khi ứng dụng Meta được duyệt (App Review). Hệ thống chặn bật gửi cho đến khi App Review được duyệt.</p> : null}
       <button type="button" className={next ? buttonClass.primary : buttonClass.secondary} disabled={pending} data-testid="channel-send-switch"
         onClick={() => start(async () => setState(await channelEnabledAction(workspaceId, hubId, channel.id, next)))}>
         {pending ? "Đang lưu…" : next ? "Bật gửi" : "Tắt gửi"}

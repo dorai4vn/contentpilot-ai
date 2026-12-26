@@ -58,6 +58,14 @@ select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :
 
 -- dynamic route on TG1 (primary); then the Owner enables channels of every platform in the same HUB
 select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'t1') as rv \gset
+-- P4b: no Facebook send before Meta App Review is approved for the workspace (RPC code + guard on every enable path)
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'f1', true)) = 'facebook_app_review_pending', 'P4b: Facebook enable refused before App Review');
+reset role;
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'f1'), 'CP409', 'P4b: guard refuses a Facebook enable before App Review');
+select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'f1'), 'P4b: Facebook channel stays off');
+insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'facebook_app_review', 1);
+set role authenticated;
+select pg_temp.as_user(:'owner');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d1', true)) = 'ok', 'Owner enables a Discord channel');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'f1', true)) = 'ok', 'Owner enables a Facebook channel');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', true)) = 'ok', 'Owner enables a second Telegram channel');
@@ -292,3 +300,40 @@ select pg_temp.check_mode(
   and not has_table_privilege('authenticated', 'contentpilot_private.channel_error_strikes', 'select')
   and not has_table_privilege('authenticated', 'public.social_channels', 'update'),
   'privileges: RPCs authenticated-only, cap helper private, no direct UPDATE on channels');
+
+-- P4b: Facebook App Review gate (flag per workspace, private helper, explicit and auto-picked anchor, disable never blocked)
+select pg_temp.check_mode(
+  not has_function_privilege('authenticated', 'contentpilot_private.facebook_review_approved(uuid)', 'execute')
+  and not has_function_privilege('anon', 'contentpilot_private.facebook_review_approved(uuid)', 'execute')
+  and not has_function_privilege('service_role', 'contentpilot_private.facebook_review_approved(uuid)', 'execute'),
+  'P4b: review helper is private');
+select pg_temp.denied(format('insert into contentpilot_private.pq_config (workspace_id, key, value) values (%L, ''facebook_app_review'', 2)', :'ws2'), 'CP706', 'P4b: flag accepts only 1');
+select pg_temp.denied(format('insert into contentpilot_private.pq_config (workspace_id, key, value) values (%L, ''facebook_app_review'', 0)', :'ws2'), 'CP706', 'P4b: flag 0 is refused (absent = pending)');
+begin;
+-- ws2 has no flag (ws has one): its only usable channel is a Facebook one
+set local session_replication_role = replica;
+update public.social_channels set status = 'archived' where id = :'x1';
+set local session_replication_role = origin;
+select pg_temp.as_user(:'owner2');
+set local role authenticated;
+select public.create_channel(:'ws2', :'hub2', 'facebook', 'MC X FB', '40000000006') as xf \gset
+reset role;
+insert into public.channel_credentials (workspace_id, hub_id, channel_id, version, key_id, ciphertext)
+select c.workspace_id, c.hub_id, c.id, 1, 'k1mc01', 'v1.k1mc01.' || repeat('S', 22) || '.' || repeat('I', 16) || '.' || repeat('T', 22) || '.BODYBODYBODY'
+  from public.social_channels c where c.id = :'xf';
+update public.social_channels set credential_status = 'active', credential_version = 1 where id = :'xf';
+select project_id as proj2 from public.hubs where id = :'hub2' \gset
+set local role authenticated;
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'',%L)', :'ws2', :'proj2', :'xf'), 'CP409', 'P4b: explicit Facebook anchor refused before App Review (flag of another workspace does not count)');
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'')', :'ws2', :'proj2'), '22023', 'P4b: anchor auto-pick skips the Facebook channel (none left to pick)');
+reset role;
+-- disabling is never blocked: an enabled Facebook channel without the flag can still be turned off
+set local session_replication_role = replica;
+update public.social_channels set enabled = true where id = :'xf';
+set local session_replication_role = origin;
+select pg_temp.as_user(:'owner2');
+set local role authenticated;
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf', false)) = 'ok', 'P4b: Owner disables a Facebook channel without the flag');
+reset role;
+select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'xf'), 'P4b: the Facebook channel is off');
+rollback;

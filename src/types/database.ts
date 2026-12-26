@@ -724,7 +724,7 @@ export type Database = {
       read_route_channel_credential: { Args: { p_workspace_id: string; p_project_id: string }; Returns: { route_version: number; channel_id: string; hub_id: string; destination_id: string; target_ref: string; credential_version: number; key_id: string; ciphertext: string }[] };
       set_sports_delivery_route: { Args: { p_workspace_id: string; p_project_id: string; p_route: "legacy" | "dynamic"; p_channel_id?: string | null }; Returns: number };
       revoke_hub_member: { Args: { p_workspace_id: string; p_hub_id: string; p_user_id: string }; Returns: undefined };
-      // multi-channel P1 (design §3.6): ok:false carries code fanout_cap_reached | channel_ineligible | route_not_dynamic | channel_failing
+      // multi-channel P1 (design §3.6): ok:false carries code fanout_cap_reached | channel_ineligible | route_not_dynamic | channel_failing | facebook_app_review_pending (P4b)
       set_route_channel_enabled: { Args: { p_workspace_id: string; p_channel_id: string; p_enabled: boolean }; Returns: Json };
       set_fanout_cap: { Args: { p_workspace_id: string; p_cap: number }; Returns: Json };
       // multi-channel P2a (design §3.6): worker-only

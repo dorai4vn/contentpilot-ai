@@ -125,7 +125,7 @@ export async function renameChannel(ws: string, hub: string, channelId: string, 
   return rpcVoid(supabase.rpc("update_channel", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_name: name }));
 }
 /** Multi-channel (#203): Owner-only send switch of one channel. The database decides eligibility, the per-HUB cap and the route. */
-export type ChannelEnableCode = "channel_ineligible" | "channel_failing" | "route_not_dynamic" | "fanout_cap_reached";
+export type ChannelEnableCode = "channel_ineligible" | "channel_failing" | "route_not_dynamic" | "fanout_cap_reached" | "facebook_app_review_pending";
 export async function setChannelEnabled(ws: string, channelId: string, enabled: boolean): Promise<Result & { code?: ChannelEnableCode }> {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("set_route_channel_enabled", { p_workspace_id: ws, p_channel_id: channelId, p_enabled: enabled });
