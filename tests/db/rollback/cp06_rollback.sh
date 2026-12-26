@@ -45,6 +45,8 @@ for f in "$MIGRATIONS"/*.sql; do
   [[ "${base%%_*}" < "$FIRST_CP06" ]] && continue
   [[ "$base" == "20261222090000_cp08_read_effective_state" ]] && continue # owned by cp08_phase71_rollback.sh (exact name only)
   [[ "$base" == "20261223090000_cp08_list_channel_page" ]] && continue # owned by cp08_phase71c_rollback.sh (exact name only)
+  [[ "$base" == "20261226110000_mc_p2b_windows_claims" ]] && continue # owned by mc_p2b_rollback.sh (exact name only)
+  [[ "$base" == "20261226100000_mc_p2a_send_path" ]] && continue # owned by mc_p2a_rollback.sh (exact name only)
   [[ "$base" == "20261226090000_mc_p1_multi_channel_enable" ]] && continue # owned by mc_p1_rollback.sh (exact name only)
   [[ "$base" == "20261224090000_cp09_delivery_analytics" ]] && continue # owned by cp09_b_rollback.sh (exact name only)
   [[ "$base" == "20261213090000_cp07_queue_schema" || "$base" == "20261213100000_cp07_queue_rpcs" || "$base" == "20261213110000_cp07_queue_lifecycle" || "$base" == "20261213120000_cp07_queue_supersede" || "$base" == "20261213130000_cp07_channel_fair_state" || "$base" == "20261216090000_cp08_phase0_dr5_begin_send" || "$base" == "20261217090000_cp08_phase1_schema" || "$base" == "20261218090000_cp08_phase2_approvals_release" || "$base" == "20261219090000_cp08_phase3_stop_config_quota" || "$base" == "20261220090000_cp08_phase4_send_authorization" || "$base" == "20261221090000_cp08_phase5_precall_check" ]] && continue # cp07_rollback.sh owns CP07+phase0; cp08_phase1/2/3/4_rollback.sh own phase1/2 (exact names only)
