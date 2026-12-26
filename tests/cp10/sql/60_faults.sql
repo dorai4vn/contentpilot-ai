@@ -31,7 +31,7 @@ set role authenticated; select pg_temp.as_user(:'worker'); select pg_temp.w_clai
 select pg_temp.mock_publish(2) where (select pc = 'allow' from items where n = 2);
 select d as "d2", tok as "t2", fence as "f2" from items where n = 2 \gset
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_finish_delivery(:'d2', :'t2', :'f2'::bigint, 'rate_limited', null, '429', 5) ->> 'state' as "st2" \gset
+select public.pq_finish_delivery(:'d2', :'t2', :'f2'::bigint, 'rate_limited', null, 'http_429', 5) ->> 'state' as "st2" \gset
 select pg_temp.w_claim_has(:'ws', :'d2') as "c2" \gset
 reset role;
 select pg_temp.ok(:'st2' = 'outcome_unknown' and not :'c2'::boolean and pg_temp.mock_n(:'d2') = 1, 'F2a 429 without flag => outcome_unknown, not claimable, MOCK stays 1 (state ' || :'st2' || ')');
@@ -44,7 +44,7 @@ set role authenticated; select pg_temp.as_user(:'worker'); select pg_temp.w_clai
 select pg_temp.mock_publish(3) where (select pc = 'allow' from items where n = 3);
 select d as "d3", tok as "t3", fence as "f3" from items where n = 3 \gset
 set role authenticated; select pg_temp.as_user(:'worker');
-select public.pq_finish_delivery(:'d3', :'t3', :'f3'::bigint, 'rate_limited', null, '429', 3) ->> 'state' as "st3" \gset
+select public.pq_finish_delivery(:'d3', :'t3', :'f3'::bigint, 'rate_limited', null, 'http_429', 3) ->> 'state' as "st3" \gset
 select pg_temp.w_claim_has(:'ws', :'d3') as "early3" \gset
 select pg_sleep(4);
 select pg_temp.w_claim_has(:'ws', :'d3') as "late3" \gset
