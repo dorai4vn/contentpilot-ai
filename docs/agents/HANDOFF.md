@@ -11,7 +11,7 @@ Read first. Keep only the current state. Self-referential SHA is deliberately no
 | Design | `docs/architecture/MULTI_CHANNEL_ROUTE_DESIGN.md` rev. 4 (#204 → `bca0903`), frozen RPC contract §3.6 |
 | Merged (Owner pre-authorized P1+P2) | **P1** DB foundation #206 → `439c634`; **P2a** send path #207 → `dee328b`; **P2b** windows/claims #208 → `c0ea7b8`. Each: CI green + independent QA/Security review (P2b B1 found and fixed, re-review NO BLOCKER) |
 | Open, NOT merged (needs Owner GO) | **P3b** worker fan-out on the approved path, includes P3a — Draft #209 (supersedes #205). Next: P3c auto path (`auto-delivery.ts` still Telegram/primary-only), P4 UI (enable/disable, cap form, failing-channel Notice) |
-| CP10 Stage D (PR #201) | After P1: r1 PASS, **r10 PASS** (10 channels/HUB, 10/10 Auto+Semi). r90 FAIL = harness pacing (63/90 never claimed, fixed 15 waves); fix dispatched on #201. `r500_hot` invalid under cap 50 → `r50_hot` |
+| CP10 Stage D (PR #201) | **All rungs PASS at exact head `f6c55ff`** (main + P1/P2): r1, r10, r90, r250, r500 Auto+Semi exact counts (r500 = 500/500, held 0, refused 0), faults F1–F7, f8 20 parallel sessions no duplicate send. 7 harness bugs fixed (tests/cp10 only). PR #201 Draft, merge needs Owner GO. `r50_hot` replaces `r500_hot` in the harness; workflow rung list unchanged |
 | Local DB tooling | Disposable PG 17.12 in session scratch (embedded-postgres binaries + psql built from source); `TEST_DB_MODE=fast` SQL suites + all rollback scripts run locally; concurrency scripts need bash ≥4 (CI only) |
 | Still OFF / blockers | CP06/CP07 OFF, CP08 live send DENY, FQ-7 (#182) pre-live blocker, no activation, no production E2E without Owner GO. Live = NO-GO |
 
