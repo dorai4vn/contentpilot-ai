@@ -9,9 +9,12 @@ import { publishedToday } from "./publication-day";
 import { assertAutomationNotOff, readAutomationMode } from "./automation-mode";
 import { permitsTemporaryAutoPublish } from "./temporary-auto-publish";
 import { revalidateRouteSend, type RouteBinding } from "./route-resolution";
+import { classifyChannelFailure } from "@/lib/channels/failure-class";
 
 type Client = SupabaseClient<Database>;
 type Destination = { workspaceId: string; projectId: string; destinationId: string };
+/** Multi-channel P3c: the destination's platform; legacy callers omit it (the legacy destination is Telegram). */
+type AutoTarget = Destination & { kind?: "telegram" | "discord" | "facebook" };
 
 function argsFor(target: Destination) {
   return { p_workspace_id: target.workspaceId, p_project_id: target.projectId, p_destination_id: target.destinationId };
@@ -26,7 +29,7 @@ export async function getTemporaryAutoWindow(client: Client, target: Destination
 /** FN12-D: the single measured fate of one attempted draft (mutually exclusive). A throw before any of these = unknown/pending. */
 export type AutoSendOutcome = "delivered" | "delivery_failed" | "image_rejected" | "claim_denied";
 
-export async function sendTemporarySportsPost(client: Client, target: Destination, token: string, post: {
+export async function sendTemporarySportsPost(client: Client, target: AutoTarget, token: string, post: {
   id: string; title: string; body: string; publishedAt: number;
 }, onOutcome?: (outcome: AutoSendOutcome) => void, binding: RouteBinding | null = null) {
   const note = (outcome: AutoSendOutcome) => { try { onOutcome?.(outcome); } catch { /* observability never affects delivery */ } };
@@ -50,9 +53,10 @@ export async function sendTemporarySportsPost(client: Client, target: Destinatio
   if (!lease) { note("claim_denied"); return false; }
 
   const now = Date.now();
+  const kind = target.kind ?? "telegram";
   const window = { ...target, startsAt: lease.starts_at, endsAt: lease.ends_at, persistent: lease.persistent };
   const allowed = permitsTemporaryAutoPublish(window, {
-    ...target, kind: "telegram", source: "rss", createdAt: Date.parse(lease.created_at),
+    ...target, kind, source: "rss", createdAt: Date.parse(lease.created_at),
     publishedAt: post.publishedAt, testMode: false,
   }, now) && publishedToday(post.publishedAt, now) && (lease.ends_at === null || now + 15_000 < Date.parse(lease.ends_at));
 
@@ -61,13 +65,21 @@ export async function sendTemporarySportsPost(client: Client, target: Destinatio
   const off = allowed && await readAutomationMode(client, target.workspaceId, target.projectId) === "off";
   // CP04.1: route/version/channel/credential/mode revalidated in the database right before the external call (fail closed).
   const routeState = allowed && !off ? await revalidateRouteSend(client, target.workspaceId, target.destinationId, binding) : "ok";
-  const publisher = getPublisher("telegram");
-  const result = allowed && !off && routeState === "ok" ? await publisher.publish(publisher.render({
+  const publisher = getPublisher(kind);
+  const published = allowed && !off && routeState === "ok" ? await publisher.publish(publisher.render({
     postId: post.id, postVersion: 1, title: post.title, body: post.body, image,
   }), {
     targetRef: lease.target_ref, credentials: new PublisherSecret(token), idempotencyKey: `rss-auto:${lease.id}`,
-  }) : { ok: false as const, code: off ? "automation_off" : routeState !== "ok" ? routeState : "window_expired" };
+  }) : null;
+  const result = published ?? { ok: false as const, code: off ? "automation_off" : routeState !== "ok" ? routeState : "window_expired" };
 
+  // D3: channel-level failures may auto-disable the channel (dynamic route only); best effort, never blocks the finish.
+  const failure = binding && published ? classifyChannelFailure(published) : null;
+  if (binding && (failure === "E1" || failure === "E2" || failure === "E3")) {
+    await client.rpc("report_channel_failure", {
+      p_workspace_id: target.workspaceId, p_channel_id: binding.channelId, p_class: failure, p_code: published?.ok === false ? published.code : "",
+    }).then(() => undefined, () => undefined);
+  }
   const finish = await client.rpc("finish_sports_auto_publish", {
     p_workspace_id: target.workspaceId, p_id: lease.id,
     p_external_id: result.ok ? result.externalId : null, p_error_code: result.ok ? null : result.code,

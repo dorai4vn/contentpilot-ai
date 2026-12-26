@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 
 import type { Json } from "@/types/database";
 import { AutomationOffError, assertAutomationNotOff, readAutomationMode } from "./automation-mode";
-import { DELIVERY_TIME_BUDGET_MS, connectWorker, purgeAutomationHistory, resolveDeliveryTokens, runSportsDelivery, sendApproved, telegramTargetId, type Config } from "./delivery-worker";
-import { routeBindings } from "./route-resolution";
-import { getTemporaryAutoWindow, sendTemporarySportsPost } from "./auto-delivery";
+import { DELIVERY_TIME_BUDGET_MS, connectWorker, purgeAutomationHistory, resolveDeliveryTokens, openAutoWindows, runSportsDelivery, sendApproved, telegramTargetId, type Config } from "./delivery-worker";
+import { autoTargets, routeBindings } from "./route-resolution";
+import { sendTemporarySportsPost } from "./auto-delivery";
 import { AUTO_PUBLISH_MAX_PER_RUN } from "./temporary-auto-publish";
 import { assessSportsNews, writeSportsDraft } from "./editor";
 import { loadEventHistory } from "./event-history";
@@ -119,12 +119,10 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
     ? Object.keys(tokens).filter((id) => id === telegramTargetId(route, config.telegramDestinationId))
     : Object.keys(tokens);
   if (testDate && destinations.length !== 1) throw new Error("sports_news_test_destination_required");
-  const telegramId = telegramTargetId(route, config.telegramDestinationId);
-  const autoTarget = !testDate && telegramId && tokens[telegramId]
-    ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
-  const autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
+  // Multi-channel P3c: every destination (primary + fan-out) with an open auto window is owned by the auto path this run.
+  const autoWindows = testDate ? [] : await openAutoWindows(client, config, autoTargets(route, tokens, config.telegramDestinationId));
   const approvedTokens = { ...tokens };
-  if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
+  for (const target of autoWindows) delete approvedTokens[target.destinationId];
   const obs = holder.obs;
   await obs.stage("deliver");
   const delivery = await sendApproved(client, config, testDate ? {} : approvedTokens, routeBindings(route));
@@ -164,7 +162,7 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
   const articles = feed.articles.filter((item) => testDate
     ? item.publishedAt <= now && dubaiDate(item.publishedAt) === testDate
     : publishedToday(item.publishedAt, now));
-  const report = { mode: "on" as "on" | "stopped", skipped: null as "automation_off" | null, ...delivery, autoPublishActive: autoWindow !== null, autoPublishUntil: autoWindow?.ends_at ?? null, persistentAuto: autoWindow?.persistent ?? false, autoPublished: 0, autoPublishFailures: 0, semanticDuplicates: 0, followUps: 0, eventEvidenceFailures: 0, feedsUnavailable: unavailableSources, scanFailed, assessed: 0, drafted: 0, itemFailures: 0 };
+  const report = { mode: "on" as "on" | "stopped", skipped: null as "automation_off" | null, ...delivery, autoPublishActive: autoWindows.length > 0, autoPublishUntil: autoWindows[0]?.window.ends_at ?? null, persistentAuto: autoWindows[0]?.window.persistent ?? false, autoPublished: 0, autoPublishFailures: 0, semanticDuplicates: 0, followUps: 0, eventEvidenceFailures: 0, feedsUnavailable: unavailableSources, scanFailed, assessed: 0, drafted: 0, itemFailures: 0 };
   await obs.stage("filter", { today: articles.length });
   if (!articles.length) { await obs.event("filter", "no_articles_today"); return { ...report, ...await alert() }; }
 
@@ -399,21 +397,29 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
   const drafts = settled.flatMap((entry) => entry.saved ? [entry.saved] : []);
   report.drafted = drafts.length;
   await obs.counters({ drafted: drafts.length, ...imageOutcomes, belowThreshold: lows.length, itemFailures: report.itemFailures, semanticDuplicates: report.semanticDuplicates });
-  if (autoWindow && autoTarget) {
+  if (autoWindows.length) {
     await obs.stage("publish");
     // Only regular eligible drafts may be auto-published. Unresolved identities, follow-ups, uncertain facts and
     // reconsidered (previously archived/rejected) events are manual review only; the database enforces it too.
     // Persistent Auto (owner-approved FN08) also permits those; confirmed duplicates never become drafts.
-    const eligible = autoWindow.persistent ? drafts : drafts.filter((draft) => draft.manual === null);
     // FN12-D: each attempted draft ends in exactly one measured fate; a throw (fate unknown) is counted as errored.
     const fates = { autoDelivered: 0, autoDeliveryFailed: 0, autoImageRejected: 0, autoClaimDenied: 0, autoErrored: 0 };
     const fateKey = { delivered: "autoDelivered", delivery_failed: "autoDeliveryFailed", image_rejected: "autoImageRejected", claim_denied: "autoClaimDenied" } as const;
-    const sent = await Promise.allSettled(eligible.slice(0, autoWindow.persistent ? postsPerScan : AUTO_PUBLISH_MAX_PER_RUN).map(async (draft) => {
-      let fate: keyof typeof fates = "autoErrored";
-      try {
-        return await sendTemporarySportsPost(client, autoTarget, tokens[autoTarget.destinationId], draft, (outcome) => { fate = fateKey[outcome]; }, route.mode === "dynamic" ? route.binding : null);
-      } finally { fates[fate] += 1; }
-    }));
+    const sent: PromiseSettledResult<boolean>[] = [];
+    // One destination after another (in-flight sends stay bounded by the per-run draft limit); each (draft, destination) is its own lease.
+    // Same time budget as approved dispatch: destinations not reached keep their pending requests for the next tick.
+    const autoStarted = Date.now();
+    for (const target of autoWindows) {
+      if (Date.now() - autoStarted >= DELIVERY_TIME_BUDGET_MS) { await obs.event("publish", "auto_time_budget").catch(() => undefined); break; }
+      const eligible = target.window.persistent ? drafts : drafts.filter((draft) => draft.manual === null);
+      const dest = { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: target.destinationId, kind: target.kind };
+      sent.push(...await Promise.allSettled(eligible.slice(0, target.window.persistent ? postsPerScan : AUTO_PUBLISH_MAX_PER_RUN).map(async (draft) => {
+        let fate: keyof typeof fates = "autoErrored";
+        try {
+          return await sendTemporarySportsPost(client, dest, target.token, draft, (outcome) => { fate = fateKey[outcome]; }, target.binding);
+        } finally { fates[fate] += 1; }
+      })));
+    }
     report.autoPublished = sent.filter((item) => item.status === "fulfilled" && item.value).length;
     report.autoPublishFailures = sent.length - report.autoPublished;
     await obs.counters({ autoPublished: report.autoPublished, autoPublishFailures: report.autoPublishFailures, autoAttempted: sent.length, ...fates });
