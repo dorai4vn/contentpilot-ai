@@ -240,6 +240,37 @@ update contentpilot_private.sports_automation_modes set mode = 'off' where (work
 select pg_temp.check_mode(pg_get_functiondef('public.record_sports_news(uuid,uuid,text,text,numeric,text,text,text,text,uuid[])'::regprocedure) like '%fanout_cap(p_workspace_id)%',
   'record_sports_news destination limit follows the configurable cap (S4)');
 
+-- P3d (Owner: no primary/fan-out distinction): the route channel is only an anchor; any usable channel is enough
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d1', false)) = 'ok', 'P3d: Owner disables the anchor channel (Discord DC1)');
+select public.set_sports_automation_mode(:'ws', :'proj', :'dd1', 'semi', 20) as mv3 \gset
+reset role;
+select pg_temp.check_mode((select mode = 'semi' from contentpilot_private.sports_automation_modes where (workspace_id, project_id) = (:'ws', :'proj')),
+  'P3d: Semi turns on with the anchor disabled while another channel (TG2) is usable');
+set role authenticated; select pg_temp.as_user(:'worker');
+select pg_temp.check_mode(public.revalidate_route_send(:'ws', :'dt2') = 'ok' and public.revalidate_route_send(:'ws', :'dd1') = 'channel_unavailable',
+  'P3d: with the anchor disabled the other channel keeps sending; the anchor is refused like any disabled channel');
+select pg_temp.check_mode((select array_agg(channel_id) = array[:'t2']::uuid[] from public.read_fanout_channel_credentials(:'ws', :'proj')),
+  'P3d: the worker page lists exactly the usable channels (anchor absent while disabled)');
+select pg_temp.as_user(:'owner');
+select public.set_sports_automation_mode(:'ws', :'proj', :'dd1', 'off', 20) as mv4 \gset
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', false)) = 'ok', 'P3d: Owner disables the last usable channel');
+select pg_temp.denied(format('select public.set_sports_automation_mode(%L,%L,%L,''semi'',20)', :'ws', :'proj', :'dd1'), 'CP503', 'P3d: no usable channel at all => Semi refused');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', true)) = 'ok', 'P3d: TG2 enabled again');
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''legacy'')', :'ws', :'proj'), 'CP409',
+  'P3d: an approved, undelivered request on a non-anchor channel (TG2) blocks the route switch');
+reset role;
+update public.publish_deliveries set status = 'cancelled' where id = '3c100000-0000-0000-0000-0000000000d1';
+set role authenticated; select pg_temp.as_user(:'owner');
+select public.set_sports_delivery_route(:'ws', :'proj', 'legacy');
+select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic') as rv4 \gset
+reset role;
+select pg_temp.check_mode((select channel_id = :'t2'::uuid from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws', :'proj')),
+  'P3d: dynamic without a channel picks an enabled usable channel as the internal anchor');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''legacy'',%L)', :'ws', :'proj', :'t2'), '22023', 'P3d: legacy with a channel is still invalid');
+reset role;
+
 -- privileges
 select pg_temp.check_mode(
   not has_function_privilege('anon', 'public.set_route_channel_enabled(uuid,uuid,boolean)', 'execute')

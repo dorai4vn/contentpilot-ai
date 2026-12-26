@@ -86,7 +86,7 @@ beforeEach(() => {
   db.mode = "semi"; db.verdict = "ok"; db.due = true; db.photoOk = true; db.window = null; db.kinds = [];
   db.route = { data: [{ route: "dynamic", channel_id: CH, version: 3 }], error: null };
   db.cred = credential();
-  db.fanout = [{ ...(db.cred.data as object[])[0], platform: "telegram" }]; // the DB lists the eligible primary too (P2a)
+  db.fanout = [{ ...(db.cred.data as object[])[0], platform: "telegram" }]; // the DB page lists every usable channel
   db.collect.mockReset(); feed();
   db.publish.mockResolvedValue({ ok: true, externalId: "x1" });
   db.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
@@ -186,7 +186,7 @@ describe("runSportsNews (scan entrypoint) on the dynamic route", () => {
   });
 
   it("an unavailable channel credential aborts the scan BEFORE any claim/RSS/AI/send: no fallback to the legacy or review-bot token", async () => {
-    db.cred = { data: [], error: null };
+    db.cred = { data: [], error: null }; db.fanout = []; // no usable channel at all
     await expect(runSportsNews(readSportsNewsConfig())).rejects.toThrow("sports_route_credential_unavailable");
     expect(names()).not.toContain("claim_social_deliveries");
     expect(db.collect).not.toHaveBeenCalled();
@@ -240,7 +240,7 @@ describe("dispatchApprovedDeliveries (post-approval entrypoint) on the dynamic r
     expect(callsOf("finish_social_delivery")[0].p_error_code).toBe("stopped");
   });
   it("an unavailable credential at dispatch is swallowed (harmless) but nothing is claimed or sent", async () => {
-    db.cred = { data: [], error: null };
+    db.cred = { data: [], error: null }; db.fanout = []; // no usable channel at all
     await dispatchApprovedDeliveries(WS);
     expect(names()).not.toContain("claim_social_deliveries");
     expect(db.publish).not.toHaveBeenCalled();

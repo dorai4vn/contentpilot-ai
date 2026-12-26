@@ -140,8 +140,7 @@ export async function resolveDeliveryTokens(client: Client, config: Config, noti
   const tokens = { ...config.tokens };
   if (route.mode === "dynamic") {
     if (config.telegramDestinationId) delete tokens[config.telegramDestinationId];
-    tokens[route.binding.destinationId] = route.token;
-    for (const f of route.fanout) tokens[f.binding.destinationId] = f.token;
+    for (const c of route.channels) tokens[c.binding.destinationId] = c.token;
     return { tokens, route };
   }
   if (config.telegramDestinationId && !tokens[config.telegramDestinationId]) {
