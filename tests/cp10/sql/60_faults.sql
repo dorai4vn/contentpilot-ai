@@ -2,7 +2,7 @@
 \set pmode auto
 -- Earlier cases leave leases on purpose (F1 re-claim, F2b retry in 'sending', F3 requeue). Defaults inflight_hub=2 / inflight_platform=4 would then starve later cases (F4 item 6 never claimed), so the fault workspace lifts the ceilings (setup DML on pq_config, like lease_leased_s). Caps under test are quota/stop/approval, not in-flight.
 reset role;
-insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'inflight_hub', 50), (:'ws', 'inflight_platform', 50) on conflict (workspace_id, key) do update set value = excluded.value;
+insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'inflight_hub', 8), (:'ws', 'inflight_platform', 16) on conflict (workspace_id, key) do update set value = excluded.value;
 -- ===== F1 crash / lease expiry (lease_leased_s=1 BEFORE claim, setup DML; pq_cfg reads it) =====
 reset role;
 insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'lease_leased_s', 1) on conflict (workspace_id, key) do update set value = 1;
@@ -106,7 +106,7 @@ select pg_temp.ok((select mock = 0 and fin is null from items where n = 5), 'F4 
 select pg_temp.ok((select mock = 1 and fin like 'settled:%' from items where n = 6), 'F4 unaffected sibling channel still follows the normal path (sent)');
 set role authenticated; select pg_temp.as_user(:'mgr');
 select public.cp08_clear_stop('channel', :'ch5', :'v5'::int + 1) ->> 'result' as "cs5" \gset
-select public.cp08_effective_stop(:'ch5') ->> 'code' as "es5" \gset
+select coalesce(public.cp08_effective_stop(:'ch5') ->> 'code', '') as "es5" \gset
 reset role;
 select pg_temp.ok(:'cs5' = 'cleared' and :'es5' = '', 'F4 channel stop cleared; effective stop none');
 select hub as "hub7", ch as "ch7" from items where n = 7 \gset
@@ -119,7 +119,7 @@ reset role;
 select pg_temp.ok(:'hs7' = 'stopped' and (select mock = 0 and fin is null from items where n = 7), 'F4 hub stop: zero MOCK (bs=' || coalesce((select bs from items where n = 7), '-') || ' pc=' || coalesce((select pc from items where n = 7), '-') || ')');
 set role authenticated; select pg_temp.as_user(:'owner');
 select public.cp08_clear_stop('hub', :'hub7', :'v7'::int + 1) ->> 'result' as "hc7" \gset
-select public.cp08_effective_stop(:'ch7') ->> 'code' as "he7" \gset
+select coalesce(public.cp08_effective_stop(:'ch7') ->> 'code', '') as "he7" \gset
 reset role;
 select pg_temp.ok(:'hc7' = 'cleared' and :'he7' = '', 'F4 hub stop cleared by the Owner; effective stop none');
 
@@ -131,9 +131,9 @@ select pg_temp.as_user(:'mgr'); select pg_temp.w_req(901); select pg_temp.w_appr
 reset role;
 select pg_temp.ok((select appr like 'approved%' from items where n = 901), 'F5 exact-version approval granted before the revision change (' || (select appr from items where n = 901) || ')');
 select var as "var901" from items where n = 901 \gset
-set role authenticated; select pg_temp.as_user(:'mgr');
+set role authenticated; select pg_temp.as_user(:'worker'); -- pq_supersede_revision is a delivery-worker RPC (can_run_delivery_worker)
 select public.pq_supersede_revision(:'var901') ::text as "sup901" \gset
-select pg_temp.w_rel(901);
+select pg_temp.as_user(:'mgr'); select pg_temp.w_rel(901);
 reset role;
 select 'F5 supersede=' || :'sup901' || ' release=' || coalesce((select rel from items where n = 901), '-') as m \gset
 select pg_temp.info(:'m');
