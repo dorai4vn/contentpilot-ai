@@ -39,4 +39,14 @@ describe("ChannelManager multi-channel controls (P4)", () => {
     expect(html).toContain("token bị từ chối");
     expect(html).toContain('data-testid="channel-facebook-warning"');
   });
+  it("keeps an off switch for an archived channel that still sends, none for an archived one that is off", () => {
+    const html = render([{ ...base, status: "archived", enabled: true }, { ...base, id: "c3", status: "archived" }], true);
+    expect(html.match(/data-testid="channel-send-switch"/g)).toHaveLength(1);
+    expect(html).toContain("Tắt gửi");
+    expect(html).not.toContain("Bật gửi");
+  });
+  it("does not call an enabled channel auto-disabled", () => {
+    const html = render([{ ...base, enabled: true, healthStatus: "failing", healthCode: "channel_unauthorized" }], true);
+    expect(html).not.toContain('data-testid="channel-auto-disabled"');
+  });
 });

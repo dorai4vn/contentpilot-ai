@@ -196,11 +196,11 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
                         Danh tính: {c.identityStatus === "ok" ? "đọc được" : "lỗi"} · Kênh: {c.targetStatus === "ok" ? "đọc được" : "lỗi"} ·
                         Quyền đăng: {c.publishPermission === "indicated" ? "nền tảng cho thấy có" : c.publishPermission === "denied" ? "chưa có" : "chưa xác minh"}
                       </p>) : null}
-                    {c.healthStatus === "failing" && c.healthCode && AUTO_DISABLED[c.healthCode] ? (
+                    {!c.enabled && c.healthStatus === "failing" && c.healthCode && AUTO_DISABLED[c.healthCode] ? (
                       <p role="alert" className="mt-1 text-xs text-red-600" data-testid="channel-auto-disabled">
                         Đã tự tắt gửi: {AUTO_DISABLED[c.healthCode]}. Sửa token hoặc quyền, kiểm tra kết nối, rồi bật lại. Các kênh khác vẫn gửi bình thường.
                       </p>) : null}
-                    {isOwner && c.status === "active" ? <SendSwitch workspaceId={workspaceId} hubId={hubId} channel={c} /> : null}
+                    {isOwner && (c.status === "active" || c.enabled) ? <SendSwitch workspaceId={workspaceId} hubId={hubId} channel={c} /> : null}
                     {canManage && c.status === "active" ? <RenameForm label="Đổi tên kênh" testId="channel-rename" current={c.name} run={(p, fd) => renameChannelAction(workspaceId, hubId, c.id, p, fd)} /> : null}
                     {canManage && c.status === "active" ? <CredentialForm workspaceId={workspaceId} hubId={hubId} channel={c} keyConfigured={keyConfigured} /> : null}
                   </div>
