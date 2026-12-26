@@ -80,6 +80,16 @@ select pg_temp.check_mode((select enabled from public.social_channels where id =
 set role authenticated;
 select pg_temp.as_user(:'worker');
 select pg_temp.check_mode((select count(*) = 1 and bool_and(channel_id = :'ch' and destination_id = :'cdest' and target_ref = '-1003000000001' and credential_version = 1 and key_id = 'k1abcd' and route_version = :rv) from public.read_route_channel_credential(:'ws', :'project')), 'worker receives ciphertext of the selected channel only');
+-- multi-channel P3d: the worker reads channels from the fan-out page; the route's own channel is a member even though it sits in
+-- another project's HUB (as here). State-tolerant: cp04_rollback replays this file on schemas without that RPC.
+create function pg_temp.fanout_has(p_ws uuid, p_project uuid, p_channel uuid) returns boolean language plpgsql as $f$
+declare ok boolean;
+begin
+  if to_regprocedure('public.read_fanout_channel_credentials(uuid,uuid,uuid,integer)') is null then return true; end if;
+  execute 'select bool_or(channel_id = $3) from public.read_fanout_channel_credentials($1, $2)' into ok using p_ws, p_project, p_channel;
+  return coalesce(ok, false);
+end $f$;
+select pg_temp.check_mode(pg_temp.fanout_has(:'ws', :'project', :'ch'), 'P3d: the route channel in another HUB is in the worker channel page');
 select pg_temp.as_user(:'plain');
 select pg_temp.denied(format('select * from public.read_route_channel_credential(%L,%L)', :'ws', :'project'), '42501', 'ordinary member still denied on a dynamic route');
 select pg_temp.as_user(:'worker');

@@ -119,7 +119,7 @@ async function executeSportsNews(config: Config, testDate: string | undefined, h
     ? Object.keys(tokens).filter((id) => id === telegramTargetId(route, config.telegramDestinationId))
     : Object.keys(tokens);
   if (testDate && destinations.length !== 1) throw new Error("sports_news_test_destination_required");
-  // Multi-channel P3c: every destination (primary + fan-out) with an open auto window is owned by the auto path this run.
+  // Multi-channel P3c: every channel destination with an open auto window is owned by the auto path this run.
   const autoWindows = testDate ? [] : await openAutoWindows(client, config, autoTargets(route, tokens, config.telegramDestinationId));
   const approvedTokens = { ...tokens };
   for (const target of autoWindows) delete approvedTokens[target.destinationId];

@@ -3,6 +3,10 @@
 --  * set_sports_delivery_route: outstanding work on any channel destination of the project's HUB blocks a switch (was: anchor only).
 --  * guard_mode_route: Semi/Auto requires ANY usable channel of the project's HUB, no longer the anchor channel (a disabled or
 --    auto-disabled anchor no longer blocks the mode while other channels are usable).
+--  * read_fanout_channel_credentials: the route's own channel is a member even when it sits in another HUB (CP04.1 allows it),
+--    so the worker's channel set == the guard's set (project's HUB channels + the route's channel).
+--  * sync_channel_windows: disabling the mode destination's channel keeps the project's Auto window open (CP08 reads it), so other
+--    channels keep auto-publishing and newly enabled channels still copy it.
 -- The worker reads every channel from read_fanout_channel_credentials (src/lib/sports-news/route-resolution.ts), so a failing
 -- anchor no longer stops the other channels. Down: supabase/rollback/20261226120000_mc_p3d_equal_channels_down.sql.
 
@@ -106,7 +110,7 @@ begin
            join public.hubs h on (h.workspace_id, h.id) = (c.workspace_id, c.hub_id) and h.status = 'active'
            join public.publishing_destinations d on d.channel_id = c.id and d.workspace_id = c.workspace_id
           where c.workspace_id = new.workspace_id and (c.id = r.channel_id or h.project_id = new.project_id)
-            and c.status = 'active' and c.enabled and c.credential_status = 'active'
+            and c.status = 'active' and c.enabled and c.credential_status = 'active' and c.health_status <> 'failing'
             and d.status = 'active' and d.kind = c.platform and d.target_ref = c.target_ref
             and exists (select 1 from public.channel_credentials k where k.channel_id = c.id and k.revoked_at is null
                           and k.version = c.credential_version and k.ciphertext is not null)) then
@@ -116,4 +120,57 @@ begin
     raise exception 'A channel destination requires the dynamic route' using errcode = 'CP409';
   end if;
   return new;
+end $$;
+
+create or replace function public.read_fanout_channel_credentials(p_workspace_id uuid, p_project_id uuid, p_after_id uuid default null, p_limit integer default 100)
+returns table (route_version integer, channel_id uuid, hub_id uuid, destination_id uuid, platform text, target_ref text, credential_version integer,
+               key_id text, ciphertext text)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not contentpilot_private.can_run_news(p_workspace_id) then raise exception 'Worker is not authorized' using errcode = '42501'; end if;
+  if p_limit is null or p_limit < 1 then raise exception 'Invalid request' using errcode = '22023'; end if;
+  return query
+    select r.version, c.id, c.hub_id, d.id, c.platform, c.target_ref, k.version, k.key_id, k.ciphertext
+      from contentpilot_private.sports_delivery_routes r
+      join public.social_channels c on c.workspace_id = r.workspace_id
+      join public.hubs h on (h.workspace_id, h.id) = (c.workspace_id, c.hub_id) and h.status = 'active'
+                        and (h.project_id = r.project_id or c.id = r.channel_id) -- P3d: the route's own channel is a member even in another HUB
+      join public.channel_credentials k on k.channel_id = c.id and k.version = c.credential_version and k.revoked_at is null
+      join public.publishing_destinations d on d.channel_id = c.id and d.workspace_id = c.workspace_id and d.status = 'active'
+                                           and d.kind = c.platform and d.target_ref = c.target_ref
+     where (r.workspace_id, r.project_id) = (p_workspace_id, p_project_id) and r.route = 'dynamic'
+       and c.status = 'active' and c.enabled and c.credential_status = 'active' and c.health_status <> 'failing'
+       and (p_after_id is null or c.id > p_after_id)
+     order by c.id
+     limit least(p_limit, 100); -- page size, not a channel cap
+end $$;
+
+create or replace function contentpilot_private.sync_channel_windows(p_workspace_id uuid, p_channel_id uuid, p_enabled boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_dest uuid; v_proj uuid; v_primary uuid; v_now timestamptz := clock_timestamp();
+begin
+  select d.id, h.project_id into v_dest, v_proj
+    from public.social_channels c
+    join public.hubs h on (h.workspace_id, h.id) = (c.workspace_id, c.hub_id)
+    left join public.publishing_destinations d on d.channel_id = c.id
+   where (c.workspace_id, c.id) = (p_workspace_id, p_channel_id);
+  if v_dest is null then return; end if;
+  select m.destination_id into v_primary from contentpilot_private.sports_automation_modes m where (m.workspace_id, m.project_id) = (p_workspace_id, v_proj);
+  if not p_enabled then
+    -- P3d: the mode destination's window is the project's Auto window (CP08 reads it); it stays open when that channel is disabled.
+    -- The disabled channel itself is skipped by the worker and refused by route_send_state like any disabled channel.
+    if v_dest = v_primary then return; end if;
+    update contentpilot_private.sports_auto_publish_windows w set ends_at = v_now, stopped_by = (select auth.uid())
+     where (w.workspace_id, w.project_id, w.destination_id) = (p_workspace_id, v_proj, v_dest) and w.starts_at < v_now and w.ends_at > v_now;
+    return;
+  end if;
+  if v_primary is null or v_primary = v_dest then return; end if;
+  insert into contentpilot_private.sports_auto_publish_windows
+    (workspace_id, project_id, destination_id, starts_at, ends_at, persistent, max_per_slot, max_per_window, max_per_day)
+  select p_workspace_id, v_proj, v_dest, v_now, w.ends_at, w.persistent, w.max_per_slot, w.max_per_window, w.max_per_day
+    from contentpilot_private.sports_auto_publish_windows w
+   where (w.workspace_id, w.project_id, w.destination_id) = (p_workspace_id, v_proj, v_primary) and w.starts_at <= v_now and w.ends_at > v_now
+     and not exists (select 1 from contentpilot_private.sports_auto_publish_windows x
+                      where (x.workspace_id, x.project_id, x.destination_id) = (p_workspace_id, v_proj, v_dest)
+                        and x.persistent = w.persistent and x.starts_at <= v_now and x.ends_at > v_now);
 end $$;

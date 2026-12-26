@@ -254,6 +254,14 @@ select pg_temp.check_mode((select array_agg(channel_id) = array[:'t2']::uuid[] f
   'P3d: the worker page lists exactly the usable channels (anchor absent while disabled)');
 select pg_temp.as_user(:'owner');
 select public.set_sports_automation_mode(:'ws', :'proj', :'dd1', 'off', 20) as mv4 \gset
+select public.set_sports_automation_mode(:'ws', :'proj', :'dd1', 'auto', 20) as mv5 \gset
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', true)) = 'ok', 'P3d: DC2 enabled during Auto with the anchor disabled');
+reset role;
+select pg_temp.check_mode(pg_temp.open_windows(:'dd1') = 1 and pg_temp.open_windows(:'dt2') = 1 and pg_temp.open_windows(:'dd2') = 1,
+  'P3d: Auto with the anchor disabled: the project window stays, TG2 has one and DC2 (enabled later) copies it');
+set role authenticated; select pg_temp.as_user(:'owner');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d2', false)) = 'ok', 'P3d: DC2 disabled again');
+select public.set_sports_automation_mode(:'ws', :'proj', :'dd1', 'off', 20) as mv6 \gset
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', false)) = 'ok', 'P3d: Owner disables the last usable channel');
 select pg_temp.denied(format('select public.set_sports_automation_mode(%L,%L,%L,''semi'',20)', :'ws', :'proj', :'dd1'), 'CP503', 'P3d: no usable channel at all => Semi refused');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', true)) = 'ok', 'P3d: TG2 enabled again');
