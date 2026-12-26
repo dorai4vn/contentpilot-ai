@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 MIGRATIONS="$ROOT/supabase/migrations"
 ROLLBACK="$ROOT/supabase/rollback"
 TESTS="$ROOT/tests/db"
-P2A="20261226130000_mc_p4b_facebook_review_gate"
+P4B="20261226130000_mc_p4b_facebook_review_gate"
 SCRATCH="mcp4b_rollback_scratch"
 SCRATCH_URL="$(printf '%s' "$TEST_DATABASE_URL" | sed -E "s#^(postgres(ql)?://[^/?]*/)[^?]*#\1$SCRATCH#")"
 if [[ "$SCRATCH_URL" == "$TEST_DATABASE_URL" ]]; then echo "Cannot derive a scratch database URL; refusing to run" >&2; exit 1; fi
@@ -34,13 +34,13 @@ done
 # A migration newer than P4b cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
-  [[ "${base%%_*}" > "${P2A%%_*}" ]] && { echo "Migration $base is newer than P4b and not covered by mc_p4b_rollback.sh" >&2; exit 1; }
+  [[ "${base%%_*}" > "${P4B%%_*}" ]] && { echo "Migration $base is newer than P4b and not covered by mc_p4b_rollback.sh" >&2; exit 1; }
 done
 # representative pre-P4b data (real CP06/CP07 fixtures incl. channels, PQ deliveries + attempts), as cp09_b_rollback.sh
 out="$("${PSQL[@]}" -o /dev/null -f "$TESTS/99h0_cp06_legacy_fixture_wrappers.sql" 2>&1 && "${PSQL[@]}" -o /dev/null -f "$TESTS/99u_cp07_queue_schema.sql" 2>&1)" || { echo "$out" >&2; exit 1; }
 for f in "$MIGRATIONS"/*.sql; do # the remaining pre-P4b migrations (CP08 phase 4+, CP09-B)
   base="$(basename "$f" .sql)"
-  [[ "${base%%_*}" < "20261220090000" || ! "${base%%_*}" < "${P2A%%_*}" ]] && continue
+  [[ "${base%%_*}" < "20261220090000" || ! "${base%%_*}" < "${P4B%%_*}" ]] && continue
   "${PSQL[@]}" -f "$f"
 done
 for t in public.hubs public.social_channels public.pq_deliveries public.pq_delivery_attempts; do
@@ -85,8 +85,8 @@ select 'data|' || table_schema || '.' || table_name || '|' ||
 order by 1;
 SQL
 }
-apply_p2a() { "${PSQL[@]}" -f "$MIGRATIONS/$P2A.sql"; }
-rollback_p2a() { "${PSQL[@]}" -f "$ROLLBACK/${P2A}_down.sql"; }
+apply_p4b() { "${PSQL[@]}" -f "$MIGRATIONS/$P4B.sql"; }
+rollback_p4b() { "${PSQL[@]}" -f "$ROLLBACK/${P4B}_down.sql"; }
 assert_same() { # <expected> <actual> <label>
   if ! diff -u "$1" "$2" >"$WORK/diff.txt"; then echo "ROLLBACK REGRESSION: $3 differs:" >&2; head -60 "$WORK/diff.txt" >&2; exit 1; fi
   echo "  ok - $3 identical"
@@ -107,19 +107,19 @@ fingerprint_schema >"$WORK/schema0.txt"
 fingerprint_data >"$WORK/data0.txt"
 [[ -s "$WORK/schema0.txt" ]] || { echo "Empty pre-P4b fingerprint" >&2; exit 1; }
 grep -q '^data|public\.social_channels|[1-9]' "$WORK/data0.txt" || { echo "baseline channel data fingerprint is empty" >&2; exit 1; }
-apply_p2a
+apply_p4b
 fingerprint_schema >"$WORK/schema1.txt"
 [[ "$(present)" == "4" ]] || { echo "P4b bodies missing after apply" >&2; exit 1; }
 acl_ok
 fingerprint_data >"$WORK/data1.txt"
 assert_same "$WORK/data0.txt" "$WORK/data1.txt" "data after apply (P4b writes no rows)"
-rollback_p2a
+rollback_p4b
 fingerprint_schema >"$WORK/schema2.txt"
 fingerprint_data >"$WORK/data2.txt"
 assert_same "$WORK/schema0.txt" "$WORK/schema2.txt" "catalog (function bodies + ACL + constraints) after down vs pre-P4b"
 assert_same "$WORK/data0.txt" "$WORK/data2.txt" "pre-existing table data after down"
 [[ "$(present)" == "0" ]] || { echo "P4b bodies still present after down" >&2; exit 1; }
-apply_p2a
+apply_p4b
 fingerprint_schema >"$WORK/schema3.txt"
 assert_same "$WORK/schema1.txt" "$WORK/schema3.txt" "apply/down/apply catalog"
 acl_ok

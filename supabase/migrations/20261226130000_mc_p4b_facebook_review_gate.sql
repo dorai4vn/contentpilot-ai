@@ -1,9 +1,11 @@
 -- Multi-channel P4b (docs/architecture/MULTI_CHANNEL_ROUTE_DESIGN.md "Cơ chế chặn Facebook live (P4)", Owner D4 2026-12-26):
 -- a Facebook channel cannot be enabled for sending until Meta App Review is approved for the workspace.
---  * the approval is a private pq_config flag (key facebook_app_review, value 1 = approved; absent = pending). No RPC sets it yet:
---    shortcut: set by an operator after App Review passes, add an Owner RPC + UI toggle if the Owner wants to flip it in the app.
+--  * the approval is a private pq_config flag (key facebook_app_review, value 1 = approved; absent = pending). No RPC sets it yet
+--    (operator SQL: insert into contentpilot_private.pq_config (workspace_id, key, value) values ('<ws>', 'facebook_app_review', 1);
+--    a rollback of this migration deletes the flag rows); shortcut: set by an operator after App Review passes, add an Owner RPC + UI toggle if the Owner wants to flip it in the app.
 --  * guard_channel_enabled (every enable path: RPC, route selection, dynamic anchor auto-pick) refuses a Facebook enable without it.
---  * set_sports_delivery_route: the dynamic anchor auto-pick skips a Facebook channel before App Review (enabling it would fail).
+--  * set_sports_delivery_route: before App Review the dynamic anchor auto-pick skips Facebook channels and an explicit Facebook anchor
+--    is refused (CP409 facebook_app_review_pending): the anchor destination is the mode destination, so it must pass the same gate.
 --  * set_route_channel_enabled returns {ok:false, code:'facebook_app_review_pending'} instead of raising, so the UI can say why.
 --  * disabling is never blocked; channels already enabled are left as they are (no data change here).
 begin;
@@ -149,6 +151,10 @@ begin
     if not found or v_ch.status <> 'active' or v_ch.health_status = 'failing' or v_ch.credential_status <> 'active'
        or not exists (select 1 from public.hubs h where (h.workspace_id, h.id) = (v_ch.workspace_id, v_ch.hub_id) and h.status = 'active') then
       raise exception 'Channel is not eligible' using errcode = '22023';
+    end if;
+    -- P4b: an explicit Facebook anchor is refused too (the anchor's destination receives posts as the project's mode destination)
+    if v_ch.platform = 'facebook' and not contentpilot_private.facebook_review_approved(v_ch.workspace_id) then
+      raise exception 'facebook_app_review_pending' using errcode = 'CP409';
     end if;
     select d.id into v_new from public.publishing_destinations d where d.channel_id = v_ch.id;
     if v_new is null then
