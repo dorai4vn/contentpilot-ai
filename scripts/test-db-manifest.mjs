@@ -53,6 +53,7 @@ export const REST = [
   "rollback/mc_p2b_rollback.sh",
   "rollback/mc_p3d_rollback.sh",
   "rollback/mc_p4b_rollback.sh",
+  "rollback/mc_p4c_rollback.sh",
 ];
 // Only audited non-unit files allowed beside the units (anything else in the 3 directories is rejected).
 export const HELPERS = ["benchmark/cp07_bench_stats.py"];

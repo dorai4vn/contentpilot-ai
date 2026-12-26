@@ -337,3 +337,44 @@ select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', 
 reset role;
 select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'xf'), 'P4b: the Facebook channel is off');
 rollback;
+
+-- P4c: Owner flips the Facebook App Review flag from the app (get/set RPCs); revoke refused while a Facebook channel still sends
+select pg_temp.check_mode(
+  has_function_privilege('authenticated', 'public.set_facebook_app_review(uuid,boolean)', 'execute')
+  and not has_function_privilege('anon', 'public.set_facebook_app_review(uuid,boolean)', 'execute')
+  and not has_function_privilege('service_role', 'public.set_facebook_app_review(uuid,boolean)', 'execute')
+  and not has_function_privilege('anon', 'public.get_facebook_app_review(uuid)', 'execute')
+  and not has_function_privilege('service_role', 'public.get_facebook_app_review(uuid)', 'execute'),
+  'P4c: flag RPCs are authenticated-only');
+begin;
+set local role authenticated;
+select pg_temp.as_user(:'admin');
+select pg_temp.denied(format('select public.set_facebook_app_review(%L, true)', :'ws'), '42501', 'P4c: Admin cannot approve App Review');
+select pg_temp.denied(format('select public.get_facebook_app_review(%L)', :'ws'), '42501', 'P4c: Admin cannot read the flag');
+select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.set_facebook_app_review(%L, true)', :'ws2'), '42501', 'P4c: Owner of another workspace is refused');
+select pg_temp.as_user(:'owner2');
+select pg_temp.check_mode(not (public.get_facebook_app_review(:'ws2')->>'approved')::boolean, 'P4c: ws2 starts pending');
+select pg_temp.check_mode(pg_temp.code(public.set_facebook_app_review(:'ws2', true)) = 'ok', 'P4c: Owner approves App Review');
+select pg_temp.check_mode((public.get_facebook_app_review(:'ws2')->>'approved')::boolean, 'P4c: flag reads approved');
+select pg_temp.check_mode(pg_temp.code(public.set_facebook_app_review(:'ws2', true)) = 'ok', 'P4c: approving twice is idempotent');
+reset role;
+select pg_temp.check_mode((select value = 1 and set_by = :'owner2' from contentpilot_private.pq_config where workspace_id = :'ws2' and key = 'facebook_app_review'),
+  'P4c: flag row records who approved');
+-- a Facebook channel of ws2 is sending: revoke is refused until it is turned off
+select pg_temp.as_user(:'owner2');
+set local role authenticated;
+select public.create_channel(:'ws2', :'hub2', 'facebook', 'MC X FB2', '40000000007') as xf2 \gset
+reset role;
+set local session_replication_role = replica; -- superuser shortcut to an enabled state (no dynamic route in ws2 fixture)
+update public.social_channels set enabled = true where id = :'xf2';
+set local session_replication_role = origin;
+set local role authenticated;
+select pg_temp.check_mode(pg_temp.code(public.set_facebook_app_review(:'ws2', false)) = 'facebook_channels_enabled', 'P4c: revoke refused while a Facebook channel is enabled');
+select pg_temp.check_mode((public.get_facebook_app_review(:'ws2')->>'approved')::boolean, 'P4c: flag still approved after refused revoke');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf2', false)) = 'ok', 'P4c: Owner turns the Facebook channel off');
+select pg_temp.check_mode(pg_temp.code(public.set_facebook_app_review(:'ws2', false)) = 'ok', 'P4c: then revoke succeeds');
+select pg_temp.check_mode(not (public.get_facebook_app_review(:'ws2')->>'approved')::boolean, 'P4c: flag reads pending again');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf2', true)) = 'facebook_app_review_pending', 'P4c: enabling Facebook is refused again after revoke');
+reset role;
+rollback;
