@@ -18,7 +18,7 @@ export type RouteBinding = {
 export type FanoutBinding = { binding: RouteBinding; token: string; platform: "telegram" | "discord" | "facebook" };
 export type ResolvedRoute =
   | { mode: "legacy" }
-  | { mode: "dynamic"; binding: RouteBinding; token: string; fanout: FanoutBinding[]; undecryptable: string[] };
+  | { mode: "dynamic"; binding: RouteBinding; token: string; fanout: FanoutBinding[]; undecryptable: string[]; primaryPlatform?: FanoutBinding["platform"] };
 
 const FANOUT_PAGE = 100;
 
@@ -47,13 +47,14 @@ export async function resolveDeliveryRoute(
   if (!token) throw new Error("sports_route_credential_undecryptable");
   const fanout: FanoutBinding[] = [];
   const undecryptable: string[] = [];
+  let primaryPlatform: FanoutBinding["platform"] | undefined;
   // Keyset pages: no channel count is assumed. A channel whose credential cannot be decrypted is skipped (E6), never fatal for the others.
   let after: string | null = null;
   for (;;) {
     const page: Awaited<ReturnType<typeof readFanoutPage>> = await readFanoutPage(client, config, after);
     if (page.error || !page.data) throw new Error("sports_route_fanout_unavailable");
     for (const f of page.data) {
-      if (f.destination_id === row.destination_id) continue;
+      if (f.destination_id === row.destination_id) { primaryPlatform = f.platform; continue; }
       let fanToken = "";
       try {
         fanToken = decryptCredential(f.ciphertext, {
@@ -70,7 +71,7 @@ export async function resolveDeliveryRoute(
     after = page.data[page.data.length - 1].channel_id;
   }
   return {
-    mode: "dynamic", token, fanout, undecryptable,
+    mode: "dynamic", token, fanout, undecryptable, primaryPlatform,
     binding: {
       routeVersion: row.route_version, credentialVersion: row.credential_version, channelId: row.channel_id,
       destinationId: row.destination_id, targetRef: row.target_ref,
@@ -95,6 +96,15 @@ export function routeBindings(route: ResolvedRoute): Record<string, RouteBinding
 /** The Telegram destination this run controls: the route's channel destination, or the legacy configured one. */
 export function telegramTargetId(route: ResolvedRoute, legacyId: string | undefined) {
   return route.mode === "dynamic" ? route.binding.destinationId : legacyId;
+}
+
+/** Multi-channel P3c: every destination the auto path may send to this run, with its own platform, token and binding. */
+export type AutoTarget = { destinationId: string; kind: FanoutBinding["platform"]; token: string; binding: RouteBinding | null };
+export function autoTargets(route: ResolvedRoute, tokens: Record<string, string>, legacyId: string | undefined): AutoTarget[] {
+  if (route.mode !== "dynamic") return legacyId && tokens[legacyId] ? [{ destinationId: legacyId, kind: "telegram", token: tokens[legacyId], binding: null }] : [];
+  // An ineligible primary is absent from the fan-out page; its send is refused by the revalidation before any adapter call.
+  const primary: AutoTarget = { destinationId: route.binding.destinationId, kind: route.primaryPlatform ?? "telegram", token: route.token, binding: route.binding };
+  return [primary, ...route.fanout.map((f) => ({ destinationId: f.binding.destinationId, kind: f.platform, token: f.token, binding: f.binding }))];
 }
 
 /**

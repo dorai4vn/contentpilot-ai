@@ -8,7 +8,7 @@ vi.mock("@/lib/supabase/server", () => ({ AGENT_ACTOR_HEADER: "x-agent" }));
 
 import { encryptCredential } from "@/lib/channels/crypto";
 import { resolveDeliveryTokens, sendApproved, type Config } from "./delivery-worker";
-import { resolveDeliveryRoute, revalidateRouteSend, routeBindings, telegramTargetId, type RouteBinding } from "./route-resolution";
+import { autoTargets, resolveDeliveryRoute, revalidateRouteSend, routeBindings, telegramTargetId, type RouteBinding } from "./route-resolution";
 
 const WS = "22222222-2222-4222-8222-222222222222";
 const PROJECT = "33333333-3333-4333-8333-333333333333";
@@ -184,6 +184,19 @@ describe("fan-out (multi-channel P3b)", () => {
     expect(route.undecryptable).toEqual([OTHER]);
     expect(routeBindings(route)).toEqual({ [DEST]: binding, [DEST2]: route.fanout[0].binding });
     expect(routeBindings({ mode: "legacy" })).toBeNull();
+    // P3c: the primary keeps its own platform (read from its fan-out row); every fan-out channel is an auto target with its own token.
+    expect(route.primaryPlatform).toBe("telegram");
+    expect(autoTargets(route, {}, LEGACY)).toEqual([
+      { destinationId: DEST, kind: "telegram", token: "123456:CHANNEL-SECRET", binding },
+      { destinationId: DEST2, kind: "discord", token: "discord-token", binding: route.fanout[0].binding },
+    ]);
+  });
+  it("P3c: legacy auto target is the configured Telegram destination only when it has a token", () => {
+    expect(autoTargets({ mode: "legacy" }, { [LEGACY]: "bot" }, LEGACY)).toEqual([{ destinationId: LEGACY, kind: "telegram", token: "bot", binding: null }]);
+    expect(autoTargets({ mode: "legacy" }, {}, LEGACY)).toEqual([]);
+    expect(autoTargets({ mode: "legacy" }, { [LEGACY]: "bot" }, undefined)).toEqual([]);
+    expect(autoTargets({ mode: "dynamic", token: "t", binding, fanout: [], undecryptable: [], primaryPlatform: "discord" }, {}, LEGACY))
+      .toEqual([{ destinationId: DEST, kind: "discord", token: "t", binding }]);
   });
   it("pages with the last channel id until a short page", async () => {
     const full = Array.from({ length: 100 }, (_, i) => fanRow(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`, `t${i}`));

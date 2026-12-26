@@ -23,7 +23,7 @@ import { createRunObserver, noopObserver } from "./run-monitor";
 import { readReviewNoticeConfig } from "./review-notices";
 import { sportsArticleIsCurrent } from "./publication-day";
 import { classifyChannelFailure } from "@/lib/channels/failure-class";
-import { resolveDeliveryRoute, revalidateRouteSend, routeBindings, telegramTargetId, type ResolvedRoute, type RouteBinding } from "./route-resolution";
+import { autoTargets, resolveDeliveryRoute, revalidateRouteSend, routeBindings, telegramTargetId, type ResolvedRoute, type RouteBinding } from "./route-resolution";
 
 const configSchema = z.object({
   workspaceId: z.uuid(),
@@ -159,6 +159,17 @@ export async function resolveTokens(client: Client, config: Config, notices: Ret
 }
 
 export { telegramTargetId };
+
+/** Multi-channel P3c: the auto targets with an open window this run. Sequential reads, bounded by the fan-out cap (design §3.5). */
+export async function openAutoWindows<T extends { destinationId: string }>(client: Client, scope: { workspaceId: string; projectId: string }, targets: T[]) {
+  const open: (T & { window: NonNullable<Awaited<ReturnType<typeof getTemporaryAutoWindow>>> })[] = [];
+  for (const target of targets) {
+    const window = await getTemporaryAutoWindow(client, { ...scope, destinationId: target.destinationId });
+    if (window) open.push({ ...target, window });
+  }
+  return open;
+}
+
 export type { ResolvedRoute };
 
 /**
@@ -195,16 +206,15 @@ export async function runSportsDelivery(
   // FN12: a delivery-only run is recorded only when it is the whole run (not when a scan tick delegates to it).
   const obs = observe ? await createRunObserver(client, config, "delivery_only") : noopObserver;
   const total = { rounds: 0, claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0, truncated: false };
-  let autoWindow: Awaited<ReturnType<typeof getTemporaryAutoWindow>> | null = null;
+  let autoActive = false;
   try {
     await obs.stage("deliver");
     const { tokens, route } = await resolveDeliveryTokens(client, config, notices);
-    const telegramId = telegramTargetId(route, config.telegramDestinationId);
-    const autoTarget = telegramId && tokens[telegramId]
-      ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
-    autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
+    // Multi-channel P3c: destinations with an open auto window are left to the auto path, as in the full run.
+    const autoWindows = await openAutoWindows(client, config, autoTargets(route, tokens, config.telegramDestinationId));
+    autoActive = autoWindows.length > 0;
     const approvedTokens = { ...tokens };
-    if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
+    for (const target of autoWindows) delete approvedTokens[target.destinationId];
 
     const started = now();
     for (;;) {
@@ -226,7 +236,7 @@ export async function runSportsDelivery(
   }
   await obs.finish(total.deliveryFailures > 0 || total.truncated ? "partial" : "completed", total.truncated ? "time_budget" : undefined,
     { claimed: total.claimed, delivered: total.delivered, deliveryFailures: total.deliveryFailures, staleSkipped: total.staleSkipped });
-  return { ...total, autoPublishActive: autoWindow !== null, mode: "on" as const, skipped: null };
+  return { ...total, autoPublishActive: autoActive, mode: "on" as const, skipped: null };
 }
 
 export async function connectWorker(config: Config) {
