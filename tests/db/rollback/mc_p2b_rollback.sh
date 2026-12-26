@@ -34,6 +34,7 @@ done
 # A migration newer than P2b cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
+  [[ "$base" == "20261226120000_mc_p3d_equal_channels" ]] && continue # owned by mc_p3d_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P2A%%_*}" ]] && { echo "Migration $base is newer than P2b and not covered by mc_p2b_rollback.sh" >&2; exit 1; }
 done
 # representative pre-P2b data (real CP06/CP07 fixtures incl. channels, PQ deliveries + attempts), as cp09_b_rollback.sh

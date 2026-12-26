@@ -58,7 +58,7 @@ beforeEach(() => {
   mocks.mode = "semi"; mocks.verdict = "ok";
   mocks.route = { data: [{ route: "dynamic", channel_id: CH, version: 3 }], error: null };
   mocks.cred = credential();
-  mocks.fanout = [{ ...(mocks.cred.data as object[])[0], platform: "telegram" }]; // the DB lists the eligible primary too (P2a)
+  mocks.fanout = [{ ...(mocks.cred.data as object[])[0], platform: "telegram" }]; // the DB page lists every usable channel
   mocks.window.mockResolvedValue(null);
   mocks.publish.mockResolvedValue({ ok: true, externalId: "x1" });
   mocks.rpc.mockImplementation(async (name: string) => {
@@ -79,7 +79,7 @@ describe("runSportsDelivery on the dynamic route (CP04.1, delivery-only entrypoi
     expect(JSON.stringify(opts.credentials)).not.toContain("review-bot-token");
   });
   it("an unavailable credential aborts the run before any claim or external call: no fallback to legacy/bot token", async () => {
-    mocks.cred = { data: [], error: null };
+    mocks.cred = { data: [], error: null }; mocks.fanout = []; // no usable channel at all
     await expect(runSportsDelivery(readSportsNewsConfig())).rejects.toThrow("sports_route_credential_unavailable");
     expect(names()).not.toContain("claim_social_deliveries");
     expect(mocks.publish).not.toHaveBeenCalled();

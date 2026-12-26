@@ -59,7 +59,7 @@ export const DELIVERY_TIME_BUDGET_MS = 100_000;
 /** Post-approval dispatch runs inside the server action's function (after()), so it gets a much smaller budget. */
 export const DISPATCH_TIME_BUDGET_MS = 40_000;
 
-/** Multi-channel P3b: bindings maps each route destination (primary and fan-out) to its route/credential versions; null = legacy. */
+/** Multi-channel P3b: bindings maps each usable channel destination of the route to its route/credential versions; null = legacy. */
 export async function sendApproved(client: Client, config: Config, tokens: Config["tokens"], bindings: Record<string, RouteBinding> | null = null) {
   const destinations = Object.keys(tokens);
   if (!destinations.length) return { claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0 };
@@ -140,8 +140,7 @@ export async function resolveDeliveryTokens(client: Client, config: Config, noti
   const tokens = { ...config.tokens };
   if (route.mode === "dynamic") {
     if (config.telegramDestinationId) delete tokens[config.telegramDestinationId];
-    tokens[route.binding.destinationId] = route.token;
-    for (const f of route.fanout) tokens[f.binding.destinationId] = f.token;
+    for (const c of route.channels) tokens[c.binding.destinationId] = c.token;
     return { tokens, route };
   }
   if (config.telegramDestinationId && !tokens[config.telegramDestinationId]) {
