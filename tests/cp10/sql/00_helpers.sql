@@ -88,4 +88,13 @@ begin
     if (e ->> 'delivery_id')::uuid = p_d then f := true; end if;
   end loop; return f;
 end $$;
+-- claim until the target item holds a lease (bounded by p_tries; a rate-bucket shortage only delays next_attempt_at)
+create function pg_temp.w_claim_until(p_ws uuid, p_n integer, p_tries integer default 8) returns void language plpgsql as $$
+declare k integer := 0;
+begin
+  while k < p_tries and exists (select 1 from items where n = p_n and tok is null) loop
+    perform pg_temp.w_claim(p_ws); k := k + 1;
+    if exists (select 1 from items where n = p_n and tok is null) then perform pg_sleep(1); end if;
+  end loop;
+end $$;
 create function pg_temp.info(t text) returns void language plpgsql as $$ begin raise notice 'INFO %', t; end $$;

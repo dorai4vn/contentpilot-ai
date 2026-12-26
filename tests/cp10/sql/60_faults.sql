@@ -1,5 +1,8 @@
 -- Stage D fault matrix F1-F7 on real RPCs. Setup DML only on pq_config rows of the fresh c10 workspace. Needs the variables set by stage_d.mjs (ws/owner/mgr/worker + ws2/.. + 1-suffixed copies) and items 1..8, 901, 902, 903.
 \set pmode auto
+-- Earlier cases leave leases on purpose (F1 re-claim, F2b retry in 'sending', F3 requeue). Defaults inflight_hub=2 / inflight_platform=4 would then starve later cases (F4 item 6 never claimed), so the fault workspace lifts the ceilings (setup DML on pq_config, like lease_leased_s). Caps under test are quota/stop/approval, not in-flight.
+reset role;
+insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'inflight_hub', 50), (:'ws', 'inflight_platform', 50) on conflict (workspace_id, key) do update set value = excluded.value;
 -- ===== F1 crash / lease expiry (lease_leased_s=1 BEFORE claim, setup DML; pq_cfg reads it) =====
 reset role;
 insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'lease_leased_s', 1) on conflict (workspace_id, key) do update set value = 1;
