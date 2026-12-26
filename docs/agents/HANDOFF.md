@@ -11,7 +11,7 @@ Read first. Keep only the current state. Self-referential SHA is deliberately no
 | Capstone M1–M4 re-verification | E2E smoke / agent-ui / approval-ui PASS on `4bbe12b`: [`docs/CAPSTONE_M1_M4_VERIFICATION.md`](../CAPSTONE_M1_M4_VERIFICATION.md) |
 | CP10 Stage C2 result | Auto + Semi smoke on real RPCs, PG17 disposable cluster, no activation (`tests/db/99zl_cp10_stage_c_smoke.sql`). PASS: AC-C1, AC-C2 (stale revision, wrong role), AC-C3 caps/ledger, idempotency/stale fence. UNRUN → Stage D: stop set, missing cap, real cross-tenant, baseline fingerprint, `unknown` not resent, stale approval after revision change. Status table: `docs/architecture/CP10_DESIGN.md` §10.5 |
 | Coordinator | Temporary Claude chief architect (Issue #194; canonical handoff `docs/agents/CLAUDE_AUTONOMOUS_HANDOFF.md` @ `b55f53d`, branch `docs/claude-autonomous-handoff-v1`) |
-| Next | Stage D proposal (stress ladder 1/10/90/250/500 + fault matrix + C2 UNRUN items). Needs separate Owner GO: new workflow/runner (`docs/ops/cp10-stage-c-pg17-workflow.proposed.yml` is an inert, unpinned proposal) |
+| Next | **Stage D run via the Owner-dispatched workflow**: harness `tests/cp10/stage_d.mjs` + `tests/cp10/sql/` delivered on issue #199 (Draft PR; contract tests + `npm run check` PASS locally, all DB results **UNRUN**). Coordinator writes `.github/workflows` from `docs/ops/cp10-stage-d-pg17.proposed.yml` (needs its own Owner GO); first run `RUNG=r1`, then ladder; see `CP10_DESIGN.md` 11.8 for known gaps. Live = NO-GO |
 | Then | Stage E IC acceptance |
 | Still OFF / blockers | CP06/CP07 OFF, CP08 live send DENY, FQ-7 (#182) pre-live blocker, no activation, no production E2E without Owner GO. Live = NO-GO |
 

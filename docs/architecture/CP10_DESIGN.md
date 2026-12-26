@@ -238,3 +238,17 @@ Stop conditions (abort the ladder, report HOLD): any duplicate send; any cap exc
 ### 11.7 Sequence
 
 Design GO (this PR) -> Dev PR: `tests/cp10/stage_d.mjs` + fixtures (no workflow) -> QA/Security review -> separate Owner GO to add the workflow file -> cheap R1 with timing -> ladder -> IC evidence review (Stage E).
+
+### 11.8 Dev checkpoint (harness only; issue #199, base `main` `563b5b8`)
+
+Delivered, no `.github/`, migration, RPC, `src/` or `tests/db/[0-9]*` change: `tests/cp10/stage_d.mjs` (CLI, `RUNG` in r1|r10|r90|r250|r500|r500_hot|faults|f8, exit 0/1/2), `tests/cp10/sql/*` (not under `tests/db`, so the CI DB suite never runs it), `tests/cp10/stage_d.test.mjs` (pure contract tests). The harness runs `preflight.mjs --write-baseline` first (identity gate + Dubai clock) and `--baseline` last; the cp06 test-only wrappers (`tests/db/99h0_...`) are `\i`-included only when schema `cp06_test` is absent.
+
+| Item | Status |
+|---|---|
+| `node --test tests/cp10/*.test.mjs` (28 tests, no DB) | **PASS** (local) |
+| `npm run check` (lint + typecheck + unit + build) | **PASS** (local, this runner) |
+| R1, R10, R90, R250, R500, R500-HOT positive runs (Auto + Semi) | **UNRUN** (needs the Owner-dispatched PG17 workflow; no Postgres server on this runner) |
+| F1-F7 (`RUNG=faults`, `FAULT_SCALE=10` default, `90` optional), F8 (`RUNG=f8`) | **UNRUN** |
+| Baseline fingerprint before/after, caps readback before/after | **UNRUN** |
+
+Known gaps to confirm on the first real run (not hidden, none is a product change yet): (1) the multi-channel HUB fixture calls `set_sports_delivery_route` once per channel on one project; if the route RPC keeps a single destination per project this is a **product constraint -> HOLD** for R10+; R1 is unaffected. (2) F4 covers `hub` and `channel` stop scopes (the only scopes `cp08_set_stop` accepts: `hub|group|channel`); `group` and a workspace-wide stop do not exist as RPC scopes. (3) F5 asserts the revoked/stale approval yields zero MOCK; the "new revision then approves" half needs a second active revision (fixture not built) and is not claimed. (4) F6/F5/F4 print the DB-returned codes (`INFO`/`PASS` lines); the missing-cap deny code is recorded from the first run, not guessed. (5) F2a/F2b/F3 use `pq_finish_delivery` after a real MOCK; F2b stops at `pq_begin_send` of the retry (attempt row 2, MOCK stays 1). (6) Per-wave sizes (`claim_batch` 10) and rate buckets may leave deliveries unclaimed: the count check then FAILs honestly (never rounded).
