@@ -124,6 +124,29 @@ export async function renameChannel(ws: string, hub: string, channelId: string, 
   const supabase = await createClient();
   return rpcVoid(supabase.rpc("update_channel", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_name: name }));
 }
+/** Multi-channel (#203): Owner-only send switch of one channel. The database decides eligibility, the per-HUB cap and the route. */
+export type ChannelEnableCode = "channel_ineligible" | "channel_failing" | "route_not_dynamic" | "fanout_cap_reached";
+export async function setChannelEnabled(ws: string, channelId: string, enabled: boolean): Promise<Result & { code?: ChannelEnableCode }> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("set_route_channel_enabled", { p_workspace_id: ws, p_channel_id: channelId, p_enabled: enabled });
+  if (error) return { error: toChannelWriteError(error) };
+  const r = data as { ok?: boolean; code?: ChannelEnableCode } | null;
+  return r?.ok ? {} : { code: r?.code ?? "channel_ineligible" };
+}
+/** Owner-only cap of enabled channels per HUB (workspace setting). Lowering it never disables channels already enabled. */
+export async function setFanoutCap(ws: string, cap: number): Promise<Result & { previous?: number }> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("set_fanout_cap", { p_workspace_id: ws, p_cap: cap });
+  if (error) return { error: toChannelWriteError(error) };
+  return { previous: (data as { old?: number } | null)?.old };
+}
+/** Number of channels currently enabled for sending in this HUB (RLS-scoped count, no rows returned). */
+export async function countEnabledChannels(ws: string, hub: string): Promise<number | null> {
+  const supabase = await createClient();
+  const { count, error } = await supabase.from("social_channels").select("id", { count: "exact", head: true })
+    .eq("workspace_id", ws).eq("hub_id", hub).eq("enabled", true);
+  return error ? null : count ?? 0;
+}
 export async function setChannelsStatus(ws: string, hub: string, ids: string[], status: "active" | "archived"): Promise<Result & { count?: number }> {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("set_channels_status", { p_workspace_id: ws, p_hub_id: hub, p_channel_ids: ids, p_status: status });

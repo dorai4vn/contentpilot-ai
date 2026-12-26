@@ -63,6 +63,12 @@ describe("CP07 N-11 static boundary", () => {
       /^src\/lib\/channels\/failure-class(\.test)?\.ts$/,
       /^src\/lib\/publishing\/adapter\.ts$/,
       /^src\/lib\/publishing\/adapters\/social(\.test)?\.ts$/,
+      // Multi-channel P4 (#203): per-channel send switch, cap form, route without channel picker; exact files only.
+      /^src\/app\/w\/\[workspaceId\]\/automation\/actions\.ts$/,
+      /^src\/app\/w\/\[workspaceId\]\/hubs\/\[hubId\]\/channels\/(actions(\.test)?\.ts|channel-manager(\.test)?\.tsx)$/,
+      /^src\/app\/w\/(automation-page\.test\.tsx|route-action\.test\.ts)$/,
+      /^src\/lib\/channels\/queries\.ts$/,
+      /^src\/lib\/validation\/channels\.ts$/,
       /^src\/lib\/queue-static-boundary\.test\.ts$/,
       /^src\/types\/database\.ts$/,
     ];
