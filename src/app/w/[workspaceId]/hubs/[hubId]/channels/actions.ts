@@ -4,9 +4,10 @@ import { revalidatePath } from "next/cache";
 
 import {
   changeGroupMembers, createChannel, createGroup, grantHubMember, renameChannel, renameGroup, revokeChannelCredential, revokeHubMember,
-  runChannelHealthCheck, saveChannelCredential, setChannelsStatus, setGroupStatus, type ChannelWriteError,
+  runChannelHealthCheck, saveChannelCredential, setChannelEnabled, setChannelsStatus, setFanoutCap, setGroupStatus,
+  type ChannelEnableCode, type ChannelWriteError,
 } from "@/lib/channels/queries";
-import { bulkIdsSchema, channelCreateSchema, channelRenameSchema, credentialTokenSchema, groupCreateSchema } from "@/lib/validation/channels";
+import { bulkIdsSchema, channelCreateSchema, channelRenameSchema, credentialTokenSchema, fanoutCapSchema, groupCreateSchema } from "@/lib/validation/channels";
 import { uuidSchema } from "@/lib/validation/content";
 
 import { loadWorkspace } from "../../../../_lib/load";
@@ -135,4 +136,27 @@ export async function revokeAccessAction(workspaceId: string, hubId: string, use
   const s = await scope(workspaceId, hubId); const u = uuidSchema.safeParse(userId);
   if (!s || !u.success) return bad(MESSAGES.invalid);
   return result(s.ws, s.hub, (await revokeHubMember(s.ws, s.hub, u.data)).error, "Đã thu hồi quyền.");
+}
+
+const ENABLE_MESSAGES: Record<ChannelEnableCode, string> = {
+  channel_ineligible: "Kênh chưa đủ điều kiện gửi: cần đang hoạt động, có token và HUB đang hoạt động.",
+  channel_failing: "Kênh đang bị đánh dấu lỗi. Hãy sửa token hoặc quyền đăng, kiểm tra kết nối lại rồi bật.",
+  route_not_dynamic: "Tuyến gửi của HUB chưa chuyển sang Social Channel (trang Auto Post).",
+  fanout_cap_reached: "Đã đạt giới hạn số kênh bật trong HUB. Tắt bớt kênh hoặc tăng giới hạn.",
+};
+/** Multi-channel (#203): Owner-only send switch of one channel; the database enforces Owner, cap, eligibility and route. */
+export async function channelEnabledAction(workspaceId: string, hubId: string, channelId: string, enabled: boolean): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const id = uuidSchema.safeParse(channelId);
+  if (!s || !id.success || typeof enabled !== "boolean") return bad(MESSAGES.not_found);
+  const r = await setChannelEnabled(s.ws, id.data, enabled);
+  if (r.code) return bad(ENABLE_MESSAGES[r.code] ?? MESSAGES.failed);
+  return result(s.ws, s.hub, r.error, enabled ? "Đã bật gửi cho kênh." : "Đã tắt gửi cho kênh.");
+}
+/** Owner-only cap of enabled channels per HUB (applies to every HUB of the workspace). */
+export async function fanoutCapAction(workspaceId: string, hubId: string, _prev: ChannelActionState, fd: FormData): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); if (!s) return bad(MESSAGES.not_found);
+  const parsed = fanoutCapSchema.safeParse(fd.get("cap") ?? "");
+  if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  const r = await setFanoutCap(s.ws, parsed.data);
+  return result(s.ws, s.hub, r.error, `Đã đổi giới hạn từ ${r.previous ?? "?"} thành ${parsed.data} kênh bật mỗi HUB.`);
 }

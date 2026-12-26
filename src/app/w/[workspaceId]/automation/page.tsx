@@ -26,9 +26,6 @@ export default async function AutomationPage({ params, searchParams }: PageProps
   const target = await resolveRoutedTarget(client, workspace.id);
   if (!target) return <div className="football-page module-page"><ModuleHeader icon={Settings2} title="Auto Post" breadcrumbs={globalModuleCrumbs(workspace, "Auto Post")} description="RSS chưa được cấu hình cho không gian này." /></div>;
 
-  const channelsResult = workspace.role === "owner"
-    ? await client.from("social_channels").select("id,name,target_ref").eq("workspace_id", workspace.id).eq("platform", "telegram").eq("status", "active").eq("credential_status", "active").order("name").limit(50)
-    : null;
   const [windowResult, projectResult, destinationResult, scoringResult, modeResult, eventsResult, monitorResult, analyticsResult, sourcesResult] = await Promise.all([
     client.rpc("read_sports_auto_publish_control", {
       p_workspace_id: target.workspaceId, p_project_id: target.projectId, p_destination_id: target.destinationId,
@@ -103,18 +100,14 @@ export default async function AutomationPage({ params, searchParams }: PageProps
         </form>
       </section> : null}
       {workspace.role === "owner" ? <section className="football-panel p-6" aria-label="Tuyến gửi">
-        <h3 className="football-feature-title"><Send size={18} strokeWidth={2} aria-hidden="true" />Tuyến gửi Telegram</h3>
-        <p className="mt-2 text-sm text-slate-600">Hiện tại: {target.route === "dynamic" ? "Social Channel đã chọn" : "Tuyến cũ (mặc định)"}. Chỉ đổi được khi Auto Post đang Off và không còn bài chờ gửi. Không tự động quay lại tuyến cũ.</p>
+        <h3 className="football-feature-title"><Send size={18} strokeWidth={2} aria-hidden="true" />Tuyến gửi</h3>
+        <p className="mt-2 text-sm text-slate-600">Hiện tại: {target.route === "dynamic" ? "Mọi kênh đang bật của HUB (Social Channel)" : "Tuyến cũ (mặc định)"}. Chỉ đổi được khi Auto Post đang Off và không còn bài chờ gửi. Không tự động quay lại tuyến cũ.</p>
         <form action={setDeliveryRoute} className="football-control-form" data-testid="route-form">
           <input type="hidden" name="workspaceId" value={workspace.id} />
-          <label>Kênh Telegram<select name="channelId" defaultValue={target.channelId ?? ""} disabled={mode !== "off"}>
-            <option value="">Tuyến cũ (legacy)</option>
-            {(channelsResult?.data ?? []).map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
-          </select></label>
-          <button type="submit" name="route" value="dynamic" className="football-action" disabled={mode !== "off"}>Dùng kênh đã chọn</button>
+          <button type="submit" name="route" value="dynamic" className="football-action" disabled={mode !== "off" || target.route === "dynamic"}>Dùng mọi kênh đang bật của HUB</button>
           <button type="submit" name="route" value="legacy" className="football-reset" disabled={mode !== "off" || target.route === "legacy"}>Quay về tuyến cũ</button>
         </form>
-        {target.route === "dynamic" ? <p className="mt-2 text-xs text-slate-500">Semi/Auto trên tuyến kênh chỉ gửi bằng token của kênh đã chọn và được kiểm tra lại (tuyến, phiên bản, thông tin xác thực, Off) ngay trước mỗi lần gửi.</p> : null}
+        {target.route === "dynamic" ? <p className="mt-2 text-xs text-slate-500">Semi/Auto gửi tới mọi kênh đang bật của HUB, mỗi kênh bằng token riêng, và được kiểm tra lại (tuyến, phiên bản, thông tin xác thực, Off) ngay trước mỗi lần gửi. Bật/tắt từng kênh ở trang Kênh của HUB.</p> : null}
       </section> : null}
       {canManage && mode === "auto" ? <section className="football-panel p-6" aria-label="Dừng khẩn cấp"><h3 className="football-feature-title"><AlertTriangle size={18} strokeWidth={2} aria-hidden="true" /> Emergency Stop</h3><p className="mt-2 text-sm text-slate-600">Dừng tự đăng ngay và chuyển về Off: không quét RSS, không gọi AI, không gửi bài.</p><form action={emergencyStop} className="mt-4"><input type="hidden" name="workspaceId" value={workspace.id} /><input type="hidden" name="dailyQuota" value={current.daily_quota} /><input type="hidden" name="scanIntervalHours" value={current.scan_interval_hours} /><input type="hidden" name="postsPerScan" value={current.posts_per_scan} /><button type="submit" className="football-stop">Dừng khẩn cấp (Off)</button></form></section> : null}
       </section>

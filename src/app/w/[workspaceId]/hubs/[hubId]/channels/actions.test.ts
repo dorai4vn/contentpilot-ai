@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   loadWorkspace: vi.fn(), createChannel: vi.fn(), saveChannelCredential: vi.fn(), setChannelsStatus: vi.fn(), revalidatePath: vi.fn(),
-  changeGroupMembers: vi.fn(), runChannelHealthCheck: vi.fn(),
+  changeGroupMembers: vi.fn(), runChannelHealthCheck: vi.fn(), setChannelEnabled: vi.fn(), setFanoutCap: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
@@ -11,9 +11,10 @@ vi.mock("@/lib/channels/queries", () => ({
   createChannel: mocks.createChannel, saveChannelCredential: mocks.saveChannelCredential, setChannelsStatus: mocks.setChannelsStatus,
   changeGroupMembers: mocks.changeGroupMembers, runChannelHealthCheck: mocks.runChannelHealthCheck, createGroup: vi.fn(), grantHubMember: vi.fn(),
   renameChannel: vi.fn(), revokeChannelCredential: vi.fn(), revokeHubMember: vi.fn(),
+  setChannelEnabled: mocks.setChannelEnabled, setFanoutCap: mocks.setFanoutCap,
 }));
 
-import { bulkChannelsAction, createChannelAction, healthCheckAction, saveCredentialAction } from "./actions";
+import { bulkChannelsAction, channelEnabledAction, createChannelAction, fanoutCapAction, healthCheckAction, saveCredentialAction } from "./actions";
 
 const WS = "22222222-2222-4222-8222-222222222222";
 const HUB = "33333333-3333-4333-8333-333333333333";
@@ -71,5 +72,32 @@ describe("channel actions", () => {
     mocks.runChannelHealthCheck.mockResolvedValue({ result: { health: "failing", code: "unauthorized", identity: "failed", target: "failed", publishPermission: "unverified" } });
     const r = await healthCheckAction(WS, HUB, CH);
     expect(r.message).toBe("Token không được chấp nhận.");
+  });
+});
+
+describe("multi-channel send switch and cap (P4)", () => {
+  it("passes the switch to the database and maps every refusal code to a clear message", async () => {
+    mocks.setChannelEnabled.mockResolvedValue({});
+    expect(await channelEnabledAction(WS, HUB, CH, true)).toMatchObject({ ok: true, message: "Đã bật gửi cho kênh." });
+    expect(mocks.setChannelEnabled).toHaveBeenCalledWith(WS, CH, true);
+    for (const code of ["channel_ineligible", "channel_failing", "route_not_dynamic", "fanout_cap_reached"]) {
+      mocks.setChannelEnabled.mockResolvedValue({ code });
+      const r = await channelEnabledAction(WS, HUB, CH, true);
+      expect(r.ok).toBeUndefined();
+      expect(r.error).toBeTruthy();
+    }
+    mocks.setChannelEnabled.mockResolvedValue({ error: "forbidden" });
+    expect((await channelEnabledAction(WS, HUB, CH, false)).error).toContain("không có quyền");
+  });
+  it("rejects a bad channel id before any database call", async () => {
+    expect((await channelEnabledAction(WS, HUB, "not-a-uuid", true)).error).toBeTruthy();
+    expect(mocks.setChannelEnabled).not.toHaveBeenCalled();
+  });
+  it("validates the cap (1..1000, integer) before the database and reports the previous value", async () => {
+    for (const cap of ["0", "1001", "2.5", "abc", ""]) expect((await fanoutCapAction(WS, HUB, {}, form({ cap }))).error).toBeTruthy();
+    expect(mocks.setFanoutCap).not.toHaveBeenCalled();
+    mocks.setFanoutCap.mockResolvedValue({ previous: 50 });
+    expect(await fanoutCapAction(WS, HUB, {}, form({ cap: "120" }))).toMatchObject({ ok: true, message: "Đã đổi giới hạn từ 50 thành 120 kênh bật mỗi HUB." });
+    expect(mocks.setFanoutCap).toHaveBeenCalledWith(WS, 120);
   });
 });
