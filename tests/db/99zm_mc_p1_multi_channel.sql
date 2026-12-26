@@ -58,6 +58,14 @@ select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :
 
 -- dynamic route on TG1 (primary); then the Owner enables channels of every platform in the same HUB
 select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'t1') as rv \gset
+-- P4b: no Facebook send before Meta App Review is approved for the workspace (RPC code + guard on every enable path)
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'f1', true)) = 'facebook_app_review_pending', 'P4b: Facebook enable refused before App Review');
+reset role;
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'f1'), 'CP409', 'P4b: guard refuses a Facebook enable before App Review');
+select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'f1'), 'P4b: Facebook channel stays off');
+insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'facebook_app_review', 1);
+set role authenticated;
+select pg_temp.as_user(:'owner');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d1', true)) = 'ok', 'Owner enables a Discord channel');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'f1', true)) = 'ok', 'Owner enables a Facebook channel');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'t2', true)) = 'ok', 'Owner enables a second Telegram channel');

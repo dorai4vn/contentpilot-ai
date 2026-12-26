@@ -143,6 +143,7 @@ const ENABLE_MESSAGES: Record<ChannelEnableCode, string> = {
   channel_failing: "Kênh đang bị đánh dấu lỗi. Hãy sửa token hoặc quyền đăng, kiểm tra kết nối lại rồi bật.",
   route_not_dynamic: "Tuyến gửi của HUB chưa chuyển sang Social Channel (trang Auto Post).",
   fanout_cap_reached: "Đã đạt giới hạn số kênh bật trong HUB. Tắt bớt kênh hoặc tăng giới hạn.",
+  facebook_app_review_pending: "Facebook chưa qua App Review nên chưa bật gửi được. Kênh vẫn được giữ, bật lại sau khi App Review được duyệt.",
 };
 /** Multi-channel (#203): Owner-only send switch of one channel; the database enforces Owner, cap, eligibility and route. */
 export async function channelEnabledAction(workspaceId: string, hubId: string, channelId: string, enabled: boolean): Promise<ChannelActionState> {

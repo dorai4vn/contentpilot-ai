@@ -80,7 +80,7 @@ describe("multi-channel send switch and cap (P4)", () => {
     mocks.setChannelEnabled.mockResolvedValue({});
     expect(await channelEnabledAction(WS, HUB, CH, true)).toMatchObject({ ok: true, message: "Đã bật gửi cho kênh." });
     expect(mocks.setChannelEnabled).toHaveBeenCalledWith(WS, CH, true);
-    for (const code of ["channel_ineligible", "channel_failing", "route_not_dynamic", "fanout_cap_reached"]) {
+    for (const code of ["channel_ineligible", "channel_failing", "route_not_dynamic", "fanout_cap_reached", "facebook_app_review_pending"]) {
       mocks.setChannelEnabled.mockResolvedValue({ code });
       const r = await channelEnabledAction(WS, HUB, CH, true);
       expect(r.ok).toBeUndefined();

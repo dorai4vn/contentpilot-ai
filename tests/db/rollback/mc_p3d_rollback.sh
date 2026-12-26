@@ -34,6 +34,7 @@ done
 # A migration newer than P3d cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
+  [[ "$base" == "20261226130000_mc_p4b_facebook_review_gate" ]] && continue # owned by mc_p4b_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P2A%%_*}" ]] && { echo "Migration $base is newer than P3d and not covered by mc_p3d_rollback.sh" >&2; exit 1; }
 done
 # representative pre-P3d data (real CP06/CP07 fixtures incl. channels, PQ deliveries + attempts), as cp09_b_rollback.sh
