@@ -131,6 +131,19 @@ select pg_temp.as_user(:'mgr'); select pg_temp.w_req(901); select pg_temp.w_appr
 reset role;
 select pg_temp.ok((select appr like 'approved%' from items where n = 901), 'F5 exact-version approval granted before the revision change (' || (select appr from items where n = 901) || ')');
 select var as "var901" from items where n = 901 \gset
+-- real revision change (as 99zd pg_temp.bump): new revision 2 + asset binding, then the real CP06 pointer writer moves active_revision 1 -> 2.
+-- psql variables are not expanded inside $$ bodies, so the variant id goes through a session GUC.
+select set_config('c10.var901', :'var901', false);
+do $r$ declare vr uuid := current_setting('c10.var901')::uuid; r public.cv_variant_revisions; t text := 'c10 f5 revision 2';
+begin
+  select * into r from public.cv_variant_revisions where variant_id = vr and revision = 1;
+  insert into public.cv_variant_revisions (workspace_id, hub_id, variant_id, revision, story_id, channel_id, selection_id, snapshot_id, kind, rendered_text, segments, content_sha256, qc_code_version)
+  values (r.workspace_id, r.hub_id, vr, 2, r.story_id, r.channel_id, r.selection_id, r.snapshot_id, 'human_edit', t, '[]'::jsonb, encode(sha256(convert_to(t, 'UTF8')), 'hex'), r.qc_code_version);
+  insert into public.cv_variant_asset_bindings (workspace_id, hub_id, variant_id, revision, selection_id, story_id, asset_id, spec_key)
+    select b.workspace_id, b.hub_id, vr, 2, b.selection_id, b.story_id, b.asset_id, b.spec_key from public.cv_variant_asset_bindings b where b.variant_id = vr and b.revision = 1;
+  perform contentpilot_private.cv_set_active_revision(vr, (select pointer_seq from public.cv_variants where id = vr), 2);
+end $r$;
+select pg_temp.ok((select active_revision = 2 from public.cv_variants where id = :'var901'), 'F5 active_revision moved 1 -> 2');
 set role authenticated; select pg_temp.as_user(:'worker'); -- pq_supersede_revision is a delivery-worker RPC (can_run_delivery_worker)
 select public.pq_supersede_revision(:'var901') ::text as "sup901" \gset
 select pg_temp.as_user(:'mgr'); select pg_temp.w_rel(901);
