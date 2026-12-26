@@ -34,6 +34,7 @@ done
 # A migration newer than P4b cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
+  [[ "$base" == "20261226140000_mc_p4c_facebook_review_toggle" ]] && continue # owned by mc_p4c_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P4B%%_*}" ]] && { echo "Migration $base is newer than P4b and not covered by mc_p4b_rollback.sh" >&2; exit 1; }
 done
 # representative pre-P4b data (real CP06/CP07 fixtures incl. channels, PQ deliveries + attempts), as cp09_b_rollback.sh
