@@ -46,9 +46,10 @@ select d as "d3", tok as "t3", fence as "f3" from items where n = 3 \gset
 set role authenticated; select pg_temp.as_user(:'worker');
 select public.pq_finish_delivery(:'d3', :'t3', :'f3'::bigint, 'rate_limited', null, 'http_429', 3) ->> 'state' as "st3" \gset
 select pg_temp.w_claim_has(:'ws', :'d3') as "early3" \gset
-select pg_sleep(4);
+-- 429 requeue delay = greatest(retry_after, 5 + random()*25) s on attempt 1 (pq_finish_delivery): wait out the 30 s max, never a fixed 4 s
+select pg_sleep(31);
 select pg_temp.w_claim_has(:'ws', :'d3') as "late3" \gset
-select pg_temp.w_begin(3);
+select pg_temp.w_begin(3) where :'late3'::boolean;
 reset role;
 select pg_temp.ok(:'st3' = 'queued' and not :'early3'::boolean and :'late3'::boolean, 'F2b 429 with flag => queued, not claimable before retry_after, claimable after (state ' || :'st3' || ')');
 select pg_temp.ok((select count(*) = 2 from public.pq_delivery_attempts where delivery_id = :'d3') and pg_temp.mock_n(:'d3') = 1, 'F2b exactly one extra attempt row, MOCK still 1 (no duplicate send)');
