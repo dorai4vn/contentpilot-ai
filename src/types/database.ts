@@ -729,6 +729,10 @@ export type Database = {
       set_fanout_cap: { Args: { p_workspace_id: string; p_cap: number }; Returns: Json };
       // multi-channel P4c: Owner-only Facebook App Review flag; set ok:false carries code facebook_channels_enabled
       get_facebook_app_review: { Args: { p_workspace_id: string }; Returns: Json };
+      /** FB1: pending "pick your Pages" session (HUB manager; read/consume creator-only). pages = [{page_id, name, eligible, reason}]. */
+      create_facebook_connect_session: { Args: { p_workspace_id: string; p_hub_id: string; p_pages: Json; p_key_id: string; p_ciphertext: string }; Returns: string };
+      read_facebook_connect_session: { Args: { p_workspace_id: string; p_hub_id: string; p_session_id: string }; Returns: { pages: Json; key_id: string; ciphertext: string; expires_at: string }[] };
+      consume_facebook_connect_session: { Args: { p_workspace_id: string; p_hub_id: string; p_session_id: string }; Returns: boolean };
       set_facebook_app_review: { Args: { p_workspace_id: string; p_approved: boolean }; Returns: Json };
       // multi-channel P2a (design §3.6): worker-only
       read_fanout_channel_credentials: {

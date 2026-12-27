@@ -378,3 +378,62 @@ select pg_temp.check_mode(not (public.get_facebook_app_review(:'ws2')->>'approve
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf2', true)) = 'facebook_app_review_pending', 'P4c: enabling Facebook is refused again after revoke');
 reset role;
 rollback;
+
+-- FB1 (#203 Facebook Connect): pending "pick your Pages" session; private table, HUB-manager RPCs, creator-only read/consume
+select pg_temp.check_mode(
+  has_function_privilege('authenticated', 'public.create_facebook_connect_session(uuid,uuid,jsonb,text,text)', 'execute')
+  and has_function_privilege('authenticated', 'public.read_facebook_connect_session(uuid,uuid,uuid)', 'execute')
+  and has_function_privilege('authenticated', 'public.consume_facebook_connect_session(uuid,uuid,uuid)', 'execute')
+  and not has_function_privilege('anon', 'public.create_facebook_connect_session(uuid,uuid,jsonb,text,text)', 'execute')
+  and not has_function_privilege('service_role', 'public.read_facebook_connect_session(uuid,uuid,uuid)', 'execute')
+  and not has_function_privilege('anon', 'public.consume_facebook_connect_session(uuid,uuid,uuid)', 'execute'),
+  'FB1: session RPCs are authenticated-only');
+select pg_temp.check_mode(
+  not has_table_privilege('authenticated', 'contentpilot_private.facebook_connect_sessions', 'select')
+  and not has_table_privilege('anon', 'contentpilot_private.facebook_connect_sessions', 'select')
+  and not has_table_privilege('service_role', 'contentpilot_private.facebook_connect_sessions', 'select')
+  and (select relrowsecurity from pg_class where oid = 'contentpilot_private.facebook_connect_sessions'::regclass),
+  'FB1: session table has RLS and no API-role grant');
+\set fbpages '[{"page_id":"50000000001","name":"Page A","eligible":true,"reason":null},{"page_id":"50000000002","name":"Page B","eligible":false,"reason":"scope_missing"}]'
+\set fbct 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+begin;
+set local role authenticated;
+select pg_temp.as_user(:'plain');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub', :'fbpages', 'k1abcd', :'fbct'), '42501', 'FB1: a non-manager cannot create a session');
+select pg_temp.as_user(:'owner2');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub', :'fbpages', 'k1abcd', :'fbct'), '42501', 'FB1: an outsider cannot create a session');
+select pg_temp.as_user(:'owner');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"12","name":"x","eligible":true,"reason":null}]', 'k1abcd', :'fbct'), '22023', 'FB1: a malformed Page id is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"50000000001","name":"x","eligible":true,"reason":null,"access_token":"t"}]', 'k1abcd', :'fbct'), '22023', 'FB1: an extra key (e.g. a token) in the Page list is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"50000000001","name":"x","eligible":true,"reason":null},{"page_id":"50000000001","name":"y","eligible":true,"reason":null}]', 'k1abcd', :'fbct'), '22023', 'FB1: a duplicate Page is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"50000000001","name":"x","eligible":false,"reason":"other"}]', 'k1abcd', :'fbct'), '22023', 'FB1: an unknown reason code is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub', :'fbpages', 'k1abcd', 'short'), '22023', 'FB1: a too-short ciphertext is refused');
+select public.create_facebook_connect_session(:'ws', :'hub', :'fbpages', 'k1abcd', :'fbct') as fbs1 \gset
+select public.grant_hub_member(:'ws', :'hub', :'admin', 'manager');
+select pg_temp.check_mode((select count(*) = 1 and bool_and(jsonb_array_length(pages) = 2 and key_id = 'k1abcd' and ciphertext = :'fbct')
+  from public.read_facebook_connect_session(:'ws', :'hub', :'fbs1')), 'FB1: the creator reads the session');
+select pg_temp.as_user(:'admin');
+select pg_temp.check_mode((select count(*) = 0 from public.read_facebook_connect_session(:'ws', :'hub', :'fbs1')), 'FB1: another manager cannot read it');
+select pg_temp.check_mode(not public.consume_facebook_connect_session(:'ws', :'hub', :'fbs1'), 'FB1: another manager cannot consume it');
+select pg_temp.denied('select * from contentpilot_private.facebook_connect_sessions', '42501', 'FB1: no direct table read');
+select pg_temp.as_user(:'owner');
+select public.create_facebook_connect_session(:'ws', :'hub', :'fbpages', 'k1abcd', :'fbct') as fbs2 \gset
+select pg_temp.check_mode((select count(*) = 0 from public.read_facebook_connect_session(:'ws', :'hub', :'fbs1')), 'FB1: a new session replaces the creator''s earlier one');
+reset role;
+update contentpilot_private.facebook_connect_sessions set expires_at = now() - interval '1 second' where id = :'fbs2';
+set local role authenticated;
+select pg_temp.check_mode((select count(*) = 0 from public.read_facebook_connect_session(:'ws', :'hub', :'fbs2')), 'FB1: an expired session is not readable');
+select pg_temp.as_user(:'admin');
+select public.create_facebook_connect_session(:'ws', :'hub', :'fbpages', 'k1abcd', :'fbct') as fbs3 \gset
+reset role;
+select pg_temp.check_mode((select count(*) = 1 from contentpilot_private.facebook_connect_sessions where hub_id = :'hub'), 'FB1: expired sessions of the HUB are purged on create');
+set local role authenticated;
+select pg_temp.check_mode(public.consume_facebook_connect_session(:'ws', :'hub', :'fbs3'), 'FB1: the creator consumes the session');
+select pg_temp.check_mode(not public.consume_facebook_connect_session(:'ws', :'hub', :'fbs3'), 'FB1: consuming twice deletes nothing');
+select pg_temp.check_mode((select count(*) = 0 from public.read_facebook_connect_session(:'ws', :'hub', :'fbs3')), 'FB1: a consumed session is gone');
+reset role;
+rollback;
