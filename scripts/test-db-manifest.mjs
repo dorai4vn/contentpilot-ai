@@ -32,6 +32,7 @@ export const REST = [
   "concurrency/cp08_phase6_boundary_race.sh",
   "concurrency/image_dedup.sh",
   "concurrency/image_guard.sh",
+  "concurrency/mc_facebook_review.sh",
   "concurrency/route_claim.sh",
   "concurrency/semantic_dedup.sh",
   "benchmark/cp07_bench.sh",
