@@ -109,6 +109,8 @@ describe("Facebook App Review flag (P4c)", () => {
     expect(mocks.setFacebookAppReview).toHaveBeenCalledWith(WS, true);
     mocks.setFacebookAppReview.mockResolvedValue({ code: "facebook_channels_enabled" });
     expect((await facebookReviewAction(WS, HUB, false)).error).toContain("Tắt các kênh đó trước");
+    mocks.setFacebookAppReview.mockResolvedValue({ error: "forbidden" }); // non-Owner: the RPC answers 42501
+    expect((await facebookReviewAction(WS, HUB, true)).error).toContain("không có quyền");
     mocks.setFacebookAppReview.mockClear();
     expect((await facebookReviewAction(WS, HUB, "yes" as unknown as boolean)).error).toBeTruthy();
     expect(mocks.setFacebookAppReview).not.toHaveBeenCalled();
