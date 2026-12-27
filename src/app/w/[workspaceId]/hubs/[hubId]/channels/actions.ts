@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import {
   changeGroupMembers, createChannel, createGroup, grantHubMember, renameChannel, renameGroup, revokeChannelCredential, revokeHubMember,
-  runChannelHealthCheck, saveChannelCredential, setChannelEnabled, setChannelsStatus, setFanoutCap, setGroupStatus,
+  runChannelHealthCheck, saveChannelCredential, setChannelEnabled, setChannelsStatus, setFacebookAppReview, setFanoutCap, setGroupStatus,
   type ChannelEnableCode, type ChannelWriteError,
 } from "@/lib/channels/queries";
 import { bulkIdsSchema, channelCreateSchema, channelRenameSchema, credentialTokenSchema, fanoutCapSchema, groupCreateSchema } from "@/lib/validation/channels";
@@ -160,4 +160,12 @@ export async function fanoutCapAction(workspaceId: string, hubId: string, _prev:
   if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
   const r = await setFanoutCap(s.ws, parsed.data);
   return result(s.ws, s.hub, r.error, `Đã đổi giới hạn từ ${r.previous ?? "?"} thành ${parsed.data} kênh bật mỗi HUB.`);
+}
+/** Owner-only Meta App Review flag of the workspace (Facebook channels can be enabled only when approved). */
+export async function facebookReviewAction(workspaceId: string, hubId: string, approved: boolean): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId);
+  if (!s || typeof approved !== "boolean") return bad(MESSAGES.not_found);
+  const r = await setFacebookAppReview(s.ws, approved);
+  if (r.code) return bad("Còn kênh Facebook đang bật gửi. Tắt các kênh đó trước rồi mới bỏ xác nhận App Review.");
+  return result(s.ws, s.hub, r.error, approved ? "Đã xác nhận App Review: có thể bật gửi kênh Facebook." : "Đã bỏ xác nhận App Review: kênh Facebook không bật gửi được nữa.");
 }

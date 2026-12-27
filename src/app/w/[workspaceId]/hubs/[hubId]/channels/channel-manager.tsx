@@ -9,7 +9,7 @@ import { Badge, buttonClass, Card, inputClass } from "@/app/w/_components/ui";
 import { HUB_ACCESS_LABELS } from "@/lib/workspaces/labels";
 
 import {
-  bulkChannelsAction, channelEnabledAction, createChannelAction, createGroupAction, fanoutCapAction, grantAccessAction, groupMembersAction, groupStatusAction, healthCheckAction,
+  bulkChannelsAction, channelEnabledAction, createChannelAction, createGroupAction, facebookReviewAction, fanoutCapAction, grantAccessAction, groupMembersAction, groupStatusAction, healthCheckAction,
   renameChannelAction, renameGroupAction, revokeAccessAction, revokeCredentialAction, saveCredentialAction, type ChannelActionState,
 } from "./actions";
 
@@ -35,16 +35,43 @@ const AUTO_DISABLED: Record<string, string> = {
   channel_rate_limited: "nền tảng giới hạn tần suất nhiều lần liên tiếp",
 };
 
-function SendSwitch({ workspaceId, hubId, channel }: { workspaceId: string; hubId: string; channel: Channel }) {
+function SendSwitch({ workspaceId, hubId, channel, facebookReview }: { workspaceId: string; hubId: string; channel: Channel; facebookReview: boolean | null }) {
   const [state, setState] = useState<ChannelActionState>({});
   const [pending, start] = useTransition();
   const next = !channel.enabled;
   return (
     <div className="mt-2 space-y-1">
-      {next && channel.platform === "facebook" ? <p className="text-xs text-amber-700" data-testid="channel-facebook-warning">Facebook Page chỉ gửi được sau khi ứng dụng Meta được duyệt (App Review). Hệ thống chặn bật gửi cho đến khi App Review được duyệt.</p> : null}
+      {next && channel.platform === "facebook" && facebookReview !== true ? <p className="text-xs text-amber-700" data-testid="channel-facebook-warning">Facebook Page chỉ gửi được sau khi ứng dụng Meta được duyệt (App Review). Hệ thống chặn bật gửi cho đến khi Owner xác nhận App Review ở cuối trang.</p> : null}
       <button type="button" className={next ? buttonClass.primary : buttonClass.secondary} disabled={pending} data-testid="channel-send-switch"
         onClick={() => start(async () => setState(await channelEnabledAction(workspaceId, hubId, channel.id, next)))}>
         {pending ? "Đang lưu…" : next ? "Bật gửi" : "Tắt gửi"}
+      </button>
+      <Msg state={state} />
+    </div>
+  );
+}
+
+/** P4c: Owner confirms (or withdraws) Meta App Review for the workspace; the database enforces Owner and the revoke rule. */
+function FacebookReviewForm({ workspaceId, hubId, approved }: { workspaceId: string; hubId: string; approved: boolean | null }) {
+  const [state, setState] = useState<ChannelActionState>({});
+  const [confirmed, setConfirmed] = useState(false);
+  const [pending, start] = useTransition();
+  if (approved === null) return <p className="text-xs text-slate-500" data-testid="facebook-review-form">Không đọc được trạng thái App Review của Facebook.</p>;
+  return (
+    <div className="space-y-2" data-testid="facebook-review-form">
+      <h2 className="text-base font-semibold text-slate-900">Facebook App Review</h2>
+      <p className="text-xs text-slate-500">
+        {approved ? "Đã xác nhận: có thể bật gửi kênh Facebook Page trong mọi HUB của workspace." : "Chưa xác nhận: kênh Facebook Page không bật gửi được. Chỉ xác nhận khi Meta đã duyệt ứng dụng (App Review)."}
+      </p>
+      {approved ? null : (
+        <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={pending} data-testid="facebook-review-confirm" />
+          Meta đã duyệt App Review cho ứng dụng của workspace này
+        </label>
+      )}
+      <button type="button" className={approved ? buttonClass.secondary : buttonClass.primary} disabled={pending || (!approved && !confirmed)} data-testid="facebook-review-toggle"
+        onClick={() => start(async () => { setState(await facebookReviewAction(workspaceId, hubId, !approved)); setConfirmed(false); })}>
+        {pending ? "Đang lưu…" : approved ? "Bỏ xác nhận App Review" : "Xác nhận App Review"}
       </button>
       <Msg state={state} />
     </div>
@@ -144,9 +171,9 @@ function CredentialForm({ workspaceId, hubId, channel, keyConfigured }: { worksp
   );
 }
 
-export function ChannelManager({ workspaceId, hubId, channels, groups, canManage, keyConfigured, page, hasMore, platform, groupId, isOwner = false, enabledCount = null }: {
+export function ChannelManager({ workspaceId, hubId, channels, groups, canManage, keyConfigured, page, hasMore, platform, groupId, isOwner = false, enabledCount = null, facebookReview = null }: {
   workspaceId: string; hubId: string; channels: Channel[]; groups: ChannelGroup[]; canManage: boolean; keyConfigured: boolean;
-  page: number; hasMore: boolean; platform: Platform | null; groupId: string | null; isOwner?: boolean; enabledCount?: number | null;
+  page: number; hasMore: boolean; platform: Platform | null; groupId: string | null; isOwner?: boolean; enabledCount?: number | null; facebookReview?: boolean | null;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [target, setTarget] = useState("");
@@ -200,7 +227,7 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
                       <p role="alert" className="mt-1 text-xs text-red-600" data-testid="channel-auto-disabled">
                         Đã tự tắt gửi: {AUTO_DISABLED[c.healthCode]}. Sửa token hoặc quyền, kiểm tra kết nối, rồi bật lại. Các kênh khác vẫn gửi bình thường.
                       </p>) : null}
-                    {isOwner && (c.status === "active" || c.enabled) ? <SendSwitch workspaceId={workspaceId} hubId={hubId} channel={c} /> : null}
+                    {isOwner && (c.status === "active" || c.enabled) ? <SendSwitch workspaceId={workspaceId} hubId={hubId} channel={c} facebookReview={facebookReview} /> : null}
                     {canManage && c.status === "active" ? <RenameForm label="Đổi tên kênh" testId="channel-rename" current={c.name} run={(p, fd) => renameChannelAction(workspaceId, hubId, c.id, p, fd)} /> : null}
                     {canManage && c.status === "active" ? <CredentialForm workspaceId={workspaceId} hubId={hubId} channel={c} keyConfigured={keyConfigured} /> : null}
                   </div>
@@ -229,6 +256,7 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
       </Card>
 
       {isOwner ? <Card><FanoutCapForm workspaceId={workspaceId} hubId={hubId} enabledCount={enabledCount} /></Card> : null}
+      {isOwner ? <Card><FacebookReviewForm workspaceId={workspaceId} hubId={hubId} approved={facebookReview} /></Card> : null}
 
       <Card>
         <h2 className="text-base font-semibold text-slate-900">Nhóm kênh</h2>

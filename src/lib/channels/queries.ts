@@ -140,6 +140,20 @@ export async function setFanoutCap(ws: string, cap: number): Promise<Result & { 
   if (error) return { error: toChannelWriteError(error) };
   return { previous: (data as { old?: number } | null)?.old };
 }
+/** Owner-only: is Meta App Review approved for this workspace (Facebook channels may be enabled)? null when it cannot be read. */
+export async function getFacebookAppReview(ws: string): Promise<boolean | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("get_facebook_app_review", { p_workspace_id: ws });
+  return error ? null : Boolean((data as { approved?: boolean } | null)?.approved);
+}
+/** Owner-only: approve or revoke App Review. Revoke is refused (code) while a Facebook channel of the workspace is enabled. */
+export async function setFacebookAppReview(ws: string, approved: boolean): Promise<Result & { code?: "facebook_channels_enabled" }> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("set_facebook_app_review", { p_workspace_id: ws, p_approved: approved });
+  if (error) return { error: toChannelWriteError(error) };
+  const r = data as { ok?: boolean; code?: "facebook_channels_enabled" } | null;
+  return r?.ok ? {} : { code: r?.code ?? "facebook_channels_enabled" };
+}
 /** Number of channels currently enabled for sending in this HUB (RLS-scoped count, no rows returned). */
 export async function countEnabledChannels(ws: string, hub: string): Promise<number | null> {
   const supabase = await createClient();

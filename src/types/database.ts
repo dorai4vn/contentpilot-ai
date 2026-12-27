@@ -727,6 +727,9 @@ export type Database = {
       // multi-channel P1 (design §3.6): ok:false carries code fanout_cap_reached | channel_ineligible | route_not_dynamic | channel_failing | facebook_app_review_pending (P4b)
       set_route_channel_enabled: { Args: { p_workspace_id: string; p_channel_id: string; p_enabled: boolean }; Returns: Json };
       set_fanout_cap: { Args: { p_workspace_id: string; p_cap: number }; Returns: Json };
+      // multi-channel P4c: Owner-only Facebook App Review flag; set ok:false carries code facebook_channels_enabled
+      get_facebook_app_review: { Args: { p_workspace_id: string }; Returns: Json };
+      set_facebook_app_review: { Args: { p_workspace_id: string; p_approved: boolean }; Returns: Json };
       // multi-channel P2a (design §3.6): worker-only
       read_fanout_channel_credentials: {
         Args: { p_workspace_id: string; p_project_id: string; p_after_id?: string | null; p_limit?: number };

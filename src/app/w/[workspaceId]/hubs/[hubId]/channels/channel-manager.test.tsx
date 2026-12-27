@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("./actions", () => Object.fromEntries(["bulkChannelsAction", "channelEnabledAction", "createChannelAction", "createGroupAction", "fanoutCapAction",
+vi.mock("./actions", () => Object.fromEntries(["bulkChannelsAction", "channelEnabledAction", "createChannelAction", "createGroupAction", "facebookReviewAction", "fanoutCapAction",
   "grantAccessAction", "groupMembersAction", "groupStatusAction", "healthCheckAction", "renameChannelAction", "renameGroupAction", "revokeAccessAction",
   "revokeCredentialAction", "saveCredentialAction"].map((n) => [n, vi.fn()])));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -13,9 +13,9 @@ const base: Channel = {
   id: "c1", platform: "telegram", name: "TG", targetRef: "-1001", status: "active", enabled: false, credentialStatus: "active", credentialVersion: 1,
   healthStatus: "ok", healthCode: null, identityStatus: "ok", targetStatus: "ok", publishPermission: "indicated", lastHealthAt: null,
 };
-const render = (channels: Channel[], isOwner: boolean, canManage = true) => renderToStaticMarkup(
+const render = (channels: Channel[], isOwner: boolean, canManage = true, facebookReview: boolean | null = false) => renderToStaticMarkup(
   <ChannelManager workspaceId="w" hubId="h" channels={channels} groups={[]} canManage={canManage} keyConfigured page={1} hasMore={false}
-    platform={null} groupId={null} isOwner={isOwner} enabledCount={3} />);
+    platform={null} groupId={null} isOwner={isOwner} enabledCount={3} facebookReview={facebookReview} />);
 
 describe("ChannelManager multi-channel controls (P4)", () => {
   it("shows the real send state and an Owner-only switch per active channel", () => {
@@ -48,5 +48,18 @@ describe("ChannelManager multi-channel controls (P4)", () => {
   it("does not call an enabled channel auto-disabled", () => {
     const html = render([{ ...base, enabled: true, healthStatus: "failing", healthCode: "channel_unauthorized" }], true);
     expect(html).not.toContain('data-testid="channel-auto-disabled"');
+  });
+  it("shows the App Review form to the Owner only; a confirm box gates approval; no Facebook warning once approved", () => {
+    const fb = { ...base, id: "f1", platform: "facebook" as const, name: "FB" };
+    const pending = render([fb], true, true, false);
+    expect(pending).toContain('data-testid="facebook-review-form"');
+    expect(pending).toContain('data-testid="facebook-review-confirm"');
+    expect(pending).toContain("Xác nhận App Review");
+    expect(pending).toContain('data-testid="channel-facebook-warning"');
+    const approved = render([fb], true, true, true);
+    expect(approved).toContain("Bỏ xác nhận App Review");
+    expect(approved).not.toContain('data-testid="facebook-review-confirm"');
+    expect(approved).not.toContain('data-testid="channel-facebook-warning"');
+    expect(render([fb], false, true, null)).not.toContain('data-testid="facebook-review-form"');
   });
 });

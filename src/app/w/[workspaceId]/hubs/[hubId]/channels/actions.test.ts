@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   loadWorkspace: vi.fn(), createChannel: vi.fn(), saveChannelCredential: vi.fn(), setChannelsStatus: vi.fn(), revalidatePath: vi.fn(),
-  changeGroupMembers: vi.fn(), runChannelHealthCheck: vi.fn(), setChannelEnabled: vi.fn(), setFanoutCap: vi.fn(),
+  changeGroupMembers: vi.fn(), runChannelHealthCheck: vi.fn(), setChannelEnabled: vi.fn(), setFanoutCap: vi.fn(), setFacebookAppReview: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
@@ -11,10 +11,10 @@ vi.mock("@/lib/channels/queries", () => ({
   createChannel: mocks.createChannel, saveChannelCredential: mocks.saveChannelCredential, setChannelsStatus: mocks.setChannelsStatus,
   changeGroupMembers: mocks.changeGroupMembers, runChannelHealthCheck: mocks.runChannelHealthCheck, createGroup: vi.fn(), grantHubMember: vi.fn(),
   renameChannel: vi.fn(), revokeChannelCredential: vi.fn(), revokeHubMember: vi.fn(),
-  setChannelEnabled: mocks.setChannelEnabled, setFanoutCap: mocks.setFanoutCap,
+  setChannelEnabled: mocks.setChannelEnabled, setFanoutCap: mocks.setFanoutCap, setFacebookAppReview: mocks.setFacebookAppReview,
 }));
 
-import { bulkChannelsAction, channelEnabledAction, createChannelAction, fanoutCapAction, healthCheckAction, saveCredentialAction } from "./actions";
+import { bulkChannelsAction, channelEnabledAction, createChannelAction, facebookReviewAction, fanoutCapAction, healthCheckAction, saveCredentialAction } from "./actions";
 
 const WS = "22222222-2222-4222-8222-222222222222";
 const HUB = "33333333-3333-4333-8333-333333333333";
@@ -99,5 +99,18 @@ describe("multi-channel send switch and cap (P4)", () => {
     mocks.setFanoutCap.mockResolvedValue({ previous: 50 });
     expect(await fanoutCapAction(WS, HUB, {}, form({ cap: "120" }))).toMatchObject({ ok: true, message: "Đã đổi giới hạn từ 50 thành 120 kênh bật mỗi HUB." });
     expect(mocks.setFanoutCap).toHaveBeenCalledWith(WS, 120);
+  });
+});
+
+describe("Facebook App Review flag (P4c)", () => {
+  it("approves and revokes through the Owner RPC, explains a refused revoke, rejects a non-boolean", async () => {
+    mocks.setFacebookAppReview.mockResolvedValue({});
+    expect(await facebookReviewAction(WS, HUB, true)).toMatchObject({ ok: true });
+    expect(mocks.setFacebookAppReview).toHaveBeenCalledWith(WS, true);
+    mocks.setFacebookAppReview.mockResolvedValue({ code: "facebook_channels_enabled" });
+    expect((await facebookReviewAction(WS, HUB, false)).error).toContain("Tắt các kênh đó trước");
+    mocks.setFacebookAppReview.mockClear();
+    expect((await facebookReviewAction(WS, HUB, "yes" as unknown as boolean)).error).toBeTruthy();
+    expect(mocks.setFacebookAppReview).not.toHaveBeenCalled();
   });
 });

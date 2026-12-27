@@ -10,6 +10,7 @@ vi.mock("@/lib/channels/queries", () => ({
   getHubRole: mocks.getHubRole, listChannels: vi.fn().mockResolvedValue({ items: [], hasMore: false }),
   listGroups: vi.fn().mockResolvedValue([]), listGrants: vi.fn().mockResolvedValue([]), listMemberIdentities: vi.fn().mockResolvedValue(new Map()),
   countEnabledChannels: vi.fn().mockResolvedValue(0),
+  getFacebookAppReview: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("@/lib/channels/crypto", () => ({ credentialKeyConfigured: () => false }));
 vi.mock("@/lib/workspaces/queries", () => ({ listWorkspaceMembers: vi.fn().mockResolvedValue([]) }));

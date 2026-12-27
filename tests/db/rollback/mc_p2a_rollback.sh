@@ -37,6 +37,7 @@ for f in "$MIGRATIONS"/*.sql; do
   [[ "$base" == "20261226110000_mc_p2b_windows_claims" ]] && continue # owned by mc_p2b_rollback.sh (exact name only)
   [[ "$base" == "20261226120000_mc_p3d_equal_channels" ]] && continue # owned by mc_p3d_rollback.sh (exact name only)
   [[ "$base" == "20261226130000_mc_p4b_facebook_review_gate" ]] && continue # owned by mc_p4b_rollback.sh (exact name only)
+  [[ "$base" == "20261226140000_mc_p4c_facebook_review_toggle" ]] && continue # owned by mc_p4c_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P2A%%_*}" ]] && { echo "Migration $base is newer than P2a and not covered by mc_p2a_rollback.sh" >&2; exit 1; }
 done
 # representative pre-P2a data (real CP06/CP07 fixtures incl. channels, PQ deliveries + attempts), as cp09_b_rollback.sh
