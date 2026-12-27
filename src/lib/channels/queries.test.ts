@@ -20,7 +20,7 @@ afterEach(() => { delete process.env.CHANNEL_CREDENTIAL_KEY; });
 describe("saveChannelCredential", () => {
   it("encrypts on the server and sends ciphertext only to the database", async () => {
     rpc.mockImplementation(async (name: string) => (name === "next_credential_version" ? { data: 1, error: null } : { data: null, error: null }));
-    expect(await saveChannelCredential(WS, HUB, CH, TOKEN)).toEqual({});
+    expect(await saveChannelCredential(WS, HUB, CH, TOKEN)).toEqual({ version: 1 });
     const store = rpc.mock.calls.find((c) => c[0] === "store_channel_credential")![1];
     expect(JSON.stringify(store)).not.toContain("ABC-secret");
     expect(decryptCredential(store.p_ciphertext, { workspaceId: WS, hubId: HUB, channelId: CH, version: 1 })).toBe(TOKEN);

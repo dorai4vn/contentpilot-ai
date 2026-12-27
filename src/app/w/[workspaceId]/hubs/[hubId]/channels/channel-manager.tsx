@@ -124,7 +124,7 @@ function CreateChannelForm({ workspaceId, hubId }: { workspaceId: string; hubId:
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="block"><span className="text-xs font-medium text-slate-500">Nền tảng</span>
           <select name="platform" value={platform} onChange={(e) => setPlatform(e.target.value as Platform)} className={`${inputClass} mt-1`} disabled={pending}>
-            {(Object.keys(PLATFORM_LABEL) as Platform[]).map((p) => <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}
+            {(Object.keys(PLATFORM_LABEL) as Platform[]).filter((p) => p !== "facebook").map((p) => <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}
           </select></label>
         <label className="block"><span className="text-xs font-medium text-slate-500">Tên kênh</span>
           <input name="name" required maxLength={100} className={`${inputClass} mt-1`} disabled={pending} placeholder="Ví dụ: Kênh tin nhanh" /></label>
@@ -134,6 +134,23 @@ function CreateChannelForm({ workspaceId, hubId }: { workspaceId: string; hubId:
       <Msg state={state} />
       <button type="submit" disabled={pending} className={buttonClass.primary}>{pending ? "Đang thêm…" : "Thêm kênh"}</button>
     </form>
+  );
+}
+
+/** FB2: one button for Facebook; the same flow re-syncs (new Pages appear, existing Pages get a fresh token). */
+function FacebookConnect({ workspaceId, hubId, configured, notice }: { workspaceId: string; hubId: string; configured: boolean; notice: string | null }) {
+  return (
+    <div className="space-y-2" data-testid="facebook-connect">
+      <h2 className="text-base font-semibold text-slate-900">Facebook Page</h2>
+      {configured ? (
+        <>
+          <p className="text-sm text-slate-600">Đăng nhập Facebook, chọn Page muốn dùng. Bấm lại để đồng bộ Page mới hoặc làm mới token.</p>
+          {/* plain <a>: a Route Handler that redirects to Facebook, never prefetched */}
+          <a href={`/api/facebook/connect?ws=${workspaceId}&hub=${hubId}`} className={buttonClass.primary} data-testid="facebook-connect-button">Kết nối Facebook</a>
+        </>
+      ) : <p className="text-sm text-amber-700" data-testid="facebook-connect-unconfigured">Chưa cấu hình Meta App trên máy chủ nên chưa kết nối Facebook được.</p>}
+      {notice ? <p role="alert" className="text-sm text-red-600" data-testid="facebook-connect-notice">{notice}</p> : null}
+    </div>
   );
 }
 
@@ -171,9 +188,10 @@ function CredentialForm({ workspaceId, hubId, channel, keyConfigured }: { worksp
   );
 }
 
-export function ChannelManager({ workspaceId, hubId, channels, groups, canManage, keyConfigured, page, hasMore, platform, groupId, isOwner = false, enabledCount = null, facebookReview = null }: {
+export function ChannelManager({ workspaceId, hubId, channels, groups, canManage, keyConfigured, page, hasMore, platform, groupId, isOwner = false, enabledCount = null, facebookReview = null, facebookConnect = false, facebookNotice = null }: {
   workspaceId: string; hubId: string; channels: Channel[]; groups: ChannelGroup[]; canManage: boolean; keyConfigured: boolean;
   page: number; hasMore: boolean; platform: Platform | null; groupId: string | null; isOwner?: boolean; enabledCount?: number | null; facebookReview?: boolean | null;
+  facebookConnect?: boolean; facebookNotice?: string | null;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [target, setTarget] = useState("");
@@ -270,6 +288,7 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
         {canManage ? <GroupForm workspaceId={workspaceId} hubId={hubId} /> : null}
       </Card>
 
+      {canManage ? <Card><FacebookConnect workspaceId={workspaceId} hubId={hubId} configured={facebookConnect} notice={facebookNotice} /></Card> : null}
       {canManage ? <Card><h2 className="mb-3 text-base font-semibold text-slate-900">Thêm kênh</h2><CreateChannelForm workspaceId={workspaceId} hubId={hubId} /></Card>
         : <p className="text-xs text-slate-500">Bạn chỉ có quyền xem kênh của HUB này.</p>}
     </div>

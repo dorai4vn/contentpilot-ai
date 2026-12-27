@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   loadWorkspace: vi.fn(), createChannel: vi.fn(), saveChannelCredential: vi.fn(), setChannelsStatus: vi.fn(), revalidatePath: vi.fn(),
   changeGroupMembers: vi.fn(), runChannelHealthCheck: vi.fn(), setChannelEnabled: vi.fn(), setFanoutCap: vi.fn(), setFacebookAppReview: vi.fn(),
+  readFacebookConnectSession: vi.fn(), consumeFacebookConnectSession: vi.fn(), facebookChannelsByPage: vi.fn(), recordFacebookPublishVerified: vi.fn(), decryptCredential: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
@@ -12,18 +13,23 @@ vi.mock("@/lib/channels/queries", () => ({
   changeGroupMembers: mocks.changeGroupMembers, runChannelHealthCheck: mocks.runChannelHealthCheck, createGroup: vi.fn(), grantHubMember: vi.fn(),
   renameChannel: vi.fn(), revokeChannelCredential: vi.fn(), revokeHubMember: vi.fn(),
   setChannelEnabled: mocks.setChannelEnabled, setFanoutCap: mocks.setFanoutCap, setFacebookAppReview: mocks.setFacebookAppReview,
+  readFacebookConnectSession: mocks.readFacebookConnectSession, consumeFacebookConnectSession: mocks.consumeFacebookConnectSession,
+  facebookChannelsByPage: mocks.facebookChannelsByPage, recordFacebookPublishVerified: mocks.recordFacebookPublishVerified,
 }));
+vi.mock("@/lib/channels/crypto", () => ({ decryptCredential: mocks.decryptCredential, CredentialKeyError: class extends Error {} }));
 
-import { bulkChannelsAction, channelEnabledAction, createChannelAction, facebookReviewAction, fanoutCapAction, healthCheckAction, saveCredentialAction } from "./actions";
+import { addFacebookPagesAction, bulkChannelsAction, channelEnabledAction, createChannelAction, facebookReviewAction, fanoutCapAction, healthCheckAction, saveCredentialAction } from "./actions";
 
 const WS = "22222222-2222-4222-8222-222222222222";
 const HUB = "33333333-3333-4333-8333-333333333333";
 const CH = "44444444-4444-4444-8444-444444444444";
+const USER = "55555555-5555-4555-8555-555555555555";
+const SID = "66666666-6666-4666-8666-666666666666";
 const form = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.loadWorkspace.mockResolvedValue({ workspace: { id: WS, name: "W", role: "member" }, permissions: {} });
+  mocks.loadWorkspace.mockResolvedValue({ user: { id: USER }, workspace: { id: WS, name: "W", role: "member" }, permissions: {} });
   mocks.createChannel.mockResolvedValue({ id: CH });
   mocks.saveChannelCredential.mockResolvedValue({});
   mocks.setChannelsStatus.mockResolvedValue({ count: 2 });
@@ -114,5 +120,57 @@ describe("Facebook App Review flag (P4c)", () => {
     mocks.setFacebookAppReview.mockClear();
     expect((await facebookReviewAction(WS, HUB, "yes" as unknown as boolean)).error).toBeTruthy();
     expect(mocks.setFacebookAppReview).not.toHaveBeenCalled();
+  });
+});
+
+describe("Facebook Connect (FB2)", () => {
+  const pages = [
+    { page_id: "50000000001", name: "Page A", eligible: true, reason: null },
+    { page_id: "50000000002", name: "Page B", eligible: true, reason: null },
+    { page_id: "50000000003", name: "Page C", eligible: false, reason: "scope_missing" },
+  ];
+  const picked = (...ids: string[]) => { const f = new FormData(); for (const id of ids) f.append("pageId", id); return f; };
+  beforeEach(() => {
+    mocks.readFacebookConnectSession.mockResolvedValue({ pages, ciphertext: "sealed", expiresAt: "2026-12-28T00:30:00Z" });
+    mocks.decryptCredential.mockReturnValue(JSON.stringify({ "50000000001": "EAAtokenA", "50000000002": "EAAtokenB" }));
+    mocks.facebookChannelsByPage.mockResolvedValue(new Map([["50000000002", { id: CH, status: "active" }]]));
+    mocks.saveChannelCredential.mockResolvedValue({ version: 2 });
+    mocks.recordFacebookPublishVerified.mockResolvedValue({});
+  });
+  it("refuses a hand-typed Facebook Page in the manual form", async () => {
+    const r = await createChannelAction(WS, HUB, {}, form({ platform: "facebook", name: "x", targetRef: "50000000001" }));
+    expect(r.error).toMatch(/Kết nối Facebook/);
+    expect(mocks.createChannel).not.toHaveBeenCalled();
+  });
+  it("adds a new Page, refreshes an existing one, skips an ineligible one, then consumes the session", async () => {
+    const r = await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001", "50000000002", "50000000003"));
+    expect(r.message).toBe("Đã thêm 1 kênh, cập nhật token 1 kênh (đều đang tắt gửi), bỏ qua 1 Page.");
+    expect(mocks.decryptCredential).toHaveBeenCalledWith("sealed", { purpose: "fbconnect", workspaceId: WS, hubId: HUB, userId: USER });
+    expect(mocks.createChannel).toHaveBeenCalledTimes(1);
+    expect(mocks.createChannel).toHaveBeenCalledWith(WS, HUB, { platform: "facebook", name: "Page A", targetRef: "50000000001" });
+    expect(mocks.saveChannelCredential.mock.calls).toEqual([[WS, HUB, CH, "EAAtokenA"], [WS, HUB, CH, "EAAtokenB"]]);
+    expect(mocks.recordFacebookPublishVerified).toHaveBeenCalledWith(WS, HUB, CH, 2);
+    expect(mocks.consumeFacebookConnectSession).toHaveBeenCalledWith(WS, HUB, SID);
+  });
+  it("validates input and the session before touching any channel", async () => {
+    expect((await addFacebookPagesAction(WS, HUB, "not-a-uuid", {}, picked("50000000001"))).error).toBeTruthy();
+    expect((await addFacebookPagesAction(WS, HUB, SID, {}, picked())).error).toMatch(/Chưa chọn/);
+    expect((await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001", "50000000001"))).error).toMatch(/trùng/);
+    expect((await addFacebookPagesAction(WS, HUB, SID, {}, picked("abc"))).error).toBeTruthy();
+    mocks.readFacebookConnectSession.mockResolvedValue(null);
+    expect((await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001"))).error).toMatch(/hết hạn/);
+    expect(mocks.createChannel).not.toHaveBeenCalled();
+    expect(mocks.saveChannelCredential).not.toHaveBeenCalled();
+  });
+  it("never uses a Page that is not in the caller's session or is archived in the HUB", async () => {
+    mocks.facebookChannelsByPage.mockResolvedValue(new Map([["50000000001", { id: CH, status: "archived" }]]));
+    const r = await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001", "59999999999"));
+    expect(r.message).toMatch(/bỏ qua 2 Page/);
+    expect(mocks.saveChannelCredential).not.toHaveBeenCalled();
+  });
+  it("returns a generic error when the session cannot be decrypted", async () => {
+    mocks.decryptCredential.mockImplementation(() => { throw new Error("x"); });
+    expect((await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001"))).error).toMatch(/Không thể hoàn tất/);
+    expect(mocks.consumeFacebookConnectSession).not.toHaveBeenCalled();
   });
 });

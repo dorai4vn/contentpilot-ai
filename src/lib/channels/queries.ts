@@ -185,7 +185,7 @@ export async function changeGroupMembers(ws: string, hub: string, groupId: strin
 }
 
 /** Create or rotate: encrypt on the server (fails closed without a key), then store ciphertext only. The token is not returned or logged. */
-export async function saveChannelCredential(ws: string, hub: string, channelId: string, token: string): Promise<Result> {
+export async function saveChannelCredential(ws: string, hub: string, channelId: string, token: string): Promise<Result & { version?: number }> {
   const supabase = await createClient();
   const next = await supabase.rpc("next_credential_version", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId });
   if (next.error || typeof next.data !== "number") return { error: toChannelWriteError(next.error) };
@@ -195,7 +195,8 @@ export async function saveChannelCredential(ws: string, hub: string, channelId: 
   } catch (e) {
     return { error: e instanceof CredentialKeyError ? "key_missing" : "failed" };
   }
-  return rpcVoid(supabase.rpc("store_channel_credential", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_version: next.data, p_key_id: sealed.keyId, p_ciphertext: sealed.ciphertext }));
+  const stored = await rpcVoid(supabase.rpc("store_channel_credential", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_version: next.data, p_key_id: sealed.keyId, p_ciphertext: sealed.ciphertext }));
+  return stored.error ? stored : { version: next.data };
 }
 export async function revokeChannelCredential(ws: string, hub: string, channelId: string): Promise<Result> {
   const supabase = await createClient();
@@ -225,4 +226,36 @@ export async function runChannelHealthCheck(ws: string, hub: string, channelId: 
   const rec = await supabase.rpc("record_channel_health", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_credential_version: cred.version, p_health: result.health,
     p_code: result.code, p_identity: result.identity, p_target: result.target, p_publish: result.publishPermission });
   return rec.error ? { error: toChannelWriteError(rec.error) } : { result };
+}
+
+/** Facebook Connect (FB1/FB2). Page list in clear (never a token); Page tokens only as the app-encrypted ciphertext. */
+export type FacebookConnectPage = { page_id: string; name: string; eligible: boolean; reason: "token_invalid" | "scope_missing" | "page_task_missing" | null };
+export async function createFacebookConnectSession(ws: string, hub: string, pages: FacebookConnectPage[], keyId: string, ciphertext: string): Promise<Result & { id?: string }> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("create_facebook_connect_session", { p_workspace_id: ws, p_hub_id: hub, p_pages: pages, p_key_id: keyId, p_ciphertext: ciphertext });
+  return error || typeof data !== "string" ? { error: toChannelWriteError(error) } : { id: data };
+}
+/** Creator only and not expired (database-enforced); null when absent. */
+export async function readFacebookConnectSession(ws: string, hub: string, id: string): Promise<{ pages: FacebookConnectPage[]; ciphertext: string; expiresAt: string } | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("read_facebook_connect_session", { p_workspace_id: ws, p_hub_id: hub, p_session_id: id });
+  const row = error ? null : data?.[0];
+  return row && Array.isArray(row.pages) ? { pages: row.pages as FacebookConnectPage[], ciphertext: row.ciphertext, expiresAt: row.expires_at } : null;
+}
+export async function consumeFacebookConnectSession(ws: string, hub: string, id: string): Promise<void> {
+  const supabase = await createClient();
+  await supabase.rpc("consume_facebook_connect_session", { p_workspace_id: ws, p_hub_id: hub, p_session_id: id });
+}
+/** Existing Facebook channels of the HUB by Page id (RLS-scoped). */
+export async function facebookChannelsByPage(ws: string, hub: string): Promise<Map<string, { id: string; status: "active" | "archived" }> | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("social_channels").select("id, target_ref, status")
+    .eq("workspace_id", ws).eq("hub_id", hub).eq("platform", "facebook").limit(1000);
+  return error ? null : new Map((data ?? []).map((c) => [c.target_ref, { id: c.id, status: c.status as "active" | "archived" }]));
+}
+/** Records the connect-time Graph verification (token valid for our app, pages_manage_posts granted, Page task) on the channel. */
+export async function recordFacebookPublishVerified(ws: string, hub: string, channelId: string, version: number): Promise<Result> {
+  const supabase = await createClient();
+  return rpcVoid(supabase.rpc("record_channel_health", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_credential_version: version,
+    p_health: "ok", p_code: null, p_identity: "ok", p_target: "ok", p_publish: "indicated" }));
 }
