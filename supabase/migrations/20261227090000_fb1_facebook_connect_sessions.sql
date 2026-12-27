@@ -5,6 +5,8 @@
 --    and every expired session of the HUB, then stores a new one (30 min).
 --  * read_facebook_connect_session (HUB manager, creator only, not expired): Page list + ciphertext.
 --  * consume_facebook_connect_session (HUB manager, creator only): deletes it; true when a row was deleted.
+-- The DB enforces the Page-list SHAPE only; that `name` holds a Page name and never a token is the app's job (FB2, unit-tested).
+-- Expired sessions are purged per HUB on the next create; at most one live row per user and HUB, so leftovers stay bounded.
 begin;
 
 create table contentpilot_private.facebook_connect_sessions (
@@ -30,14 +32,23 @@ declare v_id uuid;
 begin
   perform contentpilot_private.assert_hub_access(p_workspace_id, p_hub_id, 'manager');
   if p_key_id is null or p_key_id !~ '^[a-z0-9]{4,32}$' or p_ciphertext is null or char_length(p_ciphertext) not between 40 and 262144
-     or p_pages is null or jsonb_typeof(p_pages) <> 'array' or jsonb_array_length(p_pages) > 100
+     or jsonb_typeof(p_pages) is distinct from 'array' then
+    raise exception 'Invalid request' using errcode = '22023';
+  end if;
+  -- Each element: exactly {page_id, name, eligible, reason}; eligible=true <=> reason is JSON null. CASE fixes the evaluation
+  -- order (no array/object function on a non-object) and coalesce turns any NULL comparison into a refusal.
+  if jsonb_array_length(p_pages) > 100
      or exists (select 1 from jsonb_array_elements(p_pages) e(p)
-                 where jsonb_typeof(e.p) <> 'object'
-                    or (select count(*) from jsonb_object_keys(e.p)) <> 4
-                    or jsonb_typeof(e.p -> 'page_id') is distinct from 'string' or (e.p ->> 'page_id') !~ '^[0-9]{5,25}$'
-                    or jsonb_typeof(e.p -> 'name') is distinct from 'string' or char_length(e.p ->> 'name') not between 1 and 200
-                    or jsonb_typeof(e.p -> 'eligible') is distinct from 'boolean'
-                    or not (e.p -> 'reason' = 'null'::jsonb or (e.p ->> 'reason') in ('token_invalid', 'scope_missing', 'page_task_missing')))
+                 where case when jsonb_typeof(e.p) is distinct from 'object' then true
+                       else not coalesce(
+                         (select array_agg(k order by k) from jsonb_object_keys(e.p) k) = array['eligible', 'name', 'page_id', 'reason']
+                         and jsonb_typeof(e.p -> 'page_id') = 'string' and (e.p ->> 'page_id') ~ '^[0-9]{5,25}$'
+                         and jsonb_typeof(e.p -> 'name') = 'string' and char_length(e.p ->> 'name') between 1 and 200
+                         and jsonb_typeof(e.p -> 'eligible') = 'boolean'
+                         and case when (e.p -> 'eligible') = 'true'::jsonb then (e.p -> 'reason') = 'null'::jsonb
+                                  else jsonb_typeof(e.p -> 'reason') = 'string'
+                                       and (e.p ->> 'reason') in ('token_invalid', 'scope_missing', 'page_task_missing') end,
+                         false) end)
      or (select count(distinct e.p ->> 'page_id') from jsonb_array_elements(p_pages) e(p)) <> jsonb_array_length(p_pages) then
     raise exception 'Invalid request' using errcode = '22023';
   end if;

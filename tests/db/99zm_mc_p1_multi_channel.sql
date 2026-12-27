@@ -408,6 +408,22 @@ select pg_temp.denied(format('select public.create_facebook_connect_session(%L, 
 select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
   '[{"page_id":"50000000001","name":"x","eligible":true,"reason":null,"access_token":"t"}]', 'k1abcd', :'fbct'), '22023', 'FB1: an extra key (e.g. a token) in the Page list is refused');
 select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"50000000001","name":"x","eligible":true,"token":"EAAB"}]', 'k1abcd', :'fbct'), '22023', 'FB1: a token key in place of reason is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"50000000001","name":"x","eligible":false,"reason":1}]', 'k1abcd', :'fbct'), '22023', 'FB1: a non-string reason is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"50000000001","name":"x","eligible":false,"reason":{}}]', 'k1abcd', :'fbct'), '22023', 'FB1: an object reason is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"50000000001","name":"x","eligible":true,"reason":"token_invalid"}]', 'k1abcd', :'fbct'), '22023', 'FB1: eligible with a reason is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[{"page_id":"50000000001","name":"x","eligible":false,"reason":null}]', 'k1abcd', :'fbct'), '22023', 'FB1: not eligible without a reason is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '[1]', 'k1abcd', :'fbct'), '22023', 'FB1: a non-object element is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '{}', 'k1abcd', :'fbct'), '22023', 'FB1: an object instead of a list is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
+  '1', 'k1abcd', :'fbct'), '22023', 'FB1: a scalar instead of a list is refused');
+select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
   '[{"page_id":"50000000001","name":"x","eligible":true,"reason":null},{"page_id":"50000000001","name":"y","eligible":true,"reason":null}]', 'k1abcd', :'fbct'), '22023', 'FB1: a duplicate Page is refused');
 select pg_temp.denied(format('select public.create_facebook_connect_session(%L, %L, %L::jsonb, %L, %L)', :'ws', :'hub',
   '[{"page_id":"50000000001","name":"x","eligible":false,"reason":"other"}]', 'k1abcd', :'fbct'), '22023', 'FB1: an unknown reason code is refused');
