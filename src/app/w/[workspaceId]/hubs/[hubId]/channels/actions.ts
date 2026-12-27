@@ -209,6 +209,8 @@ export async function addFacebookPagesAction(workspaceId: string, hubId: string,
     if (saved.error || !saved.version || (await recordFacebookPublishVerified(s.ws, s.hub, channelId, saved.version)).error) { skipped += 1; continue; }
     if (known) updated += 1; else added += 1;
   }
-  await consumeFacebookConnectSession(s.ws, s.hub, sid.data);
-  return result(s.ws, s.hub, undefined, `Đã thêm ${added} kênh, cập nhật token ${updated} kênh (đều đang tắt gửi)${skipped ? `, bỏ qua ${skipped} Page` : ""}.`);
+  // Keep the session when something was skipped, so the user can retry the rest without a new Facebook round trip (it expires anyway).
+  if (skipped === 0) await consumeFacebookConnectSession(s.ws, s.hub, sid.data);
+  return result(s.ws, s.hub, undefined,
+    `Đã thêm ${added} kênh mới (đang tắt gửi), cập nhật token ${updated} kênh${skipped ? `, bỏ qua ${skipped} Page (có thể thử lại)` : ""}.`);
 }

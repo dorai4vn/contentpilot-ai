@@ -144,12 +144,17 @@ describe("Facebook Connect (FB2)", () => {
   });
   it("adds a new Page, refreshes an existing one, skips an ineligible one, then consumes the session", async () => {
     const r = await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001", "50000000002", "50000000003"));
-    expect(r.message).toBe("Đã thêm 1 kênh, cập nhật token 1 kênh (đều đang tắt gửi), bỏ qua 1 Page.");
+    expect(r.message).toBe("Đã thêm 1 kênh mới (đang tắt gửi), cập nhật token 1 kênh, bỏ qua 1 Page (có thể thử lại).");
     expect(mocks.decryptCredential).toHaveBeenCalledWith("sealed", { purpose: "fbconnect", workspaceId: WS, hubId: HUB, userId: USER });
     expect(mocks.createChannel).toHaveBeenCalledTimes(1);
     expect(mocks.createChannel).toHaveBeenCalledWith(WS, HUB, { platform: "facebook", name: "Page A", targetRef: "50000000001" });
     expect(mocks.saveChannelCredential.mock.calls).toEqual([[WS, HUB, CH, "EAAtokenA"], [WS, HUB, CH, "EAAtokenB"]]);
     expect(mocks.recordFacebookPublishVerified).toHaveBeenCalledWith(WS, HUB, CH, 2);
+    expect(mocks.consumeFacebookConnectSession).not.toHaveBeenCalled(); // one Page skipped: session kept for a retry
+    vi.clearAllMocks();
+    mocks.createChannel.mockResolvedValue({ id: CH }); mocks.saveChannelCredential.mockResolvedValue({ version: 2 }); mocks.recordFacebookPublishVerified.mockResolvedValue({});
+    mocks.loadWorkspace.mockResolvedValue({ user: { id: USER }, workspace: { id: WS, name: "W", role: "member" }, permissions: {} });
+    await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001", "50000000002"));
     expect(mocks.consumeFacebookConnectSession).toHaveBeenCalledWith(WS, HUB, SID);
   });
   it("validates input and the session before touching any channel", async () => {

@@ -6,6 +6,8 @@ import { connectFacebook, facebookConfig, FACEBOOK_OAUTH_COOKIE, parseOAuthCooki
 import { createFacebookConnectSession, getHubRole } from "@/lib/channels/queries";
 
 export const dynamic = "force-dynamic";
+// up to 4 Graph calls x 8 s plus RPCs: keep the fixed ?fb= error path instead of a platform timeout
+export const maxDuration = 60;
 
 /**
  * GET /api/facebook/callback — Facebook returns here (FB2). The state cookie is consumed first (one use), then: same user,
