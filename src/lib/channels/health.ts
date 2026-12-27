@@ -29,7 +29,8 @@ const GRAPH_VERSION = /^v[0-9]+\.[0-9]+$/;
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 type Step = { status: number; json: unknown } | { error: "network_error" | "unexpected_response" };
 
-async function readBounded(response: Response): Promise<string | null> {
+/** Reads at most `max` bytes of a response body; null when larger (also used by the Facebook Connect Graph client). */
+export async function readBounded(response: Response, max = MAX_BODY): Promise<string | null> {
   const reader = response.body?.getReader();
   if (!reader) return "";
   const chunks: Uint8Array[] = [];
@@ -38,7 +39,7 @@ async function readBounded(response: Response): Promise<string | null> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > MAX_BODY) { await reader.cancel().catch(() => undefined); return null; }
+    if (size > max) { await reader.cancel().catch(() => undefined); return null; }
     chunks.push(value);
   }
   return Buffer.concat(chunks).toString("utf8");

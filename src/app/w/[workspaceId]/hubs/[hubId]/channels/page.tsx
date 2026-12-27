@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { credentialKeyConfigured } from "@/lib/channels/crypto";
+import { facebookConfig } from "@/lib/channels/facebook-connect";
 import { countEnabledChannels, getFacebookAppReview, getHubRole, listChannels, listGrants, listGroups, listMemberIdentities } from "@/lib/channels/queries";
 import { getHub } from "@/lib/hubs/queries";
 import { pageSchema, platformSchema } from "@/lib/validation/channels";
@@ -17,6 +18,18 @@ import { loadWorkspace, routeId } from "../../../../_lib/load";
 import { AccessManager, ChannelManager } from "./channel-manager";
 
 export const metadata: Metadata = { title: "Kênh của HUB" };
+
+/** Fixed ?fb= codes from the Facebook Connect route handlers (FB2); anything else shows nothing. */
+const FB_NOTICE: Record<string, string> = {
+  not_configured: "Chưa cấu hình Meta App hoặc khóa mã hóa trên máy chủ.",
+  forbidden: "Bạn cần quyền quản lý HUB để kết nối Facebook.",
+  cancelled: "Đã hủy kết nối Facebook.",
+  state_invalid: "Phiên kết nối không hợp lệ hoặc đã hết hạn. Vui lòng bấm Kết nối Facebook lại.",
+  exchange_failed: "Facebook không xác nhận được quyền. Vui lòng thử lại.",
+  network_error: "Không liên lạc được với Facebook. Vui lòng thử lại.",
+  failed: "Không thể hoàn tất kết nối Facebook. Vui lòng thử lại.",
+};
+const fbNotice = (code: string | undefined) => (code && Object.hasOwn(FB_NOTICE, code) ? FB_NOTICE[code] : null);
 
 /**
  * Channels of one HUB (CP04). Access is decided by the database: `hub_access_role` (Owner = manager; Admin only in granted HUBs; ordinary member read-only
@@ -70,7 +83,8 @@ export default async function HubChannelsPage({ params, searchParams }: PageProp
       <AutomationSummary workspaceId={workspace.id} hubId={hub.id} hubName={hub.name} />
       <ChannelManager workspaceId={workspace.id} hubId={hub.id} channels={items} groups={groups} canManage={canManage}
         keyConfigured={credentialKeyConfigured()} page={page} hasMore={hasMore}
-        platform={platform.success ? platform.data : null} groupId={groupId} isOwner={isOwner} enabledCount={enabledCount} facebookReview={facebookReview} />
+        platform={platform.success ? platform.data : null} groupId={groupId} isOwner={isOwner} enabledCount={enabledCount} facebookReview={facebookReview}
+        facebookConnect={facebookConfig() !== null && credentialKeyConfigured()} facebookNotice={fbNotice(first(sp.fb))} />
       {isOwner ? (
         <Card><AccessManager workspaceId={workspace.id} hubId={hub.id} members={members} /></Card>
       ) : null}

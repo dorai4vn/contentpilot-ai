@@ -63,3 +63,26 @@ describe("ChannelManager multi-channel controls (P4)", () => {
     expect(render([fb], false, true, null)).not.toContain('data-testid="facebook-review-form"');
   });
 });
+
+describe("Facebook Connect (FB2)", () => {
+  const html = (facebookConnect: boolean, canManage = true, facebookNotice: string | null = null) => renderToStaticMarkup(
+    <ChannelManager workspaceId="w" hubId="h" channels={[]} groups={[]} canManage={canManage} keyConfigured page={1} hasMore={false}
+      platform={null} groupId={null} facebookConnect={facebookConnect} facebookNotice={facebookNotice} />);
+  it("offers one connect button to HUB managers and no Facebook option in the manual form", () => {
+    const h = html(true);
+    expect(h).toContain('href="/api/facebook/connect?ws=w&amp;hub=h"');
+    const create = h.slice(h.indexOf('data-testid="channel-create-form"'));
+    const select = create.slice(0, create.indexOf("</select>"));
+    expect(select).not.toContain('value="facebook"');
+    expect(select).toContain('value="telegram"');
+  });
+  it("explains a missing configuration and shows the callback notice", () => {
+    const h = html(false, true, "Đã hủy kết nối Facebook.");
+    expect(h).toContain('data-testid="facebook-connect-unconfigured"');
+    expect(h).not.toContain("facebook-connect-button");
+    expect(h).toContain("Đã hủy kết nối Facebook.");
+  });
+  it("hides it from viewers", () => {
+    expect(html(true, false)).not.toContain('data-testid="facebook-connect"');
+  });
+});

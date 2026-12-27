@@ -69,6 +69,11 @@ describe("CP07 N-11 static boundary", () => {
       /^src\/app\/w\/(automation-page\.test\.tsx|route-action\.test\.ts)$/,
       /^src\/lib\/channels\/queries\.ts$/,
       /^src\/lib\/validation\/channels\.ts$/,
+      // Facebook Connect FB2 (#203): OAuth route handlers, Page picker, Graph client, session crypto scope; exact files only.
+      /^src\/app\/api\/facebook\/(connect|callback)\/route(\.test)?\.ts$/,
+      /^src\/app\/w\/\[workspaceId\]\/hubs\/\[hubId\]\/channels\/facebook\/(page|picker)(\.test)?\.tsx$/,
+      /^src\/lib\/channels\/(facebook-connect|crypto|health|queries)(\.test)?\.ts$/,
+      /^src\/lib\/validation\/channels\.test\.ts$/,
       /^src\/lib\/queue-static-boundary\.test\.ts$/,
       /^src\/types\/database\.ts$/,
     ];

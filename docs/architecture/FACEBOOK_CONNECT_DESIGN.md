@@ -1,6 +1,6 @@
 # Kết nối Facebook — Bước 1 (thiết kế)
 
-Trạng thái: **bản nháp, chờ Owner duyệt.** Issue gốc: #203 (multi-channel). Ngày: 2026-12-27.
+Trạng thái: **Owner duyệt 2026-12-27.** FB1 đã merge (#219). FB2: luồng OAuth + trang chọn Page. Issue gốc: #203 (multi-channel). Ngày: 2026-12-27.
 
 ## 1. Mục tiêu
 
@@ -66,7 +66,7 @@ thiếu quyền, và kênh không bật được. Như vậy App Review được
       1. code → user token ngắn hạn          GET /oauth/access_token (client_secret)
       2. ngắn hạn → user token dài hạn       GET /oauth/access_token?grant_type=fb_exchange_token
       3. danh sách Page + page token         GET /me/accounts?fields=id,name,tasks,access_token&limit=100
-      4. kiểm tra từng page token            GET /debug_token (app token qua header Authorization)
+      3b. kiểm tra user token                GET /debug_token (app token qua header Authorization): đúng app, scope theo Page
       5. lưu phiên chờ (3.3); bỏ user token, không lưu
       302 → /w/<ws>/hubs/<hub>/channels/facebook?session=<id>
 ```
@@ -102,12 +102,14 @@ Bảng `contentpilot_private.facebook_connect_sessions`:
 
 ### 3.4 Kiểm tra quyền tự động
 
-`debug_token` với app token (`<app_id>|<app_secret>`) trả về `is_valid`, `scopes`, `expires_at` và `profile_id` của page token.
-Page được coi là **đủ quyền đăng** khi đủ cả bốn điều kiện:
-- `is_valid = true`;
-- `profile_id` = Page ID;
-- `scopes` có `pages_manage_posts`;
-- `tasks` của Page (từ `/me/accounts`) có `CREATE_CONTENT` hoặc `MANAGE`.
+**Lúc kết nối (FB2, đã làm):** gọi `debug_token` **một lần** trên user token dài hạn (app token `<app_id>|<app_secret>` qua header),
+thay vì gọi cho từng page token như bản nháp: tổng cộng 4 request dù có bao nhiêu Page. Page được coi là **đủ quyền đăng** khi:
+- `is_valid = true` và `app_id` = app của mình (token của app khác bị từ chối);
+- `scopes` có `pages_manage_posts`, và nếu có `granular_scopes.target_ids` thì danh sách đó chứa Page ID;
+- Page có page token trong `/me/accounts`;
+- `tasks` của Page có `CREATE_CONTENT` hoặc `MANAGE`.
+
+**Lúc health check (FB3):** `debug_token` trên chính page token (`is_valid`, `profile_id` = Page ID, `scopes`, `expires_at`).
 
 Thiếu một điều kiện thì ghi lý do theo mã cố định: `token_invalid`, `scope_missing`, `page_task_missing`.
 

@@ -46,6 +46,15 @@ describe("credential encryption", () => {
     expect(message).not.toContain(TOKEN);
     expect(() => decryptCredential("garbage", scope, { CHANNEL_CREDENTIAL_KEY: key })).toThrow(CredentialDecryptError);
   });
+  it("keeps a Facebook Connect session ciphertext apart from channel credentials and from other users", () => {
+    const env = { CHANNEL_CREDENTIAL_KEY: key };
+    const fb = { purpose: "fbconnect" as const, workspaceId: "w1", hubId: "h1", userId: "u1" };
+    const { ciphertext } = encryptCredential(TOKEN, fb, env);
+    expect(decryptCredential(ciphertext, fb, env)).toBe(TOKEN);
+    expect(() => decryptCredential(ciphertext, { ...fb, userId: "u2" }, env)).toThrow(CredentialDecryptError);
+    expect(() => decryptCredential(ciphertext, { workspaceId: "w1", hubId: "h1", channelId: "u1", version: 1 }, env)).toThrow(CredentialDecryptError);
+    expect(() => decryptCredential(encryptCredential(TOKEN, scope, env).ciphertext, fb, env)).toThrow(CredentialDecryptError);
+  });
   it("decrypts with the previous key during master-key rotation", () => {
     const { ciphertext } = encryptCredential(TOKEN, scope, { CHANNEL_CREDENTIAL_KEY: key });
     expect(decryptCredential(ciphertext, scope, { CHANNEL_CREDENTIAL_KEY: other, CHANNEL_CREDENTIAL_KEY_PREVIOUS: key })).toBe(TOKEN);
