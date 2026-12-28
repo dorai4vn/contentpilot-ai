@@ -350,6 +350,14 @@ select pg_temp.as_user(:'owner2');
 -- Facebook Connect / health check run by the Owner records the Page token's posting right
 select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'ok', null, 'ok', 'ok', 'indicated');
 select pg_temp.check_mode((select publish_permission = 'indicated' from public.social_channels where id = :'xf'), 'FB4: the Owner attests the Facebook posting right');
+-- a HUB manager's indicated keeps an attested value; a manager can lower the Owner's attest (fail-safe; the Owner re-checks)
+select pg_temp.as_user(:'admin');
+select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'ok', null, 'ok', 'ok', 'indicated');
+select pg_temp.check_mode((select publish_permission = 'indicated' from public.social_channels where id = :'xf'), 'FB4: a HUB manager''s indicated keeps an Owner-attested permission');
+select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'degraded', 'publish_not_permitted', 'ok', 'ok', 'denied');
+select pg_temp.check_mode((select publish_permission = 'denied' from public.social_channels where id = :'xf'), 'FB4: a HUB manager can lower an Owner-attested permission');
+select pg_temp.as_user(:'owner2');
+select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'ok', null, 'ok', 'ok', 'indicated');
 select pg_temp.check_mode(public.set_sports_delivery_route(:'ws2', :'proj2', 'dynamic') > 0, 'FB3: auto-pick takes the verified Facebook channel');
 reset role;
 select pg_temp.check_mode((select channel_id = :'xf' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws2', :'proj2')),
@@ -362,6 +370,20 @@ select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', 
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf', true)) = 'facebook_publish_unverified', 'FB3: re-enable refused while denied');
 reset role;
 select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'xf'), 'FB3: the Facebook channel is off');
+-- FB4: other platforms are unchanged (a HUB manager's indicated is recorded)
+set local role authenticated;
+select pg_temp.as_user(:'owner2');
+select public.create_channel(:'ws2', :'hub2', 'discord', 'MC X DC2', '40000000007') as xd \gset
+reset role;
+insert into public.channel_credentials (workspace_id, hub_id, channel_id, version, key_id, ciphertext)
+select c.workspace_id, c.hub_id, c.id, 1, 'k1mc01', 'v1.k1mc01.' || repeat('S', 22) || '.' || repeat('I', 16) || '.' || repeat('T', 22) || '.BODYBODYBODY'
+  from public.social_channels c where c.id = :'xd';
+update public.social_channels set credential_status = 'active', credential_version = 1 where id = :'xd';
+set local role authenticated;
+select pg_temp.as_user(:'admin');
+select public.record_channel_health(:'ws2', :'hub2', :'xd', 1, 'ok', null, 'ok', 'ok', 'indicated');
+reset role;
+select pg_temp.check_mode((select publish_permission = 'indicated' from public.social_channels where id = :'xd'), 'FB4: a HUB manager''s indicated is recorded on a non-Facebook channel');
 rollback;
 
 -- FB1 (#203 Facebook Connect): pending "pick your Pages" session; private table, HUB-manager RPCs, creator-only read/consume

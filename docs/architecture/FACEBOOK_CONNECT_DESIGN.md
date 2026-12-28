@@ -157,7 +157,10 @@ Mức tin cậy này bằng cờ tay hiện tại (cũng là Owner tự khai). M
 hoặc Connect do HUB manager chạy vẫn ghi health và vẫn hạ được quyền (`denied`/`unverified`). Nhưng nếu kết quả là `indicated` thì
 DB giữ nguyên giá trị đang lưu. Lý do không làm "server-only" đúng nghĩa: app gọi DB bằng JWT của chính người dùng (không dùng
 service-role), nên DB không phân biệt được lời gọi từ server với lời gọi RPC trực tiếp. Owner, người duy nhất bật được kênh, là gốc
-tin cậy. Owner tự khai sai thì Meta từ chối bài và D3 tự tắt kênh. Muốn chặt hơn nữa thì cần principal hoặc secret riêng cho server
+tin cậy. Đây **không** phải "xác minh từ server": Owner gọi thẳng RPC với `indicated` giả vẫn ghi được (rủi ro đã chấp nhận).
+Khi đó Meta từ chối bài và D3 tự tắt kênh. Manager vẫn hạ được cả giá trị Owner đã xác nhận (an toàn, nhưng có thể làm gián
+đoạn gửi bài cho tới khi Owner kiểm tra lại). Manager bấm "Kết nối Facebook" thì kênh ở trạng thái chưa xác minh, và trang báo
+Owner cần bấm "Kiểm tra kết nối". Muốn chặt hơn nữa thì cần principal hoặc secret riêng cho server
 (Owner phải tạo thêm tài khoản/env).
 
 ### 3.7 Kênh Facebook nhập tay
