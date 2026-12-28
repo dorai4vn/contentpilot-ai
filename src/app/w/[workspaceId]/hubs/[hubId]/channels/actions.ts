@@ -34,7 +34,7 @@ const MESSAGES: Record<ChannelWriteError, string> = {
 async function scope(workspaceId: string, hubId: string) {
   const { workspace, user } = await loadWorkspace(workspaceId, `/w/${workspaceId}/hubs/${hubId}/channels`);
   const hub = uuidSchema.safeParse(hubId);
-  return hub.success ? { ws: workspace.id, hub: hub.data, user: user.id } : null;
+  return hub.success ? { ws: workspace.id, hub: hub.data, user: user.id, owner: workspace.role === "owner" } : null;
 }
 const result = (ws: string, hub: string, e?: ChannelWriteError, message?: string): ChannelActionState => {
   if (e) return { error: MESSAGES[e] };
@@ -203,5 +203,7 @@ export async function addFacebookPagesAction(workspaceId: string, hubId: string,
   // Keep the session when something was skipped, so the user can retry the rest without a new Facebook round trip (it expires anyway).
   if (skipped === 0) await consumeFacebookConnectSession(s.ws, s.hub, sid.data);
   return result(s.ws, s.hub, undefined,
-    `Đã thêm ${added} kênh mới (đang tắt gửi), cập nhật token ${updated} kênh${skipped ? `, bỏ qua ${skipped} Page (có thể thử lại)` : ""}.`);
+    `Đã thêm ${added} kênh mới (đang tắt gửi), cập nhật token ${updated} kênh${skipped ? `, bỏ qua ${skipped} Page (có thể thử lại)` : ""}.`
+    // FB4: only the Owner's connect records the posting right; a manager's leaves the Page unverified until the Owner checks it
+    + (!s.owner && added + updated > 0 ? ` Owner cần bấm "Kiểm tra kết nối" ở từng kênh để xác minh quyền đăng trước khi bật gửi.` : ""));
 }

@@ -129,7 +129,8 @@ describe("Facebook Connect (FB2)", () => {
   });
   it("adds a new Page, refreshes an existing one, skips an ineligible one, then consumes the session", async () => {
     const r = await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001", "50000000002", "50000000003"));
-    expect(r.message).toBe("Đã thêm 1 kênh mới (đang tắt gửi), cập nhật token 1 kênh, bỏ qua 1 Page (có thể thử lại).");
+    // a non-Owner's connect does not record the posting right (FB4): the message says the Owner must check
+    expect(r.message).toBe("Đã thêm 1 kênh mới (đang tắt gửi), cập nhật token 1 kênh, bỏ qua 1 Page (có thể thử lại). Owner cần bấm \"Kiểm tra kết nối\" ở từng kênh để xác minh quyền đăng trước khi bật gửi.");
     expect(mocks.decryptCredential).toHaveBeenCalledWith("sealed", { purpose: "fbconnect", workspaceId: WS, hubId: HUB, userId: USER });
     expect(mocks.createChannel).toHaveBeenCalledTimes(1);
     expect(mocks.createChannel).toHaveBeenCalledWith(WS, HUB, { platform: "facebook", name: "Page A", targetRef: "50000000001" });
@@ -138,9 +139,10 @@ describe("Facebook Connect (FB2)", () => {
     expect(mocks.consumeFacebookConnectSession).not.toHaveBeenCalled(); // one Page skipped: session kept for a retry
     vi.clearAllMocks();
     mocks.createChannel.mockResolvedValue({ id: CH }); mocks.saveChannelCredential.mockResolvedValue({ version: 2 }); mocks.recordFacebookPublishVerified.mockResolvedValue({});
-    mocks.loadWorkspace.mockResolvedValue({ user: { id: USER }, workspace: { id: WS, name: "W", role: "member" }, permissions: {} });
-    await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001", "50000000002"));
+    mocks.loadWorkspace.mockResolvedValue({ user: { id: USER }, workspace: { id: WS, name: "W", role: "owner" }, permissions: {} });
+    const owner = await addFacebookPagesAction(WS, HUB, SID, {}, picked("50000000001", "50000000002"));
     expect(mocks.consumeFacebookConnectSession).toHaveBeenCalledWith(WS, HUB, SID);
+    expect(owner.message).not.toMatch(/Owner cần/); // the Owner's connect records the posting right itself
   });
   it("validates input and the session before touching any channel", async () => {
     expect((await addFacebookPagesAction(WS, HUB, "not-a-uuid", {}, picked("50000000001"))).error).toBeTruthy();
