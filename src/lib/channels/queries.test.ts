@@ -69,8 +69,15 @@ describe("runChannelHealthCheck", () => {
       expect(health).toHaveBeenLastCalledWith(expect.objectContaining({ facebookApp: { appId: env.FACEBOOK_APP_ID, appSecret: env.FACEBOOK_APP_SECRET } }));
       expect(rpc.mock.calls.find((c) => c[0] === "record_channel_health")![1].p_publish).toBe("indicated");
     } finally { for (const k of Object.keys(env)) delete process.env[k]; }
+    from.mockReturnValue(chain({ platform: "facebook", target_ref: "100000000001", status: "active", last_health_at: null, publish_permission: "indicated" }));
+    health.mockResolvedValue({ health: "ok", code: null, identity: "ok", target: "ok", publishPermission: "unverified" });
     await runChannelHealthCheck(WS, HUB, CH);
     expect(health).toHaveBeenLastCalledWith(expect.objectContaining({ facebookApp: undefined }));
+    const pub = () => rpc.mock.calls.filter((c) => c[0] === "record_channel_health").at(-1)![1].p_publish;
+    expect(pub()).toBe("indicated"); // undecided check keeps the stored permission
+    health.mockResolvedValue({ health: "failing", code: "unauthorized", identity: "failed", target: "failed", publishPermission: "unverified" });
+    await runChannelHealthCheck(WS, HUB, CH);
+    expect(pub()).toBe("unverified"); // a failing token does not keep it
   });
   it("applies a cooldown and does not decrypt for a revoked/absent credential", async () => {
     from.mockReturnValue(chain({ platform: "telegram", target_ref: "-1001234567", status: "active", last_health_at: new Date().toISOString() }));

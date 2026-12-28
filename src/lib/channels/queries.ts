@@ -195,7 +195,7 @@ const COOLDOWN_MS = 15_000;
 /** Server-only read-only check (see health.ts). The decrypted token lives only in this call stack. */
 export async function runChannelHealthCheck(ws: string, hub: string, channelId: string): Promise<Result & { result?: HealthResult }> {
   const supabase = await createClient();
-  const { data: row, error } = await supabase.from("social_channels").select("platform, target_ref, status, last_health_at")
+  const { data: row, error } = await supabase.from("social_channels").select("platform, target_ref, status, last_health_at, publish_permission")
     .eq("workspace_id", ws).eq("hub_id", hub).eq("id", channelId).maybeSingle();
   if (error || !row || row.status !== "active") return { error: "not_found" };
   if (row.last_health_at && Date.now() - Date.parse(row.last_health_at) < COOLDOWN_MS) return { error: "cooldown" };
@@ -213,7 +213,9 @@ export async function runChannelHealthCheck(ws: string, hub: string, channelId: 
   const result = await checkChannelHealth({ platform: row.platform, targetRef: row.target_ref, token, graphVersion: fb?.version ?? process.env.FACEBOOK_GRAPH_VERSION,
     facebookApp: fb ? { appId: fb.appId, appSecret: fb.appSecret } : undefined });
   const rec = await supabase.rpc("record_channel_health", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_credential_version: cred.version, p_health: result.health,
-    p_code: result.code, p_identity: result.identity, p_target: result.target, p_publish: result.publishPermission });
+    p_code: result.code, p_identity: result.identity, p_target: result.target,
+    // FB3: a Facebook check that could not decide (no app env, debug_token error) keeps the stored permission; failing never does
+    p_publish: row.platform === "facebook" && result.publishPermission === "unverified" && result.health !== "failing" ? row.publish_permission : result.publishPermission });
   return rec.error ? { error: toChannelWriteError(rec.error) } : { result };
 }
 
