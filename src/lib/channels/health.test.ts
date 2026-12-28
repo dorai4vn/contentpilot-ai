@@ -59,7 +59,38 @@ describe("channel health check", () => {
     const r = await checkChannelHealth({ platform: "discord", targetRef: "123456789012", token: "dc-token" }, m.fn);
     expect(r).toMatchObject({ identity: "ok", target: "failed", code: "target_forbidden" });
   });
-  it("facebook: reads the Page only; publish permission/App Review stay unverified; token only in the header", async () => {
+  describe("facebook debug_token (FB3)", () => {
+    const APP = { appId: "1234567890", appSecret: "s".repeat(32) };
+    const PAGE = "100000000001";
+    const run = (data: unknown, status = 200) => {
+      const m = mock((url) => url.includes("/debug_token") ? json({ data }, status) : json({ id: PAGE, name: "Page" }));
+      return checkChannelHealth({ platform: "facebook", targetRef: PAGE, token: "fb-token", graphVersion: "v25.0", facebookApp: APP }, m.fn).then((r) => ({ r, m }));
+    };
+    const ok = { is_valid: true, app_id: APP.appId, profile_id: PAGE, scopes: ["pages_show_list", "pages_manage_posts"] };
+    it("indicated when the Page token of OUR app has pages_manage_posts for this Page; 2 read-only requests", async () => {
+      const { r, m } = await run(ok);
+      expect(r).toEqual({ health: "ok", code: null, identity: "ok", target: "ok", publishPermission: "indicated" });
+      expect(m.calls).toHaveLength(2);
+      expect(m.calls[1].url).toBe("https://graph.facebook.com/v25.0/debug_token?input_token=fb-token");
+      expect(m.calls[1].init.headers).toEqual({ authorization: `Bearer ${APP.appId}|${APP.appSecret}` });
+      assertReadOnly(m.calls);
+    });
+    it("granular target_ids must list the Page", async () => {
+      expect((await run({ ...ok, granular_scopes: [{ scope: "pages_manage_posts", target_ids: [PAGE] }] })).r.publishPermission).toBe("indicated");
+      expect((await run({ ...ok, granular_scopes: [{ scope: "pages_manage_posts", target_ids: ["999999999"] }] })).r)
+        .toMatchObject({ publishPermission: "denied", health: "degraded", code: "publish_not_permitted" });
+    });
+    it("denied without pages_manage_posts", async () => {
+      expect((await run({ ...ok, scopes: ["pages_show_list"] })).r.publishPermission).toBe("denied");
+    });
+    it("unverified when the token is not provably ours / for this Page, or debug_token fails", async () => {
+      for (const d of [{ ...ok, is_valid: false }, { ...ok, app_id: "999" }, { ...ok, profile_id: "200000000002" }, { ...ok, profile_id: undefined }, null]) {
+        expect((await run(d)).r).toMatchObject({ health: "ok", publishPermission: "unverified" });
+      }
+      expect((await run(ok, 400)).r.publishPermission).toBe("unverified");
+    });
+  });
+  it("facebook: without the Meta app config reads the Page only; publish permission stays unverified; token only in the header", async () => {
     const m = mock(() => json({ id: "100000000001", name: "Page" }));
     const r = await checkChannelHealth({ platform: "facebook", targetRef: "100000000001", token: "fb-token", graphVersion: "v25.0" }, m.fn);
     expect(r).toEqual({ health: "ok", code: null, identity: "ok", target: "ok", publishPermission: "unverified" });

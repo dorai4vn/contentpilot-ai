@@ -4,11 +4,12 @@ import "server-only";
  * Server-only, read-only channel health check (CP04). It NEVER sends, edits or deletes anything.
  *  - Only three fixed, official HTTPS origins are ever contacted; the origin is not derived from user input.
  *  - Only GET requests to read-only identity/target endpoints (Telegram getMe/getChat/getChatMember, Discord users/@me and
- *    channels/{id}, Graph /{page-id}?fields=id,name), at most 3 requests per check, 8 s timeout each, redirects refused,
+ *    channels/{id}, Graph /{page-id}?fields=id,name + debug_token), at most 3 requests per check, 8 s timeout each, redirects refused,
  *    response bodies capped, and only fixed safe codes are returned (never a platform message, URL or token).
  *  - "Identity/read OK" does NOT mean "may publish". publishPermission is 'indicated' only when the platform itself reports
- *    posting rights (Telegram admin can_post_messages); otherwise 'unverified'. Posting rights (Discord SEND_MESSAGES via
- *    roles/overwrites, Facebook pages_manage_posts + App Review) are not provable without sending and stay 'unverified'.
+ *    posting rights (Telegram admin can_post_messages; Facebook debug_token of the Page token, FB3: valid for OUR app, issued
+ *    for this Page, pages_manage_posts granted for it); otherwise 'unverified'. Discord SEND_MESSAGES (roles/overwrites) is not
+ *    provable without sending and stays 'unverified'; so does Facebook when the Meta app is not configured.
  * Endpoint sources and verification gaps: docs/architecture/CP04_CHANNELS_AND_HUB_ACCESS.md.
  */
 export type HealthPlatform = "telegram" | "discord" | "facebook";
@@ -78,7 +79,7 @@ function statusCode(step: Step, role: "identity" | "target"): string | null {
 }
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-export type HealthInput = { platform: HealthPlatform; targetRef: string; token: string; graphVersion?: string };
+export type HealthInput = { platform: HealthPlatform; targetRef: string; token: string; graphVersion?: string; facebookApp?: { appId: string; appSecret: string } };
 
 export async function checkChannelHealth(input: HealthInput, fetchImpl: FetchLike = fetch as FetchLike): Promise<HealthResult> {
   const call = makeCaller(fetchImpl);
@@ -126,6 +127,17 @@ export async function checkChannelHealth(input: HealthInput, fetchImpl: FetchLik
   const pageCode = statusCode(page, "identity");
   if (pageCode) return fail(pageCode, "failed", "failed");
   if (String(obj("status" in page ? page.json : null).id) !== targetRef) return fail("target_not_found", "ok", "failed");
-  // Reading the Page proves token + Page identity only. pages_manage_posts / App Review status is NOT verifiable read-only.
-  return { health: "ok", code: null, identity: "ok", target: "ok", publishPermission: "unverified" };
+  const app = input.facebookApp;
+  if (!app) return { health: "ok", code: null, identity: "ok", target: "ok", publishPermission: "unverified" };
+  // FB3: the app token goes in the header, the Page token as input_token (the Facebook Connect check, here per Page)
+  const dbg = await call(`https://graph.facebook.com/${version}/debug_token?input_token=${encodeURIComponent(token)}`, { authorization: `Bearer ${app.appId}|${app.appSecret}` });
+  const d = obj(obj("status" in dbg && dbg.status === 200 ? dbg.json : null).data);
+  let publish: HealthResult["publishPermission"] = "unverified";
+  if (d.is_valid === true && String(d.app_id) === app.appId && String(d.profile_id) === targetRef) {
+    const scopes = Array.isArray(d.scopes) ? d.scopes : [];
+    const granular = (Array.isArray(d.granular_scopes) ? d.granular_scopes : []).map(obj).find((g) => g.scope === "pages_manage_posts");
+    const targets = Array.isArray(granular?.target_ids) ? granular.target_ids.map(String) : null;
+    publish = scopes.includes("pages_manage_posts") && (targets === null || targets.includes(targetRef)) ? "indicated" : "denied";
+  }
+  return { health: publish === "denied" ? "degraded" : "ok", code: publish === "denied" ? "publish_not_permitted" : null, identity: "ok", target: "ok", publishPermission: publish };
 }

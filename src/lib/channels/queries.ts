@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { PAGE_SIZE, type Platform } from "@/lib/validation/channels";
 
 import { CredentialDecryptError, CredentialKeyError, decryptCredential, encryptCredential } from "./crypto";
+import { facebookConfig } from "./facebook-connect";
 import { checkChannelHealth, type HealthResult } from "./health";
 
 /**
@@ -125,7 +126,7 @@ export async function renameChannel(ws: string, hub: string, channelId: string, 
   return rpcVoid(supabase.rpc("update_channel", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_name: name }));
 }
 /** Multi-channel (#203): Owner-only send switch of one channel. The database decides eligibility, the per-HUB cap and the route. */
-export type ChannelEnableCode = "channel_ineligible" | "channel_failing" | "route_not_dynamic" | "fanout_cap_reached" | "facebook_app_review_pending";
+export type ChannelEnableCode = "channel_ineligible" | "channel_failing" | "route_not_dynamic" | "fanout_cap_reached" | "facebook_publish_unverified";
 export async function setChannelEnabled(ws: string, channelId: string, enabled: boolean): Promise<Result & { code?: ChannelEnableCode }> {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("set_route_channel_enabled", { p_workspace_id: ws, p_channel_id: channelId, p_enabled: enabled });
@@ -139,20 +140,6 @@ export async function setFanoutCap(ws: string, cap: number): Promise<Result & { 
   const { data, error } = await supabase.rpc("set_fanout_cap", { p_workspace_id: ws, p_cap: cap });
   if (error) return { error: toChannelWriteError(error) };
   return { previous: (data as { old?: number } | null)?.old };
-}
-/** Owner-only: is Meta App Review approved for this workspace (Facebook channels may be enabled)? null when it cannot be read. */
-export async function getFacebookAppReview(ws: string): Promise<boolean | null> {
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("get_facebook_app_review", { p_workspace_id: ws });
-  return error ? null : Boolean((data as { approved?: boolean } | null)?.approved);
-}
-/** Owner-only: approve or revoke App Review. Revoke is refused (code) while a Facebook channel of the workspace is enabled. */
-export async function setFacebookAppReview(ws: string, approved: boolean): Promise<Result & { code?: "facebook_channels_enabled" }> {
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("set_facebook_app_review", { p_workspace_id: ws, p_approved: approved });
-  if (error) return { error: toChannelWriteError(error) };
-  const r = data as { ok?: boolean; code?: "facebook_channels_enabled" } | null;
-  return r?.ok ? {} : { code: r?.code ?? "facebook_channels_enabled" };
 }
 /** Number of channels currently enabled for sending in this HUB (RLS-scoped count, no rows returned). */
 export async function countEnabledChannels(ws: string, hub: string): Promise<number | null> {
@@ -222,7 +209,9 @@ export async function runChannelHealthCheck(ws: string, hub: string, channelId: 
   } catch (e) {
     return { error: e instanceof CredentialKeyError ? "key_missing" : e instanceof CredentialDecryptError ? "failed" : "failed" };
   }
-  const result = await checkChannelHealth({ platform: row.platform, targetRef: row.target_ref, token, graphVersion: process.env.FACEBOOK_GRAPH_VERSION });
+  const fb = row.platform === "facebook" ? facebookConfig() : null; // FB3: debug_token needs the Meta app; without it Facebook stays unverified
+  const result = await checkChannelHealth({ platform: row.platform, targetRef: row.target_ref, token, graphVersion: fb?.version ?? process.env.FACEBOOK_GRAPH_VERSION,
+    facebookApp: fb ? { appId: fb.appId, appSecret: fb.appSecret } : undefined });
   const rec = await supabase.rpc("record_channel_health", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_credential_version: cred.version, p_health: result.health,
     p_code: result.code, p_identity: result.identity, p_target: result.target, p_publish: result.publishPermission });
   return rec.error ? { error: toChannelWriteError(rec.error) } : { result };

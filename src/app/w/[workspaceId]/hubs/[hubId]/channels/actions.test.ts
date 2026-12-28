@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   loadWorkspace: vi.fn(), createChannel: vi.fn(), saveChannelCredential: vi.fn(), setChannelsStatus: vi.fn(), revalidatePath: vi.fn(),
-  changeGroupMembers: vi.fn(), runChannelHealthCheck: vi.fn(), setChannelEnabled: vi.fn(), setFanoutCap: vi.fn(), setFacebookAppReview: vi.fn(),
+  changeGroupMembers: vi.fn(), runChannelHealthCheck: vi.fn(), setChannelEnabled: vi.fn(), setFanoutCap: vi.fn(),
   readFacebookConnectSession: vi.fn(), consumeFacebookConnectSession: vi.fn(), facebookChannelsByPage: vi.fn(), recordFacebookPublishVerified: vi.fn(), decryptCredential: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
@@ -12,13 +12,13 @@ vi.mock("@/lib/channels/queries", () => ({
   createChannel: mocks.createChannel, saveChannelCredential: mocks.saveChannelCredential, setChannelsStatus: mocks.setChannelsStatus,
   changeGroupMembers: mocks.changeGroupMembers, runChannelHealthCheck: mocks.runChannelHealthCheck, createGroup: vi.fn(), grantHubMember: vi.fn(),
   renameChannel: vi.fn(), revokeChannelCredential: vi.fn(), revokeHubMember: vi.fn(),
-  setChannelEnabled: mocks.setChannelEnabled, setFanoutCap: mocks.setFanoutCap, setFacebookAppReview: mocks.setFacebookAppReview,
+  setChannelEnabled: mocks.setChannelEnabled, setFanoutCap: mocks.setFanoutCap,
   readFacebookConnectSession: mocks.readFacebookConnectSession, consumeFacebookConnectSession: mocks.consumeFacebookConnectSession,
   facebookChannelsByPage: mocks.facebookChannelsByPage, recordFacebookPublishVerified: mocks.recordFacebookPublishVerified,
 }));
 vi.mock("@/lib/channels/crypto", () => ({ decryptCredential: mocks.decryptCredential, CredentialKeyError: class extends Error {} }));
 
-import { addFacebookPagesAction, bulkChannelsAction, channelEnabledAction, createChannelAction, facebookReviewAction, fanoutCapAction, healthCheckAction, saveCredentialAction } from "./actions";
+import { addFacebookPagesAction, bulkChannelsAction, channelEnabledAction, createChannelAction, fanoutCapAction, healthCheckAction, saveCredentialAction } from "./actions";
 
 const WS = "22222222-2222-4222-8222-222222222222";
 const HUB = "33333333-3333-4333-8333-333333333333";
@@ -86,7 +86,7 @@ describe("multi-channel send switch and cap (P4)", () => {
     mocks.setChannelEnabled.mockResolvedValue({});
     expect(await channelEnabledAction(WS, HUB, CH, true)).toMatchObject({ ok: true, message: "Đã bật gửi cho kênh." });
     expect(mocks.setChannelEnabled).toHaveBeenCalledWith(WS, CH, true);
-    for (const code of ["channel_ineligible", "channel_failing", "route_not_dynamic", "fanout_cap_reached", "facebook_app_review_pending"]) {
+    for (const code of ["channel_ineligible", "channel_failing", "route_not_dynamic", "fanout_cap_reached", "facebook_publish_unverified"]) {
       mocks.setChannelEnabled.mockResolvedValue({ code });
       const r = await channelEnabledAction(WS, HUB, CH, true);
       expect(r.ok).toBeUndefined();
@@ -105,21 +105,6 @@ describe("multi-channel send switch and cap (P4)", () => {
     mocks.setFanoutCap.mockResolvedValue({ previous: 50 });
     expect(await fanoutCapAction(WS, HUB, {}, form({ cap: "120" }))).toMatchObject({ ok: true, message: "Đã đổi giới hạn từ 50 thành 120 kênh bật mỗi HUB." });
     expect(mocks.setFanoutCap).toHaveBeenCalledWith(WS, 120);
-  });
-});
-
-describe("Facebook App Review flag (P4c)", () => {
-  it("approves and revokes through the Owner RPC, explains a refused revoke, rejects a non-boolean", async () => {
-    mocks.setFacebookAppReview.mockResolvedValue({});
-    expect(await facebookReviewAction(WS, HUB, true)).toMatchObject({ ok: true });
-    expect(mocks.setFacebookAppReview).toHaveBeenCalledWith(WS, true);
-    mocks.setFacebookAppReview.mockResolvedValue({ code: "facebook_channels_enabled" });
-    expect((await facebookReviewAction(WS, HUB, false)).error).toContain("Tắt các kênh đó trước");
-    mocks.setFacebookAppReview.mockResolvedValue({ error: "forbidden" }); // non-Owner: the RPC answers 42501
-    expect((await facebookReviewAction(WS, HUB, true)).error).toContain("không có quyền");
-    mocks.setFacebookAppReview.mockClear();
-    expect((await facebookReviewAction(WS, HUB, "yes" as unknown as boolean)).error).toBeTruthy();
-    expect(mocks.setFacebookAppReview).not.toHaveBeenCalled();
   });
 });
 

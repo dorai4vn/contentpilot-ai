@@ -58,12 +58,14 @@ select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :
 
 -- dynamic route on TG1 (primary); then the Owner enables channels of every platform in the same HUB
 select public.set_sports_delivery_route(:'ws', :'proj', 'dynamic', :'t1') as rv \gset
--- P4b: no Facebook send before Meta App Review is approved for the workspace (RPC code + guard on every enable path)
-select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'f1', true)) = 'facebook_app_review_pending', 'P4b: Facebook enable refused before App Review');
+-- FB3: a Facebook channel sends only once its own publish permission is 'indicated' (RPC code + guard on every enable path)
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'f1', true)) = 'facebook_publish_unverified', 'FB3: Facebook enable refused while unverified');
 reset role;
-select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'f1'), 'CP409', 'P4b: guard refuses a Facebook enable before App Review');
-select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'f1'), 'P4b: Facebook channel stays off');
-insert into contentpilot_private.pq_config (workspace_id, key, value) values (:'ws', 'facebook_app_review', 1);
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'f1'), 'CP409', 'FB3: guard refuses an unverified Facebook enable');
+update public.social_channels set publish_permission = 'denied' where id = :'f1';
+select pg_temp.denied(format('update public.social_channels set enabled = true where id = %L', :'f1'), 'CP409', 'FB3: guard refuses a denied Facebook enable');
+select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'f1'), 'FB3: Facebook channel stays off');
+update public.social_channels set publish_permission = 'indicated' where id = :'f1';
 set role authenticated;
 select pg_temp.as_user(:'owner');
 select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws', :'d1', true)) = 'ok', 'Owner enables a Discord channel');
@@ -301,16 +303,17 @@ select pg_temp.check_mode(
   and not has_table_privilege('authenticated', 'public.social_channels', 'update'),
   'privileges: RPCs authenticated-only, cap helper private, no direct UPDATE on channels');
 
--- P4b: Facebook App Review gate (flag per workspace, private helper, explicit and auto-picked anchor, disable never blocked)
+-- FB3: per-channel Facebook publish gate replaces the P4b/P4c workspace App Review flag (explicit and auto-picked anchor,
+-- enable via the health-recorded permission, disable never blocked)
 select pg_temp.check_mode(
-  not has_function_privilege('authenticated', 'contentpilot_private.facebook_review_approved(uuid)', 'execute')
-  and not has_function_privilege('anon', 'contentpilot_private.facebook_review_approved(uuid)', 'execute')
-  and not has_function_privilege('service_role', 'contentpilot_private.facebook_review_approved(uuid)', 'execute'),
-  'P4b: review helper is private');
-select pg_temp.denied(format('insert into contentpilot_private.pq_config (workspace_id, key, value) values (%L, ''facebook_app_review'', 2)', :'ws2'), 'CP706', 'P4b: flag accepts only 1');
-select pg_temp.denied(format('insert into contentpilot_private.pq_config (workspace_id, key, value) values (%L, ''facebook_app_review'', 0)', :'ws2'), 'CP706', 'P4b: flag 0 is refused (absent = pending)');
+  to_regprocedure('contentpilot_private.facebook_review_approved(uuid)') is null
+  and to_regprocedure('public.get_facebook_app_review(uuid)') is null
+  and to_regprocedure('public.set_facebook_app_review(uuid,boolean)') is null
+  and not exists (select 1 from contentpilot_private.pq_config where key = 'facebook_app_review'),
+  'FB3: App Review flag functions and rows are gone');
+select pg_temp.denied(format('insert into contentpilot_private.pq_config (workspace_id, key, value) values (%L, ''facebook_app_review'', 1)', :'ws2'), 'CP706', 'FB3: the flag key is no longer accepted');
 begin;
--- ws2 has no flag (ws has one): its only usable channel is a Facebook one
+-- ws2's only usable channel is a Facebook one
 set local session_replication_role = replica;
 update public.social_channels set status = 'archived' where id = :'x1';
 set local session_replication_role = origin;
@@ -324,59 +327,22 @@ select c.workspace_id, c.hub_id, c.id, 1, 'k1mc01', 'v1.k1mc01.' || repeat('S', 
 update public.social_channels set credential_status = 'active', credential_version = 1 where id = :'xf';
 select project_id as proj2 from public.hubs where id = :'hub2' \gset
 set local role authenticated;
-select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'',%L)', :'ws2', :'proj2', :'xf'), 'CP409', 'P4b: explicit Facebook anchor refused before App Review (flag of another workspace does not count)');
-select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'')', :'ws2', :'proj2'), '22023', 'P4b: anchor auto-pick skips the Facebook channel (none left to pick)');
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'',%L)', :'ws2', :'proj2', :'xf'), 'CP409', 'FB3: explicit unverified Facebook anchor refused');
+select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'')', :'ws2', :'proj2'), '22023', 'FB3: anchor auto-pick skips the unverified Facebook channel (none left to pick)');
+-- Facebook Connect / health check records the Page token's posting right through the HUB-manager RPC
+select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'ok', null, 'ok', 'ok', 'indicated');
+select pg_temp.check_mode(public.set_sports_delivery_route(:'ws2', :'proj2', 'dynamic') > 0, 'FB3: auto-pick takes the verified Facebook channel');
 reset role;
--- disabling is never blocked: an enabled Facebook channel without the flag can still be turned off
-set local session_replication_role = replica;
-update public.social_channels set enabled = true where id = :'xf';
-set local session_replication_role = origin;
-select pg_temp.as_user(:'owner2');
+select pg_temp.check_mode((select channel_id = :'xf' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws2', :'proj2')),
+  'FB3: the verified Facebook channel is the anchor');
 set local role authenticated;
-select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf', false)) = 'ok', 'P4b: Owner disables a Facebook channel without the flag');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf', true)) = 'ok', 'FB3: Owner enables a verified Facebook channel');
+-- a later check that finds no posting right: the channel stays as it is, can be turned off, and cannot be turned back on
+select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'degraded', 'publish_not_permitted', 'ok', 'ok', 'denied');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf', false)) = 'ok', 'FB3: Owner disables a denied Facebook channel');
+select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf', true)) = 'facebook_publish_unverified', 'FB3: re-enable refused while denied');
 reset role;
-select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'xf'), 'P4b: the Facebook channel is off');
-rollback;
-
--- P4c: Owner flips the Facebook App Review flag from the app (get/set RPCs); revoke refused while a Facebook channel still sends
-select pg_temp.check_mode(
-  has_function_privilege('authenticated', 'public.set_facebook_app_review(uuid,boolean)', 'execute')
-  and not has_function_privilege('anon', 'public.set_facebook_app_review(uuid,boolean)', 'execute')
-  and not has_function_privilege('service_role', 'public.set_facebook_app_review(uuid,boolean)', 'execute')
-  and not has_function_privilege('anon', 'public.get_facebook_app_review(uuid)', 'execute')
-  and not has_function_privilege('service_role', 'public.get_facebook_app_review(uuid)', 'execute'),
-  'P4c: flag RPCs are authenticated-only');
-begin;
-set local role authenticated;
-select pg_temp.as_user(:'admin');
-select pg_temp.denied(format('select public.set_facebook_app_review(%L, true)', :'ws'), '42501', 'P4c: Admin cannot approve App Review');
-select pg_temp.denied(format('select public.get_facebook_app_review(%L)', :'ws'), '42501', 'P4c: Admin cannot read the flag');
-select pg_temp.as_user(:'owner');
-select pg_temp.denied(format('select public.set_facebook_app_review(%L, true)', :'ws2'), '42501', 'P4c: Owner of another workspace is refused');
-select pg_temp.as_user(:'owner2');
-select pg_temp.check_mode(not (public.get_facebook_app_review(:'ws2')->>'approved')::boolean, 'P4c: ws2 starts pending');
-select pg_temp.check_mode(pg_temp.code(public.set_facebook_app_review(:'ws2', true)) = 'ok', 'P4c: Owner approves App Review');
-select pg_temp.check_mode((public.get_facebook_app_review(:'ws2')->>'approved')::boolean, 'P4c: flag reads approved');
-select pg_temp.check_mode(pg_temp.code(public.set_facebook_app_review(:'ws2', true)) = 'ok', 'P4c: approving twice is idempotent');
-reset role;
-select pg_temp.check_mode((select value = 1 and set_by = :'owner2' from contentpilot_private.pq_config where workspace_id = :'ws2' and key = 'facebook_app_review'),
-  'P4c: flag row records who approved');
--- a Facebook channel of ws2 is sending: revoke is refused until it is turned off
-select pg_temp.as_user(:'owner2');
-set local role authenticated;
-select public.create_channel(:'ws2', :'hub2', 'facebook', 'MC X FB2', '40000000007') as xf2 \gset
-reset role;
-set local session_replication_role = replica; -- superuser shortcut to an enabled state (no dynamic route in ws2 fixture)
-update public.social_channels set enabled = true where id = :'xf2';
-set local session_replication_role = origin;
-set local role authenticated;
-select pg_temp.check_mode(pg_temp.code(public.set_facebook_app_review(:'ws2', false)) = 'facebook_channels_enabled', 'P4c: revoke refused while a Facebook channel is enabled');
-select pg_temp.check_mode((public.get_facebook_app_review(:'ws2')->>'approved')::boolean, 'P4c: flag still approved after refused revoke');
-select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf2', false)) = 'ok', 'P4c: Owner turns the Facebook channel off');
-select pg_temp.check_mode(pg_temp.code(public.set_facebook_app_review(:'ws2', false)) = 'ok', 'P4c: then revoke succeeds');
-select pg_temp.check_mode(not (public.get_facebook_app_review(:'ws2')->>'approved')::boolean, 'P4c: flag reads pending again');
-select pg_temp.check_mode(pg_temp.code(public.set_route_channel_enabled(:'ws2', :'xf2', true)) = 'facebook_app_review_pending', 'P4c: enabling Facebook is refused again after revoke');
-reset role;
+select pg_temp.check_mode(not (select enabled from public.social_channels where id = :'xf'), 'FB3: the Facebook channel is off');
 rollback;
 
 -- FB1 (#203 Facebook Connect): pending "pick your Pages" session; private table, HUB-manager RPCs, creator-only read/consume
