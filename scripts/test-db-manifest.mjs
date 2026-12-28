@@ -50,6 +50,7 @@ export const REST = [
   "rollback/cp09_b_rollback.sh",
   "rollback/fb1_rollback.sh",
   "rollback/fb3_rollback.sh",
+  "rollback/fb4_rollback.sh",
   "rollback/mc_p1_rollback.sh",
   "rollback/mc_p2a_rollback.sh",
   "rollback/mc_p2b_rollback.sh",

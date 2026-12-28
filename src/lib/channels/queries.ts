@@ -244,7 +244,8 @@ export async function facebookChannelsByPage(ws: string, hub: string): Promise<M
     .eq("workspace_id", ws).eq("hub_id", hub).eq("platform", "facebook").limit(1000);
   return error ? null : new Map((data ?? []).map((c) => [c.target_ref, { id: c.id, status: c.status as "active" | "archived" }]));
 }
-/** Records the connect-time Graph verification (token valid for our app, pages_manage_posts granted, Page task) on the channel. */
+/** Records the connect-time Graph verification (token valid for our app, pages_manage_posts granted, Page task) on the channel.
+ *  FB4: the database keeps 'indicated' out unless the caller is the workspace Owner (a HUB manager's connect stays unverified). */
 export async function recordFacebookPublishVerified(ws: string, hub: string, channelId: string, version: number): Promise<Result> {
   const supabase = await createClient();
   return rpcVoid(supabase.rpc("record_channel_health", { p_workspace_id: ws, p_hub_id: hub, p_channel_id: channelId, p_credential_version: version,

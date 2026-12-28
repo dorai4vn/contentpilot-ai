@@ -329,8 +329,27 @@ select project_id as proj2 from public.hubs where id = :'hub2' \gset
 set local role authenticated;
 select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'',%L)', :'ws2', :'proj2', :'xf'), 'CP409', 'FB3: explicit unverified Facebook anchor refused');
 select pg_temp.denied(format('select public.set_sports_delivery_route(%L,%L,''dynamic'')', :'ws2', :'proj2'), '22023', 'FB3: anchor auto-pick skips the unverified Facebook channel (none left to pick)');
--- Facebook Connect / health check records the Page token's posting right through the HUB-manager RPC
+-- FB4: a HUB manager records health but can only lower a Facebook posting right, never attest it
+reset role;
+insert into public.workspace_members (workspace_id, user_id, role) values (:'ws2', :'admin', 'admin');
+set local role authenticated;
+select public.grant_hub_member(:'ws2', :'hub2', :'admin', 'manager');
+select pg_temp.as_user(:'admin');
 select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'ok', null, 'ok', 'ok', 'indicated');
+reset role;
+select pg_temp.check_mode((select publish_permission = 'unverified' and health_status = 'ok' and last_health_at is not null from public.social_channels where id = :'xf'),
+  'FB4: a HUB manager''s indicated result keeps the stored Facebook permission (health still recorded)');
+set local role authenticated;
+select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'degraded', 'publish_not_permitted', 'ok', 'ok', 'denied');
+select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'ok', null, 'ok', 'ok', 'indicated');
+reset role;
+select pg_temp.check_mode((select publish_permission = 'denied' from public.social_channels where id = :'xf'),
+  'FB4: a HUB manager can lower the Facebook permission, and a later manager indicated does not raise it');
+set local role authenticated;
+select pg_temp.as_user(:'owner2');
+-- Facebook Connect / health check run by the Owner records the Page token's posting right
+select public.record_channel_health(:'ws2', :'hub2', :'xf', 1, 'ok', null, 'ok', 'ok', 'indicated');
+select pg_temp.check_mode((select publish_permission = 'indicated' from public.social_channels where id = :'xf'), 'FB4: the Owner attests the Facebook posting right');
 select pg_temp.check_mode(public.set_sports_delivery_route(:'ws2', :'proj2', 'dynamic') > 0, 'FB3: auto-pick takes the verified Facebook channel');
 reset role;
 select pg_temp.check_mode((select channel_id = :'xf' from contentpilot_private.sports_delivery_routes where (workspace_id, project_id) = (:'ws2', :'proj2')),

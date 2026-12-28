@@ -34,6 +34,7 @@ done
 # A migration newer than FB3 cannot silently skip this test: it must be listed here explicitly when it exists.
 for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
+  [[ "$base" == "20261229090000_fb4_facebook_publish_owner_attest" ]] && continue # owned by fb4_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${FB3%%_*}" ]] && { echo "Migration $base is newer than FB3 and not covered by fb3_rollback.sh" >&2; exit 1; }
 done
 # representative pre-FB3 data (real CP06/CP07 fixtures incl. channels, PQ deliveries + attempts), as cp09_b_rollback.sh

@@ -36,6 +36,7 @@ for f in "$MIGRATIONS"/*.sql; do
   base="$(basename "$f" .sql)"
   [[ "$base" == "20261227090000_fb1_facebook_connect_sessions" ]] && continue # owned by fb1_rollback.sh (exact name only)
   [[ "$base" == "20261228090000_fb3_facebook_publish_permission_gate" ]] && continue # owned by fb3_rollback.sh (exact name only)
+  [[ "$base" == "20261229090000_fb4_facebook_publish_owner_attest" ]] && continue # owned by fb4_rollback.sh (exact name only)
   [[ "${base%%_*}" > "${P4C%%_*}" ]] && { echo "Migration $base is newer than P4c and not covered by mc_p4c_rollback.sh" >&2; exit 1; }
 done
 # representative pre-P4c data (real CP06/CP07 fixtures incl. channels, PQ deliveries + attempts), as cp09_b_rollback.sh
