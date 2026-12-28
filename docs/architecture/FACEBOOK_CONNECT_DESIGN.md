@@ -1,6 +1,6 @@
 # Kết nối Facebook — Bước 1 (thiết kế)
 
-Trạng thái: **Owner duyệt 2026-12-27.** FB1 đã merge (#219), FB2 đã merge (#220), FB3 đã merge (#221). FB3: chặn bật gửi theo quyền đăng của từng kênh, bỏ cờ App Review. Issue gốc: #203 (multi-channel). Ngày: 2026-12-27.
+Trạng thái: **Owner duyệt 2026-12-27.** FB1 đã merge (#219), FB2 đã merge (#220), FB3 đã merge (#221); FB4: chỉ Owner xác nhận quyền đăng Facebook. FB3: chặn bật gửi theo quyền đăng của từng kênh, bỏ cờ App Review. Issue gốc: #203 (multi-channel). Ngày: 2026-12-27.
 
 ## 1. Mục tiêu
 
@@ -152,6 +152,13 @@ Lưu ý về độ tin cậy: `record_channel_health` vẫn là RPC mà người
 - Meta sẽ từ chối bài đăng, và D3 tự tắt kênh rồi báo Owner.
 
 Mức tin cậy này bằng cờ tay hiện tại (cũng là Owner tự khai). Muốn chặt hơn thì chuyển ghi health sang server-only ở bước sau.
+
+**FB4 (đã siết, Owner GO 2026-12-29):** với kênh Facebook, chỉ **Owner** ghi được `publish_permission = 'indicated'`. Health check
+hoặc Connect do HUB manager chạy vẫn ghi health và vẫn hạ được quyền (`denied`/`unverified`). Nhưng nếu kết quả là `indicated` thì
+DB giữ nguyên giá trị đang lưu. Lý do không làm "server-only" đúng nghĩa: app gọi DB bằng JWT của chính người dùng (không dùng
+service-role), nên DB không phân biệt được lời gọi từ server với lời gọi RPC trực tiếp. Owner, người duy nhất bật được kênh, là gốc
+tin cậy. Owner tự khai sai thì Meta từ chối bài và D3 tự tắt kênh. Muốn chặt hơn nữa thì cần principal hoặc secret riêng cho server
+(Owner phải tạo thêm tài khoản/env).
 
 ### 3.7 Kênh Facebook nhập tay
 
