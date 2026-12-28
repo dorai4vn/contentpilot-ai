@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { CredentialKeyError, decryptCredential } from "@/lib/channels/crypto";
 import {
   changeGroupMembers, consumeFacebookConnectSession, createChannel, facebookChannelsByPage, readFacebookConnectSession, recordFacebookPublishVerified, createGroup, grantHubMember, renameChannel, renameGroup, revokeChannelCredential, revokeHubMember,
-  runChannelHealthCheck, saveChannelCredential, setChannelEnabled, setChannelsStatus, setFacebookAppReview, setFanoutCap, setGroupStatus,
+  runChannelHealthCheck, saveChannelCredential, setChannelEnabled, setChannelsStatus, setFanoutCap, setGroupStatus,
   type ChannelEnableCode, type ChannelWriteError,
 } from "@/lib/channels/queries";
 import { bulkIdsSchema, channelCreateSchema, facebookPageIdsSchema, channelRenameSchema, credentialTokenSchema, fanoutCapSchema, groupCreateSchema } from "@/lib/validation/channels";
@@ -146,7 +146,7 @@ const ENABLE_MESSAGES: Record<ChannelEnableCode, string> = {
   channel_failing: "Kênh đang bị đánh dấu lỗi. Hãy sửa token hoặc quyền đăng, kiểm tra kết nối lại rồi bật.",
   route_not_dynamic: "Tuyến gửi của HUB chưa chuyển sang Social Channel (trang Auto Post).",
   fanout_cap_reached: "Đã đạt giới hạn số kênh bật trong HUB. Tắt bớt kênh hoặc tăng giới hạn.",
-  facebook_app_review_pending: "Facebook chưa qua App Review nên chưa bật gửi được. Kênh vẫn được giữ, bật lại sau khi App Review được duyệt.",
+  facebook_publish_unverified: "Chưa xác minh được quyền đăng bài lên Facebook Page này. Bấm \"Kết nối Facebook\" để cấp lại quyền cho Page, hoặc bấm kiểm tra kết nối, rồi bật lại.",
 };
 /** Multi-channel (#203): Owner-only send switch of one channel; the database enforces Owner, cap, eligibility and route. */
 export async function channelEnabledAction(workspaceId: string, hubId: string, channelId: string, enabled: boolean): Promise<ChannelActionState> {
@@ -164,15 +164,6 @@ export async function fanoutCapAction(workspaceId: string, hubId: string, _prev:
   const r = await setFanoutCap(s.ws, parsed.data);
   return result(s.ws, s.hub, r.error, `Đã đổi giới hạn từ ${r.previous ?? "?"} thành ${parsed.data} kênh bật mỗi HUB.`);
 }
-/** Owner-only Meta App Review flag of the workspace (Facebook channels can be enabled only when approved). */
-export async function facebookReviewAction(workspaceId: string, hubId: string, approved: boolean): Promise<ChannelActionState> {
-  const s = await scope(workspaceId, hubId);
-  if (!s || typeof approved !== "boolean") return bad(MESSAGES.not_found);
-  const r = await setFacebookAppReview(s.ws, approved);
-  if (r.code) return bad("Còn kênh Facebook đang bật gửi. Tắt các kênh đó trước rồi mới bỏ xác nhận App Review.");
-  return result(s.ws, s.hub, r.error, approved ? "Đã xác nhận App Review: có thể bật gửi kênh Facebook." : "Đã bỏ xác nhận App Review: kênh Facebook không bật gửi được nữa.");
-}
-
 /**
  * Facebook Connect (FB2) "Thêm vào HUB": only Pages of the caller's own pending session that were verified eligible. A new
  * Page becomes a channel (sending OFF); an existing active channel of the same Page keeps its id and gets the new token.

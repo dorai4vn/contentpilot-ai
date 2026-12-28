@@ -1,6 +1,6 @@
 # Kết nối Facebook — Bước 1 (thiết kế)
 
-Trạng thái: **Owner duyệt 2026-12-27.** FB1 đã merge (#219). FB2: luồng OAuth + trang chọn Page. Issue gốc: #203 (multi-channel). Ngày: 2026-12-27.
+Trạng thái: **Owner duyệt 2026-12-27.** FB1 đã merge (#219), FB2 đã merge (#220). FB3: chặn bật gửi theo quyền đăng của từng kênh, bỏ cờ App Review. Issue gốc: #203 (multi-channel). Ngày: 2026-12-27.
 
 ## 1. Mục tiêu
 
