@@ -18,7 +18,7 @@ on:
         description: "Rung to run (run them in this order; stop at the first FAIL)"
         required: true
         type: choice
-        options: [r1, r10, r90, r250, r500, r500_hot, faults, f8]
+        options: [r1, r10, r90, r250, r500, r50_hot, faults, f8]
 
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
           [[ "$REF" == "refs/heads/main" && "$ACTOR" == "dorai4vn" && "$TRIGGERING_ACTOR" == "dorai4vn" && "$ACTOR_ID" == "359064900" ]] || { echo "::error::FAIL trigger not owner/main"; exit 1; }
           [[ "$IN_PR" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::FAIL pr_number invalid"; exit 1; }
           [[ "$IN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::FAIL sha must be 40 lowercase hex"; exit 1; }
-          [[ "$IN_RUNG" =~ ^(r1|r10|r90|r250|r500|r500_hot|faults|f8)$ ]] || { echo "::error::FAIL rung invalid"; exit 1; }
+          [[ "$IN_RUNG" =~ ^(r1|r10|r90|r250|r500|r50_hot|faults|f8)$ ]] || { echo "::error::FAIL rung invalid"; exit 1; }
           # Dubai midnight guard (Dubai 00:00-01:00 = 20:00-21:00 UTC); the harness re-checks with its own margin.
           [[ "$(date -u +%H)" != "20" ]] || { echo "::error::UNRUN Dubai clock guard"; exit 1; }
           gh api "repos/$REPO/pulls/$IN_PR" > "$RUNNER_TEMP/pr.json"
