@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACK } from "./lib.mjs";
-import { ALL_RUNGS, RUNGS, checkCounts, combine, duplicateMocks, exitCode, expectedCounts, faultHubs, faultsSql, hubPlan, parseOutput, readbackProblems, rungSql } from "./stage_d.mjs";
+import { ALL_RUNGS, RUNGS, checkCounts, combine, duplicateMocks, exitCode, expectedCounts, f8Problems, faultHubs, faultsSql, hubPlan, parseOutput, readbackProblems, rungSql } from "./stage_d.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -92,4 +92,17 @@ test("CLI refuses a bad target with exit 2 (UNRUN) and never touches a DB", () =
   assert.equal(r.status, 2); assert.match(r.stdout, /forbidden_env/);
   r = run({ RUNG: "bogus" });
   assert.equal(r.status, 2); assert.match(r.stdout, /RUNG must be one of/);
+});
+
+test("f8Problems: deferred (rate bucket) passes; stuck, unexplained refusal and lost sends fail", () => {
+  const m = (k) => Array.from({ length: k }, (_, i) => `d${i}`);
+  const c = (o) => ({ n: 10, sent: 9, held: 0, deferred: 1, stuck: 0, refused: 0, ledger: 9, attempts: 9, ...o });
+  assert.deepEqual(f8Problems(c({}), m(9), []), []); // CI run 52474942871: 1 row N-RL deferred
+  assert.deepEqual(f8Problems(c({ deferred: 0, stuck: 1 }), m(9), []), ["stuck:1"]);
+  assert.deepEqual(f8Problems(c({ deferred: 0, refused: 1 }), m(9), []), ["unexplained_refused:1>0"]);
+  assert.deepEqual(f8Problems(c({ deferred: 0, refused: 1 }), m(9), ["begin:55P03"]), []);
+  assert.ok(f8Problems(c({}), m(8), []).includes("mocked!=sent:8!=9"));
+  assert.ok(f8Problems(c({}), [...m(8), "d0"], []).includes("duplicate_send"));
+  assert.ok(f8Problems(c({ attempts: 10 }), m(9), []).includes("attempts!=sent:10!=9"));
+  assert.deepEqual(f8Problems(undefined, [], []), ["counts_missing"]);
 });

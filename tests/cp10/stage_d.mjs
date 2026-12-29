@@ -71,6 +71,20 @@ export function parseOutput(text) {
 /** Duplicate-send detector over MOCKED delivery ids. */
 export const duplicateMocks = (ids) => ids.filter((x, i) => ids.indexOf(x) !== i);
 /** Readback problems: planned per HUB (creation order) vs what the DB reports. */
+// F8 verdict from the reconcile counts (73_f8_count.sql) and the sessions' MOCKED/TYPED notices
+export function f8Problems(f, mocked, typed) {
+  const bad = [];
+  if (duplicateMocks(mocked).length) bad.push("duplicate_send");
+  if (!f) return [...bad, "counts_missing"];
+  if (f.sent + f.held + f.deferred + f.stuck + f.refused !== f.n) bad.push("accounting");
+  if (mocked.length !== f.sent) bad.push(`mocked!=sent:${mocked.length}!=${f.sent}`); // MOCK always succeeds: a call without a sent row (or the reverse) is a lost/extra send
+  if (f.attempts !== f.sent) bad.push(`attempts!=sent:${f.attempts}!=${f.sent}`);
+  if (f.ledger !== f.sent) bad.push(`lost_or_extra_ledger:${f.ledger}!=${f.sent}`);
+  if (f.stuck) bad.push(`stuck:${f.stuck}`); // queued after an attempt, or a lease/send left open
+  if (f.refused > typed.length) bad.push(`unexplained_refused:${f.refused}>${typed.length}`); // a refusal must come with a typed error
+  return bad;
+}
+
 export function readbackProblems(plan, actual) {
   if (!Array.isArray(actual) || actual.length !== plan.length) return [`readback_hubs:${actual?.length}!=${plan.length}`];
   const bad = [];
@@ -253,22 +267,12 @@ async function main() {
       say(`TIME f8/parallel ${P} sessions ${((Date.now() - tw) / 1000).toFixed(1)}s (throughput is not a PASS criterion)`);
       const ps = rs.map((r) => parseOutput(r.stderr));
       const mocked = ps.flatMap((p) => p.mocked), typed = ps.flatMap((p) => p.typed);
-      const dup = duplicateMocks(mocked);
       const hardErr = ps.flatMap((p, i) => (rs[i].status !== 0 ? [`session${i}:exit${rs[i].status}`] : []));
       say(`F8 mocked=${mocked.length} distinct=${new Set(mocked).size} typed_refusals=${typed.length} (${[...new Set(typed)].join(",") || "none"}) session_failures=${hardErr.length}`);
       const s3 = runPsql(t, `\\set ON_ERROR_STOP on\n\\o /dev/null\n\\set ws '${id.ws}'\n\\i ${SQL}/73_f8_count.sql`);
       const f = parseOutput(s3.stderr).f8;
       say(`F8COUNTS ${f ? Object.entries(f).map(([k, v]) => `${k}=${v}`).join(" ") : "missing"}`);
-      const bad = [];
-      if (dup.length) bad.push("duplicate_send");
-      if (!f) bad.push("counts_missing");
-      else {
-        if (f.sent + f.held + f.refused !== f.n) bad.push("accounting");
-        if (mocked.length !== f.sent) bad.push(`mocked!=sent:${mocked.length}!=${f.sent}`); // MOCK always succeeds: a call without a sent row (or the reverse) is a lost/extra send
-        if (f.attempts !== f.sent) bad.push(`attempts!=sent:${f.attempts}!=${f.sent}`);
-        if (mocked.length > f.n) bad.push("mocked>n");
-        if (f.ledger !== f.sent) bad.push(`lost_or_extra_ledger:${f.ledger}!=${f.sent}`);
-      }
+      const bad = f8Problems(f, mocked, typed);
       for (const b of [...bad, ...hardErr]) { say(`FAIL f8 ${b}`); st = "FAIL"; }
       if (!bad.length && !hardErr.length) say("PASS f8 no duplicate MOCK, no lost ledger row, counts reconcile");
     }
