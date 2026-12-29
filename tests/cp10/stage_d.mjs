@@ -28,31 +28,23 @@ export function hubPlan(rung) {
   if (r.hot) return [{ channels: r.n, hubCap: r.n, platformCap: r.n, fn12: HOT_FN12 }];
   return capPlan(r.n).map((p) => ({ channels: p.channels, hubCap: p.hubCap, platformCap: p.platformCap, fn12: p.fn12Daily }));
 }
-/** Exact expectation per mode (section 11.1). Hot = bounds. */
+/** Exact expectation per mode (section 11.1). Hot too: its 50 channels sit at/below every cap, so all 50 must send. */
 export function expectedCounts(rung) {
   const r = RUNGS[rung];
   if (!r) throw new Error(`unknown_rung:${rung}`);
-  return r.hot ? { hot: true, n: r.n, maxSent: HOT_FN12 } : { hot: false, n: r.n, sent: r.n, held: 0, refused: 0, ledger: r.n, attempts: r.n, mock: r.n };
+  return { hot: !!r.hot, n: r.n, sent: r.n, held: 0, refused: 0, ledger: r.n, attempts: r.n, mock: r.n };
 }
 /** Problems of one COUNTS record against the expectation; [] = PASS. */
 export function checkCounts(rung, c) {
   const e = expectedCounts(rung), bad = [];
   if (!c) return ["counts_missing"];
-  if (e.hot) {
-    if (c.sent > e.maxSent) bad.push(`cap_exceeded:sent=${c.sent}>${e.maxSent}`);
-    if (c.sent + c.held + c.refused !== e.n) bad.push(`accounting:${c.sent}+${c.held}+${c.refused}!=${e.n}`);
-    if (c.mock !== c.sent) bad.push(`mock!=sent:${c.mock}!=${c.sent}`);
-    if (c.ledger !== c.sent) bad.push(`ledger!=sent:${c.ledger}!=${c.sent}`);
-    if (c.attempts !== c.sent) bad.push(`attempts!=sent:${c.attempts}!=${c.sent}`);
-  } else {
-    for (const k of ["sent", "held", "refused", "ledger", "attempts", "mock"]) if (c[k] !== e[k]) bad.push(`${k}:${c[k]}!=${e[k]}`);
-  }
+  for (const k of ["sent", "held", "refused", "ledger", "attempts", "mock"]) if (c[k] !== e[k]) bad.push(`${k}:${c[k]}!=${e[k]}`);
   if (c.mock > c.n) bad.push("duplicate_send"); // never more mock calls than deliveries
   return bad;
 }
 /** Parse the psql stderr stream (RAISE NOTICE + errors) into structured evidence. Pure. */
 export function parseOutput(text) {
-  const o = { budget: false, checks: [], counts: null, f8: null, readbacks: [], mocked: [], typed: [], reasons: [], infos: [], phases: [], errors: [] };
+  const o = { budget: false, stuck: false, checks: [], counts: null, f8: null, readbacks: [], mocked: [], typed: [], reasons: [], infos: [], phases: [], errors: [] };
   const num = (s) => Object.fromEntries([...s.matchAll(/(\w+)=(-?\d+)/g)].map((m) => [m[1], Number(m[2])]));
   for (const line of String(text).split("\n")) {
     const mm = /NOTICE:\s+(.*)$/.exec(line);
@@ -62,6 +54,7 @@ export function parseOutput(text) {
       else if (m.startsWith("COUNTS ")) o.counts = num(m);
       else if (m.startsWith("F8COUNTS ")) o.f8 = num(m);
       else if (m.startsWith("BUDGET_EXCEEDED")) o.budget = true;
+      else if (m.startsWith("STUCK_QUEUED")) o.stuck = true;
       else if (m.startsWith("READBACK ")) { try { o.readbacks.push(JSON.parse(m.slice(9))); } catch { o.errors.push("readback_unparsable"); } }
       else if (m.startsWith("MOCKED ")) o.mocked.push(m.slice(7).trim());
       else if (m.startsWith("TYPED ")) o.typed.push(m.slice(6).trim());
@@ -129,18 +122,22 @@ export function rungSql(rung, mode, wrappers) {
   L.push(phase("measured_done"), `\\i ${SQL}/40_counts.sql`, `\\i ${SQL}/41_readback.sql`, phase("end"));
   return L.join("\n");
 }
+const one = (n, extra = {}) => ({ channels: 1, hubCap: 1, platformCap: 1, fn12: 1, nBase: n, ...extra });
+/** Fault HUBs in readback order (first item n): W1 auto HUBs, Semi 901, no-cap 902, W2 903. */
+export function faultHubs(scale) {
+  const hubs1 = capPlan(scale).map((p, i) => ({ channels: p.channels, hubCap: p.hubCap, platformCap: p.platformCap, fn12: p.fn12Daily, nBase: i === 0 ? 1 : 100 * (i + 1) }));
+  return { hubs1, semi: one(901), nocap: one(902, { nocap: true }), w2: one(903) };
+}
 export function faultsSql(scale, wrappers) {
-  const plan = capPlan(scale).map((p) => ({ channels: p.channels, hubCap: p.hubCap, platformCap: p.platformCap, fn12: p.fn12Daily }));
-  const hubs1 = plan.map((h, i) => ({ ...h, nBase: i === 0 ? 1 : 100 * (i + 1) }));
-  const one = (n, extra = {}) => ({ channels: 1, hubCap: 1, platformCap: 1, fn12: 1, nBase: n, ...extra });
+  const { hubs1, semi, nocap, w2 } = faultHubs(scale);
   const a = ids(3), b = ids(4);
   return [
     head(wrappers ? `\\i ${WRAPPERS}` : ""), phase("start"),
     fixtureSql({ idx: 3, mode: "auto", hubs: hubs1 }),
     // Semi HUB (F5) and no-cap HUB (F6) in W1, own HUB + identities in W2 (F7)
-    fixtureHubOnly({ idx: 3, mode: "semi", hub: one(901), tag: "s" }),
-    fixtureHubOnly({ idx: 3, mode: "auto", hub: one(902, { nocap: true }), tag: "n" }),
-    fixtureSql({ idx: 4, mode: "auto", hubs: [one(903)] }),
+    fixtureHubOnly({ idx: 3, mode: "semi", hub: semi, tag: "s" }),
+    fixtureHubOnly({ idx: 3, mode: "auto", hub: nocap, tag: "n" }),
+    fixtureSql({ idx: 4, mode: "auto", hubs: [w2] }),
     setv({ ws: a.ws, owner: a.owner, mgr: a.mgr, worker: a.worker, ws1: a.ws, owner1: a.owner, mgr1: a.mgr, worker1: a.worker, ws2: b.ws, owner2: b.owner, mgr2: b.mgr, worker2: b.worker }),
     phase("fixture_done"), `\\i ${SQL}/41_readback.sql`, `\\i ${SQL}/60_faults.sql`, phase("faults_done"),
   ].join("\n");
@@ -185,6 +182,7 @@ const say = (s) => { const x = redact(s); lines.push(x); console.log(x); };
 function report(label, parsed, run, extraProblems = []) {
   let st = "PASS";
   if (parsed.budget) say(`UNRUN ${label}: wave budget exceeded, items still queued`);
+  if (parsed.stuck) { say(`FAIL ${label} stuck_queued: items still queued after the last wave, budget not spent`); st = "FAIL"; }
   if (run.error) { say(`UNRUN ${label}: psql unavailable (${run.error.code ?? run.error.message})`); return "UNRUN"; }
   for (const c of parsed.checks) { say(c.ok ? `PASS ${label} ${c.name}` : `FAIL ${label} ${c.name}`); if (!c.ok) st = "FAIL"; }
   for (let i = 1; i < parsed.phases.length; i++) say(`TIME ${label} ${parsed.phases[i - 1].name}->${parsed.phases[i].name} ${(parsed.phases[i].t - parsed.phases[i - 1].t).toFixed(1)}s`);
@@ -233,7 +231,10 @@ async function main() {
     const scale = Number(process.env.FAULT_SCALE ?? "10");
     if (![10, 90].includes(scale)) { say("UNRUN usage: FAULT_SCALE must be 10 or 90"); end("UNRUN"); }
     const run = runPsql(t, faultsSql(scale, wrappers()));
-    statuses.push(report(`faults@${scale}`, parseOutput(run.stderr), run));
+    const p = parseOutput(run.stderr);
+    const { hubs1, semi, nocap, w2 } = faultHubs(scale);
+    const extra = run.error ? [] : readbackProblems([...hubs1, semi, { ...nocap, hubCap: null, platformCap: null }, w2], p.readbacks).map((x) => `readback_before:${x}`);
+    statuses.push(report(`faults@${scale}`, p, run, extra));
   } else {
     // F8: one fixture session, then P parallel worker sessions on one HUB, then a reconcile session
     const P = Math.min(90, Math.max(2, Number(process.env.F8_SESSIONS ?? "20")));
@@ -263,7 +264,8 @@ async function main() {
       if (!f) bad.push("counts_missing");
       else {
         if (f.sent + f.held + f.refused !== f.n) bad.push("accounting");
-        if (f.sent > mocked.length) bad.push("sent>mocked");
+        if (mocked.length !== f.sent) bad.push(`mocked!=sent:${mocked.length}!=${f.sent}`); // MOCK always succeeds: a call without a sent row (or the reverse) is a lost/extra send
+        if (f.attempts !== f.sent) bad.push(`attempts!=sent:${f.attempts}!=${f.sent}`);
         if (mocked.length > f.n) bad.push("mocked>n");
         if (f.ledger !== f.sent) bad.push(`lost_or_extra_ledger:${f.ledger}!=${f.sent}`);
       }

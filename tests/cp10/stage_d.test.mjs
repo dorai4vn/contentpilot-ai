@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACK } from "./lib.mjs";
-import { ALL_RUNGS, RUNGS, checkCounts, combine, duplicateMocks, exitCode, expectedCounts, faultsSql, hubPlan, parseOutput, readbackProblems, rungSql } from "./stage_d.mjs";
+import { ALL_RUNGS, RUNGS, checkCounts, combine, duplicateMocks, exitCode, expectedCounts, faultHubs, faultsSql, hubPlan, parseOutput, readbackProblems, rungSql } from "./stage_d.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -17,14 +17,19 @@ test("rung table: 1/10/90/250/500 + 50-channel hot + faults + f8", () => {
   assert.deepEqual(hubPlan("r50_hot"), [{ channels: 50, hubCap: 50, platformCap: 50, fn12: 120 }]);
   assert.throws(() => hubPlan("nope"));
 });
-test("expected counts: exact for normal rungs, bounds for hot", () => {
+test("expected counts: exact for every rung, hot included", () => {
   assert.deepEqual(expectedCounts("r90"), { hot: false, n: 90, sent: 90, held: 0, refused: 0, ledger: 90, attempts: 90, mock: 90 });
   assert.deepEqual(checkCounts("r10", { sent: 10, held: 0, refused: 0, ledger: 10, attempts: 10, mock: 10, n: 10 }), []);
   assert.ok(checkCounts("r10", { sent: 9, held: 1, refused: 0, ledger: 9, attempts: 10, mock: 9, n: 10 }).length >= 3);
   assert.deepEqual(checkCounts("r50_hot", { sent: 50, held: 0, refused: 0, ledger: 50, attempts: 50, mock: 50, n: 50 }), []);
-  assert.deepEqual(checkCounts("r50_hot", { sent: 30, held: 10, refused: 10, ledger: 30, attempts: 30, mock: 30, n: 50 }), []);
-  assert.ok(checkCounts("r50_hot", { sent: 30, held: 10, refused: 5, ledger: 30, attempts: 30, mock: 30, n: 50 }).some((x) => x.startsWith("accounting")));
-  assert.ok(checkCounts("r50_hot", { sent: 50, held: 0, refused: 0, ledger: 50, attempts: 50, mock: 51, n: 50 }).some((x) => x.startsWith("mock!=sent")));
+  assert.ok(checkCounts("r50_hot", { sent: 30, held: 10, refused: 10, ledger: 30, attempts: 30, mock: 30, n: 50 }).some((x) => x.startsWith("sent:30!=50"))); // sending too few is FAIL
+  assert.ok(checkCounts("r50_hot", { sent: 50, held: 0, refused: 0, ledger: 50, attempts: 50, mock: 51, n: 50 }).some((x) => x.startsWith("mock:")));
+  // stuck queue inside the budget is FAIL, a spent budget stays UNRUN
+  assert.equal(parseOutput("NOTICE:  STUCK_QUEUED").stuck, true);
+  assert.equal(parseOutput("NOTICE:  BUDGET_EXCEEDED").stuck, false);
+  // fault HUBs in first-item order (readback order); the no-cap HUB is flagged, its fixture params stay numeric
+  const fh = faultHubs(10);
+  assert.deepEqual([...fh.hubs1, fh.semi, fh.nocap, fh.w2].map((h) => [h.nBase, h.hubCap, !!h.nocap]), [[1, 10, false], [901, 1, false], [902, 1, true], [903, 1, false]]);
   assert.deepEqual(checkCounts("r1", null), ["counts_missing"]);
 });
 test("wave loop is guarded by queued state + wall-clock budget; READBACK is one parseable line per HUB", () => {
