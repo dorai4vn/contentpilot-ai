@@ -80,4 +80,4 @@ All §11.3 carry-overs (stop set, missing cap, cross-tenant, baseline fingerprin
 
 **IC recommendation: ACCEPT** (independent `@claude` IC review on #229: ACCEPT, 0 BLOCKER; S1 fixed here; S2 and S3 tracked above as follow-ups). It recommends accepting CP10 Stage D as PASS on a disposable PG17 with a MOCK Telegram sender, with the limits E1–E5 and §6 stated. Nothing found requires a product change. **Live stays NO-GO**; activation needs its own Owner GO after FQ-7 (#182).
 
-Owner decision: _pending_ (record ACCEPT / HOLD, date, and the merge SHA of this document).
+**Owner decision: ACCEPT** (2026-12-29). This document was merged in #229 → `a3d696d`; main CI on `a3d696d` passed (run 52522214633). The acceptance covers Stage D on a disposable PG17 with a MOCK Telegram sender, within limits E1–E5 and §6. It does not authorize live sending: **Live stays NO-GO**, and activation needs its own Owner GO after FQ-7 (#182). The follow-ups (S2 f8 label/gap, E2 workflow inputs, E5 NITs) each need their own GO.
