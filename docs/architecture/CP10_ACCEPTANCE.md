@@ -12,7 +12,7 @@ Stage E of `CP10_DESIGN.md` §9 and §11.7: an independent review of the Stage D
 
 ## 2. CI evidence (re-read from the run logs for this review, not copied from HANDOFF)
 
-Every log names `f18077f`, prints `RESULT PASS rung=<rung>`, has 0 `FAIL`/`UNRUN` lines, and shows the static self-tests at 29 pass / 0 fail. Every log also shows `PASS baseline fingerprint equal before/after`.
+Every log names `f18077f`, prints `RESULT PASS rung=<rung>`, has 0 `FAIL`/`UNRUN` output lines (the only matches are the workflow script's own source echo), and shows the static self-tests at 29 pass / 0 fail. Every log also shows `PASS baseline fingerprint equal before/after`.
 
 | Rung | Run | Wall | Auto (sent/held/refused/ledger/attempts/mock of n) | Semi |
 |---|---|---|---|---|
@@ -33,9 +33,9 @@ Every log names `f18077f`, prints `RESULT PASS rung=<rung>`, has 0 `FAIL`/`UNRUN
 |---|---|
 | Exact counts per rung (11.1) | Met for r1–r500 and r50_hot, in both modes |
 | No duplicate send (MOCK > sent, or more than 1 per delivery) | Met in every rung; f8 `distinct = mocked` |
-| No cap exceeded | Met; FN12 cap 120 asserted by the preflight |
+| No cap exceeded | Met, but trivially for the ladder: every rung stays within its caps. Only F6 reaches a cap (see E1). FN12 cap 120 is asserted by the preflight |
 | No write on approval/attempt/lease/ledger rows outside the real RPCs | Met; the harness only calls RPCs |
-| Readback caps equal before and after | Met; the faults rung also reads back caps |
+| Readback caps equal before and after | Met for the ladder rungs (before + after). The faults rung reads caps back **before** the faults only. There is no separate PASS line: the evidence is the absence of `FAIL` plus exit 0 |
 | Baseline fingerprint equal | Met, all 8 runs |
 | Job within budget | Met; max 5.5 / 45 min |
 
@@ -53,7 +53,7 @@ Every log names `f18077f`, prints `RESULT PASS rung=<rung>`, has 0 `FAIL`/`UNRUN
 | F7 real cross-tenant (W1↔W2: claim, release, stop and read refused; W2 own item sent, own ledger) | PASS | PASS |
 | F8 parallel sessions on one HUB | PASS, 20 sessions | PASS, 90 sessions: 10/10 sent, 10 attempts, ledger 10 |
 
-The local scale-90 faults run passed 495 assertions with `RESULT PASS`, fingerprint equal and exit 0. It ran on a local disposable PG17 at `main` `4e0f50e`. **It is supplementary evidence and not CI evidence.**
+The local scale-90 faults run passed 495 assertions with `RESULT PASS`, fingerprint equal and exit 0. It ran on a local disposable PG17 at `main` `4e0f50e`. **It is supplementary evidence and not CI evidence; no log is attached, so the IC has not verified it** (IC review on #229, S3).
 
 All §11.3 carry-overs (stop set, missing cap, cross-tenant, baseline fingerprint, `unknown` not resent, stale approval) are closed by F4, F6, F7, the baseline check, F3 and F5.
 
@@ -63,7 +63,7 @@ All §11.3 carry-overs (stop set, missing cap, cross-tenant, baseline fingerprin
 |---|---|---|---|
 | E1 | `R500-HOT` (1 HUB × 500, quota overflow above FN12 120) was replaced by `r50_hot` (1 HUB × 50, exact counts). D2 caps a HUB at 50 enabled channels. | Accepted deviation | Owner GO 2026-12-29 (#227). **Stage D does not exercise a HUB that overflows FN12.** Quota enforcement under Stage D is shown only by F6 and the cap readback. |
 | E2 | The workflow cannot pass `FAULT_SCALE` or `F8_SESSIONS`, so CI ran faults at scale 10 only and f8 with 20 sessions. The design asked for R10 + R90 and "up to the connection ceiling". | Gap, mitigated | Covered by the §4 local supplement (scale 90; 90 sessions). Adding these inputs to the workflow needs a separate Owner GO. Not done. |
-| E3 | The f8 `refused` count is `n − sent − held`, which includes rows still `queued`. On CI, 1 of 10 was reported as "refused" with 0 typed refusals. Locally (3 of 3 runs, 20 sessions) the 2 such rows were `queued`, `attempt_count = 0`, `next_attempt_at` about 1.3 s ahead. The cause is the N-RL platform token bucket deferring the claim without consuming an attempt (`20261213130000_cp07_channel_fair_state.sql` L84-88). The 6 waves ended before the rows were due. | NIT (harness label) | Product behaviour is correct: nothing lost, nothing resent, no attempt consumed. The harness label should say `deferred`/`queued` and print a reason. Not fixed in this PR. With 90 sessions, all 10 were sent. |
+| E3 | The f8 `refused` count is `n − sent − held`, which includes rows still `queued`. On CI, 1 of 10 was reported as "refused" with 0 typed refusals. Locally (3 of 3 runs, 20 sessions) the 2 such rows were `queued`, `attempt_count = 0`, `next_attempt_at` about 1.3 s ahead. The cause is the N-RL platform token bucket deferring the claim without consuming an attempt (`20261213130000_cp07_channel_fair_state.sql` L84-88). The 6 waves ended before the rows were due. | SHOULD (harness gap, follow-up) | Product behaviour is correct: nothing lost, nothing resent, no attempt consumed. On CI this is an inference; the cause was reproduced locally. **Gap (IC S2):** because `refused` is computed as a remainder, f8 cannot FAIL on a stuck or lost-lease row. Follow-up: split `deferred (queued)` from `refused`; FAIL if `refused` ≠ typed refusals or if a queued row has `attempt_count > 0`. Not fixed in this PR. With 90 sessions, all 10 were sent. |
 | E4 | The SHOULD fixes from the #201 review (`f2c5474`) were verified by CI and the ladder but were not re-reviewed by `@claude`. | Process | This Stage E review PR asks for that review. |
 | E5 | Open #201 review NITs: unquoted `\i` paths; `localhost` treated as loopback; `statement_timeout` equal to the budget; `fixtureHubOnly` string replace; `pg_sleep(31)` in faults. | NIT | Test-harness only, and none affects a verdict above. Not fixed. |
 
@@ -78,6 +78,6 @@ All §11.3 carry-overs (stop set, missing cap, cross-tenant, baseline fingerprin
 
 ## 7. IC verdict and Owner decision
 
-**IC recommendation: ACCEPT** CP10 Stage D as PASS on a disposable PG17 with a MOCK Telegram sender, with the limits E1–E5 and §6 stated. Nothing found requires a product change. **Live stays NO-GO**; activation needs its own Owner GO after FQ-7 (#182).
+**IC recommendation: ACCEPT** (independent `@claude` IC review on #229: ACCEPT, 0 BLOCKER; S1 fixed here; S2 and S3 tracked above as follow-ups). It recommends accepting CP10 Stage D as PASS on a disposable PG17 with a MOCK Telegram sender, with the limits E1–E5 and §6 stated. Nothing found requires a product change. **Live stays NO-GO**; activation needs its own Owner GO after FQ-7 (#182).
 
 Owner decision: _pending_ (record ACCEPT / HOLD, date, and the merge SHA of this document).
