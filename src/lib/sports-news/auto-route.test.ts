@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const mocks = vi.hoisted(() => ({ publish: vi.fn() }));
-vi.mock("@/lib/publishing/registry", () => ({ getPublisher: () => ({ render: (s: unknown) => s, publish: mocks.publish }) }));
+const mocks = vi.hoisted(() => ({ publish: vi.fn(), kinds: [] as string[] }));
+vi.mock("@/lib/publishing/registry", () => ({ getPublisher: (kind: string) => { mocks.kinds.push(kind); return { render: (s: unknown) => s, publish: mocks.publish }; } }));
 vi.mock("./photo-snapshot", () => ({ readSportsPhoto: async () => new Uint8Array([1]), readSportsPhotoWithDigest: async () => ({ image: new Uint8Array([1]), sha256: "ab".repeat(32) }) }));
 
 import { sendTemporarySportsPost } from "./auto-delivery";
@@ -32,7 +32,7 @@ function client(calls: string[], verdict: string, mode = "auto") {
 }
 
 describe("Auto send on a dynamic route (CP04.1)", () => {
-  beforeEach(() => { mocks.publish.mockReset(); mocks.publish.mockResolvedValue({ ok: true, externalId: "x1" }); });
+  beforeEach(() => { mocks.publish.mockReset(); mocks.kinds.length = 0; mocks.publish.mockResolvedValue({ ok: true, externalId: "x1" }); });
 
   it("sends with the channel token to the claimed target after the database revalidation said ok", async () => {
     const calls: string[] = [];
@@ -56,6 +56,21 @@ describe("Auto send on a dynamic route (CP04.1)", () => {
     await expect(sendTemporarySportsPost(client(calls, "ok", "off"), target, "channel-token", post(), undefined, binding)).rejects.toThrow("automation_off");
     expect(calls).not.toContain("revalidate_route_send");
     expect(mocks.publish).not.toHaveBeenCalled();
+  });
+  it("multi-channel P3c: a Discord fan-out destination is sent with the Discord adapter; legacy callers stay Telegram", async () => {
+    expect(await sendTemporarySportsPost(client([], "ok"), { ...target, kind: "discord" }, "discord-token", post(), undefined, binding)).toBe(true);
+    expect(await sendTemporarySportsPost(client([], "ok"), target, "legacy-token", post())).toBe(true);
+    expect(mocks.kinds).toEqual(["discord", "telegram"]);
+  });
+  it("multi-channel P3c: an unauthorized send reports E1 (D3) before the finish; a refused revalidation reports nothing", async () => {
+    mocks.publish.mockResolvedValue({ ok: false, code: "unauthorized", retryable: false });
+    const calls: string[] = [];
+    expect(await sendTemporarySportsPost(client(calls, "ok"), target, "channel-token", post(), undefined, binding)).toBe(false);
+    expect(calls.indexOf("report_channel_failure")).toBeGreaterThan(-1);
+    expect(calls.indexOf("report_channel_failure")).toBeLessThan(calls.indexOf("finish_sports_auto_publish"));
+    const refused: string[] = [];
+    expect(await sendTemporarySportsPost(client(refused, "channel_unavailable"), target, "channel-token", post(), undefined, binding)).toBe(false);
+    expect(refused).not.toContain("report_channel_failure");
   });
   it("legacy run (no binding) performs no route revalidation call: behaviour unchanged", async () => {
     const calls: string[] = [];

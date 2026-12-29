@@ -103,11 +103,11 @@ export async function resetScoring(formData: FormData) {
   await saveScoring(formData);
 }
 
-// The shared form always submits the selected channel. An explicit legacy rollback ignores it (channel -> null);
-// a dynamic selection still requires a valid channel id. The RPC keeps strict (legacy, null) / (dynamic, channel) semantics.
+// Multi-channel P3d/P4: every enabled channel of the HUB is equal, so neither choice carries a channel; on dynamic the database
+// picks its internal anchor. A stray channelId field is ignored.
 const routeSchema = z.discriminatedUnion("route", [
   z.object({ route: z.literal("legacy") }).transform(() => ({ route: "legacy" as const, channelId: null })),
-  z.object({ route: z.literal("dynamic"), channelId: z.uuid() }),
+  z.object({ route: z.literal("dynamic") }).transform(() => ({ route: "dynamic" as const, channelId: null })),
 ]);
 
 /** Owner-only route switch. The database enforces Owner, mode Off and no outstanding deliveries; this never falls back automatically. */
@@ -118,7 +118,7 @@ export async function setDeliveryRoute(formData: FormData) {
   if (workspace.role !== "owner") redirect(`${path}?error=forbidden`);
   const target = sportsControlTarget(workspace.id);
   if (!target) redirect(`${path}?error=unavailable`);
-  const parsed = routeSchema.safeParse({ route: formData.get("route"), channelId: formData.get("channelId") || undefined });
+  const parsed = routeSchema.safeParse({ route: formData.get("route") });
   if (!parsed.success) redirect(`${path}?error=route`);
   const client = await createClient();
   const { error } = await client.rpc("set_sports_delivery_route", {

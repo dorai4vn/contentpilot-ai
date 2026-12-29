@@ -2,11 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 
+import { CredentialKeyError, decryptCredential } from "@/lib/channels/crypto";
 import {
-  changeGroupMembers, createChannel, createGroup, grantHubMember, renameChannel, renameGroup, revokeChannelCredential, revokeHubMember,
-  runChannelHealthCheck, saveChannelCredential, setChannelsStatus, setGroupStatus, type ChannelWriteError,
+  changeGroupMembers, consumeFacebookConnectSession, createChannel, facebookChannelsByPage, readFacebookConnectSession, recordFacebookPublishVerified, createGroup, grantHubMember, renameChannel, renameGroup, revokeChannelCredential, revokeHubMember,
+  runChannelHealthCheck, saveChannelCredential, setChannelEnabled, setChannelsStatus, setFanoutCap, setGroupStatus,
+  type ChannelEnableCode, type ChannelWriteError,
 } from "@/lib/channels/queries";
-import { bulkIdsSchema, channelCreateSchema, channelRenameSchema, credentialTokenSchema, groupCreateSchema } from "@/lib/validation/channels";
+import { bulkIdsSchema, channelCreateSchema, facebookPageIdsSchema, channelRenameSchema, credentialTokenSchema, fanoutCapSchema, groupCreateSchema } from "@/lib/validation/channels";
 import { uuidSchema } from "@/lib/validation/content";
 
 import { loadWorkspace } from "../../../../_lib/load";
@@ -30,9 +32,9 @@ const MESSAGES: Record<ChannelWriteError, string> = {
  * grant itself is enforced by RLS/RPC in the database for every call, never by this UI layer.
  */
 async function scope(workspaceId: string, hubId: string) {
-  const { workspace } = await loadWorkspace(workspaceId, `/w/${workspaceId}/hubs/${hubId}/channels`);
+  const { workspace, user } = await loadWorkspace(workspaceId, `/w/${workspaceId}/hubs/${hubId}/channels`);
   const hub = uuidSchema.safeParse(hubId);
-  return hub.success ? { ws: workspace.id, hub: hub.data } : null;
+  return hub.success ? { ws: workspace.id, hub: hub.data, user: user.id, owner: workspace.role === "owner" } : null;
 }
 const result = (ws: string, hub: string, e?: ChannelWriteError, message?: string): ChannelActionState => {
   if (e) return { error: MESSAGES[e] };
@@ -45,6 +47,8 @@ export async function createChannelAction(workspaceId: string, hubId: string, _p
   const s = await scope(workspaceId, hubId); if (!s) return bad(MESSAGES.not_found);
   const parsed = channelCreateSchema.safeParse({ platform: fd.get("platform"), name: fd.get("name") ?? "", targetRef: fd.get("targetRef") ?? "" });
   if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  // FB2: Facebook Pages come only from "Kết nối Facebook" (verified token); no hand-typed Page id + pasted token.
+  if (parsed.data.platform === "facebook") return bad("Thêm Facebook Page bằng nút \"Kết nối Facebook\".");
   const r = await createChannel(s.ws, s.hub, parsed.data);
   return result(s.ws, s.hub, r.error, "Đã thêm kênh (đang tắt, chưa có token).");
 }
@@ -135,4 +139,71 @@ export async function revokeAccessAction(workspaceId: string, hubId: string, use
   const s = await scope(workspaceId, hubId); const u = uuidSchema.safeParse(userId);
   if (!s || !u.success) return bad(MESSAGES.invalid);
   return result(s.ws, s.hub, (await revokeHubMember(s.ws, s.hub, u.data)).error, "Đã thu hồi quyền.");
+}
+
+const ENABLE_MESSAGES: Record<ChannelEnableCode, string> = {
+  channel_ineligible: "Kênh chưa đủ điều kiện gửi: cần đang hoạt động, có token và HUB đang hoạt động.",
+  channel_failing: "Kênh đang bị đánh dấu lỗi. Hãy sửa token hoặc quyền đăng, kiểm tra kết nối lại rồi bật.",
+  route_not_dynamic: "Tuyến gửi của HUB chưa chuyển sang Social Channel (trang Auto Post).",
+  fanout_cap_reached: "Đã đạt giới hạn số kênh bật trong HUB. Tắt bớt kênh hoặc tăng giới hạn.",
+  facebook_publish_unverified: "Chưa xác minh được quyền đăng bài lên Facebook Page này. Bấm \"Kết nối Facebook\" để cấp lại quyền cho Page, hoặc bấm kiểm tra kết nối, rồi bật lại.",
+};
+/** Multi-channel (#203): Owner-only send switch of one channel; the database enforces Owner, cap, eligibility and route. */
+export async function channelEnabledAction(workspaceId: string, hubId: string, channelId: string, enabled: boolean): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const id = uuidSchema.safeParse(channelId);
+  if (!s || !id.success || typeof enabled !== "boolean") return bad(MESSAGES.not_found);
+  const r = await setChannelEnabled(s.ws, id.data, enabled);
+  if (r.code) return bad(ENABLE_MESSAGES[r.code] ?? MESSAGES.failed);
+  return result(s.ws, s.hub, r.error, enabled ? "Đã bật gửi cho kênh." : "Đã tắt gửi cho kênh.");
+}
+/** Owner-only cap of enabled channels per HUB (applies to every HUB of the workspace). */
+export async function fanoutCapAction(workspaceId: string, hubId: string, _prev: ChannelActionState, fd: FormData): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); if (!s) return bad(MESSAGES.not_found);
+  const parsed = fanoutCapSchema.safeParse(fd.get("cap") ?? "");
+  if (!parsed.success) return bad(parsed.error.issues[0]?.message ?? MESSAGES.invalid);
+  const r = await setFanoutCap(s.ws, parsed.data);
+  return result(s.ws, s.hub, r.error, `Đã đổi giới hạn từ ${r.previous ?? "?"} thành ${parsed.data} kênh bật mỗi HUB.`);
+}
+/**
+ * Facebook Connect (FB2) "Thêm vào HUB": only Pages of the caller's own pending session that were verified eligible. A new
+ * Page becomes a channel (sending OFF); an existing active channel of the same Page keeps its id and gets the new token.
+ * Each stored token is marked publish-verified (the Graph check at connect time). The session is consumed at the end.
+ */
+export async function addFacebookPagesAction(workspaceId: string, hubId: string, sessionId: string, _prev: ChannelActionState, fd: FormData): Promise<ChannelActionState> {
+  const s = await scope(workspaceId, hubId); const sid = uuidSchema.safeParse(sessionId);
+  if (!s || !sid.success) return bad(MESSAGES.not_found);
+  const ids = facebookPageIdsSchema.safeParse(fd.getAll("pageId"));
+  if (!ids.success) return bad(ids.error.issues[0]?.message ?? MESSAGES.invalid);
+  const session = await readFacebookConnectSession(s.ws, s.hub, sid.data);
+  if (!session) return bad("Phiên kết nối đã hết hạn. Bấm \"Kết nối Facebook\" để làm lại.");
+  let tokens: Record<string, unknown>;
+  try {
+    tokens = JSON.parse(decryptCredential(session.ciphertext, { purpose: "fbconnect", workspaceId: s.ws, hubId: s.hub, userId: s.user })) as Record<string, unknown>;
+  } catch (e) {
+    return bad(e instanceof CredentialKeyError ? MESSAGES.key_missing : MESSAGES.failed);
+  }
+  const existing = await facebookChannelsByPage(s.ws, s.hub);
+  if (!existing) return bad(MESSAGES.failed);
+  let added = 0, updated = 0, skipped = 0;
+  for (const pageId of ids.data) {
+    const page = session.pages.find((p) => p.page_id === pageId && p.eligible);
+    const token = tokens[pageId];
+    const known = existing.get(pageId);
+    if (!page || typeof token !== "string" || known?.status === "archived") { skipped += 1; continue; }
+    let channelId = known?.id;
+    if (!channelId) {
+      const created = await createChannel(s.ws, s.hub, { platform: "facebook", name: page.name.slice(0, 100).trim() || `Facebook Page ${pageId}`, targetRef: pageId });
+      if (!created.id) { skipped += 1; continue; }
+      channelId = created.id;
+    }
+    const saved = await saveChannelCredential(s.ws, s.hub, channelId, token);
+    if (saved.error || !saved.version || (await recordFacebookPublishVerified(s.ws, s.hub, channelId, saved.version)).error) { skipped += 1; continue; }
+    if (known) updated += 1; else added += 1;
+  }
+  // Keep the session when something was skipped, so the user can retry the rest without a new Facebook round trip (it expires anyway).
+  if (skipped === 0) await consumeFacebookConnectSession(s.ws, s.hub, sid.data);
+  return result(s.ws, s.hub, undefined,
+    `Đã thêm ${added} kênh mới (đang tắt gửi), cập nhật token ${updated} kênh${skipped ? `, bỏ qua ${skipped} Page (có thể thử lại)` : ""}.`
+    // FB4: only the Owner's connect records the posting right; a manager's leaves the Page unverified until the Owner checks it
+    + (!s.owner && added + updated > 0 ? ` Owner cần bấm "Kiểm tra kết nối" ở từng kênh để xác minh quyền đăng trước khi bật gửi.` : ""));
 }

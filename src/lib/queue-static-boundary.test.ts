@@ -57,6 +57,23 @@ describe("CP07 N-11 static boundary", () => {
       /^src\/app\/w\/\[workspaceId\]\/analytics\/(?!.*(worker|dispatch|delivery)).+\.tsx?$/,
       /^src\/lib\/analytics\/(?!.*(worker|dispatch|delivery))[a-z-]+(\.test)?\.ts$/,
       /^src\/lib\/validation\/analytics(\.test)?\.ts$/,
+      // Multi-channel P3 (#203, Owner-approved design #204): worker fan-out + channel failure classes, exact files only; no pq_* reference (checked above).
+      /^src\/lib\/sports-news\/(auto-delivery|delivery-worker|route-resolution|temporary-auto-publish|worker)\.ts$/,
+      /^src\/lib\/sports-news\/(auto-route|route-resolution|temporary-auto-publish|worker-dynamic|worker-scan-dynamic|worker-scan-dynamic-rss)\.test\.ts$/,
+      /^src\/lib\/channels\/failure-class(\.test)?\.ts$/,
+      /^src\/lib\/publishing\/adapter\.ts$/,
+      /^src\/lib\/publishing\/adapters\/social(\.test)?\.ts$/,
+      // Multi-channel P4 (#203): per-channel send switch, cap form, route without channel picker; exact files only.
+      /^src\/app\/w\/\[workspaceId\]\/automation\/actions\.ts$/,
+      /^src\/app\/w\/\[workspaceId\]\/hubs\/\[hubId\]\/channels\/(actions(\.test)?\.ts|channel-manager(\.test)?\.tsx)$/,
+      /^src\/app\/w\/(automation-page\.test\.tsx|route-action\.test\.ts)$/,
+      /^src\/lib\/channels\/queries\.ts$/,
+      /^src\/lib\/validation\/channels\.ts$/,
+      // Facebook Connect FB2 (#203): OAuth route handlers, Page picker, Graph client, session crypto scope; exact files only.
+      /^src\/app\/api\/facebook\/(connect|callback)\/route(\.test)?\.ts$/,
+      /^src\/app\/w\/\[workspaceId\]\/hubs\/\[hubId\]\/channels\/facebook\/(page|picker)(\.test)?\.tsx$/,
+      /^src\/lib\/channels\/(facebook-connect|crypto|health|queries)(\.test)?\.ts$/,
+      /^src\/lib\/validation\/channels\.test\.ts$/,
       /^src\/lib\/queue-static-boundary\.test\.ts$/,
       /^src\/types\/database\.ts$/,
     ];

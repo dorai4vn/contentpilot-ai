@@ -22,7 +22,8 @@ import { readSportsPhoto } from "./photo-snapshot";
 import { createRunObserver, noopObserver } from "./run-monitor";
 import { readReviewNoticeConfig } from "./review-notices";
 import { sportsArticleIsCurrent } from "./publication-day";
-import { resolveDeliveryRoute, revalidateRouteSend, telegramTargetId, type ResolvedRoute, type RouteBinding } from "./route-resolution";
+import { classifyChannelFailure } from "@/lib/channels/failure-class";
+import { autoTargets, resolveDeliveryRoute, revalidateRouteSend, routeBindings, telegramTargetId, type ResolvedRoute, type RouteBinding } from "./route-resolution";
 
 const configSchema = z.object({
   workspaceId: z.uuid(),
@@ -58,7 +59,8 @@ export const DELIVERY_TIME_BUDGET_MS = 100_000;
 /** Post-approval dispatch runs inside the server action's function (after()), so it gets a much smaller budget. */
 export const DISPATCH_TIME_BUDGET_MS = 40_000;
 
-export async function sendApproved(client: Client, config: Config, tokens: Config["tokens"], binding: RouteBinding | null = null) {
+/** Multi-channel P3b: bindings maps each usable channel destination of the route to its route/credential versions; null = legacy. */
+export async function sendApproved(client: Client, config: Config, tokens: Config["tokens"], bindings: Record<string, RouteBinding> | null = null) {
   const destinations = Object.keys(tokens);
   if (!destinations.length) return { claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0 };
   const { data, error } = await client.rpc("claim_social_deliveries", {
@@ -78,11 +80,12 @@ export async function sendApproved(client: Client, config: Config, tokens: Confi
     const gate = isRss ? await requireRssImage(client, delivery.post_id, delivery.post_version, config.workspaceId) : null;
     const stale = article.data !== null && !sportsArticleIsCurrent(article.data.assessment);
     let outcome: { ok: true; externalId: string | null } | { ok: false; code: string };
+    const binding = bindings?.[delivery.destination_id] ?? null;
     // CP04.1: a channel-route delivery is revalidated (route, version, mode/stop, channel, credential) right before the external call.
     const routeState = stale || (gate && !gate.ok) ? "ok" : await revalidateRouteSend(client, config.workspaceId, delivery.destination_id, binding);
     if (stale) outcome = { ok: false, code: "stale_article" };
     else if (routeState !== "ok") outcome = { ok: false, code: routeState };
-    else if (binding && delivery.destination_id === binding.destinationId && delivery.target_ref !== binding.targetRef) {
+    else if (binding && delivery.target_ref !== binding.targetRef) {
       outcome = { ok: false, code: "route_target_mismatch" };
     }
     else if (gate && !gate.ok) {
@@ -95,7 +98,7 @@ export async function sendApproved(client: Client, config: Config, tokens: Confi
     }
     else {
       const image = gate?.ok ? gate.image : await readSportsPhoto(client, delivery.post_id, delivery.post_version).catch(() => null);
-      outcome = await adapter.publish(adapter.render({
+      const published = await adapter.publish(adapter.render({
         postId: delivery.post_id, postVersion: delivery.post_version, title: delivery.title, body: delivery.body,
         ...(image ? { image } : {}),
       }), {
@@ -103,6 +106,14 @@ export async function sendApproved(client: Client, config: Config, tokens: Confi
         targetRef: delivery.target_ref,
         idempotencyKey: delivery.idempotency_key,
       });
+      outcome = published;
+      // D3: channel-level failures go to the database, which may auto-disable the channel; best effort, never blocks the finish.
+      const failure = binding ? classifyChannelFailure(published) : null;
+      if (binding && (failure === "E1" || failure === "E2" || failure === "E3")) {
+        await client.rpc("report_channel_failure", {
+          p_workspace_id: config.workspaceId, p_channel_id: binding.channelId, p_class: failure, p_code: published.ok ? "" : published.code,
+        }).then(() => undefined, () => undefined);
+      }
     }
     const completion = await client.rpc("finish_social_delivery", {
       p_workspace_id: config.workspaceId,
@@ -129,7 +140,7 @@ export async function resolveDeliveryTokens(client: Client, config: Config, noti
   const tokens = { ...config.tokens };
   if (route.mode === "dynamic") {
     if (config.telegramDestinationId) delete tokens[config.telegramDestinationId];
-    tokens[route.binding.destinationId] = route.token;
+    for (const c of route.channels) tokens[c.binding.destinationId] = c.token;
     return { tokens, route };
   }
   if (config.telegramDestinationId && !tokens[config.telegramDestinationId]) {
@@ -147,6 +158,17 @@ export async function resolveTokens(client: Client, config: Config, notices: Ret
 }
 
 export { telegramTargetId };
+
+/** Multi-channel P3c: the auto targets with an open window this run. Sequential reads, bounded by the fan-out cap (design §3.5). */
+export async function openAutoWindows<T extends { destinationId: string }>(client: Client, scope: { workspaceId: string; projectId: string }, targets: T[]) {
+  const open: (T & { window: NonNullable<Awaited<ReturnType<typeof getTemporaryAutoWindow>>> })[] = [];
+  for (const target of targets) {
+    const window = await getTemporaryAutoWindow(client, { ...scope, destinationId: target.destinationId });
+    if (window) open.push({ ...target, window });
+  }
+  return open;
+}
+
 export type { ResolvedRoute };
 
 /**
@@ -183,16 +205,15 @@ export async function runSportsDelivery(
   // FN12: a delivery-only run is recorded only when it is the whole run (not when a scan tick delegates to it).
   const obs = observe ? await createRunObserver(client, config, "delivery_only") : noopObserver;
   const total = { rounds: 0, claimed: 0, delivered: 0, deliveryFailures: 0, staleSkipped: 0, truncated: false };
-  let autoWindow: Awaited<ReturnType<typeof getTemporaryAutoWindow>> | null = null;
+  let autoActive = false;
   try {
     await obs.stage("deliver");
     const { tokens, route } = await resolveDeliveryTokens(client, config, notices);
-    const telegramId = telegramTargetId(route, config.telegramDestinationId);
-    const autoTarget = telegramId && tokens[telegramId]
-      ? { workspaceId: config.workspaceId, projectId: config.projectId, destinationId: telegramId } : null;
-    autoWindow = autoTarget ? await getTemporaryAutoWindow(client, autoTarget) : null;
+    // Multi-channel P3c: destinations with an open auto window are left to the auto path, as in the full run.
+    const autoWindows = await openAutoWindows(client, config, autoTargets(route, tokens, config.telegramDestinationId));
+    autoActive = autoWindows.length > 0;
     const approvedTokens = { ...tokens };
-    if (autoWindow && autoTarget) delete approvedTokens[autoTarget.destinationId];
+    for (const target of autoWindows) delete approvedTokens[target.destinationId];
 
     const started = now();
     for (;;) {
@@ -200,7 +221,7 @@ export async function runSportsDelivery(
         total.truncated = true;
         break;
       }
-      const round = await sendApproved(client, config, approvedTokens, route.mode === "dynamic" ? route.binding : null);
+      const round = await sendApproved(client, config, approvedTokens, routeBindings(route));
       total.rounds += 1;
       total.claimed += round.claimed;
       total.delivered += round.delivered;
@@ -214,7 +235,7 @@ export async function runSportsDelivery(
   }
   await obs.finish(total.deliveryFailures > 0 || total.truncated ? "partial" : "completed", total.truncated ? "time_budget" : undefined,
     { claimed: total.claimed, delivered: total.delivered, deliveryFailures: total.deliveryFailures, staleSkipped: total.staleSkipped });
-  return { ...total, autoPublishActive: autoWindow !== null, mode: "on" as const, skipped: null };
+  return { ...total, autoPublishActive: autoActive, mode: "on" as const, skipped: null };
 }
 
 export async function connectWorker(config: Config) {

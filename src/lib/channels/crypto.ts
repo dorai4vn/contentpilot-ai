@@ -31,7 +31,10 @@ export class CredentialDecryptError extends Error {
 }
 
 type Env = Record<string, string | undefined>;
-export type CredentialScope = { workspaceId: string; hubId: string; channelId: string; version: number };
+export type CredentialScope =
+  | { workspaceId: string; hubId: string; channelId: string; version: number }
+  // FB1 pending Page-picker session: own AAD prefix, so it never decrypts as (or from) a channel credential.
+  | { purpose: "fbconnect"; workspaceId: string; hubId: string; userId: string };
 
 function parseKey(raw: string | undefined): Buffer | null {
   if (!raw) return null;
@@ -45,7 +48,8 @@ export function credentialKeyConfigured(env: Env = process.env): boolean {
   return parseKey(env.CHANNEL_CREDENTIAL_KEY) !== null;
 }
 
-const aad = (s: CredentialScope) => Buffer.from(`cp04|${s.workspaceId}|${s.hubId}|${s.channelId}|${s.version}`, "utf8");
+const aad = (s: CredentialScope) =>
+  Buffer.from("purpose" in s ? `fbconnect|${s.workspaceId}|${s.hubId}|${s.userId}` : `cp04|${s.workspaceId}|${s.hubId}|${s.channelId}|${s.version}`, "utf8");
 const b64 = (b: Buffer) => b.toString("base64url");
 
 export function encryptCredential(plaintext: string, scope: CredentialScope, env: Env = process.env): { keyId: string; ciphertext: string } {

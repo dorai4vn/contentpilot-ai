@@ -40,5 +40,13 @@ export const BULK_LIMIT = 100;
 export const bulkIdsSchema = z.array(uuidSchema).min(1, { message: "Chưa chọn kênh nào." }).max(BULK_LIMIT, { message: `Tối đa ${BULK_LIMIT} kênh mỗi lần.` });
 
 export const PAGE_SIZE = 20;
+/** Multi-channel cap of enabled channels per HUB (Owner): the database hard cap is 1000. */
+export const fanoutCapSchema = z.coerce.number({ message: "Nhập một số nguyên." }).int({ message: "Nhập một số nguyên." })
+  .min(1, { message: "Giới hạn tối thiểu là 1 kênh." }).max(1000, { message: "Giới hạn tối đa là 1000 kênh." });
 export const MAX_PAGE = 500;
 export const pageSchema = z.coerce.number().int().min(1).max(MAX_PAGE).catch(1);
+
+/** Facebook Connect (FB2): Page ids ticked in the picker; unique, at most 100. */
+export const facebookPageIdsSchema = z.array(z.string().regex(/^[0-9]{5,25}$/, { message: "Page không hợp lệ." }))
+  .min(1, { message: "Chưa chọn Page nào." }).max(100, { message: "Tối đa 100 Page mỗi lần." })
+  .refine((ids) => new Set(ids).size === ids.length, { message: "Page bị chọn trùng." });

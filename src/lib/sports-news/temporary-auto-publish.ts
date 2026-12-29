@@ -31,7 +31,7 @@ export function permitsTemporaryAutoPublish(
     candidate.workspaceId === w.workspaceId &&
     candidate.projectId === w.projectId &&
     candidate.destinationId === w.destinationId &&
-    candidate.kind === "telegram" && candidate.source === "rss" && !candidate.testMode &&
+    ["telegram", "discord", "facebook"].includes(candidate.kind) && candidate.source === "rss" && !candidate.testMode &&
     Number.isFinite(candidate.createdAt) && candidate.createdAt >= start && candidate.createdAt <= now &&
     Number.isFinite(candidate.publishedAt) && candidate.publishedAt <= now;
 }

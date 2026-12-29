@@ -26,11 +26,14 @@ describe("temporary RSS auto publish policy", () => {
     expect(permitsTemporaryAutoPublish(window, candidate, start + AUTO_PUBLISH_MAX_WINDOW_MS)).toBe(false);
   });
   it.each([
-    {kind: "facebook"}, {source: "user"}, {testMode: true}, {createdAt: start - 1},
+    {kind: "internal"}, {kind: "email"}, {source: "user"}, {testMode: true}, {createdAt: start - 1},
     {workspaceId: "other"}, {projectId: "other"}, {destinationId: "other"},
     {publishedAt: start + 3000}, {publishedAt: NaN},
   ])("rejects out-of-scope candidate %o", (patch) => {
     expect(permitsTemporaryAutoPublish(window, {...candidate, ...patch}, start + 2000)).toBe(false);
+  });
+  it.each(["discord", "facebook"])("multi-channel P3c: a %s destination is in scope like Telegram", (kind) => {
+    expect(permitsTemporaryAutoPublish(window, { ...candidate, kind }, start + 2000)).toBe(true);
   });
   it("persistent Auto has no expiry but still needs the persistent flag", () => {
     const persistent = { ...window, endsAt: null, persistent: true };

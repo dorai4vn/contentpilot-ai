@@ -243,12 +243,11 @@ it("CP04.1 route selection: Owner-only control, locked unless Off, absent for Ad
   for (const mode of ["auto", "semi"]) {
     const locked = await render("owner", mode);
     expect(locked).toContain('data-testid="route-form"');
-    expect(locked).toMatch(/<select name="channelId"[^>]*disabled/);
     expect(locked).toMatch(/<button[^>]*value="dynamic"[^>]*disabled/);
   }
   const off = await render("owner", "off");
   expect(off).toContain('data-testid="route-form"');
-  expect(off).not.toMatch(/<select name="channelId"[^>]*disabled/);
+  expect(off).not.toContain('name="channelId"'); // P4: no channel picker, every enabled channel of the HUB is used
   expect(off).not.toMatch(/<button[^>]*value="dynamic"[^>]*disabled/);
   for (const role of ["admin", "member"]) {
     const html = await render(role, "off");

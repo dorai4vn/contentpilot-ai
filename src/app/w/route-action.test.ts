@@ -26,16 +26,17 @@ it("explicit legacy click with the selector still holding a channel rolls back w
   expect(mocks.rpc).toHaveBeenCalledWith("set_sports_delivery_route", { p_workspace_id: WS, p_project_id: "p1", p_route: "legacy", p_channel_id: null });
 });
 
-it("legacy without a channel works; dynamic passes the selected channel", async () => {
+it("legacy without a channel works; dynamic never carries a channel (P3d: every enabled channel is equal)", async () => {
   expect(await run({ route: "legacy", channelId: "" })).toContain("status=route-legacy");
-  expect(await run({ route: "dynamic", channelId: CH })).toContain("status=route-dynamic");
-  expect(mocks.rpc).toHaveBeenLastCalledWith("set_sports_delivery_route", { p_workspace_id: WS, p_project_id: "p1", p_route: "dynamic", p_channel_id: CH });
+  expect(await run({ route: "dynamic" })).toContain("status=route-dynamic");
+  expect(mocks.rpc).toHaveBeenLastCalledWith("set_sports_delivery_route", { p_workspace_id: WS, p_project_id: "p1", p_route: "dynamic", p_channel_id: null });
+  expect(await run({ route: "dynamic", channelId: CH })).toContain("status=route-dynamic"); // a stray field is ignored
+  expect(mocks.rpc).toHaveBeenLastCalledWith("set_sports_delivery_route", { p_workspace_id: WS, p_project_id: "p1", p_route: "dynamic", p_channel_id: null });
 });
 
-it("rejects dynamic with a missing or invalid channel and unknown routes before the RPC", async () => {
-  expect(await run({ route: "dynamic", channelId: "" })).toContain("error=route");
-  expect(await run({ route: "dynamic", channelId: "not-a-uuid" })).toContain("error=route");
+it("rejects unknown routes before the RPC", async () => {
   expect(await run({ route: "other", channelId: CH })).toContain("error=route");
+  expect(await run({})).toContain("error=route");
   expect(mocks.rpc).not.toHaveBeenCalled();
 });
 

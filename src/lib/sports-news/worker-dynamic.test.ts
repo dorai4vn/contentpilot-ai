@@ -12,7 +12,7 @@ const KEY = Buffer.alloc(32, 7).toString("base64");
 const mocks = vi.hoisted(() => ({
   rpc: vi.fn(), publish: vi.fn(), window: vi.fn(),
   route: { data: null as unknown, error: null as unknown }, cred: { data: null as unknown, error: null as unknown },
-  mode: "semi", verdict: "ok",
+  mode: "semi", verdict: "ok", fanout: [] as unknown[],
 }));
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
@@ -20,6 +20,7 @@ vi.mock("@supabase/supabase-js", () => ({
     rpc: async (name: string, args: unknown) => {
       if (name === "get_sports_delivery_route") return mocks.route;
       if (name === "read_route_channel_credential") return mocks.cred;
+      if (name === "read_fanout_channel_credentials") return { data: mocks.fanout, error: null }; // single-channel HUB by default
       if (name === "get_sports_automation_mode") return { data: [{ mode: mocks.mode, daily_quota: 5 }], error: null };
       if (name === "revalidate_route_send") return { data: mocks.verdict, error: null };
       return mocks.rpc(name, args);
@@ -57,6 +58,7 @@ beforeEach(() => {
   mocks.mode = "semi"; mocks.verdict = "ok";
   mocks.route = { data: [{ route: "dynamic", channel_id: CH, version: 3 }], error: null };
   mocks.cred = credential();
+  mocks.fanout = [{ ...(mocks.cred.data as object[])[0], platform: "telegram" }]; // the DB page lists every usable channel
   mocks.window.mockResolvedValue(null);
   mocks.publish.mockResolvedValue({ ok: true, externalId: "x1" });
   mocks.rpc.mockImplementation(async (name: string) => {
@@ -77,7 +79,7 @@ describe("runSportsDelivery on the dynamic route (CP04.1, delivery-only entrypoi
     expect(JSON.stringify(opts.credentials)).not.toContain("review-bot-token");
   });
   it("an unavailable credential aborts the run before any claim or external call: no fallback to legacy/bot token", async () => {
-    mocks.cred = { data: [], error: null };
+    mocks.cred = { data: [], error: null }; mocks.fanout = []; // no usable channel at all
     await expect(runSportsDelivery(readSportsNewsConfig())).rejects.toThrow("sports_route_credential_unavailable");
     expect(names()).not.toContain("claim_social_deliveries");
     expect(mocks.publish).not.toHaveBeenCalled();
@@ -108,6 +110,18 @@ describe("runSportsDelivery on the dynamic route (CP04.1, delivery-only entrypoi
     expect(report).toMatchObject({ autoPublishActive: true, delivered: 0 });
     expect(mocks.rpc.mock.calls.some(([n]) => n === "claim_social_deliveries")).toBe(false);
     expect(mocks.publish).not.toHaveBeenCalled();
+  });
+  it("multi-channel P3c: a fan-out destination with its own Auto window is left to the auto path; the others stay on approved dispatch", async () => {
+    const CH2 = "77777777-7777-4777-8777-777777777777";
+    const DEST2 = "12121212-1212-4121-8121-121212121212";
+    const { ciphertext, keyId } = encryptCredential("DISCORD-TOKEN", { workspaceId: WS, hubId: HUB, channelId: CH2, version: 1 }, { CHANNEL_CREDENTIAL_KEY: KEY });
+    mocks.fanout = [...mocks.fanout, { route_version: 3, channel_id: CH2, hub_id: HUB, destination_id: DEST2, platform: "discord", target_ref: "40000000001", credential_version: 1, key_id: keyId, ciphertext }];
+    mocks.window.mockImplementation(async (_c: unknown, t: { destinationId: string }) => t.destinationId === DEST2 ? { id: "w2", ends_at: null, persistent: true } : null);
+    const report = await runSportsDelivery(readSportsNewsConfig());
+    expect(report).toMatchObject({ autoPublishActive: true });
+    expect(mocks.window.mock.calls.map(([, t]) => t.destinationId)).toEqual([DEST, DEST2]);
+    const claim = mocks.rpc.mock.calls.find(([n]) => n === "claim_social_deliveries")![1] as { p_destinations: string[] };
+    expect(claim.p_destinations).toEqual([DEST]);
   });
   it("unknown outcome from the provider is stored as a failure code once, never resent in the same run", async () => {
     mocks.publish.mockResolvedValue({ ok: false, code: "unknown_outcome" });

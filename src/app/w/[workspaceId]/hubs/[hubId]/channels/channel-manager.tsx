@@ -9,7 +9,7 @@ import { Badge, buttonClass, Card, inputClass } from "@/app/w/_components/ui";
 import { HUB_ACCESS_LABELS } from "@/lib/workspaces/labels";
 
 import {
-  bulkChannelsAction, createChannelAction, createGroupAction, grantAccessAction, groupMembersAction, groupStatusAction, healthCheckAction,
+  bulkChannelsAction, channelEnabledAction, createChannelAction, createGroupAction, fanoutCapAction, grantAccessAction, groupMembersAction, groupStatusAction, healthCheckAction,
   renameChannelAction, renameGroupAction, revokeAccessAction, revokeCredentialAction, saveCredentialAction, type ChannelActionState,
 } from "./actions";
 
@@ -26,6 +26,46 @@ function healthBadge(c: Channel) {
   if (c.credentialStatus !== "active") return <Badge tone="neutral">Chưa có token</Badge>;
   if (c.healthStatus === "unknown") return <Badge tone="neutral">Chưa kiểm tra</Badge>;
   return <Badge tone={c.healthStatus === "ok" ? "emerald" : c.healthStatus === "degraded" ? "amber" : "red"}>{c.healthStatus === "ok" ? "Kết nối được" : c.healthStatus === "degraded" ? "Cần chú ý" : "Lỗi kết nối"}</Badge>;
+}
+
+/** D3: fixed codes written by report_channel_failure when it switches a channel off (Owner notice). */
+const AUTO_DISABLED: Record<string, string> = {
+  channel_unauthorized: "token bị từ chối (hết hạn, bị thu hồi hoặc bot mất quyền)",
+  channel_target_gone: "không tìm thấy kênh đích trên nền tảng",
+  channel_rate_limited: "nền tảng giới hạn tần suất nhiều lần liên tiếp",
+};
+
+function SendSwitch({ workspaceId, hubId, channel }: { workspaceId: string; hubId: string; channel: Channel }) {
+  const [state, setState] = useState<ChannelActionState>({});
+  const [pending, start] = useTransition();
+  const next = !channel.enabled;
+  return (
+    <div className="mt-2 space-y-1">
+      {next && channel.platform === "facebook" && channel.publishPermission !== "indicated" ? <p className="text-xs text-amber-700" data-testid="channel-facebook-warning">Chưa xác minh quyền đăng bài lên Page này nên chưa bật gửi được. Bấm &quot;Kết nối Facebook&quot; để cấp quyền cho Page.</p> : null}
+      <button type="button" className={next ? buttonClass.primary : buttonClass.secondary} disabled={pending} data-testid="channel-send-switch"
+        onClick={() => start(async () => setState(await channelEnabledAction(workspaceId, hubId, channel.id, next)))}>
+        {pending ? "Đang lưu…" : next ? "Bật gửi" : "Tắt gửi"}
+      </button>
+      <Msg state={state} />
+    </div>
+  );
+}
+
+function FanoutCapForm({ workspaceId, hubId, enabledCount }: { workspaceId: string; hubId: string; enabledCount: number | null }) {
+  const [state, action, pending] = useActionState<ChannelActionState, FormData>((p, fd) => fanoutCapAction(workspaceId, hubId, p, fd), {});
+  return (
+    <form action={action} className="space-y-2" data-testid="fanout-cap-form">
+      <h2 className="text-base font-semibold text-slate-900">Giới hạn kênh bật mỗi HUB</h2>
+      <p className="text-xs text-slate-500">
+        {enabledCount === null ? "" : `HUB này đang bật ${enabledCount} kênh. `}Mặc định 50, tối đa 1000; áp dụng cho mọi HUB của workspace. Giảm giới hạn không tự tắt kênh đang bật.
+      </p>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <input name="cap" type="number" min={1} max={1000} step={1} required placeholder="50" aria-label="Giới hạn kênh bật mỗi HUB" disabled={pending} className={`${inputClass} sm:w-40`} />
+        <button type="submit" disabled={pending} className={buttonClass.primary}>{pending ? "Đang lưu…" : "Đổi giới hạn"}</button>
+      </div>
+      <Msg state={state} />
+    </form>
+  );
 }
 
 function RenameForm({ label, testId, current, run }: { label: string; testId: string; current: string; run: (p: ChannelActionState, fd: FormData) => Promise<ChannelActionState> }) {
@@ -57,7 +97,7 @@ function CreateChannelForm({ workspaceId, hubId }: { workspaceId: string; hubId:
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="block"><span className="text-xs font-medium text-slate-500">Nền tảng</span>
           <select name="platform" value={platform} onChange={(e) => setPlatform(e.target.value as Platform)} className={`${inputClass} mt-1`} disabled={pending}>
-            {(Object.keys(PLATFORM_LABEL) as Platform[]).map((p) => <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}
+            {(Object.keys(PLATFORM_LABEL) as Platform[]).filter((p) => p !== "facebook").map((p) => <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}
           </select></label>
         <label className="block"><span className="text-xs font-medium text-slate-500">Tên kênh</span>
           <input name="name" required maxLength={100} className={`${inputClass} mt-1`} disabled={pending} placeholder="Ví dụ: Kênh tin nhanh" /></label>
@@ -67,6 +107,23 @@ function CreateChannelForm({ workspaceId, hubId }: { workspaceId: string; hubId:
       <Msg state={state} />
       <button type="submit" disabled={pending} className={buttonClass.primary}>{pending ? "Đang thêm…" : "Thêm kênh"}</button>
     </form>
+  );
+}
+
+/** FB2: one button for Facebook; the same flow re-syncs (new Pages appear, existing Pages get a fresh token). */
+function FacebookConnect({ workspaceId, hubId, configured, notice }: { workspaceId: string; hubId: string; configured: boolean; notice: string | null }) {
+  return (
+    <div className="space-y-2" data-testid="facebook-connect">
+      <h2 className="text-base font-semibold text-slate-900">Facebook Page</h2>
+      {configured ? (
+        <>
+          <p className="text-sm text-slate-600">Đăng nhập Facebook, chọn Page muốn dùng. Bấm lại để đồng bộ Page mới hoặc làm mới token.</p>
+          {/* plain <a>: a Route Handler that redirects to Facebook, never prefetched */}
+          <a href={`/api/facebook/connect?ws=${workspaceId}&hub=${hubId}`} className={buttonClass.primary} data-testid="facebook-connect-button">Kết nối Facebook</a>
+        </>
+      ) : <p className="text-sm text-amber-700" data-testid="facebook-connect-unconfigured">Chưa cấu hình Meta App trên máy chủ nên chưa kết nối Facebook được.</p>}
+      {notice ? <p role="alert" className="text-sm text-red-600" data-testid="facebook-connect-notice">{notice}</p> : null}
+    </div>
   );
 }
 
@@ -104,9 +161,10 @@ function CredentialForm({ workspaceId, hubId, channel, keyConfigured }: { worksp
   );
 }
 
-export function ChannelManager({ workspaceId, hubId, channels, groups, canManage, keyConfigured, page, hasMore, platform, groupId }: {
+export function ChannelManager({ workspaceId, hubId, channels, groups, canManage, keyConfigured, page, hasMore, platform, groupId, isOwner = false, enabledCount = null, facebookConnect = false, facebookNotice = null }: {
   workspaceId: string; hubId: string; channels: Channel[]; groups: ChannelGroup[]; canManage: boolean; keyConfigured: boolean;
-  page: number; hasMore: boolean; platform: Platform | null; groupId: string | null;
+  page: number; hasMore: boolean; platform: Platform | null; groupId: string | null; isOwner?: boolean; enabledCount?: number | null;
+  facebookConnect?: boolean; facebookNotice?: string | null;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [target, setTarget] = useState("");
@@ -147,7 +205,7 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
                     <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
                       <span className="min-w-0 [overflow-wrap:anywhere]">{c.name}</span>
                       <Badge tone="indigo">{PLATFORM_LABEL[c.platform]}</Badge>
-                      <Badge tone="neutral">{c.status === "archived" ? "Đã lưu trữ" : "Đang tắt"}</Badge>
+                      {c.status === "archived" ? <Badge tone="neutral">Đã lưu trữ</Badge> : c.enabled ? <Badge tone="emerald">Đang bật gửi</Badge> : <Badge tone="neutral">Đang tắt</Badge>}
                       {healthBadge(c)}
                     </p>
                     <p className="text-xs text-slate-500 [overflow-wrap:anywhere]">Mã kênh: {c.targetRef} · Token: {c.credentialStatus === "active" ? `đã lưu (v${c.credentialVersion})` : c.credentialStatus === "revoked" ? "đã thu hồi" : "chưa có"}</p>
@@ -156,6 +214,11 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
                         Danh tính: {c.identityStatus === "ok" ? "đọc được" : "lỗi"} · Kênh: {c.targetStatus === "ok" ? "đọc được" : "lỗi"} ·
                         Quyền đăng: {c.publishPermission === "indicated" ? "nền tảng cho thấy có" : c.publishPermission === "denied" ? "chưa có" : "chưa xác minh"}
                       </p>) : null}
+                    {!c.enabled && c.healthStatus === "failing" && c.healthCode && AUTO_DISABLED[c.healthCode] ? (
+                      <p role="alert" className="mt-1 text-xs text-red-600" data-testid="channel-auto-disabled">
+                        Đã tự tắt gửi: {AUTO_DISABLED[c.healthCode]}. Sửa token hoặc quyền, kiểm tra kết nối, rồi bật lại. Các kênh khác vẫn gửi bình thường.
+                      </p>) : null}
+                    {isOwner && (c.status === "active" || c.enabled) ? <SendSwitch workspaceId={workspaceId} hubId={hubId} channel={c} /> : null}
                     {canManage && c.status === "active" ? <RenameForm label="Đổi tên kênh" testId="channel-rename" current={c.name} run={(p, fd) => renameChannelAction(workspaceId, hubId, c.id, p, fd)} /> : null}
                     {canManage && c.status === "active" ? <CredentialForm workspaceId={workspaceId} hubId={hubId} channel={c} keyConfigured={keyConfigured} /> : null}
                   </div>
@@ -183,6 +246,8 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
           </div>) : null}
       </Card>
 
+      {isOwner ? <Card><FanoutCapForm workspaceId={workspaceId} hubId={hubId} enabledCount={enabledCount} /></Card> : null}
+
       <Card>
         <h2 className="text-base font-semibold text-slate-900">Nhóm kênh</h2>
         {groups.length === 0 ? <p className="mt-2 text-sm text-slate-600">Chưa có nhóm nào.</p> : (
@@ -195,6 +260,7 @@ export function ChannelManager({ workspaceId, hubId, channels, groups, canManage
         {canManage ? <GroupForm workspaceId={workspaceId} hubId={hubId} /> : null}
       </Card>
 
+      {canManage ? <Card><FacebookConnect workspaceId={workspaceId} hubId={hubId} configured={facebookConnect} notice={facebookNotice} /></Card> : null}
       {canManage ? <Card><h2 className="mb-3 text-base font-semibold text-slate-900">Thêm kênh</h2><CreateChannelForm workspaceId={workspaceId} hubId={hubId} /></Card>
         : <p className="text-xs text-slate-500">Bạn chỉ có quyền xem kênh của HUB này.</p>}
     </div>
