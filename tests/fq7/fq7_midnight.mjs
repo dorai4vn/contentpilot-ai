@@ -47,7 +47,7 @@ let B;
 if (MODE === "live") {
   B = Date.parse(process.env.FQ7_B_UTC ?? "");
   if (!Number.isFinite(B) || new Date(B).toISOString().slice(11) !== "20:00:00.000Z") end("UNRUN", "FQ7_B_UTC must be YYYY-MM-DDT20:00:00Z");
-  if (B - now() < 5 * 60e3) end("UNRUN", "less than 5 min before B: not ready in time");
+  if (B - now() < 6 * 60e3) end("UNRUN", "less than 6 min before B: not ready in time");
   if (B - now() > 6 * 3600e3) end("UNRUN", "B more than 6 h ahead");
 } else {
   B = Math.ceil((now() + 150e3) / 60e3) * 60e3; // next minute boundary >= 150 s ahead (setup fits before claim at B-70 s)
@@ -74,9 +74,19 @@ const C = {
   K2: { idx: 48, ch: 1, mask: maskBoth, wend: 1440 },
 };
 for (const c of Object.values(C)) { c.id = ids(c.idx); c.n = Array.from({ length: c.ch }, (_, k) => c.idx * 100 + k); if (MODE === "rehearsal") { c.mask = 127; if (c.rEnd) c.wend = c.rEnd; } }
+function val0(out, tag) { return out.split("\n").find((l) => l.startsWith(tag + "|"))?.split("|")[1] ?? null; }
 const FUNCS = ["public.pq_begin_send(uuid,uuid,bigint)", "contentpilot_private.cp08_authorize(uuid,boolean)", "contentpilot_private.cp08_quota_reserve(uuid,integer)",
   "public.pq_abort_before_call(uuid,uuid,bigint,text)", "public.set_sports_automation_mode(uuid,uuid,uuid,text,integer,integer,integer)", "public.set_sports_delivery_route(uuid,uuid,text,uuid)"];
 const hashSql = `select string_agg(f || '=' || md5(pg_get_functiondef(f::regprocedure)), ' ' order by f) from unnest(array[${FUNCS.map((f) => `'${f}'`).join(",")}]) f;`;
+
+// ---- preflight: PG 17.x and product function hashes BEFORE any fixture ----
+const pre = psql(`select 'VER', current_setting('server_version_num');\nselect 'HASH', (${hashSql.slice(0, -1)});`, "fq7_pre");
+const verNum = Number(val0(pre.out, "VER"));
+const hash0 = val0(pre.out, "HASH") ?? "";
+if (!(verNum >= 170000 && verNum < 180000)) end("UNRUN", `server_version_num ${verNum} is not 17.x`);
+if (!/^(\S+=[0-9a-f]{32} ?){6}$/.test(hash0)) end("UNRUN", "product function hashes unreadable");
+say(`PREFLIGHT pg=${verNum} functions_md5=${hash0}`);
+if (MODE === "live") { say(`waiting until B-5 min for setup`); await sleepUntil(B - 300e3 - skew); }
 
 // ---- setup: fixtures (CP10 SQL), per-channel config through the real setter, enqueue + release ----
 const head = ["\\set ON_ERROR_STOP on", "\\o /dev/null", `\\set dir ${SQL}`, `\\i ${SQL}/00_helpers.sql`, `\\i ${WRAPPERS}`, "\\set pv 'cp05-2026-12-08'",
@@ -93,16 +103,20 @@ for (const c of Object.values(C)) {
 }
 L.push("\\o", `select 'ITEM', n, ws, hub, proj, ch, coalesce(d::text, '-'), enq, rel from items order by n;`,
   `select 'DEST', i.ws, r.destination_id from (select distinct ws, proj from items) i join contentpilot_private.sports_delivery_routes r on (r.workspace_id, r.project_id) = (i.ws, i.proj);`,
-  `select 'HASH', (${hashSql.slice(0, -1)});`);
+  `select 'HASH2', (${hashSql.slice(0, -1)});`);
 const t0 = Date.now();
 const S = psql(L.join("\n"));
-if (S.status !== 0) { say(S.err.split("\n").filter((l) => /ERROR|ASSERTION/.test(l)).slice(0, 5).join("\n")); end("FAIL", "setup failed"); }
-const item = {}; const dest = {}; let hash0 = "";
+if (S.status !== 0) {
+  say(S.err.split("\n").filter((l) => /ERROR|ASSERTION/.test(l)).slice(0, 5).join("\n"));
+  if (/duplicate key/.test(S.err)) end("UNRUN", "database is not fresh (fixture ids already exist): use a newly migrated cp10_* database per run");
+  end("FAIL", "setup failed");
+}
+const item = {}; const dest = {};
 for (const l of S.out.split("\n")) {
   const f = l.split("|");
   if (f[0] === "ITEM") item[f[1]] = { n: Number(f[1]), ws: f[2], hub: f[3], proj: f[4], ch: f[5], d: f[6], enq: f[7], rel: f[8] };
   if (f[0] === "DEST") dest[f[1]] = f[2];
-  if (f[0] === "HASH") hash0 = f[1];
+  if (f[0] === "HASH2" && f[1] !== hash0) end("FAIL", "product function bodies changed during setup");
 }
 for (const c of Object.values(C)) for (const n of c.n) if (!item[n] || (!c.noSend && item[n].d === "-")) end("FAIL", `setup item ${n} missing (${item[n]?.enq ?? "-"}/${item[n]?.rel ?? "-"})`);
 say(`PASS setup in ${((Date.now() - t0) / 1000).toFixed(1)}s (${Object.keys(item).length} items, ${Object.keys(dest).length} routes)`);
@@ -208,23 +222,23 @@ const ev = Object.fromEntries(rows(E, "EV").map((f) => [f[1], { state: f[2], hel
 const evOf = (k, j = 0) => ev[it(k, j).d] ?? { state: "-", held: "-", q: "-" };
 const four = (day) => ["reserved", "reserved", "reserved", "reserved"].map((x) => `${x}@${day}`).join(",");
 const res = (o) => { try { return JSON.parse(val(o, "R")); } catch { return null; } };
-const checks = [];
-const ok = (c, m) => { checks.push(Boolean(c)); say(`${c ? "PASS" : "FAIL"} ${m}`); };
+const checks = [], timed = []; // timed = depends on the waiter really crossing B; a timing miss makes the run UNRUN, not FAIL
+const ok = (c, m, dep = false) => { (dep ? timed : checks).push(Boolean(c)); say(`${c ? "PASS" : dep ? "FAIL(timing-dependent)" : "FAIL"} ${m}`); };
 const [lg] = rows(E, "LEDGER");
 
 // A: waiter entered before B, released after B, wait < 3 s, PROOF; quota day per source (S4) is D
 const aT0 = ts(runs.Aw, "T0"), aT1 = ts(runs.Aw, "T1");
 const crossA = aT0 < B && aT1 > B;
 ok(res(runs.Ah)?.result === "sending" && evOf("A", 0).q === four(D), `A holder A0 allowed, 4 reserved @${D} (${evOf("A", 0).q})`);
-ok(res(runs.Aw)?.result === "sending", `A waiter A1 allowed after the wait (${val(runs.Aw, "R") ?? runs.Aw.err.trim().slice(0, 80)})`);
+ok(res(runs.Aw)?.result === "sending", `A waiter A1 allowed after the wait (${val(runs.Aw, "R") ?? runs.Aw.err.trim().slice(0, 80)})`, true);
 say(`FINDING S4: A1 reserved on ${evOf("A", 1).q} (entered ${dubai(aT0).slice(11, 23)} Dubai, returned ${dubai(aT1).slice(11, 23)} Dubai, waited ${aT1 - aT0} ms)`);
-ok(evOf("A", 1).q === four(D), `A1 quota day matches source S4 (day at entry = ${D})`);
+ok(evOf("A", 1).q === four(D), `A1 quota day matches CURRENT source S4 (day at entry = ${D}); a product fix of S4 would change this expectation`, true);
 const pA = proof("fq7_A_w", "Ah", KEY_A);
 // B: guard reads the clock after G3
 const bT0 = ts(runs.Bw, "T0"), bT1 = ts(runs.Bw, "T1");
 const crossB = bT0 < B && bT1 > B;
 ok(res(runs.Bh) !== null || val(runs.Bh, "R") !== null, `B holder mode setter auto->auto returned (${val(runs.Bh, "R") ?? runs.Bh.err.trim().slice(0, 80)})`);
-ok(res(runs.Bw)?.result === "held" && res(runs.Bw)?.reason === "not_scheduled" && evOf("B").q === "-", `B waiter held/not_scheduled, 0 quota events (${val(runs.Bw, "R") ?? runs.Bw.err.trim().slice(0, 80)})`);
+ok(res(runs.Bw)?.result === "held" && res(runs.Bw)?.reason === "not_scheduled" && evOf("B").q === "-", `B waiter held/not_scheduled, 0 quota events (${val(runs.Bw, "R") ?? runs.Bw.err.trim().slice(0, 80)})`, true);
 const pB = proof("fq7_B_w", "Bh", KEY_B);
 // C: entered after B, not blocked, new day
 const cT0 = ts(runs.Cw, "T0"), cT1 = ts(runs.Cw, "T1");
@@ -235,7 +249,7 @@ ok(cT0 > B && res(runs.Cw)?.result === "sending" && evOf("C", 1).q === four(D1) 
   `C waiter entered after B, ${MODE === "live" ? "not blocked" : "blocked on the same-day key (rehearsal)"} (${cT1 - cT0} ms, lock samples=${cBlocked}), 4 reserved @${D1} (${evOf("C", 1).q})`);
 // R: route setter before/after B; set_at = entry clock, no day logic
 const r1 = rows(runs.R1, "SETAT")[0], r2 = rows(runs.R2, "SETAT")[0];
-ok(r1 && r2 && Number(r1[1]) < B && Number(r2[1]) > B && r1[2] === "legacy" && r2[2] === "dynamic", `R route setter ok on both sides, updated_at = entry clock (updated_at B${r1 ? Number(r1[1]) - B : "?"}ms -> legacy, B+${r2 ? Number(r2[1]) - B : "?"}ms -> dynamic)`);
+ok(r1 && r2 && val(runs.R1, "R") !== null && val(runs.R2, "R") !== null && !runs.R1.err.trim() && !runs.R2.err.trim() && Number(r1[1]) < B && Number(r2[1]) > B && r1[2] === "legacy" && r2[2] === "dynamic", `R route setter ok on both sides, updated_at = entry clock (updated_at B${r1 ? Number(r1[1]) - B : "?"}ms -> legacy, B+${r2 ? Number(r2[1]) - B : "?"}ms -> dynamic)`);
 // AB: abort after B releases the stored day only
 ok(res(runs.AB0)?.result === "sending" && res(runs.AB)?.result === "aborted" && evOf("AB").q === `released_precall@${D},released_precall@${D},released_precall@${D},released_precall@${D},${four(D)}` && Number(val(E, "LEDGER_AB")) === 0,
   `AB abort after B released @${D} only, day-${D} used back to 0 (${evOf("AB").q})`);
@@ -253,4 +267,5 @@ const timingOk = crossA && crossB && pA && pB;
 say(`TIMING A cross=${crossA} wait=${aT1 - aT0}ms proof=${pA}; B cross=${crossB} wait=${bT1 - bT0}ms proof=${pB}`);
 if (checks.includes(false)) end("FAIL");
 if (!timingOk) end("UNRUN", "harness timing: crossing or PROOF-1/2 missing");
+if (timed.includes(false)) end("FAIL");
 end(MODE === "live" ? "PASS" : "REHEARSAL-PASS");
