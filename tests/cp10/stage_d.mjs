@@ -12,11 +12,14 @@ import { compareReadback, capPlan, redact, resolveTarget } from "./lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SQL = join(HERE, "sql");
+// psql \i takes an unquoted path: refuse checkouts whose path would split it
+if (/[\s'"\\]/.test(HERE)) { console.log("UNRUN usage: repo path must not contain spaces, quotes or backslashes"); process.exit(2); }
 const WRAPPERS = join(HERE, "..", "db", "99h0_cp06_legacy_fixture_wrappers.sql"); // test-only cp06_test.* helpers (read-only include; same as every CP06/CP10 fixture)
 export const EXIT = { PASS: 0, FAIL: 1, UNRUN: 2 };
 export const exitCode = (s) => EXIT[s] ?? EXIT.UNRUN; // anything unknown is UNRUN, never PASS
 export const combine = (st) => (st.includes("FAIL") ? "FAIL" : st.length === 0 || st.includes("UNRUN") ? "UNRUN" : "PASS");
 export const HOT_FN12 = 120;
+const WAVE_BUDGET_S = Number(process.env.CP10_WAVE_BUDGET_S ?? 900); // wall-clock budget per mode; exceeded => UNRUN
 export const RUNGS = { r1: { n: 1 }, r10: { n: 10 }, r90: { n: 90 }, r250: { n: 250 }, r500: { n: 500 }, r50_hot: { n: 50, hot: true } };
 export const OTHER = ["faults", "f8"];
 export const ALL_RUNGS = [...Object.keys(RUNGS), ...OTHER];
@@ -105,7 +108,7 @@ export function fixtureSql({ idx, mode, hubs }) {
   const id = ids(idx);
   const L = [`\\set idx ${idx}`, setv(id), `\\set mode '${mode}'`, `\\i ${SQL}/10_ws.sql`];
   hubs.forEach((h, hi) => {
-    L.push(`\\set hn 'C10 ${idx}-${hi}'`, `\\set hslug 'c10-${idx}-${hi}'`, `\\i ${SQL}/20_hub.sql`);
+    L.push(`\\set hn 'C10 ${idx}-${h.name ?? hi}'`, `\\set hslug 'c10-${idx}-${h.name ?? hi}'`, `\\i ${SQL}/20_hub.sql`);
     for (let k = 0; k < h.channels; k++) {
       const n = h.nBase + k;
       L.push(`\\set n ${n}`, `\\set tg '${tgFor(idx, n)}'`, `\\i ${SQL}/21_chan.sql`);
@@ -123,7 +126,7 @@ const phase = (name) => `select pg_temp.phase('${name}');`;
 export function rungSql(rung, mode, wrappers) {
   const hubs = hubPlan(rung).map((h, i) => ({ ...h, nBase: 1 + i * 1000 }));
   const idx = mode === "auto" ? 1 : 2;
-  const budgetS = Number(process.env.CP10_WAVE_BUDGET_S ?? 900); // wall-clock budget per mode; exceeded => UNRUN
+  const budgetS = WAVE_BUDGET_S;
   const maxWaves = RUNGS[rung].n + 10; // each wave claims >= 1 item; the guard stops the loop as soon as nothing is queued
   const L = [head(wrappers ? `\\i ${WRAPPERS}` : ""), phase("start"), fixtureSql({ idx, mode, hubs }), phase("fixture_done"), `\\i ${SQL}/41_readback.sql`];
   const id = ids(idx);
@@ -159,12 +162,12 @@ export function faultsSql(scale, wrappers) {
 /** an additional HUB in an existing workspace (no user/workspace setup) */
 function fixtureHubOnly({ idx, mode, hub, tag }) {
   const s = fixtureSql({ idx, mode, hubs: [{ ...hub, name: tag }] }).split("\n");
-  return s.filter((l) => l !== `\\i ${SQL}/10_ws.sql`).map((l) => l.replace(`'C10 ${idx}-0'`, `'C10 ${idx}-${tag}'`).replace(`'c10-${idx}-0'`, `'c10-${idx}-${tag}'`)).join("\n");
+  return s.filter((l) => l !== `\\i ${SQL}/10_ws.sql`).join("\n");
 }
 
 // ---- process plumbing ----
 function psqlEnv(t) {
-  return { PATH: process.env.PATH, PGHOST: t.host, PGPORT: t.port, PGDATABASE: t.db, PGUSER: t.user, PGCONNECT_TIMEOUT: "5", PGAPPNAME: "cp10-stage-d", PGOPTIONS: "-c statement_timeout=900000 -c lock_timeout=30000 -c idle_in_transaction_session_timeout=60000" };
+  return { PATH: process.env.PATH, PGHOST: t.host, PGPORT: t.port, PGDATABASE: t.db, PGUSER: t.user, PGCONNECT_TIMEOUT: "5", PGAPPNAME: "cp10-stage-d", PGOPTIONS: `-c statement_timeout=${(WAVE_BUDGET_S + 120) * 1000} -c lock_timeout=30000 -c idle_in_transaction_session_timeout=60000` };
 }
 const PSQL_ARGS = ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=terse", "-f", "-"];
 function runPsql(t, script, timeout = 40 * 60 * 1000) {

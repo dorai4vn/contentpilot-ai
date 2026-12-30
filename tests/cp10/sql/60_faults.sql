@@ -56,8 +56,10 @@ select d as "d3", tok as "t3", fence as "f3" from items where n = 3 \gset
 set role authenticated; select pg_temp.as_user(:'worker');
 select public.pq_finish_delivery(:'d3', :'t3', :'f3'::bigint, 'rate_limited', null, 'http_429', 3) ->> 'state' as "st3" \gset
 select pg_temp.w_claim_has(:'ws', :'d3') as "early3" \gset
--- 429 requeue delay = greatest(retry_after, 5 + random()*25) s on attempt 1 (pq_finish_delivery): wait out the 30 s max, never a fixed 4 s
-select pg_sleep(31);
+-- 429 requeue delay = greatest(retry_after, 5 + random()*25) s on attempt 1 (pq_finish_delivery): sleep until the stored next_attempt_at (+0.5 s), never a fixed 4 s
+reset role; -- read next_attempt_at as superuser (RLS hides the row from the worker role)
+select pg_sleep(least(31, greatest(0, extract(epoch from next_attempt_at - clock_timestamp()) + 0.5))) from public.pq_deliveries where id = :'d3';
+set role authenticated; select pg_temp.as_user(:'worker');
 select pg_temp.w_claim_has(:'ws', :'d3') as "late3" \gset
 select pg_temp.w_begin(3) where :'late3'::boolean;
 reset role;
