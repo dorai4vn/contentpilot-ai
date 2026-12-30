@@ -19,6 +19,18 @@ on:
         required: true
         type: choice
         options: [r1, r10, r90, r250, r500, r50_hot, faults, f8]
+      fault_scale:
+        description: "faults rung only: channels per HUB (FAULT_SCALE)"
+        required: false
+        type: choice
+        default: "10"
+        options: ["10", "90"]
+      f8_sessions:
+        description: "f8 rung only: parallel worker sessions (F8_SESSIONS)"
+        required: false
+        type: choice
+        default: "20"
+        options: ["20", "90"]
 
 permissions:
   contents: read
@@ -53,19 +65,22 @@ jobs:
           IN_PR: ${{ inputs.pr_number }}
           IN_SHA: ${{ inputs.sha }}
           IN_RUNG: ${{ inputs.rung }}
+          IN_FAULT_SCALE: ${{ inputs.fault_scale }}
+          IN_F8_SESSIONS: ${{ inputs.f8_sessions }}
         run: |
           set -euo pipefail
           [[ "$REF" == "refs/heads/main" && "$ACTOR" == "dorai4vn" && "$TRIGGERING_ACTOR" == "dorai4vn" && "$ACTOR_ID" == "359064900" ]] || { echo "::error::FAIL trigger not owner/main"; exit 1; }
           [[ "$IN_PR" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::FAIL pr_number invalid"; exit 1; }
           [[ "$IN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::FAIL sha must be 40 lowercase hex"; exit 1; }
           [[ "$IN_RUNG" =~ ^(r1|r10|r90|r250|r500|r50_hot|faults|f8)$ ]] || { echo "::error::FAIL rung invalid"; exit 1; }
+          [[ "$IN_FAULT_SCALE" =~ ^(10|90)$ && "$IN_F8_SESSIONS" =~ ^(20|90)$ ]] || { echo "::error::FAIL fault_scale/f8_sessions invalid"; exit 1; }
           # Dubai midnight guard (Dubai 00:00-01:00 = 20:00-21:00 UTC); the harness re-checks with its own margin.
           [[ "$(date -u +%H)" != "20" ]] || { echo "::error::UNRUN Dubai clock guard"; exit 1; }
           gh api "repos/$REPO/pulls/$IN_PR" > "$RUNNER_TEMP/pr.json"
           jq -e --arg repo "$REPO" --arg sha "$IN_SHA" \
             '.state=="open" and .base.ref=="main" and .head.sha==$sha and .head.repo.full_name==$repo and .base.repo.full_name==$repo' \
             "$RUNNER_TEMP/pr.json" >/dev/null || { echo "::error::FAIL live PR not open/base main/same-repo/head==sha"; exit 1; }
-          echo "### CP10 Stage D rung \`$IN_RUNG\` - PR #$IN_PR head \`$IN_SHA\` verified (open, base main, same repo)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### CP10 Stage D rung \`$IN_RUNG\` - PR #$IN_PR head \`$IN_SHA\` verified (open, base main, same repo); FAULT_SCALE=$IN_FAULT_SCALE F8_SESSIONS=$IN_F8_SESSIONS" >> "$GITHUB_STEP_SUMMARY"
 
       # ORDER IS A SECURITY CONTROL: trusted checkout, setup-node and sudo/apt finish BEFORE the PR is checked out;
       # PR code runs only in the last step, under env -i (no GITHUB_*, no token, no DB variables). env -i is not a sandbox.
@@ -120,6 +135,8 @@ jobs:
         shell: bash --noprofile --norc {0}
         env:
           RUNG: ${{ inputs.rung }}
+          FAULT_SCALE: ${{ inputs.fault_scale }}
+          F8_SESSIONS: ${{ inputs.f8_sessions }}
         run: |
           set -uo pipefail
           PGBIN=/usr/lib/postgresql/17/bin
@@ -196,7 +213,7 @@ jobs:
           pr_db "$NODE" tests/cp10/preflight.mjs --write-baseline "$BASE"
           check "baseline BEFORE" "$PASSLINE"
           start=$(date +%s)
-          pr_db RUNG="$RUNG" "$NODE" tests/cp10/stage_d.mjs
+          pr_db RUNG="$RUNG" FAULT_SCALE="$FAULT_SCALE" F8_SESSIONS="$F8_SESSIONS" "$NODE" tests/cp10/stage_d.mjs
           check "rung $RUNG ($(( $(date +%s) - start ))s)" "^RESULT PASS rung=$RUNG\$"
           grep -E '^(PASS |TIME )' <<<"$OUT" | head -80 | sed 's/^/  - /' >> "$GITHUB_STEP_SUMMARY"
           pr_db "$NODE" tests/cp10/preflight.mjs --baseline "$BASE"
