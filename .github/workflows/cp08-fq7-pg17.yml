@@ -1,6 +1,6 @@
 # CP08 FQ-7 Dubai-midnight real lock-wait check on a disposable PG17. Issue #182; design docs/architecture/FQ7_MIDNIGHT_DESIGN.md.
 # Owner-only dispatch from main; runs tests/fq7/fq7_midnight.mjs of one same-repo open PR at its exact head SHA. Real runner clock; no clock seam.
-# Controls copied from cp10-stage-d-pg17.yml. No secrets, no provider, no production. live: dispatch 15-40 min before B (B = 20:00:00 UTC).
+# Controls copied from cp10-stage-d-pg17.yml. No secrets, no provider, no production. live: the job must start 20-40 min before B (B = 20:00:00 UTC); rehearsal only outside 19:00-21:00 UTC.
 name: CP08 FQ-7 Dubai midnight PG17 (disposable)
 
 on:
@@ -20,7 +20,7 @@ on:
         type: choice
         options: [rehearsal, live]
       b_utc:
-        description: "live only: boundary YYYY-MM-DDT20:00:00Z (dispatch 15-40 min before it)"
+        description: "live only: boundary YYYY-MM-DDT20:00:00Z (job must start 20-40 min before it)"
         required: false
         type: string
         default: ""
@@ -68,11 +68,12 @@ jobs:
           if [[ "$IN_MODE" == live ]]; then
             [[ "$IN_B" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T20:00:00Z$ ]] || { echo "::error::FAIL b_utc must be YYYY-MM-DDT20:00:00Z"; exit 1; }
             left=$(( $(date -u -d "$IN_B" +%s) - $(date -u +%s) ))
-            (( left >= 900 && left <= 2400 )) || { echo "::error::UNRUN live dispatch must be 15-40 min before b_utc (now ${left}s)"; exit 1; }
+            # measured when this step starts (after any queue), not at dispatch
+            (( left >= 1200 && left <= 2400 )) || { echo "::error::UNRUN live job must start 20-40 min before b_utc (now ${left}s)"; exit 1; }
           else
             [[ -z "$IN_B" ]] || { echo "::error::FAIL b_utc is for live only"; exit 1; }
-            # rehearsal must not run near a real Dubai midnight (19:30-20:30 UTC)
-            m=$(( 10#$(date -u +%H) * 60 + 10#$(date -u +%M) )); (( m < 1170 || m > 1230 )) || { echo "::error::UNRUN rehearsal too close to Dubai midnight"; exit 1; }
+            # rehearsal must stay outside the 19:00-21:00 UTC window that tests/cp10/preflight.mjs refuses (lib.mjs clockWindow)
+            m=$(( 10#$(date -u +%H) * 60 + 10#$(date -u +%M) )); (( m < 1140 || m > 1260 )) || { echo "::error::UNRUN rehearsal too close to Dubai midnight"; exit 1; }
           fi
           gh api "repos/$REPO/pulls/$IN_PR" > "$RUNNER_TEMP/pr.json"
           jq -e --arg repo "$REPO" --arg sha "$IN_SHA" \
@@ -208,13 +209,19 @@ jobs:
           # 2. Baseline BEFORE (read-only preflight), rung, baseline AFTER on the same cluster
           BASE="$WORK/baseline.json"
           PASSLINE='^PREFLIGHT PASS \(read-only; fixtures/measurement UNRUN\)$'
-          pr_db "$NODE" tests/cp10/preflight.mjs --write-baseline "$BASE"
-          check "baseline BEFORE" "$PASSLINE"
+          # live: preflight refuses Dubai 23:00-01:00 (clockWindow), so the baseline runs in rehearsal only; live relies on the
+          # harness md5 of the product functions before/after plus the trusted-migrations diff above
+          if [[ "$MODE" == rehearsal ]]; then
+            pr_db "$NODE" tests/cp10/preflight.mjs --write-baseline "$BASE"
+            check "baseline BEFORE" "$PASSLINE"
+          fi
           start=$(date +%s)
           if [[ "$MODE" == live ]]; then want='^RESULT PASS$'; else want='^RESULT REHEARSAL-PASS NOT-A-MIDNIGHT-CROSSING$'; fi
           pr_db FQ7_MODE="$MODE" FQ7_B_UTC="$B_UTC" "$NODE" tests/fq7/fq7_midnight.mjs
           grep -E '^(FQ7 |PREFLIGHT |PASS |FAIL|FINDING |TIMING |EVIDENCE PROOF|RESULT )' <<<"$OUT" | head -60 | sed 's/^/  - /' >> "$GITHUB_STEP_SUMMARY"
           check "FQ-7 $MODE ($(( $(date +%s) - start ))s)" "$want"
-          pr_db "$NODE" tests/cp10/preflight.mjs --baseline "$BASE"
-          check "baseline AFTER equals BEFORE" "$PASSLINE"
+          if [[ "$MODE" == rehearsal ]]; then
+            pr_db "$NODE" tests/cp10/preflight.mjs --baseline "$BASE"
+            check "baseline AFTER equals BEFORE" "$PASSLINE"
+          fi
           sum "**RESULT: $( [[ "$MODE" == live ]] && echo PASS || echo REHEARSAL-PASS)** mode=$MODE"
