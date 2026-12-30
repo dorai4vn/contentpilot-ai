@@ -22,6 +22,7 @@ test("target guard: ack, loopback, prefix, port, transport, forbidden env", () =
   assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_HOST: "/tmp/../etc" }), /host_not_loopback/);
   assert.throws(() => resolveTarget({ ...okEnv, CP10_ACK: "" }), /ack_missing/);
   assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_HOST: "db.example.com" }), /host_not_loopback/);
+  assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_HOST: "localhost" }), /host_not_loopback/);
   assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_NAME: "postgres" }), /db_prefix_not_cp10/);
   assert.throws(() => resolveTarget({ ...okEnv, CP10_DB_PORT: "5432.5" }), /bad_port/);
   assert.throws(() => resolveTarget({ ...okEnv, DATABASE_URL: "postgres://u:p@h/db" }), /forbidden_env:DATABASE_URL/);

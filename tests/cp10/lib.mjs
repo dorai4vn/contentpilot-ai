@@ -96,7 +96,7 @@ export function resolveTarget(env) {
   if (bad.length) throw new Error(`forbidden_env:${bad.join(",")}`);
   if (env.CP10_ACK !== ACK) throw new Error("ack_missing");
   const host = env.CP10_DB_HOST ?? "";
-  const loopback = ["127.0.0.1", "localhost", "::1"].includes(host) || /^\/[\w./-]+$/.test(host) && !host.includes("..");
+  const loopback = ["127.0.0.1", "::1"].includes(host) || /^\/[\w./-]+$/.test(host) && !host.includes("..");
   if (!loopback) throw new Error("host_not_loopback");
   const db = env.CP10_DB_NAME ?? "";
   if (!/^cp10_[a-z0-9_]{1,40}$/.test(db)) throw new Error("db_prefix_not_cp10");
