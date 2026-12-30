@@ -202,6 +202,9 @@ for (const [k, o] of Object.entries(runs)) {
   if (k === "S") continue;
   say(`EVIDENCE ${k} T0=${val(o, "T0") ?? "-"} T1=${val(o, "T1") ?? "-"} TC=${val(o, "TC") ?? "-"} dubai0=${rows(o, "T0")[0]?.[4] ?? "-"} R=${(val(o, "R") ?? "-").slice(0, 160)}${o.err.trim() ? " ERR=" + o.err.trim().split("\n")[0].slice(0, 160) : ""}`);
 }
+// a lost database (connection refused, FATAL at connect) is an environment fault: UNRUN, never FAIL or PASS
+const lost = Object.entries(runs).filter(([, o]) => /connection to server|could not connect|FATAL:/.test(o.err)).map(([k]) => k);
+if (lost.length) end("UNRUN", `environment: database connection lost for ${lost.join(",")}`);
 const samples = runs.S.err.split("\n").map((l) => l.replace(/^NOTICE:\s*/, "")).filter((l) => l.startsWith("S|")).map((l) => { const f = l.split("|"); return { t: Number(f[1]), app: f[2], pid: f[3], wt: f[4], we: f[5], bp: f[6], lk: f[7] }; });
 say(`EVIDENCE sampler ${samples.length} samples`);
 const proof = (w, h, key) => {
@@ -218,6 +221,7 @@ select 'LEDGER', count(*) filter (where used < 0), count(*) filter (where dubai_
 select 'LEDGER_AB', coalesce(sum(used), -1) from contentpilot_private.cp08_quota_ledger where workspace_id = '${C.AB.id.ws}' and dubai_day = '${D}';
 select 'APPROVALS', count(*) from public.cp08_approvals where workspace_id in (${ws});
 select 'HASH', (${hashSql.slice(0, -1)});`, "fq7_collect");
+if (E.status !== 0 || !rows(E, "LEDGER").length) end("UNRUN", `environment: evidence query failed (${E.err.trim().split("\n")[0]?.slice(0, 120) ?? ""})`);
 const ev = Object.fromEntries(rows(E, "EV").map((f) => [f[1], { state: f[2], held: f[3], q: f[4] }]));
 const evOf = (k, j = 0) => ev[it(k, j).d] ?? { state: "-", held: "-", q: "-" };
 const four = (day) => ["reserved", "reserved", "reserved", "reserved"].map((x) => `${x}@${day}`).join(",");
