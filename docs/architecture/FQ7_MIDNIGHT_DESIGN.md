@@ -75,7 +75,17 @@ Every session prints `transaction_timestamp()`, `statement_timestamp()`, `clock_
 1. **Local disposable PG17** (the Owner's machine, real system clock, NTP): first rehearsal, then the live crossing on 31 Dec 20:00 UTC. This is real-clock evidence but not CI evidence.
 2. **CI (optional, separate Owner GO):** a manually dispatched, owner-only workflow modelled on `cp10-stage-d-pg17.yml` (read-only token, no secrets, bounded wait, artifact retention). A new workflow is a workflow change and needs its own approval; not part of this design PR.
 
-## 7. Open decisions for the Owner
+## 7. Owner decisions (closed 2027-01-01)
 
-1. S4 semantics: is "quota day = day at entry to `cp08_quota_reserve`" correct, or is a day-D write after a cross-midnight wait a bug to fix separately?
-2. Is a local real-clock run (with the full log attached to #182) enough to close FQ-7, or is a CI run also required?
+1. **S4 semantics: ACCEPT.** "Quota day = day at entry to `cp08_quota_reserve`" is intended. A send that waits on a lock across midnight is counted on the old day (skew ≤ `lock_timeout` 3 s, never over a quota). No product fix.
+2. **Local vs CI:** both were required and both ran.
+
+## 8. Evidence
+
+| Run | Where | Harness SHA | Result |
+|---|---|---|---|
+| Rehearsal | CI run 52839246266 | `d88f078` | REHEARSAL-PASS (not a crossing) |
+| **Live** (B = 2026-12-31T20:00:00Z) | CI run 53025381386, workflow at main `22ef606` | `28ee53a` (#234 head) | **RESULT PASS**: A wait 2006 ms, B 2001 ms, PROOF-1/2 |
+| **Live** (same B) | Owner's machine, PG 17.12 | `28ee53a` | **RESULT PASS**: A wait 1984 ms, B 1982 ms, PROOF-1/2 |
+
+Merged in #234 → `ba151de`; main CI run 53029773040 success. FQ-7 (#182) closed.
